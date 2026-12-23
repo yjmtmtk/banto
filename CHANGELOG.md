@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.19
+
+2026-12-24
+
+- A condition that compares a hidden field with one the person fills through an action asks a person too, as 0.8.18 does for fields they write directly.
+
 ## 0.8.18
 
 2026-12-24
