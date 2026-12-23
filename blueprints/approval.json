@@ -1,59 +1,59 @@
 {
-  "name": "経費の申請",
-  "description": "経費を申請し、上長が承認する。自分の申請は、自分では承認できない。",
-  "timezone": "Asia/Tokyo",
+  "name": "Expense claims",
+  "description": "Staff claim expenses and a manager approves them. Nobody approves their own.",
+  "timezone": "UTC",
   "collections": {
     "expenses": {
-      "label": "経費",
+      "label": "Expenses",
       "fields": {
-        "title": { "type": "text", "label": "用途", "required": true, "maxLength": 120 },
-        "amount": { "type": "number", "label": "金額（円）", "integer": true, "min": 1, "required": true },
-        "usedOn": { "type": "date", "label": "使った日", "required": true, "default": "=today()" },
-        "receipt": { "type": "file", "label": "領収書", "accept": ["image/*", "application/pdf"] },
-        "applicant": { "type": "member", "label": "申請者", "default": "=actor.id", "locked": true },
-        "state": { "type": "select", "label": "状態", "options": ["draft", "submitted", "approved", "returned", "paid"], "labels": {"draft": "下書き", "submitted": "承認待ち", "approved": "承認済み", "returned": "差し戻し", "paid": "支払い済み"}, "default": "draft", "locked": true },
-        "comment": { "type": "text", "label": "上長のひとこと", "maxLength": 500, "locked": true },
-        "paidOn": { "type": "date", "label": "支払日", "locked": true }
+        "title": { "type": "text", "label": "What for", "required": true, "maxLength": 120 },
+        "amount": { "type": "number", "label": "Amount (USD)", "min": 1, "required": true },
+        "usedOn": { "type": "date", "label": "Date", "required": true, "default": "=today()" },
+        "receipt": { "type": "file", "label": "Receipt", "accept": ["image/*", "application/pdf"] },
+        "applicant": { "type": "member", "label": "Claimed by", "default": "=actor.id", "locked": true },
+        "state": { "type": "select", "label": "State", "options": ["draft", "submitted", "approved", "returned", "paid"], "labels": {"draft": "Draft", "submitted": "Waiting for approval", "approved": "Approved", "returned": "Returned", "paid": "Paid"}, "default": "draft", "locked": true },
+        "comment": { "type": "text", "label": "Manager's comment", "maxLength": 500, "locked": true },
+        "paidOn": { "type": "date", "label": "Paid on", "locked": true }
       },
-      "rules": [{ "check": "amount < 10000 or state in ['draft', 'returned'] or receipt != null", "message": "1 万円以上の経費には、領収書が必要です" }]
+      "rules": [{ "check": "amount < 100 or state in ['draft', 'returned'] or receipt != null", "message": "Expenses of 100 USD or more need a receipt" }]
     }
   },
   "actions": {
     "submit": {
-      "label": "申請する",
+      "label": "Submit",
       "on": "expenses",
-      "require": [{ "check": "state in ['draft', 'returned']", "message": "すでに申請しています" }],
+      "require": [{ "check": "state in ['draft', 'returned']", "message": "It is already submitted" }],
       "steps": [{ "set": { "state": "submitted" } }]
     },
     "approve_expense": {
-      "label": "承認する",
+      "label": "Approve",
       "on": "expenses",
-      "input": { "comment": { "type": "text", "label": "ひとこと", "maxLength": 500 } },
+      "input": { "comment": { "type": "text", "label": "Comment", "maxLength": 500 } },
       "require": [
-        { "check": "state == 'submitted'", "message": "承認待ちの申請ではありません" },
-        { "check": "applicant != actor.id", "message": "自分の申請は承認できません" }
+        { "check": "state == 'submitted'", "message": "It is not waiting for approval" },
+        { "check": "applicant != actor.id", "message": "You cannot approve your own claim" }
       ],
       "steps": [{ "set": { "state": "approved", "comment": "=input.comment" } }]
     },
     "return_expense": {
-      "label": "差し戻す",
+      "label": "Return",
       "on": "expenses",
-      "input": { "comment": { "type": "text", "label": "理由", "required": true, "maxLength": 500 } },
-      "require": [{ "check": "state == 'submitted'", "message": "承認待ちの申請ではありません" }],
+      "input": { "comment": { "type": "text", "label": "Reason", "required": true, "maxLength": 500 } },
+      "require": [{ "check": "state == 'submitted'", "message": "It is not waiting for approval" }],
       "steps": [{ "set": { "state": "returned", "comment": "=input.comment" } }]
     },
     "pay": {
-      "label": "支払い済みにする",
-      "ask": "amount > 50000",
+      "label": "Mark as paid",
+      "ask": "amount > 500",
       "on": "expenses",
-      "require": [{ "check": "state == 'approved'", "message": "承認されていません" }],
+      "require": [{ "check": "state == 'approved'", "message": "It has not been approved" }],
       "steps": [{ "set": { "state": "paid", "paidOn": "=today()" } }]
     }
   },
   "roles": {
     "employee": {
-      "label": "社員",
-      "description": "自分の経費だけを見て、申請する。",
+      "label": "Employee",
+      "description": "Sees and submits only their own expenses.",
       "can": {
         "expenses": {
           "read": { "where": "applicant == actor.id" },
@@ -65,14 +65,14 @@
       "upload": true
     },
     "boss": {
-      "label": "上長",
+      "label": "Manager",
       "can": { "expenses": { "read": true, "create": true, "update": { "where": "applicant == actor.id and state in ['draft', 'returned']" } } },
       "run": { "submit": { "where": "applicant == actor.id" }, "approve_expense": true, "return_expense": true },
       "upload": true
     },
     "accounting": {
-      "label": "経理（AI も可）",
-      "description": "承認済みの経費を支払う。5 万円を超える支払いは、人に伺う。",
+      "label": "Accounting (can be an AI)",
+      "description": "Pays approved expenses. Asks a person above 500 USD.",
       "can": { "expenses": { "read": { "where": "state in ['approved', 'paid']" } } },
       "run": { "pay": true }
     }

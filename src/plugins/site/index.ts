@@ -3,10 +3,10 @@ import { GUIDE } from "./assets.gen.ts";
 import { changes, check, notes, type Site } from "./check.ts";
 import { handlePages } from "./pages.ts";
 
-/** サイトを出す部品。芯と合わせたものを、Banto CMS と呼ぶ。 */
+/** Serves a website. Together with the core this is Banto CMS. */
 export const site: Plugin<Site> = {
   name: "site",
-  summary: "店の URL で Web サイトを出す（ページ、フォーム、RSS、サイトマップ）。すでにあるサイトに載せる部品（banto.js）もここにある。",
+  summary: "Serves a website at the shop's URL (pages, forms, RSS, sitemap). Also has banto.js, for showing records on a site you already have.",
   guide: GUIDE,
   check,
   notes,

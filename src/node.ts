@@ -13,7 +13,7 @@ import { PLUGINS } from "./plugins.ts";
 import { Shop } from "./shop.ts";
 import type { Db, SqlRow, SqlValue } from "./sql.ts";
 
-/** node:sqlite は、読み込んだだけで「実験的」という警告を出す。それだけを黙らせる。 */
+/** node:sqlite warns that it is experimental as soon as it loads. Silence only that. */
 function loadSqlite(): typeof import("node:sqlite") {
   const emit = process.emitWarning;
   process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
@@ -37,7 +37,7 @@ export function openDb(path: string): Db & { close(): void } {
       if (!statement) {
         statement = db.prepare(sql);
         if (statements.size > 500) statements.clear();
-        // 表の形を変える文を覚えておくと、変わった後の列を取り違える。
+        // Remembering statements that change tables would mix up columns afterwards.
         if (/^\s*(SELECT|INSERT|UPDATE|DELETE)/i.test(sql)) statements.set(sql, statement);
       }
       return statement.all(...params) as SqlRow[];
@@ -65,7 +65,7 @@ export function fileBlobs(folder: string): Blobs {
   };
   return {
     async put(id, body) {
-      // 書きかけのファイルが、正しい名前で残らないようにする。
+      // A half-written file must not keep the real name.
       const temporary = join(folder, `.${randomUUID()}`);
       writeFileSync(temporary, body);
       renameSync(temporary, at(id));
@@ -86,12 +86,12 @@ export interface LocalShop {
   close(): void;
 }
 
-/** folder/.banto を開く。なければ作り、持ち主と番頭の鍵を keys.json に置く。 */
+/** Opens folder/.banto. Makes it if asked, and puts the keys of the owner and banto in keys.json. */
 export function openLocal(folder: string, create = false, plugins: readonly AnyPlugin[] = PLUGINS): LocalShop & { created: boolean } {
   const home = join(folder, ".banto");
   const path = join(home, "shop.db");
   const created = !existsSync(path);
-  if (created && !create) throw new Error(`${folder} に店はありません。banto init で作ります。`);
+  if (created && !create) throw new Error(`There is no shop in ${folder}. Make one with banto init.`);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   if (created) writeFileSync(join(home, ".gitignore"), "*\n");
   const db = openDb(path);

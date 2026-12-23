@@ -5,10 +5,10 @@ interface FieldBase {
   label?: string;
   description?: string;
   required?: boolean;
-  /** 値、または "=" で始まる式。 */
+  /** A value, or an expression that starts with "=". */
   default?: Json;
   unique?: boolean;
-  /** create / update では変えられない。変えられるのは操作（actions）だけ。 */
+  /** create and update cannot change it. Only actions can. */
   locked?: boolean;
 }
 export type Field = FieldBase &
@@ -42,9 +42,9 @@ export interface Collection {
   rules?: Check[];
   unique?: string[][];
   sort?: string;
-  /** 人の承認が要る条件。どの操作を通って書いても、自分で承認できる人のほかは、番頭も含めた全員に効く。 */
+  /** When a person must approve. Applies to every way of writing, and to everyone, banto included, except people who may approve it themselves. */
   ask?: Partial<Record<"create" | "update" | "delete", true | string>>;
-  /** true なら、確認のたびに端末で本人を確かめる。 */
+  /** true asks for the person's device at every confirmation. */
   faceId?: boolean;
 }
 export interface Step {
@@ -63,9 +63,9 @@ export interface Action {
   on?: string;
   input?: Record<string, Field>;
   require?: Check[];
-  /** 人の承認が要る条件。自分で承認できる人が行うときを除き、番頭も含めた全員に効く。 */
+  /** When a person must approve. Applies to everyone, banto included, except people who may approve it themselves. */
   ask?: true | string;
-  /** true なら、確認のたびに端末で本人を確かめる。 */
+  /** true asks for the person's device at every confirmation. */
   faceId?: boolean;
   steps: Step[];
 }
@@ -98,36 +98,38 @@ export interface Job {
   run: string;
   where?: string;
 }
-/** 店のすべてを表す 1 つの JSON。データの形、業務の決まり、できる操作、誰に何を任せるか。 */
+/** One JSON for the whole shop: the shape of the data, the rules, the actions, and who may do what. */
 export interface Blueprint {
   name: string;
   description?: string;
   timezone?: string;
-  /** AI やプログラム 1 つあたりの、書き込みの上限。役割に limit があれば、そちらを使う。 */
+  /** How often one AI or program may write. A limit on the role goes first. */
   agentLimit?: string;
-  /** 端末で本人を確かめた接続で、会話の中で答えられる時間。最後に人が答えてから数える。既定は 8h、0m なら毎回。 */
+  /** How long confirmations can be answered in the conversation after the device check, counted from the person's last answer. 8h unless set; 0m means the device every time. */
   session?: string;
-  /** 答え続けていても、端末での確認からこの時間で終わる。既定は 24h。 */
+  /** It ends this long after the device check, however often the person answers. 24h unless set. */
   sessionMax?: string;
   collections: Record<string, Collection>;
   actions?: Record<string, Action>;
   roles?: Record<string, Role>;
   hooks?: Record<string, Hook>;
   jobs?: Record<string, Job>;
-  /** 足した部品（プラグイン）と、その設定。 */
+  /** Plugins in use, with their settings. */
   plugins?: Record<string, Data>;
 }
 
-/** person は人、agent は AI やプログラム、public は鍵のない訪問者、system は定期実行。 */
+/** agent is an AI or a program, public a visitor without a key, system a scheduled job. */
 export type Kind = "person" | "agent" | "public" | "system";
 export interface Actor {
   id: string;
   name: string;
   role: string;
   kind: Kind;
-  /** 公開の書き込みを数える単位（IP アドレスなど）。 */
+  /** What public writes are counted by, such as the IP address. */
   origin?: string;
-  /** どの接続から来たか。本人の確認が効くのは、この接続だけ。 */
+  /** Accept-Language of a visitor of a site. Members and programs get English. */
+  lang?: string;
+  /** Which connection it came from. A device check only counts for this one. */
   connection?: string;
 }
 

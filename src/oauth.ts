@@ -7,8 +7,8 @@ import type { Shop } from "./shop.ts";
 import type { Data } from "./types.ts";
 
 /**
- * claude.ai や ChatGPT のような、鍵を設定に書けない AI のための入口。
- * 人が Face ID などで本人だと示す（端末を登録する前は鍵を入れる）と、AI には MCP でしか使えない、期限つきの別の鍵が渡る。
+ * The entrance for AIs whose settings take no key, such as claude.ai and ChatGPT.
+ * The person proves who they are, with Face ID or, before any device is registered, their key. The AI gets a key of its own that expires and only works for MCP.
  */
 const CODE_MS = 5 * 60_000;
 const CLIENT_MS = 365 * 86_400_000;
@@ -26,10 +26,10 @@ function redirectable(uri: unknown): uri is string {
   if (typeof uri !== "string" || uri.length > 500 || !URL.canParse(uri)) return false;
   const url = new URL(uri);
   if (url.hash || url.username) return false;
-  // 端末のアプリは cursor:// のような独自の宛先を使う。画面の中で動く種類だけを除く。
+  // Desktop apps use schemes of their own, such as cursor://. Only the ones that run inside a page are refused.
   return url.protocol === "https:" || loopback(url) || (/^[a-z][a-z0-9+.-]+:$/.test(url.protocol) && !/^(http|javascript|data|vbscript|file|blob|about):$/.test(url.protocol));
 }
-/** 端末のアプリは、待ち受けるポートを起動のたびに変える（RFC 8252）。 */
+/** Desktop apps listen on a different port every time (RFC 8252). */
 function matches(registered: string, asked: string) {
   if (registered === asked) return true;
   const a = new URL(registered);
@@ -70,7 +70,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     const count = Number(shop.db.all("SELECT count(*) n FROM oauth WHERE kind = 'client'")[0]!.n);
     if (count > 5000) return problem("temporarily_unavailable", "too many clients", 503);
     const id = newSecret("client");
-    const name = typeof body?.client_name === "string" ? body.client_name.slice(0, 80) : "名前のないアプリ";
+    const name = typeof body?.client_name === "string" ? body.client_name.slice(0, 80) : "Unnamed app";
     put(shop, "client", id, { name, uris }, CLIENT_MS);
     return json({ client_id: id, client_name: name, redirect_uris: uris, token_endpoint_auth_method: "none", grant_types: ["authorization_code"], response_types: ["code"] }, 201);
   }
@@ -84,7 +84,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     const clientId = form.get("client_id") ?? "";
     const redirect = form.get("redirect_uri") ?? "";
     const client = read(shop, "client", clientId);
-    // 宛先が確かめられないうちは、そこへ何も送らない。
+    // Send nothing to an address until it has been checked.
     if (!client || !redirectable(redirect) || !(client.uris as string[]).some((u) => matches(u, redirect)))
       return wrong("connectUnknown");
     const challenge = form.get("code_challenge") ?? "";
@@ -132,7 +132,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     const form = new URLSearchParams(await request.text());
     if (form.get("grant_type") !== "authorization_code") return problem("unsupported_grant_type", "authorization_code only");
     const secret = form.get("code") ?? "";
-    // 取り出すと同時に消す。同じ code は、成否にかかわらず 2 度使えない。
+    // Reading a code deletes it. It never works twice, whether or not it succeeds.
     const code = shop.db.tx(() => {
       const found = read(shop, "code", secret);
       shop.db.all("DELETE FROM oauth WHERE id = ? AND kind = 'code'", sha256(secret));
@@ -144,7 +144,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
       return problem("invalid_grant", "the code is not valid");
     if (!shop.member(String(code.member))) return problem("invalid_grant", "the member is gone");
     const { id, key } = shop.newKey(String(code.member), `${String(code.name)}（MCP）`, "mcp", KEY_DAYS);
-    // つなぐときに本人を確かめたなら、それを仕事のはじめの 1 度に数える。
+    // A device check while connecting counts as the one at the start of the work.
     if (code.proven) shop.startSession(shop.member(String(code.member))!, id, String(code.member));
     return json({ access_token: key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
   }

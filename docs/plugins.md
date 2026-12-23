@@ -1,32 +1,34 @@
-# プラグイン
+# Plugins
 
-Banto の芯は、台帳、決まり、操作、確認、帳簿です。それ以外の使い道は、プラグインで足します。
+[日本語](ja/plugins.md)
 
-- **入れる** のは、店を動かす側です。コードを `src/plugins.ts` に並べます。
-- **使う** のは、店です。設計図の `plugins` に名前と設定を書くと働き、消すと止まります。会話で足せて、前の版にも戻せます。
+The core of Banto is collections, rules, actions, confirmations and the journal. Plugins add everything else.
 
-## 入っているもの
+- Whoever runs Banto **installs** a plugin, by listing its code in `src/plugins.ts`.
+- The shop **uses** it, by writing its name and settings in `plugins` of the blueprint. Remove them and it stops. That takes one conversation, and earlier revisions can be restored.
 
-| 名前 | できること |
+## Included
+
+| Name | What it does |
 |---|---|
-| [`site`](plugins/site.md) | 店の URL で Web サイトを出す。すでにあるサイトに一覧やフォームを載せる |
+| [`site`](plugins/site.md) | Serves a website at the shop's URL. Puts lists and forms on a site you already have |
 
-芯に `site` を足したものを **Banto CMS** と呼びます。別の製品ではなく、`banto init --preset news` で始まる組み合わせの名前です。
+The core with `site` is called **Banto CMS**. It is not another product, just the name of the combination that `banto init --preset news` starts with.
 
-## 作る
+## Make one
 
 ```ts
 import type { Plugin } from "../plugin.ts";
 
 interface Config { collection: string }
 
-/** /status に、公開中の件数だけを出す。 */
+/** Shows how many records are public, at /status. */
 export const status: Plugin<Config> = {
   name: "status",
-  summary: "公開中の件数を /status に出す",
-  guide: "`{ \"collection\": \"news\" }` と書く。",
+  summary: "Shows how many records are public, at /status",
+  guide: "Write `{ \"collection\": \"news\" }`.",
   check(config, bp, bad) {
-    if (!bp.collections[config.collection]) bad("collection", "このコレクションはありません");
+    if (!bp.collections[config.collection]) bad("collection", "there is no such collection");
   },
   changes: (before, after) => [{ path: "", kind: !before ? "add" : !after ? "remove" : "change", careful: false }],
   fetch(host, request, url) {
@@ -36,26 +38,26 @@ export const status: Plugin<Config> = {
 };
 ```
 
-これを `src/plugins.ts` の配列に足します。型と、それぞれの役目は [`src/plugin.ts`](../src/plugin.ts) にあります。
+Add it to the array in `src/plugins.ts`. The types, and what each part is for, are in [`src/plugin.ts`](../src/plugin.ts).
 
-| 書くもの | 役目 |
+| Part | What it is for |
 |---|---|
-| `summary` `guide` | AI が、使いどきと書き方を知る |
-| `check` | 設定の間違いを、`apply` の前に場所つきで返す |
-| `notes` | 間違いではないが、思いどおりにならないことを知らせる |
-| `changes` | 何が変わり、人に確かめるべきかを決める。書かなければ、いつも確かめる |
-| `describe` | AI に見せる、いまの設定のあらまし |
-| `shows` | 誰にでも見せているファイル |
-| `fetch` | HTTP の受け持ち |
+| `summary` `guide` | Tell an AI when to use it, and how |
+| `check` | Returns mistakes in the settings, with their place, before `apply` |
+| `notes` | Points out what is not a mistake but will not work as meant |
+| `changes` | Says what changed and whether to ask a person. Without it, every change asks |
+| `describe` | A summary of the settings for AIs |
+| `shows` | Files it shows to everyone |
+| `fetch` | Answers HTTP |
 
-## 越えられない線
+## Lines it cannot cross
 
-プラグインが守ることを期待するのではなく、芯が守らせます。
+The core enforces these. It does not trust the plugin to.
 
-- データは、鍵のない訪問者として呼ぶ `host.visit()` でだけ読み書きできます。`public` の役割に許していないことは、できません。
-- `/api` `/mcp` `/ask` `/join` `/oauth` `/files` などの芯の場所は、受け持てません。
-- 返した応答には、芯が必ず `sandbox` を付けます。プラグインのページから、承認のパスキーには手が届きません。
+- Data is only read and written with `host.visit()`, as a visitor without a key. What the `public` role does not allow does not work.
+- Paths of the core, such as `/api` `/mcp` `/ask` `/join` `/oauth` `/files`, cannot be taken.
+- The core puts `sandbox` on every response. Pages of a plugin cannot reach the passkeys that approve.
 
-これは設定や、AI の書いた HTML から店を守るための線です。コードそのものは店と同じ場所で動くので、信用できるものだけを入れてください。
+This protects the shop from settings, and from HTML an AI wrote. The code itself runs in the same place as the shop, so install only what you trust.
 
-いまのプラグインが受け持てるのは、設定と HTTP です。外からの通知を受けて操作を動かす、AI の道具を増やす、といった口は、必要になったときに足します。外への通知は、芯の `hooks` でできます。
+For now a plugin has settings and HTTP. Receiving calls from outside to run actions, or adding tools for AIs, will come when needed. Sending messages out is `hooks` in the core.

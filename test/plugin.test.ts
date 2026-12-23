@@ -11,16 +11,16 @@ const get = async (t: ReturnType<typeof open>, path: string) => {
   return { status: res.status, headers: res.headers, text: await res.text() };
 };
 
-test("芯だけの店: 部品がなくても、台帳も操作も伺いも動く", async () => {
+test("the core alone: collections, actions and requests work without plugins", async () => {
   const t = open(preset("booking"), undefined, []);
   assert.equal(t.do(banto, "describe").plugins, undefined);
-  assert.match((await get(t, "/")).text, /AI からつないで/);
+  assert.match((await get(t, "/")).text, /Connect an AI/);
   assert.equal((await get(t, "/banto.js")).status, 404);
   const wrong = refuses("invalid", () => t.do(banto, "apply", { patch: { plugins: { site: {} } } }));
-  assert.match(JSON.stringify(wrong.details), /この部品は入っていません/);
+  assert.match(JSON.stringify(wrong.details), /not installed/);
 });
 
-test("部品は、設計図に書いた店でだけ働き、消せば止まる。データは消えない", async () => {
+test("a plugin works only where the blueprint has it, and stops when removed; data stays", async () => {
   const t = open(preset("booking"));
   assert.ok(t.do(banto, "describe").plugins.canAdd.site);
   assert.match(t.do(banto, "blueprint", { guide: true }).guide, /`site`/);
@@ -30,12 +30,12 @@ test("部品は、設計図に書いた店でだけ働き、消せば止まる�
   assert.match((await get(t, "/")).text, /ようこそ/);
   assert.deepEqual(t.do(banto, "describe").plugins.site.pages, ["/（店）"]);
   t.do(banto, "apply", { patch: { plugins: { site: null } } });
-  assert.match((await get(t, "/")).text, /AI からつないで/);
+  assert.match((await get(t, "/")).text, /Connect an AI/);
   t.do(banto, "apply", { revision: 2 });
   assert.match((await get(t, "/")).text, /ようこそ/);
 });
 
-test("部品は、芯の場所を奪えず、見えないデータを読めず、必ず切り離して動く", async () => {
+test("a plugin cannot take paths of the core or read hidden data, and always runs isolated", async () => {
   const greedy: Plugin<{ word?: string }> = {
     name: "greedy", summary: "試験用", guide: "",
     check: (config, _, bad) => void (typeof config.word === "string" || bad("word", "文字が必要です")),
@@ -53,7 +53,7 @@ test("部品は、芯の場所を奪えず、見えないデータを読めず�
   const t = open(preset("booking"), undefined, [...PLUGINS, greedy]);
   const wrong = refuses("invalid", () => t.do(banto, "apply", { patch: { plugins: { greedy: { word: 1 } } } }));
   assert.equal((wrong.details as Data[])[0]!.field, "plugins.greedy.word");
-  assert.ok(t.do(banto, "apply", { patch: { plugins: { greedy: { word: "x" } } } }).asked, "変更点を説明しない部品は、いつも人に確かめる");
+  assert.ok(t.do(banto, "apply", { patch: { plugins: { greedy: { word: "x" } } } }).asked, "a plugin that does not explain its changes always asks");
   t.do(owner, "apply", { patch: { plugins: { greedy: { word: "x" } } } });
   const own = await get(t, "/anything");
   assert.match(own.headers.get("Content-Security-Policy")!, /^sandbox (?!.*allow-same-origin)/);

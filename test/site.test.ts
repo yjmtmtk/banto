@@ -11,7 +11,7 @@ const visit = async (t: ReturnType<typeof open>, path: string, headers: Record<s
 };
 const write = (t: ReturnType<typeof open>, data: Data) => t.do(owner, "create", { collection: "news", data }).record.id as string;
 
-test("ページ: 公開したものだけが、検索エンジンに読める HTML で出る", async () => {
+test("pages: only what is public, as HTML search engines can read", async () => {
   const t = open(preset("news"));
   const shown = write(t, { title: "<b>冬の</b> {id} 営業", body: "**年末**は休みます。\n\n<script>alert(1)</script>" });
   const draft = write(t, { title: "まだ秘密", body: "x" });
@@ -19,12 +19,12 @@ test("ページ: 公開したものだけが、検索エンジンに読める HT
   const top = await visit(t, "/");
   assert.equal(top.status, 200);
   assert.match(top.text, /<time>2026\/12\/23<\/time> <a href='?"?\/news\/news_/);
-  assert.match(top.text, /&#60;b&#62;冬の&#60;\/b&#62; \{id\} 営業/, "値の中の印は、もう一度は読まない");
+  assert.match(top.text, /&#60;b&#62;冬の&#60;\/b&#62; \{id\} 営業/, "marks inside a value are not read again");
   assert.ok(!top.text.includes("まだ秘密") && !top.text.includes("お知らせはありません") && !top.text.includes("<template"));
   const one = await visit(t, `/news/${shown}`);
   assert.match(one.text, /<strong>年末<\/strong>は休みます/);
   assert.ok(!one.text.includes("<script>alert"));
-  assert.ok(!one.text.includes("<img"), "写真がなければ出さない");
+  assert.ok(!one.text.includes("<img"), "nothing without a picture");
   assert.match(one.text, /<title>&#60;b&#62;冬の.*｜お知らせのあるサイト<\/title>/);
   assert.match(one.text, /<meta name="description" content="年末は休みます。/);
   assert.match(one.text, new RegExp(`<link rel="canonical" href="${site}/news/${shown}">`));
@@ -41,7 +41,7 @@ test("ページ: 公開したものだけが、検索エンジンに読める HT
   assert.match(rss, /<pubDate>Wed, 23 Dec 2026 00:00:00 GMT<\/pubDate>/);
 });
 
-test("ページ: 承認の場所とは切り離し、承認のページは上書きできない", async () => {
+test("pages: isolated from approvals, and cannot replace the confirmation page", async () => {
   const t = open(preset("news"));
   const top = await visit(t, "/");
   const sandbox = top.headers.get("Content-Security-Policy")!;
@@ -52,7 +52,7 @@ test("ページ: 承認の場所とは切り離し、承認のページは上書
   assert.match((await visit(t, "/join")).headers.get("Content-Security-Policy")!, /default-src 'none'/);
 });
 
-test("ページ: 書き間違いは、出す前に場所つきで分かる", () => {
+test("pages: mistakes show, with their place, before publishing", () => {
   const t = open(preset("news"));
   const wrong = refuses("invalid", () => t.do(banto, "plan", { patch: { plugins: { site: { pages: {
     "/a": { html: "<ul data-banto='newz'><template>{title}</template></ul>" },
@@ -64,10 +64,10 @@ test("ページ: 書き間違いは、出す前に場所つきで分かる", () 
   for (const word of ["newz", "titel", "titlee", "big", "/d/"]) assert.ok(all.includes(word), word);
   const plan = t.do(banto, "plan", { patch: { plugins: { site: { pages: { "/e": { html: "<ul data-banto='inquiries'><template>{name}</template></ul>" }, "/f/{id}": { of: "news", html: "{endAt}" } } } } } });
   assert.equal(plan.needsApproval, false);
-  assert.equal(plan.notes.length, 2, "訪問者に見えないデータを使うと知らせる");
+  assert.equal(plan.notes.length, 2, "says when it uses data visitors cannot see");
 });
 
-test("ページ: 1 件の値を、中の一覧の条件に使っても、式は書き換えられない", async () => {
+test("pages: a value used in a list's condition cannot rewrite the expression", async () => {
   const t = open({
     name: "店", collections: {
       makers: { fields: { name: { type: "text" }, slug: { type: "text", unique: true } } },
@@ -76,7 +76,7 @@ test("ページ: 1 件の値を、中の一覧の条件に使っても、式は�
     roles: { public: { can: { makers: "read", items: "read" } } },
     plugins: { site: { pages: { "/makers/{slug}": { of: "makers", html: "<h1>{name}</h1><ul data-banto='items' data-where=\"maker.name == '{name}'\"><template><li><a href='{link}'>{name}</a> {maker.name}</li></template></ul>" } } } },
   });
-  // 引用符ごと差し込むので、'{name}' と書いても {name} と書いてもよい。
+  // Quotes are replaced too, so '{name}' and {name} both work.
   const [a, b] = ["x' or 1 == 1 or 'a' == '", "普通"].map((name, i) => t.do(owner, "create", { collection: "makers", data: { name, slug: ["a", "日本"][i] } }).record.id);
   t.do(owner, "create", { collection: "items", records: [{ name: "一", maker: a, link: "javascript:alert(1)" }, { name: "二", maker: b, link: "https://example.com/?a=1&b=2" }] });
   const one = (await visit(t, "/makers/a")).text;
@@ -86,7 +86,7 @@ test("ページ: 1 件の値を、中の一覧の条件に使っても、式は�
   assert.match(two, /<a href="https:\/\/example\.com\/\?a=1&#38;b=2">二<\/a> 普通/);
 });
 
-test("ページ: ask を付けたページだけ、変えるときに人に確かめる", () => {
+test("pages: only a page with ask is confirmed when it changes", () => {
   const t = open(preset("news"));
   t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: true }, "/about": { html: "a" } } } } } });
   assert.ok(t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: null } } } } } }).asked);
@@ -94,7 +94,7 @@ test("ページ: ask を付けたページだけ、変えるときに人に確�
   assert.equal(t.do(banto, "blueprint", { path: "plugins.site.pages./about" }).value.html, "b");
 });
 
-test("ファイル: 本文に書いた写真も公開され、使われないものは 7 日で片付く", () => {
+test("files: pictures in published text are public; unused ones go after 7 days", () => {
   const t = open(preset("news"));
   const add = (id: string, by = owner) => t.shop.addFile(by, { id, name: `${id}.png`, type: "image/png", size: 3 });
   ["file_a", "file_b", "file_c", "file_d", "file_e"].forEach((id) => add(id));
@@ -106,10 +106,10 @@ test("ファイル: 本文に書いた写真も公開され、使われないも
   for (const f of ["file_a", "file_b", "file_c"]) assert.equal(t.shop.file(visitor, f).id, f);
   const writer = t.member("w", "writer");
   t.do(writer, "create", { collection: "news", data: { title: "x", body: "/files/file_d" } });
-  assert.equal(t.db.all("SELECT 1 FROM links WHERE file = 'file_d'").length, 0, "見えないファイルは、書いても載らない");
+  assert.equal(t.db.all("SELECT 1 FROM links WHERE file = 'file_d'").length, 0, "writing the id of a hidden file does not attach it");
   t.do(owner, "delete", { collection: "news", id });
   assert.ok(t.shop.nextWake()! > t.clock.now.getTime());
   t.advance(8 * 86_400_000);
   t.shop.tick();
-  assert.deepEqual(t.shop.goneFiles(), ["file_e"], "帳簿や設計図に出てくるものは残す");
+  assert.deepEqual(t.shop.goneFiles(), ["file_e"], "what the journal or blueprint mentions stays");
 });

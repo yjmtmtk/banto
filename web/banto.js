@@ -1,16 +1,19 @@
 /*
- * Banto をどんなサイトにも載せるための小さなスクリプト。
+ * A small script that puts Banto on any website.
  *
  *   <ul data-banto="news" data-limit="5">
  *     <template><li><a href="news.html?id={id}">{title}</a> <time>{publishAt|date}</time></li></template>
- *     <p data-empty>お知らせはありません</p>
+ *     <p data-empty>No news yet</p>
  *   </ul>
  *   <article data-banto="news" data-id="?id"><template><h1>{title}</h1><div data-html="body"></div></template></article>
  *   <form data-banto-run="book">…<p data-message></p></form>
- *   <script src="https://あなたの店/banto.js" defer></script>
+ *   <script src="https://your-shop.example/banto.js" defer></script>
  */
 (() => {
   "use strict";
+  const words = /^ja\b/i.test(document.documentElement.lang || navigator.language)
+    ? ["送信しています…", "受け付けました。", "送信できませんでした。もう一度お試しください。"]
+    : ["Sending…", "Received. Thank you.", "It could not be sent. Please try again."];
   const base = new URL(document.currentScript.src).origin;
   const at = (record, path) => path.split(".").reduce((v, k) => (v == null ? v : v[k]), record);
 
@@ -30,7 +33,7 @@
     if (style === "number") return Number(value).toLocaleString();
     return String(value);
   }
-  // 値は、文字か属性の値としてだけ入れる。HTML として読まれることはない。
+  // Values go in only as text or attribute values, never as HTML.
   const fill = (text, record, encode) => text.replace(/\{([\w.]+)(?:\|(\w+))?\}/g, (_, path, style) => {
     const v = show(at(record, path), style);
     return encode && style !== "file" ? encodeURIComponent(v) : v;
@@ -45,14 +48,14 @@
       for (const a of [...n.attributes]) {
         if (!a.value.includes("{") || /^on/i.test(a.name)) continue;
         const link = /^(href|src|action|srcset|formaction|poster)$/i.test(a.name);
-        // {url} のように値だけのリンクは、そのまま使う。ただし、http(s) と相対の宛先だけ。
+        // A link that is only a value, like {url}, is used as it is, but only http(s) and relative addresses.
         const whole = link && /^\{[^{}]+\}$/.test(a.value);
         let v = fill(a.value, record, link && !whole);
         if (whole && !/^(https?:\/\/|\/|\.|#|[\w-]+(\/|\.|$))/i.test(v)) v = "#";
         n.setAttribute(a.name, v);
       }
     }
-    // HTML として入れてよいのは、Banto が Markdown から作ったと知らせてきた項目だけ。
+    // Only fields that Banto says it made from Markdown go in as HTML.
     node.querySelectorAll("[data-html]").forEach((n) => {
       const name = n.dataset.html;
       if (safe.includes(name)) n.innerHTML = record[name] || "";
@@ -63,7 +66,7 @@
   }
 
   async function call(op, input) {
-    const res = await fetch(`${base}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+    const res = await fetch(`${base}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": document.documentElement.lang || navigator.language }, body: JSON.stringify(input) });
     const body = await res.json();
     if (body.error) throw Object.assign(new Error(body.error.message), body.error);
     return body;
@@ -104,7 +107,7 @@
     el.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (el.dataset.state === "sending") return;
-      say("送信しています…", "sending");
+      say(words[0], "sending");
       const data = {};
       for (const [name, value] of new FormData(el, event.submitter)) {
         const type = el.elements[name]?.type;
@@ -114,14 +117,14 @@
       try {
         const input = el.dataset.bantoRun ? [el.dataset.bantoRun, data] : ["create", { collection: el.dataset.bantoCreate, data }];
         const result = await call(input[0], { ...input[1], requestId: request });
-        // 通信が切れて押し直しても、二重には届かない。届いた後は、新しい 1 通になる。
+        // Pressing again after a lost connection does not send twice. Once it has arrived, the next is a new one.
         request = crypto.randomUUID();
-        say(el.dataset.done || "受け付けました。", "done");
+        say(el.dataset.done || words[1], "done");
         el.reset();
         el.dispatchEvent(new CustomEvent("banto:done", { bubbles: true, detail: result }));
       } catch (e) {
         if (e.code) request = crypto.randomUUID();
-        say(e.code ? e.message : "送信できませんでした。もう一度お試しください。", "error");
+        say(e.code ? e.message : words[2], "error");
         el.dispatchEvent(new CustomEvent("banto:error", { bubbles: true, detail: e }));
       }
     });

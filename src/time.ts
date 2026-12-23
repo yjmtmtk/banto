@@ -18,7 +18,7 @@ function parts(at: Date, zone: string) {
   return Object.fromEntries(format.formatToParts(at).map((p) => [p.type, p.value]));
 }
 
-/** その時刻に、その地域の時計が UTC より何分進んでいるか。 */
+/** Minutes the zone's clock is ahead of UTC at that moment. */
 export function offsetMinutes(at: Date, zone: string): number {
   const p = parts(at, zone);
   const local = Date.UTC(+p.year!, +p.month! - 1, +p.day!, +p.hour!, +p.minute!, +p.second!);
@@ -37,8 +37,8 @@ export function isDate(value: string): boolean {
 }
 
 /**
- * 日時を UTC の ISO 8601 にそろえる。文字列の大小がそのまま時刻の前後になる。
- * 時差の指定がなければ、店の地域の時刻として読む。
+ * Turns a time into ISO 8601 in UTC, so that text order is time order.
+ * Without an offset it is read as local time in the shop's time zone.
  */
 export function normalizeDateTime(value: string, zone: string): string | null {
   const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2}(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(
@@ -53,14 +53,14 @@ export function normalizeDateTime(value: string, zone: string): string | null {
   }
   const asUtc = new Date(`${clock}Z`);
   if (Number.isNaN(asUtc.getTime())) return null;
-  // 夏時間の境目では、ずらした後の時差で計算し直す必要がある。
+  // Around a daylight saving change, compute again with the offset after the shift.
   const first = new Date(asUtc.getTime() - offsetMinutes(asUtc, zone) * 60_000);
   return new Date(asUtc.getTime() - offsetMinutes(first, zone) * 60_000).toISOString();
 }
 
 const UNIT_MS = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
 
-/** "15m" "2h" "-3d" "1w" をミリ秒にする。 */
+/** "15m" "2h" "-3d" "1w" in milliseconds. */
 export function duration(text: string): number | null {
   const m = /^([+-]?\d{1,6})([mhdw])$/.exec(text.trim());
   return m ? Number(m[1]) * UNIT_MS[m[2] as keyof typeof UNIT_MS] : null;

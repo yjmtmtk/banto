@@ -1,43 +1,44 @@
-# 部品: site（サイトを出す）
+# Plugin: site
 
-設計図の `plugins.site.pages` に書いたページが、店の URL で、そのまま出る。HTML はサーバーで描くので、検索エンジンや共有の画面にも載る。
+Serves the pages in `plugins.site.pages` of the blueprint at the shop's URL. The HTML is drawn on the server, so search engines and link previews see it.
 
 ```json
 "plugins": { "site": { "pages": {
-"*": { "html": "<style>…</style><header>店の名前</header><main>{content}</main>" },
-"/": { "title": "お知らせ", "html": "<h1>お知らせ</h1><ul data-banto='news' data-limit='20'><template><li><time>{publishAt|date}</time> <a href='/news/{id}'>{title}</a></li></template><li data-empty>まだありません</li></ul>" },
+"*": { "html": "<style>…</style><header>Shop name</header><main>{content}</main>" },
+"/": { "title": "News", "html": "<h1>News</h1><ul data-banto='news' data-limit='20'><template><li><time>{publishAt|date}</time> <a href='/news/{id}'>{title}</a></li></template><li data-empty>Nothing yet</li></ul>" },
 "/news/{id}": { "of": "news", "title": "{title}", "description": "{body|excerpt}", "image": "{image|file}",
   "html": "<h1>{title}</h1><img data-if='image' src='{image|file}' alt=''><div data-html='body'></div>" },
-"/contact": { "title": "お問い合わせ", "html": "<form data-banto-create='inquiries' data-done='送りました'><input name='name' required><button>送る</button><p data-message></p></form>" },
-"/feed.xml": { "feed": "news", "title": "お知らせ", "item": "title", "body": "body", "date": "publishAt", "link": "/news/{id}" }
+"/contact": { "title": "Contact", "html": "<form data-banto-create='inquiries' data-done='Sent'><input name='name' required><button>Send</button><p data-message></p></form>" },
+"/feed.xml": { "feed": "news", "title": "News", "item": "title", "body": "body", "date": "publishAt", "link": "/news/{id}" }
 } } }
 ```
 
-- **見えるのは、`public` の役割に読ませたものだけ。** 見えないデータを使うと、`plan` と `apply` の `notes` で知らせる。
-- `*` は全体の枠。`{content}` に各ページが入る。`<style>` はここに書く。枠もスタイルも書かなければ、標準の見た目になる。
-- `of` を付けた `/news/{id}` は、1 件のページ。`{slug}` のように、ほかの項目でも選べる（`unique` を付けておく）。
-- 一覧は `data-banto="コレクション"` と、その直下の `<template>`。`data-where` `data-sort` `data-limit` で絞る。1 件のページの中では、`data-where="session == {id}"` のように、その 1 件の値を条件に使える。`data-id="?id"` は、URL の `?id=` の 1 件。
-- `{項目}` は文字として入る。`|date` `|datetime` `|time` `|number` `|file`（ファイルの URL） `|excerpt`（はじめの 120 文字）で形を変える。参照は `{session.title}` のように 1 つたどれる。Markdown は `data-html="項目"` で入れる。`data-if="項目"` は、空なら要素ごと消える。
-- フォームは `data-banto-run="操作"` か `data-banto-create="コレクション"`。結果は `data-message` の要素に出る。
-- 共有用の情報（OGP）、canonical、`/sitemap.xml`、`/robots.txt` は自動で付く。載せたくないページは `"noindex": true`。見つからないときのページは `/404`。
-- 写真は `upload` で送り、`/files/<id>` で使う。ページや公開中の本文に書いたものだけが、訪問者に見える。
-- ページのスクリプトは、店の本体から切り離した場所で動く。`localStorage` と Cookie は使えない。
-- 直すときは、`blueprint` に `path: "plugins.site.pages./news"` を渡して、その 1 ページだけを読む。`"ask": true` を付けたページは、次に変えるとき、人に確かめる。
+- **Only what the `public` role can read is shown.** If a page uses anything else, `plan` and `apply` say so in `notes`.
+- `*` is the frame around every page. `{content}` is where the page goes, and `<style>` belongs here. Without a frame or styles you get a plain default look.
+- `<html lang="…">` in the frame sets the language of dates and messages. Without it, pages with Japanese kana count as Japanese and the rest as English.
+- `/news/{id}` with `of` is the page of one record. Another field works too, such as `{slug}` (make it `unique`).
+- A list is `data-banto="collection"` with a `<template>` directly inside. Narrow it with `data-where` `data-sort` `data-limit`. On the page of one record, a condition can use its values, like `data-where="session == {id}"`. `data-id="?id"` is the record in `?id=` of the URL.
+- `{field}` goes in as text. `|date` `|datetime` `|time` `|number` `|file` (URL of the file) `|excerpt` (the first 120 characters) change its form. One step along a reference works, like `{session.title}`. Markdown goes in with `data-html="field"`. `data-if="field"` removes the element when it is empty.
+- A form is `data-banto-run="action"` or `data-banto-create="collection"`. The outcome appears in the element with `data-message`.
+- Link previews (OGP), canonical, `/sitemap.xml` and `/robots.txt` come by themselves. Keep a page out with `"noindex": true`. `/404` is the page for what is not found.
+- Send pictures with `upload` and use `/files/<id>`. Visitors only see files used in pages or in published text.
+- Scripts on pages run isolated from the shop. `localStorage` and cookies do not work.
+- To change one page, read just that one: `blueprint` with `path: "plugins.site.pages./news"`. A page with `"ask": true` asks a person the next time it changes.
 
-## すでにあるサイトに載せる
+## On a site you already have
 
-どこに置いた HTML でも、`banto.js` を読み込めば、同じ書き方の一覧とフォームが動く。`"plugins": { "site": {} }` だけで使える。こちらはブラウザで描く。
+Any HTML, anywhere, can load `banto.js` and use the same lists and forms. `"plugins": { "site": {} }` is enough. Here the browser draws them.
 
 ```html
 <ul data-banto="news" data-limit="5">
   <template><li><time>{publishAt|date}</time> <a href="news.html?id={id}">{title}</a></li></template>
 </ul>
 
-<form data-banto-run="book" data-done="予約を受け付けました。">
+<form data-banto-run="book" data-done="We have your booking.">
   <input type="hidden" name="session" value="…">
   <input name="name" required> <input name="seats" type="number" required>
-  <button>予約する</button> <p data-message></p>
+  <button>Book</button> <p data-message></p>
 </form>
 
-<script src="https://あなたの店/banto.js" defer></script>
+<script src="https://your-shop.example/banto.js" defer></script>
 ```

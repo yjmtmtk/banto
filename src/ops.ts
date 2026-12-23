@@ -11,13 +11,13 @@ export interface Op {
   title: string;
   description: string;
   effect: "read" | "write" | "danger";
-  /** CLI で、名前を省いて順に書ける引数。 */
+  /** Arguments the CLI takes in order, without names. */
   args: string[];
   input: Record<string, Schema>;
   required: string[];
-  /** その人に見せるかどうか。見えない操作は、名前を知っていても呼べない。 */
+  /** Whether this caller sees it. An operation out of sight cannot be called, even by name. */
   open: (shop: Shop, actor: Actor) => boolean;
-  /** AI の道具として出すかどうか。人にしか決められないものと、鍵の本文が出るものは出さない。 */
+  /** Whether AIs get it as a tool. Not what only a person decides, nor what returns a key. */
   mcp: boolean;
   run: (shop: Shop, actor: Actor, input: Data, options: WriteOptions) => unknown;
 }
@@ -28,21 +28,21 @@ const number = (description: string): Schema => ({ type: "integer", description 
 const object = (description: string): Schema => ({ type: "object", description });
 const strings = (description: string): Schema => ({ type: "array", items: { type: "string" }, description });
 
-/** AI の側は、応答が 60 秒ないと切ることが多い。その手前で返す。 */
+/** Many AI clients give up after 60 seconds without an answer. Return before that. */
 export const WAIT_MAX = 45;
-/** 1 つの店で同時に待てる数。超えたら、待たずにいまの状態を返す。 */
+/** How many may wait at once in one shop. Beyond that, the current state comes back at once. */
 const WAITERS = 20;
 const waiting = new WeakMap<Shop, number>();
 
 const WRITE: Record<string, Schema> = {
-  reason: text("なぜ変えるのか。1 行。帳簿に残る"),
-  requestId: text("送り直しても 1 回しか実行しないための、依頼ごとの目印"),
-  preview: flag("true なら、何が変わるかだけを返し、実際には変えない"),
+  reason: text("Why, in one line. Kept in the journal"),
+  requestId: text("A mark for this call, so that sending it again does not run it twice"),
+  preview: flag("true returns what would change without changing it"),
 };
-const collection = text("コレクションの名前");
-const id = text("レコードの id");
-const version = number("読んだ時の version。渡すと、その後に変わっていた場合は conflict になる");
-const WHERE = "条件の式。例: state == 'open' and total >= 1000";
+const collection = text("Name of the collection");
+const id = text("id of the record");
+const version = number("The version you read. If it has changed since, you get conflict");
+const WHERE = "A condition, such as state == 'open' and total >= 1000";
 
 const keeper = (shop: Shop, actor: Actor) => ["owner", "banto"].includes(actor.role);
 const owner = (_: Shop, actor: Actor) => actor.role === "owner" && actor.kind === "person";
@@ -65,118 +65,118 @@ function op(
 function guide(shop: Shop, name?: string): string {
   if (name === undefined) {
     const list = shop.plugins.map((p) => `- \`${p.name}\`: ${p.summary}`).join("\n");
-    return list ? `${GUIDE}\n### 使える部品\n\n${list}\n\n書き方は \`blueprint\` に \`{ "plugin": "名前" }\` を渡して読む。\n` : GUIDE;
+    return list ? `${GUIDE}\n### Plugins you can use\n\n${list}\n\nTo read how to use one, pass \`{ "plugin": "name" }\` to \`blueprint\`.\n` : GUIDE;
   }
-  return shop.plugins.find((p) => p.name === name)?.guide ?? fail("not_found", `部品「${name}」は入っていません`, `使えるもの: ${shop.plugins.map((p) => p.name).join(", ") || "なし"}`);
+  return shop.plugins.find((p) => p.name === name)?.guide ?? fail("not_found", `The plugin "${name}" is not installed`, `You can use: ${shop.plugins.map((p) => p.name).join(", ") || "none"}`);
 }
 
-/** 標準の操作。HTTP、MCP、CLI は、どれもこの表だけを見て動く。 */
+/** The standard operations. HTTP, MCP and the CLI all work from this table alone. */
 export const STANDARD: Op[] = [
-  op("describe", "この店でできること", "自分の役割、使えるコレクションと項目、できる操作を返す。最初に呼ぶ。", "read",
-    { collection: text("このコレクションだけを詳しく見る") }, [], () => true,
+  op("describe", "What this shop can do", "Returns your role, the collections and fields you can use, and the actions you can run. Call it first.", "read",
+    { collection: text("Only this collection, in detail") }, [], () => true,
     (shop, actor, input) => describe(shop, actor, input.collection as string | undefined), { args: ["collection"] }),
 
-  op("find", "探す", "条件に合うレコードを返す。続きは next を cursor に渡して読む。", "read", {
-    collection, where: text(WHERE), search: text("文字の項目に含まれる言葉"),
-    sort: text("並び順。- は大きい順。例: -createdAt,name"), limit: number("件数。既定 50、最大 500"),
-    cursor: text("前回の next"), expand: strings("id の代わりに中身を返す、参照の項目"), html: flag("Markdown の項目を HTML で返す"),
+  op("find", "Find", "Returns the records that match. For more, pass next as cursor.", "read", {
+    collection, where: text(WHERE), search: text("Words to look for in text fields"),
+    sort: text("Order. - means descending, such as -createdAt,name"), limit: number("How many. 50 unless set, 500 at most"),
+    cursor: text("next from the last answer"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML"),
   }, ["collection"], verb("read"), (shop, actor, input) => shop.find(actor, input)),
 
-  op("get", "1 件を読む", "レコードを 1 件返す。", "read",
-    { collection, id, expand: strings("id の代わりに中身を返す、参照の項目"), html: flag("Markdown の項目を HTML で返す") },
+  op("get", "Read one record", "Returns one record.", "read",
+    { collection, id, expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML") },
     ["collection", "id"], verb("read"), (shop, actor, input) => shop.get(actor, input)),
 
-  op("summarize", "集計する", "件数、合計、平均などを、まとまりごとに返す。1 件ずつ読んで足し算をせず、これを使う。", "read", {
-    collection, where: text(WHERE), group: strings("まとまりの式。例: [\"category\", \"month(soldAt)\", \"product.name\"]"),
-    measures: object('名前と集計の式。例: {"売上": "sum(price * qty)", "件数": "count()"}'), sort: text("並べ替え。group か measures の名前。- は大きい順"),
+  op("summarize", "Summarize", "Returns counts, sums, averages and the like, by group. Use this instead of reading records and adding them up.", "read", {
+    collection, where: text(WHERE), group: strings("What to group by, such as [\"category\", \"month(soldAt)\", \"product.name\"]"),
+    measures: object('Names and measures, such as {"sales": "sum(price * qty)", "orders": "count()"}'), sort: text("Order, by a group or a measure. - means descending"),
   }, ["collection"], verb("read"), (shop, actor, input) => shop.summarize(actor, input)),
 
-  op("create", "作る", "レコードを作る。data で 1 件、records で最大 500 件（全部入るか、1 件も入らないか）。", "write",
-    { collection, data: object("項目名と値"), records: { type: "array", items: { type: "object" }, description: "項目名と値の配列" } },
+  op("create", "Create", "Creates records: one with data, up to 500 with records (all of them or none).", "write",
+    { collection, data: object("Fields and values"), records: { type: "array", items: { type: "object" }, description: "A list of fields and values" } },
     ["collection"], verb("create"), (shop, actor, input, options) => shop.create(actor, input, options)),
 
-  op("update", "変える", "送った項目だけを変える。null を送ると空になる。", "write",
-    { collection, id, version, data: object("変える項目と値") }, ["collection", "id", "data"], verb("update"),
+  op("update", "Update", "Changes only the fields you send. null empties a field.", "write",
+    { collection, id, version, data: object("Fields to change and their values") }, ["collection", "id", "data"], verb("update"),
     (shop, actor, input, options) => shop.update(actor, input, options), { args: ["collection", "id"] }),
 
-  op("delete", "消す", "レコードを消す。undo で戻せる。", "danger", { collection, id, version }, ["collection", "id"],
+  op("delete", "Delete", "Deletes a record. undo brings it back.", "danger", { collection, id, version }, ["collection", "id"],
     verb("delete"), (shop, actor, input, options) => shop.delete(actor, input, options)),
 
-  op("asks", "伺いを見る", "承認待ちの依頼と、その結果を返す。state は waiting, approved, declined, failed, all。id と wait を渡すと、人が決めるまで待ち、決まったらすぐに返す。", "read",
-    { id: text("伺いの id"), state: text("状態。既定は waiting"), wait: number(`id の伺いが決まるのを待つ秒数。${WAIT_MAX} まで`) }, [], () => true,
+  op("asks", "See requests", "Returns the requests waiting for a person, and how they ended. state is waiting, approved, declined, failed or all. With id and wait, waits for the person and returns as soon as they decide.", "read",
+    { id: text("id of the request"), state: text("State. waiting unless set"), wait: number(`Seconds to wait for the request in id. ${WAIT_MAX} at most`) }, [], () => true,
     (shop, actor, input) => shop.asks(actor, input), { args: ["id"] }),
 
-  op("decide", "伺いを決める", "伺いを認めるか、断る。人だけができる。", "read",
-    { id: text("伺いの id"), approve: flag("true で認める、false で断る"), note: text("ひとこと") }, ["id", "approve"],
+  op("decide", "Decide a request", "Approves or declines a request. Only a person can.", "read",
+    { id: text("id of the request"), approve: flag("true approves, false declines"), note: text("A note") }, ["id", "approve"],
     (shop, actor) => actor.kind === "person" && (actor.role === "owner" || !!shop.role(actor)?.approve),
     (shop, actor, input) => shop.decide(actor, input), { mcp: false, args: ["id"] }),
 
-  op("end_session", "会話の中での確認を終える", "会話の中で確認に答えられる時間を、いますぐ終える。次の確認では、端末で本人を確かめる。「もう閉じて」と言われたら使う。", "write",
+  op("end_session", "Stop confirming in the conversation", "Ends the time in which confirmations can be answered in the conversation. The next one needs the person's device. Use it when they ask to lock or close it.", "write",
     {}, [], (_, actor) => actor.kind !== "public", (shop, actor, _, options) => (options.preview ? { preview: true } : shop.endSession(actor))),
 
-  op("file_link", "ファイルを人に見せる", "ファイルを人がブラウザで開ける、15 分だけのリンクを作る。", "read", { id: text("ファイルの id") }, ["id"],
+  op("file_link", "Show a file to a person", "Makes a link to a file that a person can open in a browser for 15 minutes.", "read", { id: text("id of the file") }, ["id"],
     (_, actor) => actor.kind !== "public", (shop, actor, input) => shop.fileLink(actor, String(input.id))),
 
-  op("journal", "帳簿を見る", "いつ、誰が、何を、なぜ変えたかを、新しい順に返す。", "read", {
-    collection, id, tx: text("取引の番号"), by: text("メンバーの id"), before: number("前回の next"), limit: number("件数。既定 50"),
+  op("journal", "Read the journal", "Returns who changed what, when and why, newest first.", "read", {
+    collection, id, tx: text("id of the transaction"), by: text("id of the member"), before: number("next from the last answer"), limit: number("How many. 50 unless set"),
   }, [], has("journal"), (shop, actor, input) => shop.journal(actor, input), { args: ["collection", "id"] }),
 
-  op("undo", "取り消す", "取引を 1 つ、丸ごと元に戻す。その後に別の変更があれば conflict になる。", "danger",
-    { tx: text("取引の番号（tx_…）") }, ["tx"], has("undo"), (shop, actor, input, options) => shop.undo(actor, input, options)),
+  op("undo", "Undo", "Reverses one whole transaction. If something changed since, you get conflict.", "danger",
+    { tx: text("id of the transaction (tx_…)") }, ["tx"], has("undo"), (shop, actor, input, options) => shop.undo(actor, input, options)),
 
-  op("blueprint", "設計図を読む", "店の設計図を返す。guide を true にすると、設計図の書き方を返す。設計図を書く前に一度読む。", "read",
-    { path: text("この部分だけを返す。例: roles、actions.book、plugins.site"), revision: number("前の版の番号"), guide: flag("書き方の手引きを返す"), plugin: text("guide と一緒に使い、この部品の手引きを返す") }, [], keeper,
+  op("blueprint", "Read the blueprint", "Returns the blueprint of the shop. With guide: true, returns how to write one. Read that once before writing.", "read",
+    { path: text("Only this part, such as roles, actions.book or plugins.site"), revision: number("An earlier revision"), guide: flag("Return the guide"), plugin: text("With guide, return the guide of this plugin") }, [], keeper,
     (shop, actor, input) => (input.guide || input.plugin ? { guide: guide(shop, input.plugin as string | undefined) } : shop.readBlueprint(actor, input))),
 
-  op("plan", "設計図の変更を試す", "変更点と、既存のデータへの影響、承認が要るかを返す。何も変えない。", "read", {
-    blueprint: object("設計図の全体"), patch: object("いまの設計図との差分。null を書いた場所は消える"),
-    rename: object('項目の改名。例: {"customers.tel": "phone"}'), revision: number("戻したい版の番号"),
+  op("plan", "Try a change to the blueprint", "Returns what would change, what it does to existing records, and whether a person must approve. Changes nothing.", "read", {
+    blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
+    rename: object('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
   }, [], keeper, (shop, actor, input) => shop.plan(actor, input)),
 
-  op("apply", "設計図を変える", "設計図を変える。普段は patch で、変える所だけを送る。項目を消しても値は残り、戻せば読める。", "write", {
-    blueprint: object("設計図の全体"), patch: object("いまの設計図との差分。null を書いた場所は消える"),
-    rename: object('項目の改名。例: {"customers.tel": "phone"}'), revision: number("戻したい版の番号"),
-    baseRevision: number("読んだ時の版。その後に変わっていたら conflict になる"),
+  op("apply", "Change the blueprint", "Changes the blueprint. Usually send only what changes, in patch. Values of a removed field are kept and come back with it.", "write", {
+    blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
+    rename: object('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
+    baseRevision: number("The revision you read. If it has changed since, you get conflict"),
   }, [], keeper, (shop, actor, input, options) => shop.apply(actor, input, options)),
 
-  op("members", "メンバーを見る", "人と AI の一覧、役割、鍵の期限を返す。鍵の本文は返さない。", "read", {}, [], keeper,
+  op("members", "See the members", "Returns the people and AIs, their roles, and when their keys expire. Never the keys themselves.", "read", {}, [], keeper,
     (shop, actor) => shop.members(actor)),
 
-  op("messages", "通知の状況を見る", "外へ送る通知の、送信待ちと失敗を返す。", "read", {}, [], keeper,
+  op("messages", "See outgoing messages", "Returns messages waiting to be sent, and those that failed.", "read", {}, [], keeper,
     (shop, actor) => shop.messages(actor)),
 
-  op("purge", "完全に消す", "消したレコードを、帳簿の中身も含めて完全に消す。戻せない。個人情報の消去に使う。", "danger",
+  op("purge", "Purge", "Removes a deleted record for good, its content in the journal included. Cannot be undone. For erasing personal data.", "danger",
     { collection, id }, ["collection", "id"], keeper, (shop, actor, input, options) => shop.purge(actor, input, options)),
 
-  op("save_member", "メンバーを登録する", "人や AI を加える。役割を変える。disabled で止める。", "write", {
-    id: text("小文字の英数字と - _"), name: text("表示名"), role: text("役割の名前"),
-    kind: { type: "string", enum: ["person", "agent"], description: "人か、AI やプログラムか" }, disabled: flag("true で、すべての鍵が止まる"),
+  op("save_member", "Save a member", "Adds a person or an AI, or changes their role. disabled stops them.", "write", {
+    id: text("Lowercase letters, digits, - and _"), name: text("Display name"), role: text("Name of the role"),
+    kind: { type: "string", enum: ["person", "agent"], description: "A person, or an AI or a program" }, disabled: flag("true stops all their keys"),
   }, ["id"], keeper, (shop, actor, input, options) => shop.saveMember(actor, input, options)),
 
-  op("invite", "人を招く", "登録した人に渡す、端末を登録するリンクを作る。リンクは、認めた持ち主にだけ見える。", "write",
-    { member: text("メンバーの id") }, ["member"], keeper, (shop, actor, input, options) => shop.invite(actor, input, options)),
+  op("invite", "Invite a person", "Makes a link with which a member registers their device. Only the owner who approves sees the link.", "write",
+    { member: text("id of the member") }, ["member"], keeper, (shop, actor, input, options) => shop.invite(actor, input, options)),
 
-  op("issue_key", "鍵を作る", "プログラムなどに持たせる鍵を作る。本文は、認めた持ち主に 1 度だけ見える。人には invite を使う。", "write",
-    { member: text("メンバーの id"), label: text("使い道"), days: number("何日後に切れるか") }, ["member"], keeper,
+  op("issue_key", "Make a key", "Makes a key for a program. Only the owner who approves sees it, once. For people, use invite.", "write",
+    { member: text("id of the member"), label: text("What it is for"), days: number("Days until it expires") }, ["member"], keeper,
     (shop, actor, input, options) => shop.issueKey(actor, input, options)),
 
-  op("revoke_key", "鍵を止める", "鍵か、登録した端末を、すぐに使えなくする。", "danger", { id: text("鍵か端末の id。members で分かる") }, ["id"], keeper,
+  op("revoke_key", "Stop a key", "Stops a key or a registered device at once.", "danger", { id: text("id of the key or device, from members") }, ["id"], keeper,
     (shop, actor, input, options) => shop.revokeKey(actor, input, options)),
 
-  op("dump", "書き出す", "引っ越しのために、表を 500 行ずつ返す。", "read", { table: text("表の名前"), offset: number("前回の next") }, [], owner,
+  op("dump", "Export", "Returns the tables, 500 rows at a time, for moving.", "read", { table: text("Name of the table"), offset: number("next from the last answer") }, [], owner,
     (shop, actor, input) => shop.dump(actor, input), { mcp: false, args: ["table"] }),
 
-  op("load", "読み込む", "dump した中身を、空の店に入れる。", "read", { tables: object("表の名前と行") }, ["tables"], owner,
+  op("load", "Import", "Puts what dump returned into an empty shop.", "read", { tables: object("Names of tables and their rows") }, ["tables"], owner,
     (shop, actor, input) => shop.load(actor, input), { mcp: false }),
 ];
 
-/** 設計図に書いた操作を、標準の操作と同じ形にする。登録の手間はなく、書いた時点で全部の入口に現れる。 */
+/** Gives actions in the blueprint the same shape as standard operations. Writing one is enough for it to appear at every entrance. */
 function custom(shop: Shop, actor: Actor): Op[] {
   return Object.entries(shop.blueprint.actions ?? {}).flatMap(([name, action]) => {
     const grant = shop.runGrant(actor, name);
     if (!grant) return [];
     const fields = action.input ?? {};
-    const asks = [grant.ask, action.ask].includes(true) ? "実行には人の承認が要る。" : grant.ask || action.ask ? `「${[grant.ask, action.ask].filter(Boolean).join(" または ")}」のときは、人の承認が要る。` : "";
+    const asks = [grant.ask, action.ask].includes(true) ? "A person must approve it." : grant.ask || action.ask ? `A person must approve it when ${[grant.ask, action.ask].filter(Boolean).join(" or ")}.` : "";
     return [{
       name,
       title: action.label ?? name,
@@ -184,7 +184,7 @@ function custom(shop: Shop, actor: Actor): Op[] {
       effect: action.steps.some((s) => s.delete) ? "danger" as const : "write" as const,
       args: action.on ? ["id"] : [],
       input: {
-        ...(action.on ? { id: text(`対象の ${action.on} の id`), version } : {}),
+        ...(action.on ? { id: text(`id of the record in ${action.on}`), version } : {}),
         ...Object.fromEntries(Object.entries(fields).map(([n, f]) => [n, jsonSchema(f)])),
         ...WRITE,
       },
@@ -218,7 +218,7 @@ const TYPES: Record<string, (v: unknown) => boolean> = {
   object: (v) => typeof v === "object" && v !== null && !Array.isArray(v),
 };
 
-/** 応答の中の場所を、人が開ける URL にする。 */
+/** Turns paths in an answer into URLs a person can open. */
 export function linked(result: Data, base: string): Data {
   const asked = result.asked as Data | undefined;
   if (asked) return { ...result, asked: { ...asked, url: `${base}/ask/${String(asked.id)}` } };
@@ -233,12 +233,12 @@ export function linked(result: Data, base: string): Data {
   return result;
 }
 
-/** 人が決めるのを待つ依頼か。 */
+/** Whether this call waits for a person. */
 export const waits = (name: unknown, input: unknown) => name === "asks" && Number((input as Data | null)?.wait) > 0;
 
 /**
- * call と同じ。ただし asks に wait があれば、決まるまで待ってから返す。
- * 店の中で 1 行を見るだけなので、AI が何度も聞き直すより、ずっと軽い。
+ * The same as call, except that asks with wait answers once it is decided.
+ * It looks at one row inside the shop, far lighter than an AI asking again and again.
  */
 export async function callAndWait(shop: Shop, actor: Actor, name: string, input: unknown, viaMcp = false): Promise<unknown> {
   const until = Date.now() + Math.min(Number((input as Data | null)?.wait) || 0, WAIT_MAX) * 1000;
@@ -258,33 +258,33 @@ export async function callAndWait(shop: Shop, actor: Actor, name: string, input:
   }
 }
 
-/** すべての入口がここを通る。引数の形、見える操作か、の 2 つを確かめてから店に渡す。 */
+/** Every entrance comes through here. Checks that the caller sees the operation and the shape of the input, then hands it to the shop. */
 export function call(shop: Shop, actor: Actor, name: string, input: unknown, viaMcp = false): unknown {
   const all = available(shop, actor).filter((o) => o.mcp || !viaMcp);
   const found = all.find((o) => o.name === name);
   if (!found) {
-    if (actor.kind === "public") return fail("unauthorized", "この操作には鍵が必要です", "Authorization: Bearer <鍵> を付けてください。");
-    return fail("not_found", `操作「${name}」はありません`, `使える操作: ${all.map((o) => o.name).join(", ")}`);
+    if (actor.kind === "public") return fail("unauthorized", "This operation needs a key", "Add Authorization: Bearer <key>.");
+    return fail("not_found", `There is no operation "${name}"`, `You can use: ${all.map((o) => o.name).join(", ")}`);
   }
-  if (!TYPES.object!(input)) return fail("invalid", "引数はオブジェクトで渡してください");
+  if (!TYPES.object!(input)) return fail("invalid", "The input must be an object");
   const problems: { field: string; message: string }[] = [];
   const standard = STANDARD.includes(found);
   for (const [key, value] of Object.entries(input as Data)) {
     const schema = Object.hasOwn(found.input, key) ? found.input[key]! : undefined;
-    if (!schema) problems.push({ field: key, message: `この引数はありません（使えるもの: ${Object.keys(found.input).join(", ")}）` });
-    // 設計図の操作の入力は、店が項目の型で検査する。ここでは共通の引数だけを見る。
+    if (!schema) problems.push({ field: key, message: `there is no such argument (you can use: ${Object.keys(found.input).join(", ")})` });
+    // The shop checks the input of blueprint actions by field type. Only the common arguments are checked here.
     else if ((standard || key in WRITE || key === "id" || key === "version") && !TYPES[String(schema.type)]?.(value))
-      problems.push({ field: key, message: `${String(schema.type)} が必要です` });
+      problems.push({ field: key, message: `must be ${String(schema.type)}` });
     else if (schema.items && standard && (value as unknown[]).some((v) => !TYPES[(schema.items as Schema).type as string]!(v)))
-      problems.push({ field: key, message: `${(schema.items as Schema).type as string} の配列が必要です` });
+      problems.push({ field: key, message: `must be an array of ${(schema.items as Schema).type as string}` });
   }
-  for (const key of found.required) if ((input as Data)[key] === undefined && (standard || key === "id")) problems.push({ field: key, message: "必須です" });
+  for (const key of found.required) if ((input as Data)[key] === undefined && (standard || key === "id")) problems.push({ field: key, message: "is required" });
   if (problems.length)
-    return fail("invalid", `${name} の引数が正しくありません（${problems.map((p) => `${p.field}: ${p.message}`).join(" / ")}）`, undefined, problems);
+    return fail("invalid", `The input of ${name} is not right (${problems.map((p) => `${p.field}: ${p.message}`).join(" / ")})`, undefined, problems);
   const { reason, requestId, preview, ...rest } = input as Data;
   if (found.effect === "read") return found.run(shop, actor, input as Data, {});
-  if (typeof reason === "string" && reason.length > 500) return fail("invalid", "reason は 500 文字までです");
-  if (requestId !== undefined && !/^[\w.:-]{1,128}$/.test(requestId as string)) return fail("invalid", "requestId は、英数字と . _ : - で 128 文字までです");
+  if (typeof reason === "string" && reason.length > 500) return fail("invalid", "reason can have at most 500 characters");
+  if (requestId !== undefined && !/^[\w.:-]{1,128}$/.test(requestId as string)) return fail("invalid", "requestId uses letters, digits and . _ : -, up to 128 characters");
   return found.run(shop, actor, rest, {
     ...(reason ? { reason: (reason as string).replace(/\s+/g, " ").trim() } : {}),
     ...(requestId ? { requestId: requestId as string } : {}),

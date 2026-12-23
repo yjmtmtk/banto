@@ -1,0 +1,102 @@
+{
+  "name": "お知らせのあるサイト",
+  "description": "サイトに載せるお知らせと、問い合わせの受付。",
+  "timezone": "Asia/Tokyo",
+  "collections": {
+    "news": {
+      "label": "お知らせ",
+      "description": "短い題名と、Markdown の本文。書いた人とは別の人が公開する。",
+      "sort": "-publishAt",
+      "fields": {
+        "title": { "type": "text", "label": "題名", "required": true, "maxLength": 80 },
+        "category": { "type": "select", "label": "分類", "options": ["お知らせ", "催し", "休業"], "default": "お知らせ" },
+        "image": { "type": "file", "label": "写真", "accept": ["image/*"] },
+        "body": { "type": "markdown", "label": "本文" },
+        "state": { "type": "select", "label": "状態", "options": ["draft", "published"], "labels": {"draft": "下書き", "published": "公開"}, "default": "draft", "locked": true },
+        "publishAt": { "type": "datetime", "label": "公開日時", "locked": true },
+        "endAt": { "type": "datetime", "label": "掲載終了" }
+      }
+    },
+    "inquiries": {
+      "label": "問い合わせ",
+      "fields": {
+        "name": { "type": "text", "label": "お名前", "required": true, "maxLength": 80 },
+        "email": { "type": "text", "label": "メール", "required": true, "maxLength": 200, "pattern": "[^@\\s]+@[^@\\s]+\\.[^@\\s]+" },
+        "message": { "type": "text", "label": "内容", "required": true, "maxLength": 4000 },
+        "done": { "type": "boolean", "label": "対応済み", "default": false, "locked": true }
+      }
+    }
+  },
+  "actions": {
+    "publish": {
+      "label": "公開する",
+      "description": "お知らせを公開する。at に先の日時を入れると、その時刻に出る。",
+      "on": "news",
+      "input": { "at": { "type": "datetime", "label": "公開日時", "default": "=now()" } },
+      "require": [
+        { "check": "state == 'draft'", "message": "すでに公開しています" },
+        { "check": "not empty(body)", "message": "本文がありません" }
+      ],
+      "steps": [{ "set": { "state": "published", "publishAt": "=input.at" } }]
+    },
+    "unpublish": {
+      "label": "下書きに戻す",
+      "on": "news",
+      "require": [{ "check": "state == 'published'", "message": "公開していません" }],
+      "steps": [{ "set": { "state": "draft", "publishAt": null } }]
+    },
+    "close_inquiry": {
+      "label": "対応済みにする",
+      "on": "inquiries",
+      "steps": [{ "set": { "done": true } }]
+    }
+  },
+  "roles": {
+    "public": {
+      "label": "訪問者",
+      "can": {
+        "news": {
+          "read": {
+            "where": "state == 'published' and publishAt <= now() and (endAt == null or endAt > now())",
+            "fields": ["title", "category", "image", "body", "publishAt"]
+          }
+        },
+        "inquiries": { "create": { "fields": ["name", "email", "message"] } }
+      },
+      "limit": "10/hour"
+    },
+    "writer": {
+      "label": "書く人",
+      "description": "下書きを書く。公開は、人に伺う。",
+      "can": { "news": { "read": true, "create": true, "update": { "where": "state == 'draft'" } } },
+      "run": { "publish": "ask" },
+      "upload": true
+    },
+    "editor": {
+      "label": "編集長",
+      "can": { "*": true },
+      "run": { "*": true },
+      "approve": true, "journal": true, "undo": true, "upload": true
+    }
+  },
+  "plugins": {
+    "site": {
+      "pages": {
+        "*": { "html": "<style>body{margin:0 auto;padding:24px 20px 64px;max-width:44rem;font:17px/1.9 system-ui,'Hiragino Sans','Noto Sans JP',sans-serif;color:#1d2226}img{max-width:100%;height:auto}h1{line-height:1.45}time{color:#5d6770}li{margin:.5em 0}input,textarea,button{display:block;box-sizing:border-box;width:100%;margin:.3em 0 1em;padding:.6em;font:inherit}</style><header><a href='/'>トップ</a></header><main>{content}</main><footer><a href='/feed.xml'>RSS</a></footer>" },
+        "/": {
+          "title": "お知らせ",
+          "html": "<h1>お知らせ</h1><ul data-banto='news' data-limit='20'><template><li><time>{publishAt|date}</time> <a href='/news/{id}'>{title}</a></li></template><li data-empty>お知らせはありません</li></ul><p><a href='/contact'>お問い合わせ</a></p>"
+        },
+        "/news/{id}": {
+          "of": "news", "title": "{title}", "description": "{body|excerpt}", "image": "{image|file}",
+          "html": "<article><time>{publishAt|date}</time><h1>{title}</h1><img data-if='image' src='{image|file}' alt=''><div data-html='body'></div></article>"
+        },
+        "/contact": {
+          "title": "お問い合わせ",
+          "html": "<h1>お問い合わせ</h1><form data-banto-create='inquiries' data-done='送りました。ありがとうございます。'><label>お名前 <input name='name' required></label><label>メール <input name='email' type='email' required></label><label>内容 <textarea name='message' rows='6' required></textarea></label><button>送る</button><p data-message></p></form>"
+        },
+        "/feed.xml": { "feed": "news", "title": "お知らせ", "body": "body", "date": "publishAt", "link": "/news/{id}" }
+      }
+    }
+  }
+}

@@ -2,18 +2,18 @@ export type SqlValue = string | number | null;
 export type SqlRow = Record<string, SqlValue>;
 
 /**
- * 保存先に求めるのはこの 2 つだけ。どちらも同期で、tx の中に他の処理は割り込まない。
- * Node では node:sqlite、Cloudflare では Durable Object の SQLite が実装する。
+ * All we ask of a store. Both are synchronous, and nothing else runs inside tx.
+ * node:sqlite implements it on Node, the SQLite of a Durable Object on Cloudflare.
  */
 export interface Db {
   all(sql: string, ...params: SqlValue[]): SqlRow[];
-  /** fn が例外を投げたら、すべて元に戻して投げ直す。入れ子にはしない。 */
+  /** If fn throws, rolls everything back and throws again. Never nested. */
   tx<T>(fn: () => T): T;
 }
 
 /**
- * 式の中の値は、JSON 配列にまとめて 1 個の引数で渡す。
- * SQL に値を埋め込まずに済み、Durable Object の「引数は 100 個まで」にも触れない。
+ * Values in expressions travel as one JSON array in one parameter.
+ * Nothing is pasted into SQL, and the limit of 100 parameters in a Durable Object does not matter.
  */
 export class Params {
   readonly values: unknown[] = [];
@@ -23,7 +23,7 @@ export class Params {
     return `json_extract(?1,'$[${this.values.length - 1}]')`;
   }
 
-  /** 配列の各要素を行として読む。has() や in に使う。 */
+  /** Reads the items of an array as rows, for has() and in. */
   each(value: unknown[]): string {
     this.values.push(value);
     return `json_each(?1,'$[${this.values.length - 1}]')`;

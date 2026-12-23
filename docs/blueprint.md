@@ -1,25 +1,25 @@
-# 設計図の書き方
+# Writing a blueprint
 
-設計図は、店のすべてを表す 1 つの JSON。データの形、業務の決まり、できる操作、誰に何を任せるかを書く。
-書いた操作は、登録の手間なく HTTP、MCP、CLI のすべてに現れる。
+A blueprint is one JSON that says everything about a shop: the shape of its data, its rules, the actions people can take, and who may do what.
+An action works over HTTP, MCP and the CLI as soon as it is written.
 
 ```json
 {
-  "name": "体験予約の店",
-  "description": "体験の開催回と予約",
-  "timezone": "Asia/Tokyo",
+  "name": "Workshop bookings",
+  "description": "Workshop sessions and their bookings",
+  "timezone": "Europe/London",
   "collections": {}, "actions": {}, "roles": {}, "hooks": {}, "jobs": {}, "plugins": {}
 }
 ```
 
-名前は英小文字、数字、`_`。人に見せる名前は `label`、AI への説明は `description` に書く。
-`description` には、値からは読み取れないこと（符号の向き、書き方の決まり、してはいけないこと）を書く。
+Names use letters, digits and `_`. What people see goes in `label`, what an AI should know in `description`. Write both in the language of the shop.
+Use `description` for what the values cannot tell: what the sign of a number means, how to write something, what not to do.
 
-## collections: データの形と決まり
+## collections: data and rules
 
 ```json
 "sessions": {
-  "label": "開催回",
+  "label": "Session",
   "sort": "startsAt",
   "fields": {
     "title": { "type": "text", "required": true, "maxLength": 80 },
@@ -28,43 +28,43 @@
     "booked": { "type": "rollup", "from": "bookings", "via": "session", "op": "sum", "field": "seats", "where": "state != 'cancelled'" },
     "left": { "type": "formula", "expr": "capacity - booked" }
   },
-  "rules": [{ "check": "left >= 0", "message": "満席です" }]
+  "rules": [{ "check": "left >= 0", "message": "There are not enough seats left" }]
 }
 ```
 
-| 型 | 値 | 設定 |
+| Type | Value | Settings |
 |---|---|---|
-| `text` `markdown` | 文字列 | `maxLength` `pattern`（全体に一致する正規表現） |
-| `number` | 数値 | `integer` `min` `max` |
+| `text` `markdown` | Text | `maxLength` `pattern` (a regular expression for the whole text) |
+| `number` | Number | `integer` `min` `max` |
 | `boolean` | true / false | |
 | `date` | `2026-12-23` | |
-| `datetime` | ISO 8601。UTC で保存する | |
-| `select` | 選択肢の 1 つ | `options` `labels`（`{"draft": "下書き"}` のような表示名） `multiple` |
-| `ref` | 他のレコードの id | `to` `multiple` |
-| `member` | メンバーの id | |
-| `file` | ファイルの id | `accept`（`image/*` `.pdf` など） `multiple` |
-| `list` | 小さな行の並び（注文の明細など） | `fields` |
-| `json` | 自由な JSON | |
-| `formula` | 他の項目から計算する | `expr` |
-| `rollup` | 自分を参照している行を集計する | `from` `via`（相手側の ref） `op`（count sum min max） `field` `where` |
+| `datetime` | ISO 8601, stored in UTC | |
+| `select` | One of the options | `options` `labels` (display names, like `{"draft": "Draft"}`) `multiple` |
+| `ref` | Id of another record | `to` `multiple` |
+| `member` | Id of a member | |
+| `file` | Id of a file | `accept` (`image/*`, `.pdf`…) `multiple` |
+| `list` | A few small rows, such as the lines of an order | `fields` |
+| `json` | Any JSON | |
+| `formula` | Computed from other fields | `expr` |
+| `rollup` | Sums up the records that refer to this one | `from` `via` (the ref on their side) `op` (count sum min max) `field` `where` |
 
-どの項目にも付けられるもの: `label` `description` `required` `default`（値か `"=式"`） `unique` `locked`。
+Any field takes `label` `description` `required` `default` (a value or `"=expression"`) `unique` `locked`. A unit in the label, like `Refund (USD)`, is shown after the number.
 
-- **`locked`** の項目は、誰も直接は書き換えられない。操作（actions）だけが変えられる。状態、承認者、確定した金額に付ける。
-- **変わり続ける数は、保存せずに集計する。** 残席、在庫、残高は `rollup` にする。書き忘れや二重の返却が起きない。
-- **`rules`** は、書き込みの最後に必ず確かめる。書いた行だけでなく、その行を集計している親の決まりも確かめる。だから、予約を 1 件足すだけで、開催回の `left >= 0` が守られる。
-- 空の項目を含む比較は「真ではない」ので、断られる。空を許すなら `end == null or end > start` と書く。
-- `ask`: 人に確かめる条件。`"ask": { "delete": true, "update": "before.price != price" }` と書くと、どの操作を通っても、番頭にも効く。`before.項目` は、変える前の値。
-- `unique` は、複数の項目の組にも使える: コレクションに `"unique": [["session", "email"]]`。
-- 自動で付く項目: `id` `version` `createdAt` `createdBy` `updatedAt` `updatedBy`。
+- Nobody writes a **`locked`** field directly. Only actions change it. Use it for states, who approved, and amounts that are settled.
+- **Compute numbers that keep changing. Do not store them.** Make seats left, stock and balances a `rollup`. Nothing is forgotten or returned twice.
+- **`rules`** are checked at the end of every write, on the record and on the parents that sum it up. Adding one booking is enough to protect `left >= 0` of its session.
+- A comparison with an empty field is not true, so it is refused. To allow empty, write `end == null or end > start`.
+- `ask`: when to ask a person. `"ask": { "delete": true, "update": "before.price != price" }` applies whichever action writes it, and to banto too. `before.field` is the value before the change.
+- `unique` also works for several fields together: `"unique": [["session", "email"]]` on the collection.
+- Every record has `id` `version` `createdAt` `createdBy` `updatedAt` `updatedBy`.
 
-## actions: 業務の操作
+## actions: what people do
 
-「予約を取り消す」のような意味のある操作。途中で 1 つでも断られたら、全部なかったことになる。
+An action means something, like cancelling a booking. If any step is refused, nothing happened.
 
 ```json
 "ship": {
-  "label": "出荷する",
+  "label": "Ship",
   "input": {
     "customer": { "type": "text", "required": true },
     "lines": { "type": "list", "required": true, "fields": {
@@ -78,36 +78,38 @@
 }
 ```
 
-- `on`: 対象のコレクション。付けると、呼ぶときに `id` が要る。`require` と `set` の中では、項目名だけで対象の値を書ける。
-- `ask`: 人に確かめる条件。`"ask": "input.refund > 5000"` と書くと、その条件のときだけ止まる。`true` なら毎回。役割によらず、番頭にも効く。店の人が「こういうときは聞いて」と言ったら、ここに書く。言われていないのに付けない。
-- `faceId`: `true` なら、この操作の確認は、会話の中では済ませず、毎回 Face ID や指紋で確かめる。`ask` と一緒に使う。コレクションにも書ける。「これだけは毎回 Face ID で」と言われたら付ける。
-- `input`: 受け取る値。形は fields と同じ。
-- `require`: 実行してよい条件。`{ "check": 式, "message": 断る理由 }`。
-- `steps`: 上から順に行う。`if` を付けると、その条件のときだけ行う。
+- `on`: the collection it works on. Calls then need an `id`, and `require` and `set` can use the record's fields by name.
+- `ask`: when to ask a person. `"ask": "input.refund > 50"` stops only then, `true` every time. It applies to every role, banto included. Write it here when someone says "check with me when…". Do not add it unasked.
+- `faceId`: with `true`, this action is always confirmed with Face ID or a fingerprint, never in the conversation. Goes with `ask`. Works on collections too. For "always use Face ID for this".
+- `input`: what it takes, in the same form as fields.
+- `require`: when it may run. `{ "check": expression, "message": why not }`.
+- `steps`: done in order. With `if`, only when that is true.
 
-| 手順 | 書き方 |
+| Step | Written as |
 |---|---|
-| 対象を変える | `{ "set": { "state": "cancelled", "cancelledAt": "=now()" } }` |
-| 作る | `{ "create": "orders", "as": "order", "set": {…} }`（`as` の名前を、後の手順で `order.id` のように使える） |
-| ほかの行を変える | `{ "update": "tasks", "where": "project == target.id", "set": {…} }` |
-| 消す | `{ "delete": true }` か `{ "delete": "moves", "where": "order == target.id" }` |
-| 明細の数だけ繰り返す | `"each": "input.lines"` を足し、`item.` で読む |
+| Change the record | `{ "set": { "state": "cancelled", "cancelledAt": "=now()" } }` |
+| Create | `{ "create": "orders", "as": "order", "set": {…} }` (later steps can use `order.id`) |
+| Change other records | `{ "update": "tasks", "where": "project == target.id", "set": {…} }` |
+| Delete | `{ "delete": true }` or `{ "delete": "moves", "where": "order == target.id" }` |
+| Repeat for each line | Add `"each": "input.lines"` and read it with `item.` |
 
-**`set` の値は、`=` で始めると式、それ以外はそのままの値になる。** 条件（`check` `where` `if` `when` `ask` `expr`）は、いつも式なので `=` を付けない。
+**In `set`, a value that starts with `=` is an expression. Anything else is the value itself.** Conditions (`check` `where` `if` `when` `ask` `expr`) are always expressions, without `=`.
 
-## 式
+## Expressions
 
-- 比べる: `==` `!=` `<` `<=` `>` `>=` `in ['a', 'b']`。つなぐ: `and` `or` `not`。計算: `+ - * / %`。文字をつなぐ: `&`
-- 文字は `'` で囲む。空は `null`。
-- 参照はたどれる: `session.title`、`order.customer.name`
-- 使える名前: 項目名、`actor.id` `actor.role`、`input.…`、`target.…`（操作の対象）、`item.…`（繰り返しの 1 行）
-- 関数: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `has(複数の項目, 値)`
+- Compare: `==` `!=` `<` `<=` `>` `>=` `in ['a', 'b']`. Combine: `and` `or` `not`. Compute: `+ - * / %`. Join text: `&`
+- Text goes in `'…'`. Empty is `null`.
+- References can be followed: `session.title`, `order.customer.name`
+- Names: fields, `actor.id` `actor.role`, `input.…`, `target.…` (the record of an action), `item.…` (one line of a repeat)
+- Functions: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `has(field with multiple values, value)`
 
-## roles: 誰に何を任せるか
+A simple condition in `ask`, such as `input.refund > 50`, is shown to people in words, using the labels of the fields. Others are shown as written, so prefer simple ones there.
+
+## roles: who may do what
 
 ```json
 "staff": {
-  "label": "受付",
+  "label": "Front desk",
   "can": {
     "sessions": "read",
     "bookings": {
@@ -121,70 +123,70 @@
 }
 ```
 
-| 書き方 | 意味 |
+| Written as | Means |
 |---|---|
-| `true` | 任せる |
-| 書かない / `false` | できない。名前も見えない |
-| `"ask"` | 伺う。人が認めるまで実行しない |
-| `{ "ask": 式 }` | 式が真のときだけ伺う |
-| `{ "where": 式 }` | その条件に合う行だけ。変えた後も条件に合っている必要がある |
-| `{ "fields": [...] }` | その項目だけ |
+| `true` | May do it |
+| nothing / `false` | May not, and does not see that it exists |
+| `"ask"` | Asks. Does not run until a person approves |
+| `{ "ask": expression }` | Asks only when this is true |
+| `{ "where": expression }` | Only records that match, before and after the change |
+| `{ "fields": [...] }` | Only these fields |
 
-- コレクションには `true`（全部） `"read"` も書ける。`"*"` は、名前を書いていないものすべて。
-- `approve`: 伺いを認められる（`true` か、コレクションと操作の名前の配列）。人だけに効く。
-- `journal`: 帳簿を見られる。`undo`: 自分の取引を取り消せる。`upload`: ファイルを送れる。
-- `public` という役割を書くと、鍵のない人（サイトの訪問者）にも、その範囲だけが開く。書かなければ、鍵のない人は何もできない。書き込みは、`limit` がなければ 1 分 30 回まで。
-- `owner`（持ち主）と `banto`（番頭の AI）は最初からある。番頭は何でもできる。役割に付けた `ask` は、その役割にだけ効き、番頭には効かない。番頭が止まるのは、操作かコレクションに `ask` を付けたときと、下の「変えるとき」に挙げたもの、完全な消去（purge）、人と鍵の変更だけ。
+- A collection also takes `true` (everything) or `"read"`. `"*"` stands for everything not named.
+- `approve`: may approve requests (`true`, or an array of collection and action names). Only works for people.
+- `journal`: may read the journal. `undo`: may undo their own transactions. `upload`: may send files.
+- A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise.
+- `owner` and `banto`, the AI that runs the shop, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
 
-**会話の中の確認** は、はじめに 1 度 Face ID や指紋で本人を確かめた接続でだけ使える。最後に人が答えてから `"session": "8h"`、確かめてから長くても `"sessionMax": "24h"` で終わる（どちらも設計図のいちばん上に書き、これが既定）。`"session": "0m"` なら、毎回端末で確かめる。延ばすときは、端末での確認が要る。
+**Confirming in the conversation** works on a connection where the person has used Face ID or a fingerprint once. It ends `"session": "8h"` after their last answer, and at most `"sessionMax": "24h"` after the device check. Both go at the top of the blueprint, and these are the defaults. `"session": "0m"` means the device every time. Making them longer needs the device.
 
-**書き込みの上限** は、鍵ごとではなく役割ごとに `limit` で決め、1 人ずつ数える。`limit` のない AI やプログラムには、番頭も含めて、暴走の歯止めとして 1 時間 1000 回の上限がかかる（まとめて 500 件作っても 1 回）。変えるときは、設計図のいちばん上に `"agentLimit": "3000/hour"` と書く。増やすときだけ、人に確かめる。人の書き込みに、この上限はない。
+**Write limits** belong to roles, in `limit`, not to keys. Each member is counted alone. An AI or a program without a `limit`, banto included, may write 1000 times an hour, as a stop for loops (500 records created together count as one). To change that, write `"agentLimit": "3000/hour"` at the top of the blueprint. Only raising it asks a person. People have no such limit.
 
-**お知らせの公開** は、特別な機能ではなく、行の条件で書く: `public` の `read` に `"where": "state == 'published' and publishAt <= now()"`。予約公開も、これだけで動く。
+**Publishing** is not a special feature but a condition: in `read` of `public`, `"where": "state == 'published' and publishAt <= now()"`. Scheduled publishing works with nothing more.
 
-## hooks: 外への通知
+## hooks: telling the outside
 
 ```json
 "tell_slack": {
   "on": ["inquiries.create", "ask.create", "run.cancel_booking"],
-  "when": "contains(message, '至急')",
+  "when": "contains(message, 'urgent')",
   "url": "$SLACK_URL",
-  "body": { "text": "='問い合わせ: ' & name" }
+  "body": { "text": "='New inquiry: ' & name" }
 }
 ```
 
-`url` を `$名前` にすると、環境変数から読む。鍵を含む URL は、必ずこう書く。`body` を省くと、出来事の種類と id だけを送る。
-項目名を使えるのは、`on` がすべて同じコレクションの出来事のとき。失敗したら、間隔を空けて 8 回まで送り直す。
-`ask.create` では `ask.id` `ask.title` `ask.reason` `ask.url` を使える。`ask.url` は、確認のページのリンク。
+`$NAME` in `url` is read from an environment variable. Always do this for a URL that contains a key. Without `body`, only the event and the id are sent.
+Field names work when every event in `on` is about the same collection. A failed message is sent again up to 8 times, with growing gaps.
+`ask.create` has `ask.id` `ask.title` `ask.reason` `ask.url`. `ask.url` is the link to the page for deciding.
 
-## jobs: 定期実行
+## jobs: on a schedule
 
 ```json
 "expire": { "every": "1h", "run": "cancel_booking", "where": "state == 'requested' and createdAt < now('-2d')" }
 ```
 
-条件に合う行に、1 件ずつ操作を行う。間隔は `15m` `1h` `1d` のように書く。
+Runs the action on every record that matches, one at a time. Intervals are written `15m` `1h` `1d`.
 
-## plugins: 部品を足す
+## plugins: more uses
 
-ここまでが芯。ほかの使い道は、部品（プラグイン）で足す。名前と設定を書くと働き、消すと止まる。
+That was the core. Plugins add other uses. Write a name and settings and it works; remove them and it stops.
 
 ```json
-"plugins": { "site": { "pages": { "/": { "title": "はじめに", "html": "<h1>ようこそ</h1>" } } } }
+"plugins": { "site": { "pages": { "/": { "title": "Welcome", "html": "<h1>Welcome</h1>" } } } }
 ```
 
-足すのも変えるのも、ほかの変更と同じ `patch` で行い、前の版に戻せる。使える部品は `describe` に出る。
+Add and change them with `patch` like anything else, and go back to earlier revisions the same way. `describe` lists the plugins you can use.
 
-## 変えるとき
+## Changing it
 
-1. `plan` に、変える所だけを `patch` で渡す。`null` を書いた場所は消える。
-2. `misfits` に、新しい形に合わない既存のデータが出る。変更は止まらないが、その行を次に書くときに直す必要がある。
-3. `apply` する。項目、決まり、操作を足すのも変えるのも、そのまま通る。人に確かめるのは、次のものを含むときだけ。
-   - 役割にできることを増やす変更と、`public` を開くこと。`public` 以外の新しい役割を足すだけなら、そのまま通る
-   - `agentLimit` `session` `sessionMax` を緩める、`faceId` を外す
-   - `hooks` を足す、変える
-   - 部品が「確かめる」としている変更
-   - `ask` の付いた操作の変更と、その操作だけが書く `locked` の項目に触れる変更（すり抜けを防ぐため）。`ask` を足すだけ、きつくするだけ（`> 5000` を `> 3000` に、`元の条件 or 新しい条件` に）なら、そのまま通る
+1. Give `plan` a `patch` with only what changes. `null` removes.
+2. `misfits` counts existing records that do not fit the new shape. That does not stop the change, but each must be fixed the next time it is written.
+3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
+   - giving a role more, or opening `public`. Adding any other new role goes through
+   - loosening `agentLimit` `session` `sessionMax`, or removing `faceId`
+   - adding or changing `hooks`
+   - changes that a plugin wants confirmed
+   - changing an action that has `ask`, or the `locked` fields only it writes, so that nothing slips past. Adding an `ask` or making one stricter (`> 50` to `> 30`, or `old condition or new condition`) goes through
 
-- 改名は `rename` を使う: `{ "rename": { "customers.tel": "phone" } }`。値も帳簿もついてくる。式の中の古い名前は、同じ `patch` で直す。
-- 項目やコレクションを消しても、値は残る。書き戻せば、また読める。前の版には `{ "revision": 3 }` で戻せる。
+- To rename, use `rename`: `{ "rename": { "customers.tel": "phone" } }`. The values and the journal follow. Fix the old name in expressions in the same `patch`.
+- Values of a removed field or collection are kept. Put it back and they are there. `{ "revision": 3 }` goes back to an earlier blueprint.

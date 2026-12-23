@@ -1,29 +1,32 @@
-# Banto（番頭）
+# Banto
 
-**AI に任せ、人が決める。** 設計図 1 つで動く、小さな業務バックエンドです。
+[日本語](README.ja.md)
 
-予約、在庫、お知らせ、経費の承認。そうした仕事の台帳を、AI との会話だけで動かします。**管理画面はありません。** 「明日の空きは？」「山田さんの予約を取り消して」「電話番号の欄を足して」と頼めば済みます。
+**AI runs it. People decide.** A small business backend that works from a single blueprint. A *banto* (番頭) was the head clerk of a Japanese merchant house, who ran the shop for its owner.
 
-確認は、必要なときだけ求めます。ふだんの操作は、尋ねずに済ませます。間違えても、取引ごとに元へ戻せるからです。人に確かめるのは、あなたが「5,000 円を超える返金は聞いて」のように決めたときと、戻せないことや、AI が自分の権限を広げることだけです。
+Bookings, stock, news, expense claims: you run them by talking to an AI. **There is no admin screen.** Ask "what is free tomorrow?", "cancel the Smith booking" or "add a phone number field", and it is done.
 
-<img src="docs/ask.png" width="320" alt="確認のページ。AI の理由と、変わる内容が 1 件だけ表示され、断るか認めるかを選べる">
+It only checks with you when needed. Everyday work does not ask, because every transaction can be undone. It asks when you said so, such as "check with me on refunds over 50 dollars", when something cannot be undone, and when the AI would give itself more power.
 
-確認は、会話の中で済みます。使い始めに 1 度だけ Face ID や指紋で本人だと示すと、その後は、AI のアプリが「この変化を認めますか」と尋ねるので、その場で答えるだけです。最後に答えてから 8 時間、長くても 24 時間で終わります。上の小さなページが開くのは、はじめの 1 度と、鍵を作るとき、尋ねる機能のない AI アプリを使うときだけです。
+<img src="docs/ask.png" width="320" alt="The confirmation page: the reason the AI gave, what would change, and buttons to decline or approve">
 
-## できること
+You answer in the conversation. Once at the start you show it is you, with Face ID or a fingerprint. After that the AI's app asks "approve this change?" and you answer right there, until 8 hours after your last answer or 24 hours at most. The small page above only opens that first time, when a key is made, or when the AI's app has no way to ask.
 
-- **設計図 1 つで全部が決まる。** データの形、業務の決まり、操作、誰に何を任せるかを 1 つの JSON に書きます。書いた操作は、そのまま HTTP、MCP（AI の道具）、CLI に現れます。コードもデプロイも要りません。
-- **AI が店の形も変えられる。** 「電話番号の欄を足して」と頼めば、番頭が設計図を直します。前の版に戻せるので、ふつうの変更は尋ねません。役割の権限を広げるときや、あなたが決めた確認を緩めるときだけ、人に確かめます。
-- **確認の条件は、会話で決める。** 「5,000 円を超える返金は聞いて」と言えば、AI が操作に `"ask": "input.refund > 5000"` と書きます。それ以下の返金は止まりません。やめるのも、言うだけです（緩めるときは、1 度だけ確かめます）。認めた後にデータが動いていて結果が変わるなら、実行しません。AI は、どの役割でも自分では認められません。
-- **数を保存しない。** 残席や在庫は、毎回計算します。`left >= 0` と書いておけば、同時に申し込みが来ても定員を超えません。
-- **帳簿。** 誰が、いつ、なぜ変えたかが残り、取引ごとに元へ戻せます。
-- **使い道は、プラグインで足す。** 芯は、どんな仕事にも使える仕組みだけにしました。Web サイトを出す機能も、必要な店だけが足します（下の「プラグイン」）。
-- **置き場所を選ばない。** 手元の Node.js でも、Cloudflare でも、同じエンジンが動きます。実行時の依存パッケージはありません。
-- **増えても速い。** 権限も計算も、SQLite への 1 回の問い合わせにまとめ、集計には専用の索引を自動で作ります（下の「速さ」）。
+## What it does
 
-## はじめる
+- **One blueprint decides everything.** The shape of the data, the rules, the actions and who may do what are one JSON. An action you write works over HTTP, MCP (the tools of an AI) and the CLI, with no code and no deployment.
+- **The AI can change the shop too.** Ask for a new field and it edits the blueprint. Ordinary changes do not ask, because you can go back. It asks before giving a role more, or loosening a confirmation you set.
+- **You set confirmations by talking.** Say "check with me on refunds over 50" and the AI writes `"ask": "input.refund > 50"` on the action. Smaller refunds go through. Saying so removes it too, after one confirmation. If the data moved after you approved and the outcome would differ, it does not run. No AI can approve, whatever its role.
+- **It does not store counts.** Seats left and stock are computed every time. Write `left >= 0` and you never go over capacity, even with bookings arriving together.
+- **A journal.** Who changed what, when and why, and every transaction can be undone.
+- **Plugins add uses.** The core only has what every kind of work needs. Serving a website is a plugin that a shop adds if it wants one.
+- **Your language.** Pages and confirmations follow your device, in English and Japanese, and you can [add others](docs/pages.md). You talk to the AI in any language.
+- **Runs where you like.** The same engine runs on Node.js and on Cloudflare. It has no runtime dependencies.
+- **Stays fast.** Permissions and computed fields become one SQLite query, and rollups get their own index. See "Speed" below.
 
-Node.js 22.18 以上が必要です。`npm install` は要りません。
+## Start
+
+You need Node.js 22.18 or later. No `npm install`.
 
 ```sh
 git clone https://github.com/yjmtmtk/banto && cd banto
@@ -31,88 +34,89 @@ node src/cli.ts init ../myshop --preset booking
 claude mcp add banto -- node $PWD/src/cli.ts mcp --dir $PWD/../myshop
 ```
 
-最後の行は Claude Code の例です。stdio で MCP につなぐ AI なら、同じ命令で動きます。あとは「藍染め体験を 5 月 1 日の 10 時に、定員 6 人で」と話しかけてください。
+The last line is for Claude Code. Any AI that speaks MCP over stdio runs with the same command. Then say "add an indigo dyeing workshop on May 1st at 10, for 6 people".
 
-`init` が表示する `http://localhost:8787/join#…` を、AI をつないだ状態で開くと、その端末の指紋や顔で確認に答えられるようになります。見本は `booking`（予約）、`stock`（在庫と受注）、`news`（お知らせのサイト。Banto CMS）、`approval`（経費の承認）の 4 つです。`--preset` を付けなければ、空の店から始まります。
+`init` prints `http://localhost:8787/join#…`. Open it while the AI is connected, and that device can answer confirmations with a fingerprint or face. The presets are `booking`, `stock` (stock and orders), `news` (a website with news; Banto CMS) and `approval` (expense claims). `--lang ja` gives them in Japanese. Without `--preset` you start with an empty shop.
 
-AI を通さず、番頭として命令で触ることもできます。
+You can also work as banto from the command line.
 
 ```sh
 alias banto="node $PWD/src/cli.ts --dir $PWD/../myshop"
-banto create sessions title=藍染め体験 "startsAt=2099-05-01 10:00" capacity=6 price=6000
+banto create sessions title="Indigo dyeing" "startsAt=2099-05-01 10:00" capacity=6 price=60
 banto find sessions --where "left > 0"
-banto delete sessions <id> -m "日程を間違えた"     # 尋ねずに消える
-banto undo <tx>                                    # 元に戻る
+banto delete sessions <id> -m "wrong day"          # does not ask
+banto undo <tx>                                    # and it is back
 ```
 
-## 離れた AI をつなぐ
+## Connect an AI from afar
 
-インターネットに置いた店には、claude.ai や ChatGPT のように、離れた AI もつなげます。コネクタの URL に `https://あなたの店/mcp` を入れると、許可のページが開きます。登録した端末なら、Face ID や指紋で済みます。AI に渡るのは、90 日で切れる MCP 専用の鍵です。持ち主が許可しても、AI は番頭としてしか動けません。
+A shop on the internet also works with AIs such as claude.ai and ChatGPT. Put `https://your-shop.example/mcp` in as the URL of a connector and a page asks for permission. On a registered device, Face ID or a fingerprint is enough. The AI gets a key that only works for MCP and expires in 90 days. Even with the owner's permission, it acts as banto.
 
-つないだら、「うちの店の台帳を作りたい」と話しかけるだけです。設計図の書き方は、AI が自分で読めます。
+Then just say what you want to keep track of. The AI reads how to write a blueprint by itself.
 
-## プラグイン
+## Plugins
 
-| 名前 | できること |
+| Name | What it does |
 |---|---|
-| [`site`](docs/plugins/site.md) | 店の URL で Web サイトを出す。ページ、フォーム、RSS、サイトマップ。すでにあるサイトにも一覧とフォームを載せられる |
+| [`site`](docs/plugins/site.md) | Serves a website at the shop's URL: pages, forms, RSS, sitemap. Also puts lists and forms on a site you already have |
 
-「この店の予約サイトを作って」と頼むと、AI が設計図に `site` を足し、ページを書きます。要らなくなれば、消すだけです。どちらも台帳には触れません。
+Ask for a booking site and the AI adds `site` to the blueprint and writes the pages. When you no longer need it, remove it. Neither touches your records.
 
-芯に `site` を足したものを **Banto CMS** と呼びます。はじめからその形で始めるなら、`banto init --preset news` を使います。
+The core with `site` is called **Banto CMS**. To start that way, use `banto init --preset news`.
 
-自分で作る方法は、[プラグイン](docs/plugins.md)にあります。
+To make your own, see [Plugins](docs/plugins.md).
 
-## Cloudflare に置く
+## On Cloudflare
 
 ```sh
 npx wrangler r2 bucket create banto-files
 npx wrangler deploy
-npx wrangler secret put BANTO_SETUP        # 16 文字以上の、推測できない合言葉
-BANTO_URL=https://あなたの店 BANTO_KEY=合言葉 node src/cli.ts open
+npx wrangler secret put BANTO_SETUP        # a secret of 16 or more characters nobody can guess
+BANTO_URL=https://your-shop.example BANTO_KEY=the-secret node src/cli.ts open
 ```
 
-ファイルの置き場所（R2）を使うには、Cloudflare の管理画面で支払い方法の登録が必要です。最後の行で、鍵と、端末を登録するリンクが 1 度だけ表示されます。スマホでリンクを開いて登録すれば、以後、鍵は要りません。終わったら `npx wrangler secret delete BANTO_SETUP` で合言葉を消せます。手元の店は `banto export 店.json --owner` で書き出し、置いた先に `import` できます。写真などのファイルも一緒に移ります。
+Files live in R2, which needs a payment method in the Cloudflare dashboard. The last line shows the keys and a link for registering a device, once. Open the link on your phone and you will not need the keys again. Then `npx wrangler secret delete BANTO_SETUP` removes the secret. To move a shop from your computer, `banto export shop.json --owner` there and `import` here. Pictures and other files move too.
 
-エンジンを新しくするときは、Cloudflare の Worker の設定（Settings → Build）で、このリポジトリか、自分の複製をつなぎます。入力は初期値のままで動き、以後は `main` に入るたびに自動で入れ替わります。店のデータと鍵は変わりません。
+To keep the engine up to date, connect this repository, or your copy, in the settings of the Worker (Settings → Build). The defaults work, and every change on `main` is deployed. The shop's data and keys stay as they are.
 
-## 速さ
+## Speed
 
-書いた決まりは、毎回 SQL に直して SQLite が実行します。手元（Node.js 22、普通のクラウドの 1 台）での中央値です。通信の時間は含みません。
+Rules become SQL every time and SQLite runs them. These are medians on Node.js 22 on an ordinary cloud machine, without the network.
 
-| 操作 | 予約 1 万件 | 予約 10 万件 |
+| Operation | 10,000 bookings | 100,000 bookings |
 |---|---|---|
-| 開催回を 1 件読む（残席の計算つき） | 0.3 ms | 0.3 ms |
-| 開催回の一覧 20 件（残席の計算つき） | 1.1 ms | 8 ms |
-| `left > 0` で、200 回から空きを探す | 2.1 ms | 17 ms |
-| 新しい順の予約 50 件 | 0.5 ms | 0.6 ms |
-| 予約する（定員の検査と帳簿つき） | 0.4 ms | 0.4 ms |
-| 全件を月ごとに集計する | 9 ms | 102 ms |
+| Read one session, seats left computed | 0.3 ms | 0.3 ms |
+| List 20 sessions, seats left computed | 1.1 ms | 8 ms |
+| Find sessions with `left > 0` among 200 | 2.1 ms | 17 ms |
+| The 50 newest bookings | 0.5 ms | 0.6 ms |
+| Book, with the capacity check and journal | 0.4 ms | 0.4 ms |
+| Summarize every booking by month | 9 ms | 102 ms |
 
-索引のない項目での並べ替えと、全件の集計は、件数に比例して遅くなります。インターネット越しでは、ふつう通信のほうがずっと長くかかります。
+Sorting by a field without an index and summarizing everything grow with the number of records. Over the internet, the network usually takes far longer.
 
-## 読みもの
+## Read more
 
-- [設計図の書き方](docs/blueprint.md)
-- [プラグイン](docs/plugins.md): 入っているものと、作り方
-- [設計の考え方](docs/design.md): なぜこの形か、何を守り、何を守らないか
+- [Writing a blueprint](docs/blueprint.md)
+- [The pages people see](docs/pages.md): change the look, add a language, build them into your own app
+- [Plugins](docs/plugins.md): what is included, and how to make one
+- [Why it is built this way](docs/design.md): what it protects, and what it does not
 
-## いまの状態
+## Where it stands
 
-0.1、作りはじめです。分かっている限界を書いておきます。
+0.1, just begun. The limits we know of:
 
-- 本番の Cloudflare に置いて、予約の競合、確認、取り消し、ファイル、定期実行、MCP、ログインが動くことを確かめました（2026-12-23）。長く運用した実績は、まだありません。
-- 手元で使うときの鍵は `.banto/keys.json` に入ります。そのフォルダを自由に読める AI は、持ち主の鍵も読めます。確認を確かな歯止めにしたいなら、店は AI の手が届かない場所に置いてください。
-- 端末の登録は、店のドメインごとです。ドメインを変えたら、登録し直します。
-- 会話に貼った写真を、そのまま店に渡せるかは AI のアプリ次第です。渡せないときは、CLI か API で送ります。
-- プラグインが受け持てるのは、いまは設定と HTTP だけです。
-- 画像の縮小や、形式の変換はしません。大きな写真は、送る前に小さくしてください。
+- Competing bookings, confirmations, undo, files, jobs, MCP and sign-in have been checked on Cloudflare in production (2026-12-23). It has not run for long yet.
+- On your own computer the keys are in `.banto/keys.json`. An AI that can read that folder can read the owner's key. If confirmations must hold, keep the shop where the AI cannot reach.
+- Devices are registered per domain. If you change the domain, register again.
+- Whether a picture pasted into a conversation reaches the shop depends on the AI's app. If not, send it with the CLI or the API.
+- Plugins only have settings and HTTP for now.
+- Pictures are not resized or converted. Make large ones smaller before sending.
 
-## 開発
+## Development
 
 ```sh
 npm install
-npm test          # Node、HTTP、MCP、OAuth、CLI、workerd
-npm run check     # 型
-npm run assets    # web/ と docs/blueprint.md を直したら
+npm test          # Node, HTTP, MCP, OAuth, CLI, workerd
+npm run check     # types
+npm run assets    # after changing web/, docs/blueprint.md or docs/plugins/
 ```

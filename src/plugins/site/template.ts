@@ -1,6 +1,6 @@
 /**
- * サイトの部品（web/banto.js と同じ印の付いた HTML）を、サーバーで描く。
- * 値は、文字か属性の値としてだけ入れる。HTML として入るのは、店が Markdown から作った項目だけ。
+ * Draws HTML with the same marks as web/banto.js, on the server.
+ * Values go in only as text or attribute values. Only fields the shop made from Markdown go in as HTML.
  */
 import type { Data } from "../../types.ts";
 
@@ -10,7 +10,7 @@ export interface Element {
   name: string;
   attrs: [name: string, value: string | null][];
   children: Node[];
-  /** 閉じタグがあったか。省かれていたら、省かれたまま出す。 */
+  /** Whether it had a closing tag. If not, it goes out without one. */
   closed: boolean;
 }
 
@@ -90,11 +90,11 @@ export function walk(nodes: Node[], visit: (e: Element) => boolean | void) {
 }
 
 export const HOLE = /\{([A-Za-z]\w*(?:\.\w+)*)(?:\|(\w+))?\}/g;
-/** 条件の中の {name}。引用符で囲んであれば、引用符ごと置き換える。 */
+/** {name} in a condition. Quotes around it are replaced along with it. */
 export const QUOTED = /(?<q>['"]?)\{([A-Za-z]\w*(?:\.\w+)*)(?:\|\w+)?\}\k<q>/g;
 export const STYLES = ["date", "datetime", "time", "number", "file", "excerpt"];
 
-/** テンプレートの中で使っている名前。設計図の検査と、参照の先をまとめて読むのに使う。 */
+/** Names used in a template, for checking the blueprint and reading references in one go. */
 export function holes(nodes: Node[]): { path: string; style?: string }[] {
   const found: { path: string; style?: string }[] = [];
   const scan = (s: string) => {
@@ -118,7 +118,7 @@ export const template = (e: Element) => e.children.find((c): c is Element => c.t
 
 export interface Context {
   record: Data | null;
-  /** HTML のまま入れてよい項目。 */
+  /** Fields that may go in as HTML. */
   safe: string[];
   zone: string;
   lang: string;
@@ -129,7 +129,7 @@ export interface Context {
 const read = (record: Data | null, path: string): unknown =>
   path.split(".").reduce<unknown>((v, k) => (v !== null && typeof v === "object" && Object.hasOwn(v, k) ? (v as Data)[k] : undefined), record);
 
-/** Markdown の印を落とした、はじめの 120 文字。 */
+/** The first 120 characters, without Markdown marks. */
 export function excerpt(value: unknown, length = 120) {
   const plain = String(value ?? "")
     .replace(/<\/?(?:strong|em|del|code|a|span|b|i)\b[^>]*>/g, "").replace(/<[^>]*>/g, " ").replace(/&(\w+|#\d+);/g, (all, e: string) => ENTITIES[e] ?? (e === "nbsp" ? " " : all))
@@ -151,13 +151,13 @@ export function show(value: unknown, style: string | undefined, c: Pick<Context,
   if (style === "file") return `/files/${encodeURIComponent(String(value))}`;
   if (style === "number") return Number(value).toLocaleString(c.lang);
   if (style === "excerpt") return excerpt(value);
-  return Array.isArray(value) ? value.join("、") : typeof value === "object" ? JSON.stringify(value) : String(value);
+  return Array.isArray(value) ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
 export const fill = (text: string, c: Context, encode: (value: string, style?: string) => string = (v) => v) =>
   text.replace(HOLE, (_, path: string, style?: string) => encode(show(read(c.record, path), style, c), style));
 
-/** 条件の式には、値を式の中の文字や数として入れる。値の中身が、式として読まれることはない。 */
+/** Values go into a condition as text or numbers. What is in them is never read as an expression. */
 const literal = (value: unknown) =>
   typeof value === "number" || typeof value === "boolean" ? String(value) : value === null || value === undefined ? "null" : `'${String(value).replace(/[\\']/g, "\\$&")}'`;
 
@@ -165,14 +165,14 @@ const LINK = /^(href|src|action|srcset|formaction|poster)$/i;
 function fillAttr(name: string, value: string, c: Context): string {
   if (!c.record || !value.includes("{") || /^(on|srcdoc$)/i.test(name)) return value;
   const link = LINK.test(name);
-  // {url} のように値だけのリンクは、そのまま使う。ただし、http(s) と相対の宛先だけ。
+  // A link that is only a value, like {url}, is used as it is, but only http(s) and relative addresses.
   const whole = link && /^\{[^{}]+\}$/.test(value);
   const out = fill(value, c, (v, style) =>
     escape(/^style$/i.test(name) ? v.replace(/[;:{}()\\"'<>]/g, "") : link && !whole && style !== "file" ? encodeURIComponent(v) : v));
   return whole && !/^(https?:\/\/|\/|\.|&#35;|#|[\w-]+(\/|\.|$))/i.test(out) ? "#" : out;
 }
 
-/** 参照をたどる名前（session.title）から、中身ごと読む項目を決める。 */
+/** Finds the references to read along, from names such as session.title. */
 export const expands = (nodes: Node[]) => [...new Set(holes(nodes).filter((h) => h.path.includes(".")).map((h) => h.path.split(".")[0]!))];
 
 export function render(nodes: Node[], c: Context): string {

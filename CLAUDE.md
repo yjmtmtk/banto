@@ -1,11 +1,17 @@
-# Banto の開発
+# Developing Banto
 
-- 設計図の書き方は docs/blueprint.md、設計の理由は docs/design.md。
-- 実行時の依存パッケージは増やさない。Node の型はがしで直接動くので、enum や parameter properties は使わない。
-- 書き込みは必ず `Shop.write()`、読み取りは必ず `Shop.select()` を通す。権限の判定を別の場所に書かない。
-- 式を評価する方法は SQL への変換だけ。JavaScript の評価器を足さない。
-- 操作を足すときは src/ops.ts の表に 1 つ足す。HTTP、MCP、CLI には自動で現れる。
-- 芯（src/ の直下）は、サイトなど特定の使い道を知らない。使い道は src/plugins/ に置き、芯からは src/plugins.ts だけが読み込む。
-- src/shop.ts から node: のうち Workers にないものを読み込まない。
-- web/、docs/blueprint.md、docs/plugins/ を直したら `npm run assets`。
-- 確かめるのは `npm run check` と `npm test`。
+- How to write a blueprint: docs/blueprint.md. Why it is built this way: docs/design.md.
+- Add no runtime dependencies. Node runs the TypeScript by stripping types, so no enums and no parameter properties.
+- Every write goes through `Shop.write()`, every read through `Shop.select()`. Do not check permissions anywhere else.
+- Expressions only become SQL. Do not add an evaluator in JavaScript.
+- To add an operation, add one entry to the table in src/ops.ts. HTTP, MCP and the CLI pick it up.
+- The core (files directly in src/) knows no particular use, such as websites. Uses live in src/plugins/, and only src/plugins.ts imports them.
+- src/shop.ts must not import node: modules that Workers lacks.
+- After changing web/, docs/blueprint.md or docs/plugins/, run `npm run assets`.
+- Check with `npm run check` and `npm test`.
+
+## Language
+
+- Code, comments, errors, the CLI, and everything an AI reads are in English.
+- Whatever a person reads on a page, in a confirmation or on a form comes from src/messages.ts, in English and Japanese. Labels in a blueprint stay as the shop wrote them.
+- During development every document also exists in Japanese: docs/ja/ and README.ja.md. Change both together. Presets come in both too: blueprints/ and blueprints/ja/.

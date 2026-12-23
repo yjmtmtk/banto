@@ -11,10 +11,10 @@ import {
 } from "./types.ts";
 
 /**
- * Banto の式。権限の行条件、業務の決まり、計算項目、検索条件を、すべてこの 1 つの言語で書く。
+ * Expressions. Row conditions of permissions, rules, computed fields and searches are all written in this one language.
  *
- * 評価器は持たず、必ず SQL に変換して SQLite に計算させる。JavaScript 側にも評価器があると、
- * null や型の扱いの差から「一覧では見えないのに操作はできる」ような穴が生まれるため。
+ * There is no evaluator: everything becomes SQL and SQLite computes it. With a second evaluator in JavaScript,
+ * differences in null and types would open holes, such as acting on a record you cannot see in a list.
  */
 
 export type Node =
@@ -50,7 +50,7 @@ const MAX_LENGTH = 2000;
 const MAX_DEPTH = 40;
 
 const broken = (source: string, why: string, hint?: string) =>
-  fail("invalid", `式「${source}」を読めません: ${why}`, hint);
+  fail("invalid", `Cannot read the expression "${source}": ${why}`, hint);
 
 interface Token {
   kind: "number" | "string" | "name" | "op" | "end";
@@ -58,7 +58,7 @@ interface Token {
 }
 
 function tokenize(source: string): Token[] {
-  if (source.length > MAX_LENGTH) broken(source.slice(0, 40) + "…", `${MAX_LENGTH} 文字までです`);
+  if (source.length > MAX_LENGTH) broken(source.slice(0, 40) + "…", `it can have at most ${MAX_LENGTH} characters`);
   const tokens: Token[] = [];
   let at = 0;
   while (source.slice(at).trim() !== "") {
@@ -68,8 +68,8 @@ function tokenize(source: string): Token[] {
       const rest = source.slice(at).trim();
       return broken(
         source,
-        `「${rest.slice(0, 12)}」の位置`,
-        rest.startsWith("=") ? "等しいかどうかは == で比べます。" : undefined,
+        `at "${rest.slice(0, 12)}"`,
+        rest.startsWith("=") ? "Use == to compare." : undefined,
       );
     }
     at = TOKEN.lastIndex;
@@ -81,7 +81,7 @@ function tokenize(source: string): Token[] {
       tokens.push({ kind: /^(and|or|not|in)$/.test(word) ? "op" : "name", text: word });
     } else tokens.push({ kind: "op", text: ALIASES[m[4]!] ?? m[4]! });
   }
-  tokens.push({ kind: "end", text: "式の終わり" });
+  tokens.push({ kind: "end", text: "the end" });
   return tokens;
 }
 
@@ -96,7 +96,7 @@ export function parse(source: string): Node {
   const peek = () => tokens[i]!;
   const isOp = (text: string) => peek().kind === "op" && peek().text === text;
   const expect = (text: string) => {
-    if (!isOp(text)) broken(source, `「${text}」が必要ですが「${peek().text}」があります`);
+    if (!isOp(text)) broken(source, `expected "${text}" but found "${peek().text}"`);
     i++;
   };
   const list = (close: string): Node[] => {
@@ -135,20 +135,20 @@ export function parse(source: string): Node {
       if (token.text === "[") return { t: "list", items: list("]") };
       if (token.text === "-") return { t: "unary", op: "-", arg: primary() };
     }
-    return broken(source, `「${token.text}」は、ここに書けません`);
+    return broken(source, `"${token.text}" cannot be here`);
   }
 
   function unary(): Node {
     if (isOp("not")) {
       i++;
-      // not は比較より弱く、and より強い: not a == b は not (a == b)
+      // not binds looser than a comparison and tighter than and: not a == b is not (a == b)
       return { t: "unary", op: "not", arg: binary(3) };
     }
     return primary();
   }
 
   function binary(min: number): Node {
-    if (++depth > MAX_DEPTH) broken(source, "入れ子が深すぎます");
+    if (++depth > MAX_DEPTH) broken(source, "it is nested too deeply");
     let left = unary();
     for (;;) {
       const token = peek();
@@ -157,7 +157,7 @@ export function parse(source: string): Node {
       i++;
       const right = binary(level + 1);
       if (level === 4 && peek().kind === "op" && PRECEDENCE[peek().text] === 4)
-        broken(source, "比較は続けて書けません", "a < b and b < c のように分けてください。");
+        broken(source, "comparisons cannot be chained", "Split it, such as a < b and b < c.");
       left = { t: "binary", op: token.text, left, right };
     }
     depth--;
@@ -165,13 +165,13 @@ export function parse(source: string): Node {
   }
 
   const node = binary(0);
-  if (peek().kind !== "end") broken(source, `「${peek().text}」が余分です`);
+  if (peek().kind !== "end") broken(source, `"${peek().text}" is left over`);
   if (cache.size > 2000) cache.clear();
   cache.set(source, node);
   return node;
 }
 
-/** 式から見える名前。row は「いま見ている 1 件」、vars は actor. や input. などの接頭辞つきの値。 */
+/** The names an expression can see. row is the record at hand, vars are values with a prefix such as actor. or input. */
 export type Var =
   | { kind: "row"; collection: string; id: string | null }
   | { kind: "value"; value: Data; fields?: Record<string, Field> };
@@ -182,9 +182,9 @@ export interface Scope {
   now: Date;
   row?: { collection: string; alias: string };
   vars: Record<string, Var>;
-  /** 利用者が書いた式に使う。読めない項目に触れたら投げる。計算項目の中身までは追わない。 */
+  /** For expressions a caller wrote. Throws when one touches a field they cannot read. Does not look inside computed fields. */
   guard?: (collection: string, field: string) => void;
-  /** 利用者が書いた式で参照をたどるとき、たどった先にも行の権限を掛ける。 */
+  /** When a caller's expression follows a reference, row permissions apply to where it leads too. */
   policy?: (collection: string, alias: string) => string | null;
   state: { aliases: number; depth: number };
 }
@@ -210,8 +210,8 @@ export const column = (alias: string, field: string) =>
     : `json_extract(${alias}.data,'$.${field}')`;
 
 /**
- * 項目（json_extract）の索引は、相手が TEXT の列だと使われない。SQLite が、比べる前に項目の側を文字に直そうとするため。
- * 列の側に + を付けると型の決まりが外れ、索引が使える。子の表が大きいほど効く。
+ * An index on a field (json_extract) is not used against a TEXT column, because SQLite first turns the field into text.
+ * A + on the column drops its type and the index works. The larger the child table, the more it helps.
  */
 const isField = (sql: string) => /^json_extract\(\w+\.data,'\$\.\w+'\)$/.test(sql);
 const plain = (sql: string, other: string) => (isField(other) && !sql.startsWith("json_extract(") ? `+${sql}` : sql);
@@ -221,11 +221,11 @@ const zoneOf = (s: Scope) => s.blueprint.timezone ?? "UTC";
 export function compile(source: string, s: Scope): string {
   const node = parse(source);
   const unknown = (what: string, names: string[]) =>
-    broken(source, what, names.length ? `使える名前: ${names.join(", ")}` : undefined);
+    broken(source, what, names.length ? `Names you can use: ${names.join(", ")}` : undefined);
 
-  /** 計算項目と、その中で使う式。書いた人の権限ではなく、設計図の権限で計算する。 */
+  /** Computed fields and the expressions in them. They run with the blueprint's rights, not the caller's. */
   function computed(collection: string, alias: string, name: string, field: Field): string {
-    if (++s.state.depth > 12) broken(source, `計算項目 ${collection}.${name} が循環しています`);
+    if (++s.state.depth > 12) broken(source, `the computed field ${collection}.${name} refers to itself`);
     const { guard: _, policy: __, ...trusted } = s;
     const inner = (row: Scope["row"]): Scope => ({ ...trusted, vars: {}, ...(row ? { row } : {}) });
     let sql: string;
@@ -240,18 +240,18 @@ export function compile(source: string, s: Scope): string {
       sql =
         `(SELECT ${total} FROM ${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id` +
         ` AND ${child}.deleted_at IS NULL${where})`;
-    } else return fail("internal", "計算項目ではありません");
+    } else return fail("internal", "Not a computed field");
     s.state.depth--;
     return sql;
   }
 
-  /** collection の 1 件（alias）から、参照をたどって値を取り出す。 */
+  /** Reads a value from one record (alias), following references. */
   function fromRow(collection: string, alias: string, path: string[]): string {
     const [name, ...rest] = path as [string, ...string[]];
     const fields = s.blueprint.collections[collection]?.fields ?? {};
     const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
     if (!field && !isSystemField(name))
-      return unknown(`${collection} に ${name} という項目はありません`, Object.keys(fields));
+      return unknown(`${collection} has no field ${name}`, Object.keys(fields));
     s.guard?.(collection, name);
     const value =
       field && (field.type === "formula" || field.type === "rollup")
@@ -259,7 +259,7 @@ export function compile(source: string, s: Scope): string {
         : column(alias, name);
     if (!rest.length) return value;
     if (field?.type !== "ref" || field.multiple)
-      return broken(source, `${name} は 1 件への参照ではないので、${rest.join(".")} をたどれません`);
+      return broken(source, `${name} does not refer to one record, so ${rest.join(".")} cannot be followed`);
     return follow(field.to, value, rest);
   }
 
@@ -280,17 +280,17 @@ export function compile(source: string, s: Scope): string {
       const [name, ...deeper] = rest as [string, ...string[]];
       const field = variable.fields?.[name];
       if (variable.fields && !field)
-        return unknown(`${head} に ${name} はありません`, Object.keys(variable.fields).map((n) => `${head}.${n}`));
+        return unknown(`${head} has no ${name}`, Object.keys(variable.fields).map((n) => `${head}.${n}`));
       const value = Object.hasOwn(variable.value, name) ? variable.value[name] : null;
       if (!deeper.length) return s.params.add(value);
       if (field?.type === "ref" && !field.multiple) return follow(field.to, s.params.add(value), deeper);
-      return broken(source, `${head}.${name} から ${deeper.join(".")} はたどれません`);
+      return broken(source, `${deeper.join(".")} cannot be followed from ${head}.${name}`);
     }
     if (s.row) return fromRow(s.row.collection, s.row.alias, path);
-    return unknown(`${path.join(".")} という名前はありません`, Object.keys(s.vars).map((n) => `${n}.…`));
+    return unknown(`there is no name ${path.join(".")}`, Object.keys(s.vars).map((n) => `${n}.…`));
   }
 
-  /** 並びを、1 行ずつ読める形にする。 */
+  /** Turns a list into rows. */
   function rowsOf(arg: Node): string {
     if (arg.t === "path") {
       const [head, name] = arg.path;
@@ -307,7 +307,7 @@ export function compile(source: string, s: Scope): string {
   function call(name: string, args: Node[]): string {
     const arity = (min: number, max = min) => {
       if (args.length < min || args.length > max)
-        broken(source, `${name}() の引数は ${min === max ? min : `${min}〜${max}`} 個です`);
+        broken(source, `${name}() takes ${min === max ? min : `${min} to ${max}`} arguments`);
     };
     const arg = (n: number) => emit(args[n]!);
     const shifted = () => {
@@ -315,7 +315,7 @@ export function compile(source: string, s: Scope): string {
       if (!args.length) return s.now;
       const node = args[0]!;
       const ms = node.t === "lit" && typeof node.v === "string" ? duration(node.v) : null;
-      if (ms === null) return broken(source, `${name}() には '-2d' や '30m' のような長さを書きます`);
+      if (ms === null) return broken(source, `${name}() takes a length such as '-2d' or '30m'`);
       return new Date(s.now.getTime() + ms);
     };
     switch (name) {
@@ -339,7 +339,7 @@ export function compile(source: string, s: Scope): string {
         arity(3);
         const unit = args[2]!;
         if (unit.t !== "lit" || !["minutes", "hours", "days", "months"].includes(String(unit.v)))
-          broken(source, "add(日時, 数, 単位) の単位は 'minutes' 'hours' 'days' 'months' です");
+          broken(source, "the unit of add(date, number, unit) is 'minutes', 'hours', 'days' or 'months'");
         const step = `(${arg(1)}) || ' ${(unit as { v: string }).v}'`;
         const value = arg(0);
         return `(CASE WHEN length(${value}) = 10 THEN date(${value},${step}) ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${value},${step}) END)`;
@@ -385,7 +385,7 @@ export function compile(source: string, s: Scope): string {
         arity(2);
         return `EXISTS(SELECT 1 FROM ${rowsOf(args[0]!)} j WHERE j.value IS ${arg(1)})`;
       default:
-        return unknown(`${name}() という関数はありません`, FUNCTIONS.map((f) => f.split(" ")[0]!));
+        return unknown(`there is no function ${name}()`, FUNCTIONS.map((f) => f.split(" ")[0]!));
     }
   }
 
@@ -395,7 +395,7 @@ export function compile(source: string, s: Scope): string {
         if (n.v === null) return "NULL";
         return s.params.add(typeof n.v === "boolean" ? Number(n.v) : n.v);
       case "list":
-        return broken(source, "[…] は in の右側にだけ書けます");
+        return broken(source, "[…] can only be on the right of in");
       case "path":
         return resolve(n.path);
       case "call":
@@ -427,28 +427,28 @@ export function compile(source: string, s: Scope): string {
   return emit(node);
 }
 
-/** describe と文書に載せる関数の一覧。 */
+/** The list of functions, for describe and the documentation. */
 export const FUNCTIONS = [
-  "now('-2d') いま。引数で前後にずらす（m h d w）",
-  "today('+1d') 店の地域の今日",
-  "date(x) 日時を店の地域の日付にする",
-  "month(x) '2026-12' の形",
-  "year(x) '2026' の形",
-  "add(x, 3, 'days') 日付や日時に足す（minutes hours days months）",
-  "days(a, b) a から b までの日数",
-  "if(条件, a, b)",
-  "coalesce(a, b) 最初の空でない値",
+  "now('-2d') the current time, shifted by the argument (m h d w)",
+  "today('+1d') today in the shop's time zone",
+  "date(x) the date of a time in the shop's time zone",
+  "month(x) as '2026-12'",
+  "year(x) as '2026'",
+  "add(x, 3, 'days') adds to a date or time (minutes hours days months)",
+  "days(a, b) days from a to b",
+  "if(condition, a, b)",
+  "coalesce(a, b) the first value that is not null",
   "min(a, b)",
   "max(a, b)",
-  "empty(x) 空かどうか",
-  "len(x) 文字数",
+  "empty(x) whether it is empty",
+  "len(x) number of characters",
   "lower(x)",
   "upper(x)",
   "trim(x)",
   "abs(x)",
-  "round(x, 桁)",
+  "round(x, digits)",
   "floor(x)",
-  "contains(文字列, 部分)",
-  "startsWith(文字列, 先頭)",
-  "has(複数の値を持つ項目, 値)",
+  "contains(text, part)",
+  "startsWith(text, start)",
+  "has(field with multiple values, value)",
 ];

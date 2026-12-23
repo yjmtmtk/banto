@@ -1,36 +1,36 @@
 import type { Blueprint, Data } from "./types.ts";
 
 /**
- * プラグイン（部品）。芯にない使い道を、芯を変えずに足す。
+ * Plugins add uses the core does not have, without changing the core.
  *
- * コードは、店を動かす側が src/plugins.ts に並べて入れる。使うかどうかは店が決め、
- * 設計図の plugins に、その部品の名前と設定を書いたときだけ働く。だから、足すのも外すのも会話で済む。
+ * Whoever runs Banto lists the code in src/plugins.ts. The shop decides whether to use it:
+ * it only works once its name and settings are in plugins of the blueprint, so adding and removing takes one conversation.
  *
- * 部品にも越えられない線がある。データは鍵のない訪問者としてしか読めず、芯の使っている場所は受け持てない。
- * 部品の返す HTML は、芯が必ず切り離して動かすので、承認のパスキーには手が届かない。
+ * Some lines a plugin cannot cross. It reads data only as a visitor without a key, and cannot take over paths of the core.
+ * The core always isolates the HTML it returns, so the passkeys that approve are out of reach.
  */
 export interface Plugin<C = Data> {
-  /** 設計図の plugins に書く名前。 */
+  /** The name used in plugins of the blueprint. */
   name: string;
-  /** 何ができるか。まだ足していない店の AI が、これを読んで使いどきを知る。 */
+  /** What it does. An AI in a shop without it reads this to know when to add it. */
   summary: string;
-  /** 設定の書き方の手引き（Markdown）。 */
+  /** How to write the settings (Markdown). */
   guide: string;
-  /** 設定の検査。間違いを見つけた分だけ bad に渡す。場所は、設定の中の位置で書く。 */
+  /** Checks the settings. Calls bad for each mistake, with the place inside the settings. */
   check(config: C, bp: Blueprint, bad: (at: string, message: string) => void): void;
-  /** 間違いではないが、思いどおりにならないもの。plan と apply の結果に載る。 */
+  /** Not mistakes, but not what was meant either. Shown in the result of plan and apply. */
   notes?(config: C, bp: Blueprint): string[];
-  /** 設定の変更点。書かなければ、変更はいつも人に確かめる。足すときの before と、外すときの after は null。 */
+  /** What changed in the settings. Without this, any change asks a person. before is null when added, after when removed. */
   changes?(before: C | null, after: C | null): PluginChange[];
-  /** describe に載せる、いまの設定のあらまし。 */
+  /** A summary of the settings for describe. */
   describe?(config: C): Data;
-  /** 部品が誰にでも見せているファイルか。 */
+  /** Whether the plugin shows this file to everyone. */
   shows?(config: C, file: string): boolean;
-  /** HTTP の受け持ち。自分の場所でなければ null を返す。 */
+  /** Answers HTTP. Returns null when the path is not its own. */
   fetch?(host: Host<C>, request: Request, url: URL): Response | null | Promise<Response | null>;
 }
-/** 設定の形の違う部品を、1 つの配列に並べるための型。 */
-// biome-ignore lint: 設定の形は、部品ごとの check が確かめる
+/** So that plugins with different settings fit in one array. */
+// biome-ignore lint: each plugin's check looks at the shape
 export type AnyPlugin = Plugin<any>;
 export interface PluginChange {
   path: string;
@@ -42,14 +42,14 @@ export interface PluginChange {
 export interface Host<C = Data> {
   config: C;
   blueprint: Blueprint;
-  /** 鍵のない訪問者として、標準の操作を呼ぶ。public の役割に許したことだけができる。 */
+  /** Calls a standard operation as a visitor without a key. Only what the public role allows. */
   visit(op: string, input: Data): Data;
 }
 
-/** 芯の使っている場所。部品は受け持てない。 */
+/** Paths of the core. Plugins cannot have them. */
 export const CORE_PATH = /^\/(api|mcp|ask|join|oauth|files|health|person\.js|confirm\.js|\.well-known)(\/|$)/;
 
-/** この店が使っている部品と、その設定。 */
+/** The plugins this shop uses, with their settings. */
 export const active = (plugins: readonly AnyPlugin[], bp: Blueprint) =>
   plugins.flatMap((plugin) => {
     const config = bp.plugins && Object.hasOwn(bp.plugins, plugin.name) ? bp.plugins[plugin.name] : undefined;
@@ -57,8 +57,8 @@ export const active = (plugins: readonly AnyPlugin[], bp: Blueprint) =>
   });
 
 /**
- * 部品の中身は AI が書くことがあり、スクリプトも動く。承認のページと同じ場所で動かすと、
- * 「ログイン」に見せかけて、人の Face ID を承認に使えてしまう。だから、どの店のものでもない場所として動かす。
+ * An AI may write what a plugin shows, scripts included. Running in the same origin as the confirmation page,
+ * it could pose as a login and use the person's Face ID to approve. So it runs in an origin of its own.
  */
 const APART = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation allow-downloads allow-modals; frame-ancestors 'self'";
 export function apart(response: Response): Response {

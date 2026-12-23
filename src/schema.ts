@@ -66,7 +66,7 @@ export function createSystem(db: Db) {
 }
 
 /**
- * 集計項目が子の表から読む列。これを全部入れた索引があると、SQLite は子の行を開かずに数えられる。
+ * The columns a rollup reads from the child table. With all of them in one index, SQLite counts without opening the rows.
  */
 function summaries(bp: Blueprint) {
   const found = new Map<string, { from: string; via: string; columns: string[] }>();
@@ -85,8 +85,8 @@ function summaries(bp: Blueprint) {
 }
 
 /**
- * コレクションごとの表と、参照・一意・並べ替えのための索引をそろえる。
- * 設計図から消えたコレクションの表は残す。書き戻せば、中身も戻る。
+ * Makes a table for each collection, and indexes for references, unique fields and sorting.
+ * The table of a collection removed from the blueprint stays. Put it back and the records are back.
  */
 export function createCollections(db: Db, bp: Blueprint) {
   const wanted = new Set<string>();

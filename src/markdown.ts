@@ -1,13 +1,13 @@
 /**
- * Markdown を HTML にする。生の HTML は通さず、すべて文字として出す。
- * 公開フォームから届いた本文を画面に出しても、スクリプトが動かないことを優先している。
+ * Turns Markdown into HTML. Raw HTML does not pass; it comes out as text.
+ * Text from a public form must never run a script when shown.
  */
 const escape = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const safeUrl = (url: string) => (/^(https?:|mailto:|tel:|\/(?!\/)|#|\.\.?\/|[\w-]+(?:[./?#]|$))/i.test(url) && !/^(javascript|data|vbscript):/i.test(url) ? url : "#");
 
-/** 目印（\u0001 番号 \u0002）を残したまま、文字を無害にして強調を付ける。 */
+/** Escapes text and adds emphasis, keeping the markers (\u0001 number \u0002). */
 const format = (text: string) =>
   escape(text)
     .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>")
@@ -16,7 +16,7 @@ const format = (text: string) =>
     .replace(/(?: {2,}|\\)?\n/g, "<br>\n");
 
 function inline(source: string): string {
-  // 極端に長い 1 段落は、装飾を探すだけで処理が詰まるので、文字のまま出す。
+  // Searching a huge paragraph for emphasis would stall, so it stays plain.
   if (source.length > 20_000) return escape(source);
   const kept: string[] = [];
   const keep = (html: string) => `\u0001${kept.push(html) - 1}\u0002`;

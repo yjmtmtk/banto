@@ -5,7 +5,7 @@ import { active } from "./plugin.ts";
 import type { Shop } from "./shop.ts";
 import type { Actor, Data, Field, Grant } from "./types.ts";
 
-/** その人から見た店。見えないコレクション、項目、操作は、名前も出さない。 */
+/** The shop as this member sees it. Collections, fields and actions out of sight are not even named. */
 export function describe(shop: Shop, actor: Actor, only?: string) {
   const bp = shop.blueprint;
   const collections: Record<string, Data> = {};
@@ -29,7 +29,7 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
       ...(writes && c.rules?.length ? { rules: c.rules.map((r) => r.message) } : {}),
     };
   }
-  if (only && !collections[only]) fail("not_found", `コレクション「${only}」はありません`, `使えるもの: ${Object.keys(describe(shop, actor).collections).join(", ")}`);
+  if (only && !collections[only]) fail("not_found", `There is no collection "${only}"`, `You can use: ${Object.keys(describe(shop, actor).collections).join(", ")}`);
   const actions = Object.fromEntries(
     Object.entries(bp.actions ?? {}).flatMap(([name, a]) => {
       const grant = shop.runGrant(actor, name);
@@ -53,16 +53,16 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
     ...(!only && shop.plugins.length && ["owner", "banto"].includes(actor.role) ? { plugins: plugins(shop) } : {}),
     ...(only ? {} : {
       notes: [
-        "日時は UTC の ISO 8601 で返る。時差のない日時を送ると、店の地域の時刻として扱う。",
-        "locked の項目は actions でだけ変えられる。formula と rollup は自動で計算される。",
-        "ask が付いたものは、呼ぶと伺いになり、人が認めるまで実行されない。",
+        "Times come back as ISO 8601 in UTC. A time sent without an offset is read in the shop's time zone.",
+        "Only actions can change locked fields. formula and rollup are computed.",
+        "Anything with ask becomes a request, and does not run until a person approves it.",
       ],
-      expressions: `比較 == != < <= > >=、and or not、in ['a','b']、四則、& で文字をつなぐ。参照は session.title のようにたどれる。関数: ${FUNCTIONS.join(" / ")}`,
+      expressions: `Compare with == != < <= > >=, combine with and or not, in ['a','b'], arithmetic, & joins text. Follow references like session.title. Functions: ${FUNCTIONS.join(" / ")}`,
     }),
   };
 }
 
-/** 足した部品のあらましと、まだ足していない部品の使いどき。 */
+/** The plugins in use, and when to add the others. */
 function plugins(shop: Shop): Data {
   const using = active(shop.plugins, shop.blueprint);
   const others = shop.plugins.filter((p) => !using.some((u) => u.plugin === p));

@@ -2,7 +2,7 @@
   "name": "banto",
   "version": "0.1.0",
   "private": true,
-  "description": "番頭: AI に任せ、人が決める。設計図ひとつで動く業務バックエンド",
+  "description": "AI runs it, people decide: a small business backend that works from a single blueprint",
   "type": "module",
   "engines": { "node": ">=22.18" },
   "bin": { "banto": "dist/cli.js" },
@@ -10,7 +10,7 @@
     ".": "./dist/index.js",
     "./cloudflare": "./dist/cloudflare.js"
   },
-  "files": ["dist", "blueprints", "docs"],
+  "files": ["dist", "blueprints", "docs", "README.ja.md"],
   "scripts": {
     "banto": "node src/cli.ts",
     "assets": "node scripts/assets.ts",

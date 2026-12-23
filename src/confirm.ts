@@ -6,13 +6,13 @@ import type { Shop } from "./shop.ts";
 import { type Row, view } from "./view.ts";
 
 /**
- * 会話の中で、人に確かめる。
- * 尋ねる文はここで作り、AI には作らせない。人が答えるのは、台帳に書き留めた 1 件の変化に対してだけ。
+ * Asks a person inside the conversation.
+ * The question is written here, never by the AI. The answer only counts for the one change on record.
  */
 const LIVE_MS = 15 * 60_000;
-/** これより早い「断る」は、人が読んだのではなく、アプリが見せられなかったものとみなす。 */
+/** A refusal faster than this came from an app that could not show the question, not from a person. */
 const TOO_FAST_MS = 1500;
-/** 会話の中で読みきれる長さ。超えるものは、ページで見てもらう。 */
+/** As long as can be read in a conversation. Anything longer goes to the page. */
 const MESSAGE_MAX = 1200;
 
 /** A value may be text a stranger wrote. Line breaks, invisible characters and quotes must not let it pass for our question. */
@@ -45,7 +45,7 @@ export function question(slip: ReturnType<Shop["slip"]>, speak: Voice): string |
 }
 
 export type Mode = "form" | "url";
-/** 誰の、どの接続の、どの呼び出しへの、どの伺いか。1 つでも違えば使えない。 */
+/** Ties an answer to one request, one connection and one call. If any differs, it does not count. */
 const seal = (shop: Shop, parts: string[], call: unknown) =>
   createHmac("sha256", shop.hookSecret).update(`confirm:${parts.join(":")}:${canonical(call)}`).digest("base64url");
 

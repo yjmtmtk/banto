@@ -7,11 +7,11 @@ import type { Page, Site } from "./check.ts";
 import { attr, type Context, escape, excerpt, expands, fill, lists, type Node, parseHtml, render, show, walk } from "./template.ts";
 
 /**
- * 設計図の pages を、そのままサイトとして出す。
- * 中身は必ず「鍵のない訪問者」として読むので、public に見せていないものは、ここからも出ない。
+ * Serves the pages in the blueprint as a website.
+ * Data is always read as a visitor without a key, so what public cannot see never appears here.
  */
 
-/** 1 ページの中の一覧の数。一覧の中の一覧で、問い合わせが際限なく増えないように。 */
+/** Lists on one page. Lists inside lists must not multiply queries without end. */
 const LISTS_MAX = 60;
 const SITEMAP_MAX = 5000;
 const STYLE = `<style>body{margin:0 auto;padding:32px 20px 64px;max-width:44rem;font:17px/1.9 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#1d2226;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto;border-radius:6px}h1,h2,h3{line-height:1.45}a{color:#1c4f8a}time{color:#5d6770;font-size:.9em}input,textarea,select,button{font:inherit;padding:.5em .7em;max-width:100%}@media(prefers-color-scheme:dark){body{background:#14181c;color:#e6e8e5}a{color:#8fbcf0}time{color:#9ba4ad}}</style>`;
@@ -26,7 +26,7 @@ function tree(source: string) {
   return known;
 }
 
-/** 断られた問い合わせは「何もない」として描く。訪問者に、店の内側の事情は見せない。 */
+/** A refused query is drawn as nothing found. Visitors do not see the inside of the shop. */
 function quietly<T>(fn: () => T, otherwise: T): T {
   try {
     return fn();
@@ -96,15 +96,20 @@ export function handlePages(shop: Host<Site>, request: Request, url: URL): Respo
     safe = got.html ?? [];
   }
   if (found && (record || !found.param)) return send(draw(shop, pages, found.route, found.page, record, safe, url, zone), "text/html", request);
-  const lost: Page = pages["/404"] ?? { title: "見つかりません", html: "<h1>見つかりません</h1><p>このページは、ないか、なくなりました。</p>" };
+  const lost: Page = pages["/404"] ?? (languageOf(Object.values(pages).map((p) => p.html).join("")) === "ja"
+    ? { title: "見つかりません", html: "<h1>見つかりません</h1><p>このページは、ないか、なくなりました。</p>" }
+    : { title: "Not found", html: "<h1>Not found</h1><p>This page does not exist, or it is gone.</p>" });
   return send(draw(shop, pages, "/404", { ...lost, noindex: true }, null, [], url, zone), "text/html", request, 404, { "Cache-Control": "no-store" });
 }
+
+/** The language of a page that does not say so with <html lang>. */
+const languageOf = (text: string) => (/[\u3041-\u30ff]/.test(text) ? "ja" : "en");
 
 function draw(shop: Host<Site>, pages: Record<string, Page>, route: string, page: Page, record: Data | null, safe: string[], url: URL, zone: string): string {
   const layout = pages["*"]?.html;
   const source = layout ? layout.replace("{content}", () => page.html ?? "") : (page.html ?? "");
   const nodes = tree(source);
-  const lang = /<html[^>]*\slang=["']?([\w-]+)/i.exec(source)?.[1] ?? "ja";
+  const lang = /<html[^>]*\slang=["']?([\w-]+)/i.exec(source)?.[1] ?? languageOf(source + shop.blueprint.name);
   let left = LISTS_MAX;
   const context: Context = {
     record, safe, zone, lang,
@@ -145,7 +150,7 @@ function draw(shop: Host<Site>, pages: Record<string, Page>, route: string, page
   const script = form && !/banto\.js/.test(source) ? '<script src="/banto.js" defer></script>' : "";
   const body = render(nodes, context);
   if (!/<html[\s>]/i.test(source)) return `<!doctype html>\n<html lang="${lang}">\n<head>\n<meta charset="utf-8">\n${head}\n</head>\n<body>\n${body}\n${script}</body>\n</html>\n`;
-  // 差し込む場所は、書いた人のタグだけから探す。値の中の「</head>」は、文字に直してあるので当たらない。
+  // Only the author's own tags are matched. A "</head>" inside a value has been escaped.
   const withHead = /<\/head\s*>/i.test(body) ? body.replace(/<\/head\s*>/i, () => `${head}\n</head>`) : body.replace(/<html[^>]*>/i, (all) => `${all}\n<head>\n<meta charset="utf-8">\n${head}\n</head>`);
   if (!script) return withHead;
   const end = withHead.toLowerCase().lastIndexOf("</body");

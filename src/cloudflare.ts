@@ -12,8 +12,8 @@ interface Env {
 }
 
 /**
- * 店 1 つが、Durable Object 1 つ。
- * データベースが処理と同じ場所にあり、取引の途中に他の要求が割り込まないので、Node とまったく同じエンジンが動く。
+ * One shop is one Durable Object.
+ * The database lives next to the code and no other request can interrupt a transaction, so the same engine runs as on Node.
  */
 export class BantoShop extends DurableObject<Env> {
   /** Extend this class to give one Worker its own look. */
@@ -51,7 +51,7 @@ export class BantoShop extends DurableObject<Env> {
     return response;
   }
 
-  /** 通知の配送と定期実行。用のあるときだけ起きるので、暇な店は費用が掛からない。 */
+  /** Sends messages and runs jobs. Wakes only when needed, so an idle shop costs nothing. */
   override async alarm() {
     await work({ shop: this.shop, blobs: this.blobs }, this.env as unknown as Record<string, string>);
     await this.wake();

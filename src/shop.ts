@@ -21,6 +21,7 @@ import {
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, type Scope, scope, table, type Var } from "./expr.ts";
+import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
 import { toHtml } from "./markdown.ts";
@@ -43,7 +44,7 @@ import {
   type Verb,
 } from "./types.ts";
 
-/** 1 件の変化。before / after が null なのは「まだない」または「消した」。 */
+/** One change. null in before means it did not exist, in after that it was deleted. */
 export interface Entry {
   collection: string;
   record: string;
@@ -51,7 +52,7 @@ export interface Entry {
   before: Data | null;
   after: Data | null;
 }
-/** 端末のパスキー、会話の中の答え、鍵。 */
+/** A passkey on a device, an answer in the conversation, or a key. */
 export type Proof = "faceId" | "chat" | "key";
 interface Tx {
   id: string;
@@ -59,16 +60,16 @@ interface Tx {
   actor: Actor;
   op: string;
   reason: string | null;
-  /** 伺いを認めた人。入っていれば、伺いの判定を通り越す。 */
+  /** Who approved the request. When set, nothing asks again. */
   approver: string | null;
-  /** 何で本人だと確かめたか。 */
+  /** How we knew it was them. */
   proof?: Proof;
   entries: Entry[];
   asks: string[];
   subjects: Set<string>;
   created: Set<string>;
   events: { event: string; collection?: string; record?: string }[];
-  /** レコード以外の変更（設計図、メンバー）。帳簿には要約だけを残す。 */
+  /** Changes that are not records (blueprint, members). The journal keeps a summary. */
   notes: Data[];
 }
 export interface WriteOptions {
@@ -110,20 +111,20 @@ const STEP_MAX = 1000;
 const KEEP_REQUESTS_MS = 30 * 86_400_000;
 const UNUSED_FILE_MS = 7 * 86_400_000;
 const PUBLIC_LIMIT = "30/minute";
-export const PUBLIC: Actor = { id: "public", name: "訪問者", role: "public", kind: "public" };
-const SYSTEM_ACTOR: Actor = { id: "system", name: "定期実行", role: "system", kind: "system" };
+export const PUBLIC: Actor = { id: "public", name: "Visitor", role: "public", kind: "public" };
+const SYSTEM_ACTOR: Actor = { id: "system", name: "Scheduled job", role: "system", kind: "system" };
 const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
 /**
- * 店。データベース 1 つに 1 つ。
+ * A shop. One per database.
  *
- * 書き込みはすべて write() を通る。1 回の呼び出しが 1 つの取引（tx）で、決まりの検査、帳簿、
- * 通知の予約までを一緒に確定するか、まとめて無かったことにする。処理は同期なので途中に何も割り込まない。
+ * Every write goes through write(). One call is one transaction: rules, journal and outgoing messages
+ * are committed together or not at all. It is synchronous, so nothing can come in between.
  */
 export class Shop {
   readonly db: Db;
   private readonly clock: () => Date;
-  /** この店で使える部品。働くのは、設計図に書いたものだけ。 */
+  /** Plugins this shop may use. Only those in the blueprint do anything. */
   readonly plugins: readonly AnyPlugin[];
   private loaded: { rev: number; blueprint: Blueprint } | null = null;
 
@@ -132,24 +133,24 @@ export class Shop {
     this.clock = clock;
     this.plugins = plugins;
     createSystem(db);
-    // 索引の作り方は版で変わる。新しい版で開いたときに、足りない索引を足す。
+    // Indexes differ between versions. Opening with a newer version adds the missing ones.
     if (this.rev) db.tx(() => createCollections(db, this.blueprint));
     this.upgrade();
   }
 
-  /** 前の版で開いた店を、1 度だけ、いまの決まりに合わせる。店の人が決めた確認を、黙って効かなくしない。 */
+  /** Brings a shop from an earlier version up to date, once. A confirmation the owner decided on must not silently stop working. */
   private upgrade() {
     if (this.db.all("SELECT 1 FROM meta WHERE key = 'format'").length) return;
     this.db.tx(() => {
       const next = this.rev ? liftAsks(this.blueprint) : null;
       if (next)
-        this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", this.rev + 1, this.clock().toISOString(), "system", "役割に付いていた確認の条件を、番頭にも効くように操作へ移した", JSON.stringify(next));
+        this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", this.rev + 1, this.clock().toISOString(), "system", "Moved confirmations from roles to actions, so that they apply to banto too", JSON.stringify(next));
       this.db.all("INSERT INTO meta(key,value) VALUES('format','2')");
     });
     this.loaded = null;
   }
 
-  // ---- 設計図 ----
+  // ---- Blueprint ----
 
   get rev(): number {
     return Number(this.db.all("SELECT coalesce(max(rev),0) n FROM blueprints")[0]!.n);
@@ -171,18 +172,18 @@ export class Shop {
   private collection(name: unknown) {
     const all = this.blueprint.collections;
     if (typeof name !== "string" || !Object.hasOwn(all, name))
-      return fail("not_found", `コレクション「${String(name)}」はありません`, "describe で、使えるコレクションを確認してください。");
+      return fail("not_found", `There is no collection "${String(name)}"`, "Call describe to see the collections you can use.");
     return all[name]!;
   }
 
   private action(name: unknown): Action {
     const all = this.blueprint.actions ?? {};
     if (typeof name !== "string" || !Object.hasOwn(all, name))
-      return fail("not_found", `操作「${String(name)}」はありません`, "describe で、使える操作を確認してください。");
+      return fail("not_found", `There is no action "${String(name)}"`, "Call describe to see the actions you can use.");
     return all[name]!;
   }
 
-  // ---- 権限 ----
+  // ---- Permissions ----
 
   role(actor: Actor): Role | null {
     const roles = this.blueprint.roles ?? {};
@@ -212,14 +213,14 @@ export class Shop {
     this.collection(collection);
     const grant = this.grant(actor, collection, verb);
     if (grant) return grant;
-    // 読めない人には、コレクションがあること自体を伝えない。
+    // Someone who cannot read it is not told that it exists.
     if (!this.grant(actor, collection, "read"))
-      return fail("not_found", `コレクション「${collection}」はありません`, "describe で、使えるコレクションを確認してください。");
-    const words = { read: "読む", create: "作る", update: "変える", delete: "消す" };
-    return fail("forbidden", `「${collection}」を${words[verb]}権限がありません`, "describe で、できることを確認してください。");
+      return fail("not_found", `There is no collection "${collection}"`, "Call describe to see the collections you can use.");
+    const words = { read: "read", create: "create in", update: "update", delete: "delete from" };
+    return fail("forbidden", `You may not ${words[verb]} "${collection}"`, "Call describe to see what you can do.");
   }
 
-  /** 読める項目の名前。fields の指定がなければすべて。 */
+  /** Names of the fields they can read. All of them unless fields is set. */
   readable(actor: Actor, collection: string): Set<string> {
     const grant = this.grant(actor, collection, "read");
     if (!grant) return new Set();
@@ -227,7 +228,7 @@ export class Shop {
     return new Set(grant.fields ? ["id", "version", ...grant.fields] : all);
   }
 
-  /** 利用者が書いた式のための範囲。読めない項目は使えず、参照先にも権限が掛かる。 */
+  /** The scope for expressions a caller wrote. Fields they cannot read do not work, and permissions apply to references too. */
   private userScope(actor: Actor, collection: string, alias: string, params: Params, now: Date): Scope {
     const s: Scope = scope({
       blueprint: this.blueprint,
@@ -237,7 +238,7 @@ export class Shop {
       vars: { actor: actorVar(actor) },
       guard: (c, field) => {
         if (!this.readable(actor, c).has(field))
-          fail("invalid", `${c}.${field} は使えません`, "describe で、読める項目を確認してください。");
+          fail("invalid", `${c}.${field} cannot be used`, "Call describe to see the fields you can read.");
       },
       policy: (c, a) => this.policy(actor, c, "read", a, params, now, s.state),
     });
@@ -263,14 +264,14 @@ export class Shop {
     );
   }
 
-  // ---- 読む ----
+  // ---- Reading ----
 
-  /** 式から作った SQL を実行する。値を 1 つも使わない式もある。 */
+  /** Runs SQL made from expressions. Some use no values at all. */
   private query(sql: string, params: Params): SqlRow[] {
     return params.values.length ? this.db.all(sql, params.json) : this.db.all(sql);
   }
 
-  /** 式を 1 件に当てて、値を返す。レコードを見ない式なら collection は不要。 */
+  /** Computes expressions for one record. No collection is needed when they do not look at a record. */
   private evaluate(sources: string[], make: (params: Params) => Scope, record?: { collection: string; id: string }): SqlValue[] {
     if (!sources.length) return [];
     const params = new Params();
@@ -297,7 +298,7 @@ export class Shop {
       : null;
   }
 
-  /** 権限を掛けて読む、ただ 1 つの場所。一覧、単件、参照の展開、書き込み後の応答がすべてここを通る。 */
+  /** The one place that reads with permissions. Lists, single records, expanded references and the answer after a write all come through here. */
   private select(
     actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean } = {},
   ): (Record_ & { $sort?: SqlValue[] })[] {
@@ -343,7 +344,7 @@ export class Shop {
     for (const name of names ?? []) {
       const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
       if (field?.type !== "ref" || !this.readable(actor, collection).has(name)) {
-        fail("invalid", `${name} は参照の項目ではないので、展開できません`);
+        fail("invalid", `${name} is not a reference, so it cannot be expanded`);
         return;
       }
       const ids = [...new Set(records.flatMap((r) => (r[name] ?? []) as string | string[]))];
@@ -352,7 +353,7 @@ export class Shop {
           ? this.select(actor, field.to, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(ids)})` })).map((r) => [r.id, r])
           : [],
       );
-      // 見えない相手は、いないものとして返す。
+      // What they cannot see is returned as if it were not there.
       for (const r of records) {
         const value = r[name];
         r[name] = Array.isArray(value)
@@ -379,7 +380,7 @@ export class Shop {
     const rows = this.select(
       actor, collection,
       (p, s) => {
-        // 並び順の既定値は設計図のもの。利用者の指定だけを、読める項目に限る。
+        // The default order comes from the blueprint. Only the caller's own order is limited to fields they can read.
         const { guard: _, ...trusted } = s;
         const keys = sort.map((k) => compile(k.name, input.sort === undefined ? trusted : s));
         const conditions = ["1"];
@@ -395,7 +396,7 @@ export class Shop {
           const clauses = keys.map((key, i) => {
             const same = keys.slice(0, i).map((k, j) => `${k} IS ${p.add(after[j])}`);
             const v = after[i];
-            // SQLite では null がいちばん小さい。
+            // null is the smallest value in SQLite.
             const beyond = sort[i]!.desc
               ? v === null ? "0" : `(${key} < ${p.add(v)} OR ${key} IS NULL)`
               : v === null ? `${key} IS NOT NULL` : `${key} > ${p.add(v)}`;
@@ -420,12 +421,12 @@ export class Shop {
     const { collection, id, expand, html } = input as { collection: string; id: string; expand?: string[]; html?: boolean };
     this.need(actor, collection, "read");
     const found = this.visible(actor, collection, id, { html: html === true });
-    if (!found) return fail("not_found", `${collection} に「${id}」は見つかりません`);
+    if (!found) return fail("not_found", `There is no "${id}" in ${collection}`);
     this.expand(actor, collection, [found], expand);
     return { record: found, ...(html ? { html: this.htmlFields(actor, collection) } : {}) };
   }
 
-  /** html を頼まれたとき、HTML に直した項目の名前。ほかの項目は、ただの文字として扱ってもらう。 */
+  /** The fields turned into HTML when html was asked for. The rest is to be treated as plain text. */
   private htmlFields(actor: Actor, collection: string) {
     const readable = this.readable(actor, collection);
     return Object.entries(this.collection(collection).fields).filter(([n, f]) => f.type === "markdown" && readable.has(n)).map(([n]) => n);
@@ -445,7 +446,7 @@ export class Shop {
       ...Object.values(measures).map((m, i) => {
         const call = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/.exec(String(m));
         if (!call || (!call[2]!.trim() && call[1] !== "count"))
-          return fail("invalid", `集計「${m}」を読めません`, "count(), sum(amount), avg(price * qty) のように書きます。");
+          return fail("invalid", `Cannot read the measure "${m}"`, "Write it like count(), sum(amount) or avg(price * qty).");
         const inner = call[2]!.trim();
         return `${call[1]}(${inner ? compile(inner, s) : "*"}) AS m${i}`;
       }),
@@ -454,7 +455,7 @@ export class Shop {
     const filter = where ? ` AND (${compile(where, s)})` : "";
     const sort = String(input.sort ?? "");
     const wanted = names.indexOf(sort.replace(/^-/, ""));
-    if (sort && wanted < 0) fail("invalid", `並べ替えに使えるのは ${names.join(", ")} です`);
+    if (sort && wanted < 0) fail("invalid", `You can sort by ${names.join(", ")}`);
     const rows = this.query(
       `SELECT ${columns.join(", ")} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}` +
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
@@ -465,10 +466,10 @@ export class Shop {
     return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, v]))) };
   }
 
-  // ---- 書く: 取引の枠 ----
+  // ---- Writing: the transaction ----
 
   /**
-   * すべての書き込みの入口。fn の中で起きたことを、確定するか、下見だけして戻すか、伺いに回す。
+   * Every write enters here. What happens in fn is committed, rolled back after a preview, or turned into a request.
    */
   write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data): Data {
     this.countWrite(actor, op);
@@ -478,7 +479,7 @@ export class Shop {
       const known = this.db.all("SELECT hash, response FROM requests WHERE actor = ? AND id = ?", actor.id, key)[0];
       if (known) {
         if (known.hash !== hash)
-          fail("conflict", "同じ requestId が、違う内容ですでに使われています", "新しい依頼には、新しい requestId を付けてください。");
+          fail("conflict", "This requestId was already used with different content", "Use a new requestId for a new call.");
         return JSON.parse(String(known.response)) as Data;
       }
     }
@@ -507,7 +508,7 @@ export class Shop {
         return response;
       });
     } catch (e) {
-      // 戻した取引の中で読んだ設計図を、覚えたままにしない。
+      // Do not keep a blueprint read inside a transaction that was rolled back.
       this.loaded = null;
       if (!(e instanceof Rollback)) throw e;
       const { tx } = e;
@@ -530,7 +531,7 @@ export class Shop {
         this.enqueue({ ...tx, events: [{ event: "ask.create" }] }, { id, url: `${this.base}/ask/${id}`, title: this.opName(op), reason: tx.reason });
         const response = {
           asked: { id, why: tx.asks },
-          message: "まだ何も変えていません。人の承認を待っています。承認されると、この内容で実行されます。",
+          message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
         };
         remember(response);
         return response;
@@ -544,7 +545,7 @@ export class Shop {
     const limit = own ?? (actor.kind === "public" ? PUBLIC_LIMIT : agent ? (this.blueprint.agentLimit ?? AGENT_LIMIT) : undefined);
     const rule = limit ? parseLimit(limit) : null;
     if (!rule) return;
-    // 設計図の変更だけは別に数える。止まった後でも、上限を変える依頼は出せるように。
+    // Changes to the blueprint count separately, so that a stopped AI can still ask for a higher limit.
     const key = `${actor.id}:${agent && op === "apply" ? "apply" : (actor.origin ?? "")}`;
     const now = this.clock().getTime();
     const row = this.db.all(
@@ -555,11 +556,13 @@ export class Shop {
     )[0]!;
     if (Number(row.count) > rule.count) {
       const wait = Math.ceil((Number(row.since) + rule.ms - now) / 1000);
-      fail("too_many", `書き込みは ${limit} までです`, `${wait} 秒後にやり直してください。${agent ? "同じことを繰り返していないか、人に確かめてください。たくさん作るときは、records で 1 度に 500 件まで送れます。" : ""}`);
+      // A visitor sees this on a form, so it says when to try again.
+      if (actor.kind === "public") fail("too_many", voice(actor.lang).t("tooOften", { n: wait }), `Try again in ${wait} seconds.`);
+      fail("too_many", `Writes are limited to ${limit}`, `Try again in ${wait} seconds.${agent ? " Check with the person whether you are repeating yourself. To create many records, send up to 500 at once in records." : ""}`);
     }
   }
 
-  /** 伺いに見せる変化。変わった項目だけを、前と後で並べる。 */
+  /** The changes shown in a request: only what changed, before and after. */
   private previewOf(tx: Tx): Data[] {
     return [
       ...tx.notes,
@@ -588,7 +591,7 @@ export class Shop {
     return { ...rest, before: pick(change.before), after: pick(change.after) };
   }
 
-  /** 変化の中に出てくる参照の id に、人が読める名前を付ける。id だけでは、認めてよいか判断できない。 */
+  /** Names for the ids in the changes. Nobody can decide on an id alone. */
   private namesIn(changes: Data[]): Record<string, string> {
     const names: Record<string, string> = {};
     const look = (fields: Record<string, Field>, data: Data) => {
@@ -614,7 +617,7 @@ export class Shop {
     return name ? String(data[name]).slice(0, 80) : "";
   }
 
-  // ---- 書く: 1 件 ----
+  // ---- Writing: one record ----
 
   private put(tx: Tx, collection: string, id: string, before: Row | null, after: Data | null): number {
     const live = before && !before.deletedAt ? before.data : null;
@@ -634,7 +637,7 @@ export class Shop {
     const linked = new Set(this.db.all("DELETE FROM links WHERE collection = ? AND record = ? RETURNING field, file", collection, id).map((l) => `${l.field}/${l.file}`));
     if (after)
       for (const { field, file, inText } of this.filesIn(collection, after)) {
-        // 本文に番号を書くだけで、見えないはずのファイルを公開できてはいけない。
+        // Writing an id into a text must not publish a file the writer cannot see.
         if (inText && !linked.has(`${field}/${file}`) && !(this.db.all("SELECT 1 FROM files WHERE id = ?", file).length && this.canOpen(tx.actor, file))) continue;
         this.db.all("INSERT OR IGNORE INTO links(collection,record,field,file) VALUES(?,?,?,?)", collection, id, field, file);
         this.db.all("UPDATE files SET used = 1 WHERE id = ? AND used IS NULL", file);
@@ -642,7 +645,7 @@ export class Shop {
     return version;
   }
 
-  /** レコードが載せているファイル。file の項目と、Markdown の本文に書いた /files/<id>。 */
+  /** The files a record uses: file fields, and /files/<id> in Markdown. */
   private filesIn(collection: string, data: Data) {
     return Object.entries(this.blueprint.collections[collection]?.fields ?? {}).flatMap(([field, def]) =>
       def.type === "file" ? ([data[field] ?? []].flat() as string[]).map((file) => ({ field, file: String(file), inText: false }))
@@ -652,8 +655,10 @@ export class Shop {
 
   private lookup(actor: Actor | null): Lookup {
     const exists = (sql: string, ...params: SqlValue[]) => this.db.all(sql, ...params).length > 0;
+    const speak = voice(actor?.kind === "public" ? actor.lang : "en");
     return {
       zone: this.zone,
+      speak,
       record: (to, id) =>
         actor && !this.runsShop(actor)
           ? this.visible(actor, to, id) !== null
@@ -661,33 +666,36 @@ export class Shop {
       member: (id) => exists("SELECT 1 FROM members WHERE id = ?", id),
       file: (id, accept) => {
         const file = this.db.all("SELECT type, name, by FROM files WHERE id = ? AND gone = 0", id)[0];
-        if (!file || (actor && !this.canOpen(actor, id))) return `ファイル「${id}」は見つかりません`;
+        if (!file || (actor && !this.canOpen(actor, id))) return speak.t("noFile", { id });
         const type = String(file.type);
         const ok = !accept?.length || accept.some((a) =>
           a.startsWith(".") ? String(file.name).toLowerCase().endsWith(a.toLowerCase())
           : a.endsWith("/*") ? type.startsWith(a.slice(0, -1)) : a === type);
-        return ok ? null : `受け付けるのは ${accept!.join(", ")} です（${type}）`;
+        return ok ? null : speak.t("badFileType", { accept: accept!.join(", "), type });
       },
     };
   }
 
-  private checked(fields: Record<string, Field>, data: Data, look: Lookup, what: string): Data {
+  private checked(fields: Record<string, Field>, data: Data, look: Lookup, what: "notCreated" | "notChanged" | "badInput"): Data {
+    const { t } = look.speak!;
     const problems: Problem[] = [];
     const clean = checkRecord(fields, data, look, problems);
-    if (problems.length)
-      fail("invalid", `${what}（${problems.slice(0, 3).map((p) => `${fields[p.field]?.label ?? p.field}: ${p.message}`).join(" / ")}）`, "details の項目を直してください。", problems);
+    if (problems.length) {
+      const list = problems.slice(0, 3).map((p) => `${fields[p.field]?.label ?? p.field}: ${p.message}`).join(" / ");
+      fail("invalid", t("because", { what: t(what), problems: list }), "Fix the fields in details.", problems);
+    }
     return clean;
   }
 
   /**
-   * 送られた項目だけを検査して重ねる。触っていない項目は、参照先が見えない人の更新でもそのまま通る。
-   * 設計図から消えた項目の値も、見せないだけで捨てない。
+   * Checks only the fields that were sent. The rest passes as it is, even when the writer cannot see what it refers to.
+   * Values of fields removed from the blueprint are kept, just not shown.
    */
   private store(tx: Tx, collection: string, before: Row, changes: Data, look: Lookup): number {
     const fields = Object.fromEntries(
       Object.entries(this.collection(collection).fields).map(([name, f]) => [name, name in changes ? f : ({ ...f, required: false } as Field)]),
     );
-    const clean = this.checked(fields, changes, look, "変更できません");
+    const clean = this.checked(fields, changes, look, "notChanged");
     return this.put(tx, collection, before.id, before, { ...before.data, ...clean });
   }
 
@@ -704,7 +712,7 @@ export class Shop {
     return out;
   }
 
-  /** 利用者が直接書ける項目かどうか。 */
+  /** Whether the caller may write these fields directly. */
   private writable(actor: Actor, collection: string, grant: Grant, data: Data) {
     const fields = this.collection(collection).fields;
     const readable = this.readable(actor, collection);
@@ -712,30 +720,30 @@ export class Shop {
       const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
       const hidden = grant.fields ? !grant.fields.includes(name) : !this.runsShop(actor) && field && readable.size > 0 && !readable.has(name);
       if (hidden)
-        fail("forbidden", `${name} は書けません`, grant.fields ? `書ける項目: ${grant.fields.join(", ")}` : undefined);
+        fail("forbidden", `You may not write ${name}`, grant.fields ? `You can write: ${grant.fields.join(", ")}` : undefined);
       if (field?.locked) {
         const actions = Object.entries(this.blueprint.actions ?? {})
           .filter(([a, def]) => def.on === collection && this.runGrant(actor, a) && def.steps.some((s) => !s.create && !s.update && s.set && name in s.set))
           .map(([a]) => a);
-        fail("forbidden", `${name} は直接変えられません。操作で変えます`, actions.length ? `使える操作: ${actions.join(", ")}` : undefined);
+        fail("forbidden", `${name} cannot be changed directly, only by an action`, actions.length ? `Actions you can use: ${actions.join(", ")}` : undefined);
       }
     }
   }
 
-  /** 行の条件と伺いの条件を、変えた後の姿に当てる。 */
+  /** Applies row conditions and confirmations to the record as it will be. */
   private enforce(tx: Tx, collection: string, id: string, verb: Verb, grant: Grant) {
     const make = (params: Params) =>
       scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" }, vars: { actor: actorVar(tx.actor) } });
     if (grant.where && this.evaluate([grant.where], make, { collection, id })[0] !== 1) {
-      if (verb === "create") fail("forbidden", `この内容の ${collection} を作る権限がありません`);
-      fail("not_found", `${collection} に「${id}」は見つかりません`);
+      if (verb === "create") fail("forbidden", `You may not create this in ${collection}`);
+      fail("not_found", `There is no "${id}" in ${collection}`);
     }
-    this.maybeAsk(tx, grant, `${collection} の${{ read: "閲覧", create: "作成", update: "変更", delete: "削除" }[verb]}`, make, { collection, id });
+    this.maybeAsk(tx, grant, `${verb} in ${collection}`, make, { collection, id });
   }
 
   private maybeAsk(tx: Tx, grant: Grant, what: string, make: (p: Params) => Scope, record?: { collection: string; id: string }) {
     if (!grant.ask || tx.approver) return;
-    // 条件が計算できないときは、通さずに人へ回す。
+    // When the condition cannot be computed, ask a person.
     if (typeof grant.ask === "string") {
       const answer = this.evaluate([grant.ask], make, record)[0];
       if (answer === 0) return;
@@ -748,29 +756,29 @@ export class Shop {
     this.writable(tx.actor, collection, grant, data);
     const fields = this.collection(collection).fields;
     const look = this.lookup(tx.actor);
-    const clean = this.checked(fields, this.withDefaults(tx, fields, data), look, "作成できません");
+    const clean = this.checked(fields, this.withDefaults(tx, fields, data), look, "notCreated");
     const id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime());
     this.put(tx, collection, id, null, clean);
     this.enforce(tx, collection, id, "create", grant);
     return id;
   }
 
-  /** 書いた後の姿を返す。読む権限がない人（公開フォームなど）には、id だけを返す。 */
+  /** Returns the record as written. Someone who cannot read it, such as a public form, only gets the id. */
   private after(actor: Actor, collection: string, id: string): Record_ {
     return this.visible(actor, collection, id) ?? { id };
   }
 
   create(actor: Actor, input: Data, options: WriteOptions) {
     const { collection, data, records } = input as { collection: string; data?: Data; records?: Data[] };
-    if (!data === !records) fail("invalid", "data か records の、どちらか 1 つが必要です");
-    if (records && (!records.length || records.length > PAGE_MAX)) fail("invalid", `records は 1〜${PAGE_MAX} 件です`);
+    if (!data === !records) fail("invalid", "Send either data or records");
+    if (records && (!records.length || records.length > PAGE_MAX)) fail("invalid", `records takes 1 to ${PAGE_MAX} items`);
     return this.write(actor, "create", input, options, (tx) => {
       if (data) return { record: this.after(actor, collection, this.createOne(tx, collection, data)) };
       const ids = records!.map((r, i) => {
         try {
           return this.createOne(tx, collection, r);
         } catch (e) {
-          if (e instanceof BantoError) return fail(e.code, `${i + 1} 件目: ${e.message}`, `${e.hint ?? ""}1 件も保存していません。`, e.details);
+          if (e instanceof BantoError) return fail(e.code, `Item ${i + 1}: ${e.message}`, `${e.hint ? `${e.hint} ` : ""}Nothing was saved.`, e.details);
           throw e;
         }
       });
@@ -778,15 +786,15 @@ export class Shop {
     });
   }
 
-  /** 変えたり消したりする 1 件を、権限を確かめて取り出す。 */
+  /** Fetches the record to change or delete, with permissions. */
   private target(tx: Tx, collection: string, id: string, version: unknown, grant: Grant): Row {
     const row = this.raw(collection, id);
     const make = (params: Params) =>
       scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" }, vars: { actor: actorVar(tx.actor) } });
     if (!row || row.deletedAt || (grant.where && this.evaluate([grant.where], make, { collection, id })[0] !== 1))
-      return fail("not_found", `${collection} に「${id}」は見つかりません`);
+      return fail("not_found", `There is no "${id}" in ${collection}`);
     if (version !== undefined && version !== row.version)
-      fail("conflict", `読んだ後に変わっています（いまの version は ${row.version}）`, "get で読み直し、変更を見直してから送ってください。");
+      fail("conflict", `It changed after you read it (version is now ${row.version})`, "Read it again with get, look at your change, then send it.");
     return row;
   }
 
@@ -813,13 +821,13 @@ export class Shop {
     });
   }
 
-  // ---- 書く: 操作 ----
+  // ---- Writing: actions ----
 
   run(actor: Actor, input: Data, options: WriteOptions) {
     const { action, id, version } = input as { action: string; id?: string; version?: number };
     return this.write(actor, `run.${action}`, input, options, (tx) => {
       const grant = this.runGrant(actor, action);
-      if (!grant) return fail("not_found", `操作「${action}」はありません`, "describe で、使える操作を確認してください。");
+      if (!grant) return fail("not_found", `There is no action "${action}"`, "Call describe to see the actions you can use.");
       return this.perform(tx, action, grant, id, version, (input.input as Data | undefined) ?? {});
     });
   }
@@ -828,7 +836,7 @@ export class Shop {
     const action = this.action(name);
     tx.subjects.add(name);
     const fields = action.input ?? {};
-    const input = this.checked(fields, this.withDefaults(tx, fields, given), { ...this.lookup(tx.actor), record: this.lookup(null).record! }, "入力が正しくありません");
+    const input = this.checked(fields, this.withDefaults(tx, fields, given), { ...this.lookup(tx.actor), record: this.lookup(null).record! }, "badInput");
     const vars: Record<string, Var> = {
       actor: actorVar(tx.actor),
       input: { kind: "value", value: input, fields },
@@ -836,23 +844,23 @@ export class Shop {
     const on = action.on;
     let record: { collection: string; id: string } | undefined;
     if (on) {
-      if (!id) return fail("invalid", `操作「${name}」には、対象の ${on} の id が必要です`);
-      // 行の条件は input も見られるので、target() には渡さず、ここで当てる。
+      if (!id) return fail("invalid", `The action "${name}" needs the id of a record in ${on}`);
+      // Row conditions here can also use input, so they apply here and not in target().
       this.target(tx, on, id, version, {});
       record = { collection: on, id };
       vars.target = { kind: "row", collection: on, id };
-    } else if (id !== undefined) fail("invalid", `操作「${name}」は、対象を取りません`);
+    } else if (id !== undefined) fail("invalid", `The action "${name}" does not take an id`);
     const make = (extra: Record<string, Var> = {}, row = on) => (params: Params) =>
       scope({
         blueprint: this.blueprint, params, now: tx.now, vars: { ...vars, ...extra },
         ...(row ? { row: { collection: row, alias: "r" } } : {}),
       });
     if (grant.where && this.evaluate([grant.where], make(), record)[0] !== 1)
-      return fail("not_found", `${on} に「${id}」は見つかりません`);
+      return fail("not_found", `There is no "${id}" in ${on}`);
     for (const rule of action.require ?? [])
-      if (this.evaluate([rule.check], make(), record)[0] !== 1) fail("refused", rule.message, `条件: ${rule.check}`);
+      if (this.evaluate([rule.check], make(), record)[0] !== 1) fail("refused", rule.message, `Condition: ${rule.check}`);
     this.maybeAsk(tx, grant, action.label ?? name, make(), record);
-    // 操作そのものに付いた承認の条件は、番頭にも効く。自分で承認できる人が行うなら、改めて聞かない。
+    // A confirmation on the action itself applies to banto too. Someone who may approve it is not asked again.
     if (action.ask && tx.actor.kind !== "system" && !this.approves(tx.actor, [name]))
       this.maybeAsk(tx, { ask: action.ask }, action.label ?? name, make(), record);
 
@@ -883,7 +891,7 @@ export class Shop {
     make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope,
     extra: Record<string, Var>, name: (as: string, collection: string, id: string) => void,
   ) {
-    // 手順の中の更新は、設計図を書いた人の権限で行う。押した人の権限で見えない相手も扱える。
+    // Steps run with the blueprint's rights, so they reach records the caller cannot see.
     const look = this.lookup(null);
     const values = (collection: string, set: Data, record?: { collection: string; id: string }): Data => {
       const fields = this.collection(collection).fields;
@@ -897,7 +905,7 @@ export class Shop {
     const set = step.set ?? {};
     if (step.create) {
       const fields = this.collection(step.create).fields;
-      const data = this.checked(fields, this.withDefaults(tx, fields, values(step.create, set)), look, `手順 ${index + 1} の ${step.create}`);
+      const data = this.checked(fields, this.withDefaults(tx, fields, values(step.create, set)), look, "notCreated");
       const id = newId(step.create.slice(0, 4).replace(/_/g, ""), tx.now.getTime());
       this.put(tx, step.create, id, null, data);
       if (step.as) name(step.as, step.create, id);
@@ -912,7 +920,7 @@ export class Shop {
         `SELECT r.id FROM ${table(other)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY r.created_at, r.id LIMIT ${STEP_MAX + 1}`,
         params,
       );
-      if (ids.length > STEP_MAX) fail("too_large", `1 つの手順で変えられるのは ${STEP_MAX} 件までです`);
+      if (ids.length > STEP_MAX) fail("too_large", `One step can change at most ${STEP_MAX} records`);
       targets = ids.map((r) => ({ collection: other, id: String(r.id) }));
     }
     for (const t of targets) {
@@ -923,11 +931,11 @@ export class Shop {
     }
   }
 
-  // ---- 確定の前の検査 ----
+  // ---- Checks before the commit ----
 
   /**
-   * 取引の終わりの姿で、決まりを確かめる。途中の姿は問わない。
-   * 書いた 1 件だけでなく、それを集計している親（予約に対する開催回など）も調べるので、定員や在庫も同じ仕組みで守れる。
+   * Checks the rules on the state at the end of the transaction, not on the way.
+   * Also checks the parents that sum up a record, such as the session of a booking, so capacity and stock are protected the same way.
    */
   private settle(tx: Tx) {
     const all = this.blueprint.collections;
@@ -970,7 +978,7 @@ export class Shop {
       );
       answers.forEach((answer, n) => {
         if (answer !== 1)
-          fail("refused", rules[n]!.message, `${collection} の決まり: ${rules[n]!.check}。何も保存していません。`);
+          fail("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`);
       });
       const uniques = [
         ...Object.entries(def.fields).filter(([, f]) => f.unique).map(([name]) => [name]),
@@ -983,7 +991,7 @@ export class Shop {
         const where = set.map((name, n) => `${column("r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
         const clash = this.query(
           `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where} AND r.id != ${params.add(id)} LIMIT 1`, params);
-        if (clash.length) fail("refused", `${set.join(" と ")} が同じ ${collection} が、すでにあります`, "別の値にしてください。");
+        if (clash.length) fail("refused", `${collection} already has a record with the same ${set.join(" and ")}`, "Use another value.");
       }
     }
   }
@@ -996,11 +1004,11 @@ export class Shop {
           ? `EXISTS(SELECT 1 FROM json_each(coalesce(${column("r", field)},'[]')) j WHERE j.value = ?)`
           : `${column("r", field)} = ?`;
         const count = Number(this.db.all(`SELECT count(*) n FROM ${table(name)} r WHERE r.deleted_at IS NULL AND ${match}`, id)[0]!.n);
-        if (count) fail("refused", `${name} の ${count} 件が使っているので、消せません`, `先に ${name} の ${field} を付け替えるか、消してください。`);
+        if (count) fail("refused", `Cannot delete: ${count} in ${name} refer to it`, `Change ${field} in ${name} or delete those first.`);
       }
   }
 
-  /** 台帳に付いた確認。どの操作を通っても、最後に変わった 1 件ずつに当てるので、抜け道がない。 */
+  /** Confirmations on a collection. They look at every record that ends up changed, whichever way it was written, so there is no way around. */
   private askForRows(tx: Tx) {
     if (tx.approver || tx.actor.kind === "system") return;
     const net = new Map<string, Entry>();
@@ -1016,7 +1024,7 @@ export class Shop {
       const ask = def.ask[verb];
       if (!ask || asked.has(`${collection}.${verb}`) || this.approves(tx.actor, [collection])) continue;
       const count = tx.asks.length;
-      this.maybeAsk(tx, { ask }, `${def.label ?? collection}の${this.opName(verb)}`, (params) =>
+      this.maybeAsk(tx, { ask }, `${verb} in ${collection}`, (params) =>
         scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" }, vars: { actor: actorVar(tx.actor), before: beforeVar(def, before) } }), { collection, id: record });
       if (tx.asks.length > count) asked.add(`${collection}.${verb}`);
     }
@@ -1035,7 +1043,7 @@ export class Shop {
     this.enqueue(tx);
   }
 
-  // ---- 伺い ----
+  // ---- Requests ----
 
   private readAsk(id: string): AskRow | null {
     const r = this.db.all("SELECT * FROM asks WHERE id = ?", id)[0];
@@ -1050,8 +1058,8 @@ export class Shop {
   }
 
   /**
-   * 認めてよい人か。AI は、どんな役割でも認められない。
-   * 自分の依頼を自分で認めることもできない。ただし、自分の AI が代わりに出した依頼は、本人が認めてよい。
+   * Whether this person may approve it. An AI never can, whatever its role.
+   * Nobody approves their own request, except one their own AI made for them.
    */
   private mayDecide(actor: Actor, ask: AskRow): boolean {
     if (actor.role !== "owner" && ask.actor.id === actor.id && ask.actor.kind === "person") return false;
@@ -1065,12 +1073,12 @@ export class Shop {
     return approve === true || (Array.isArray(approve) && subject.length > 0 && subject.every((s) => approve.includes(s)));
   }
 
-  /** 承認のページに出す 1 件。person がなければ、頼んだ側に見せてよい範囲だけを返し、隠した分があることを伝える。 */
+  /** One request for the confirmation page. Without person, only what the one who asked may see, and whether something was left out. */
   slip(id: string, person: Actor | null) {
     const ask = this.readAsk(id);
-    if (!ask) return failTo("noAsk", "not_found", "この伺いは見つかりません");
+    if (!ask) return failTo("noAsk", "not_found", "There is no such request");
     const full = person !== null && this.mayDecide(person, ask);
-    if (person && !full) return failTo("notYours", "forbidden", "この伺いは、あなたには決められません");
+    if (person && !full) return failTo("notYours", "forbidden", "You cannot decide this request");
     const by = ask.actor.kind === "public" ? ask.actor : (this.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
     const seen = full || this.runsShop({ ...by, role: ask.actor.role }) ? ask.preview : ask.preview.map((c) => this.previewFor(by, c));
     const bp = this.blueprint;
@@ -1105,7 +1113,7 @@ export class Shop {
 
   private opName(op: string): string {
     if (op.startsWith("run.")) return this.blueprint.actions?.[op.slice(4)]?.label ?? op.slice(4);
-    return { create: "作成", update: "変更", delete: "削除", undo: "取り消し", purge: "完全に消去", apply: "設計図の変更", save_member: "メンバーの登録", invite: "人を招く", issue_key: "鍵を作る", revoke_key: "鍵を止める" }[op] ?? op;
+    return voice("en").all[`op_${op}` as keyof Messages] ?? op;
   }
 
   asks(actor: Actor, input: Data) {
@@ -1127,11 +1135,11 @@ export class Shop {
         youCanDecide: decides && ask.state === "waiting",
       }];
     });
-    if (input.id && !asks.length) fail("not_found", `伺い「${String(input.id)}」は見つかりません`);
+    if (input.id && !asks.length) fail("not_found", `There is no request "${String(input.id)}"`);
     return { asks };
   }
 
-  /** 端末で本人を確かめた接続か。人ではなく、接続ごとに見る。長さは読むときに数えるので、縮めればすぐに効く。 */
+  /** Whether a device check opened this connection. It belongs to the connection, not the person. The length is counted when read, so making it shorter works at once. */
   sessionOf(connection: string | undefined): { member: string; until: string } | null {
     const row = connection ? this.db.all("SELECT member, proven_at, answered_at FROM sessions WHERE connection = ?", connection)[0] : undefined;
     if (!row) return null;
@@ -1154,7 +1162,7 @@ export class Shop {
     return String(this.db.all("SELECT lang FROM members WHERE id = ?", member)[0]?.lang ?? "");
   }
 
-  /** 本人を確かめた端末の持ち主と、接続の持ち主が同じときだけ、しばらく会話の中で答えられるようにする。 */
+  /** Lets a connection answer in the conversation for a while, only if the device and the connection belong to the same person. */
   startSession(person: Actor, connection: string, member: string) {
     if (person.kind !== "person" || person.id !== member || !this.sessionMs) return;
     const now = this.clock();
@@ -1165,33 +1173,33 @@ export class Shop {
     });
   }
 
-  /** 人が会話の中で答えた。延びるのはこのときだけで、AI が働いても延びない。 */
+  /** The person answered in the conversation. Only this extends the time, never what the AI does. */
   answered(connection: string) {
     this.db.all("UPDATE sessions SET answered_at = ? WHERE connection = ?", this.clock().toISOString(), connection);
   }
 
-  /** ページで伺いを認めたら、それを頼んだ接続を開く。 */
+  /** Approving on the page opens the connection that asked. */
   startAfter(id: string, person: Actor) {
     const by = this.readAsk(id)?.actor;
     if (by?.connection) this.startSession(person, by.connection, by.id);
   }
 
-  /** その人の、開いている接続をすべて閉じる。きつくするだけなので、AI からでも頼める。 */
+  /** Closes every open connection of the person. It only makes things stricter, so an AI may do it. */
   endSession(actor: Actor): Data {
     return this.db.tx(() => {
       const ended = this.db.all("DELETE FROM sessions WHERE member = ? RETURNING connection", actor.id).length;
       const now = this.clock();
       if (ended) this.db.all("INSERT INTO journal(tx,at,actor,op,after,agent) VALUES(?,?,?,'end_session',?,?)", newId("tx", now.getTime()), now.toISOString(), actor.id, JSON.stringify({ ended }), actor.kind === "agent" ? 1 : null);
-      return { ended, message: "次の確認では、はじめに端末で本人を確かめます。" };
+      return { ended, message: "The next confirmation starts with the person's device." };
     });
   }
 
-  /** この伺いに、この人が、この接続の会話の中で答えてよいか。 */
+  /** Whether this person may answer this request in the conversation of this connection. */
   chatty(id: string, person: Actor, connection: string | undefined): boolean {
     const ask = this.readAsk(id);
     if (!ask || ask.state !== "waiting" || !connection || ask.actor.connection !== connection || !this.mayDecide(person, ask)) return false;
     if (this.sessionOf(connection)?.member !== person.id || !this.sessionMs) return false;
-    // 鍵や招待は、認めた人にだけ見せる。会話の中に出すと、AI にも渡ってしまう。
+    // Keys and invitations are for the approver only. In the conversation the AI would see them too.
     if (ask.op === "issue_key" || ask.op === "invite") return false;
     const bp = this.blueprint;
     if (ask.subject.some((s) => bp.actions?.[s]?.faceId || bp.collections[s]?.faceId)) return false;
@@ -1207,10 +1215,10 @@ export class Shop {
     const { id, approve, note } = input as { id: string; approve: boolean; note?: string };
     const ask = this.readAsk(id);
     if (!ask || (!this.mayDecide(actor, ask) && ask.actor.id !== actor.id && !this.runsShop(actor)))
-      return failTo("noAsk", "not_found", `伺い「${id}」は見つかりません`);
+      return failTo("noAsk", "not_found", `There is no request "${id}"`);
     if (!this.mayDecide(actor, ask))
-      return failTo("notYours", "forbidden", "この伺いを決めることはできません", actor.kind === "person" ? undefined : "決められるのは人だけです。担当の人に頼んでください。");
-    if (ask.state !== "waiting") return failTo("decided", "conflict", `この伺いは、もう決まっています（${ask.state}）`);
+      return failTo("notYours", "forbidden", "You cannot decide this request", actor.kind === "person" ? undefined : "Only a person can decide. Ask the one in charge.");
+    if (ask.state !== "waiting") return failTo("decided", "conflict", `This request is already decided (${ask.state})`);
     const settle = (state: string, result: unknown = null) =>
       this.db.all(
         "UPDATE asks SET proof=?, state=?, decided_by=?, decided_at=?, note=?, result=? WHERE id=?",
@@ -1223,8 +1231,8 @@ export class Shop {
     try {
       return this.db.tx(() => {
         const requester = ask.actor.kind === "public" ? ask.actor : this.member(ask.actor.id, ask.actor.kind);
-        if (!requester) return fail("refused", "頼んだ人は、もうこの店のメンバーではありません");
-        // 持ち主の AI は番頭として頼む。実行も番頭の立場で行う。
+        if (!requester) return fail("refused", "The one who asked is no longer a member of this shop");
+        // The owner's AI asks as banto, and it runs as banto too.
         const as: Actor = { ...requester, role: ask.actor.role === "banto" && requester.role === "owner" ? "banto" : requester.role };
         const tx: Tx = {
           id: newId("tx", this.clock().getTime()), now: this.clock(), actor: as, op: ask.op, reason: ask.reason,
@@ -1234,7 +1242,7 @@ export class Shop {
         this.settle(tx);
         this.assertSame(ask, tx);
         this.commit(tx);
-        // 新しい鍵は、認めた人にだけ、この 1 度だけ見せる。頼んだ AI が後で読める場所には残さない。
+        // A new key is shown to the approver once, and never kept where the AI that asked could read it.
         const { key, ...rest } = result;
         settle("approved", { ...rest, tx: tx.id });
         return { ask: id, state: "approved", result: { ...result, tx: tx.id } };
@@ -1242,9 +1250,9 @@ export class Shop {
     } catch (e) {
       this.loaded = null;
       if (!(e instanceof BantoError) || e.code === "internal") throw e;
-      // 認めた内容のままでは実行できない。伺いを閉じ、理由を頼んだ側にも残す。
+      // It cannot run as approved. Close the request and leave the reason for the one who asked.
       this.db.tx(() => settle("failed", e.toJSON()));
-      throw new BantoError(e.code, `実行できませんでした: ${e.message}`, "何も変えていません。必要なら、頼んだ側から改めて伺いを出してください。", e.details, e.say);
+      throw new BantoError(e.code, `It could not run: ${e.message}`, "Nothing changed. If it is still needed, ask again.", e.details, e.say);
     }
   }
 
@@ -1252,7 +1260,7 @@ export class Shop {
     const { input } = ask;
     if (ask.op.startsWith("run.")) {
       const action = ask.op.slice(4);
-      const grant = this.runGrant(tx.actor, action) ?? fail("refused", "頼んだ人には、もうこの操作の権限がありません");
+      const grant = this.runGrant(tx.actor, action) ?? fail("refused", "The one who asked may no longer run this action");
       return this.perform(tx, action, grant, input.id as string | undefined, input.version, (input.input as Data | undefined) ?? {});
     }
     const collection = input.collection as string;
@@ -1288,14 +1296,14 @@ export class Shop {
       case "revoke_key":
         return this.dropKey(tx, input);
       case "apply":
-        if (ask.basis.rev !== this.rev) return fail("conflict", "伺いの後に、設計図が変わりました");
+        if (ask.basis.rev !== this.rev) return fail("conflict", "The blueprint changed after this was asked");
         return this.install(tx, input);
       default:
-        return fail("internal", `伺いにできない操作です: ${ask.op}`);
+        return fail("internal", `This cannot be a request: ${ask.op}`);
     }
   }
 
-  /** 人が見て認めた変化と、いま起きる変化が同じか。時刻と新しい id の違いだけを許す。 */
+  /** Whether what happens now is what the person saw. Only times and new ids may differ. */
   private assertSame(ask: AskRow, tx: Tx) {
     const then = new Date(ask.basis.now);
     const ids = (entries: Entry[]) => [...new Set(entries.filter((e) => e.version === 1).map((e) => e.record))];
@@ -1315,13 +1323,13 @@ export class Shop {
       return Array.isArray(a) === Array.isArray(b) && [...keys].every((k) => equal((a as Data)[k], (b as Data)[k]));
     };
     if (!equal(ask.basis.entries, tx.entries))
-      failTo("changed", "conflict", "伺いの後にデータが変わり、認めた内容と違う結果になります");
+      failTo("changed", "conflict", "The data changed after this was asked, so the result would differ from what was approved");
   }
 
-  // ---- 帳簿 ----
+  // ---- Journal ----
 
   journal(actor: Actor, input: Data) {
-    if (!this.runsShop(actor) && !this.role(actor)?.journal) fail("forbidden", "帳簿を見る権限がありません");
+    if (!this.runsShop(actor) && !this.role(actor)?.journal) fail("forbidden", "You may not read the journal");
     const { collection, id, tx, by, before } = input as { collection?: string; id?: string; tx?: string; by?: string; before?: number };
     const limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX);
     const where: string[] = [];
@@ -1359,22 +1367,22 @@ export class Shop {
 
   undo(actor: Actor, input: Data, options: WriteOptions) {
     const id = String(input.tx);
-    if (!this.runsShop(actor) && !this.role(actor)?.undo) fail("forbidden", "取り消す権限がありません");
+    if (!this.runsShop(actor) && !this.role(actor)?.undo) fail("forbidden", "You may not undo");
     return this.write(actor, "undo", input, options, (tx) => {
       const first = this.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0];
       const own = first?.actor === actor.id;
-      if (!first || (!own && !this.runsShop(actor))) return fail("not_found", `取引「${id}」は見つかりません`);
-      // 取り消しも帳簿に残り、もう一度戻せる。人が決めたことだけは、人に聞かずに覆さない。
-      if (!this.isOwner(actor) && first.approver) tx.asks.push("人が認めた取引の取り消し");
+      if (!first || (!own && !this.runsShop(actor))) return fail("not_found", `There is no transaction "${id}"`);
+      // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
+      if (!this.isOwner(actor) && first.approver) tx.asks.push("undoing what a person approved");
       return this.revert(tx, id);
     });
   }
 
   private revert(tx: Tx, id: string): Data {
     const rows = this.db.all("SELECT * FROM journal WHERE tx = ? ORDER BY seq", id);
-    if (!rows.length) return fail("not_found", `取引「${id}」は見つかりません`);
+    if (!rows.length) return fail("not_found", `There is no transaction "${id}"`);
     if (rows.some((r) => !r.collection))
-      return fail("refused", "設計図やメンバーの変更は、undo では戻せません", "設計図は apply の revision に前の番号を渡すと戻せます。");
+      return fail("refused", "undo does not work on the blueprint or members", "To go back to an earlier blueprint, pass its number as revision to apply.");
     const spans = new Map<string, { first: SqlRow; last: SqlRow }>();
     for (const r of rows) {
       const key = `${r.collection}/${r.record}`;
@@ -1382,20 +1390,20 @@ export class Shop {
     }
     for (const { first, last } of spans.values()) {
       const collection = String(last.collection);
-      if (!this.blueprint.collections[collection]) return fail("refused", `コレクション「${collection}」は、いまの設計図にありません`);
+      if (!this.blueprint.collections[collection]) return fail("refused", `The blueprint no longer has the collection "${collection}"`);
       const row = this.raw(collection, last.record);
       if (!row || row.version !== last.version)
-        return fail("conflict", `${collection} の「${last.record}」は、その後さらに変わっています`, "新しい取引から順に取り消すか、update で直してください。");
+        return fail("conflict", `"${last.record}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
       this.put(tx, collection, row.id, row, first.before ? (JSON.parse(String(first.before)) as Data) : null);
     }
     return { undone: id, records: spans.size };
   }
 
-  /** 個人情報の消去など、帳簿からも中身を消す必要があるときに使う。戻せない。 */
+  /** For when the content must go from the journal too, such as erasing personal data. Cannot be undone. */
   purge(actor: Actor, input: Data, options: WriteOptions) {
-    if (!this.runsShop(actor)) fail("forbidden", "完全に消す権限がありません");
+    if (!this.runsShop(actor)) fail("forbidden", "You may not purge");
     return this.write(actor, "purge", input, options, (tx) => {
-      if (!this.isOwner(actor)) tx.asks.push("戻せない消去");
+      if (!this.isOwner(actor)) tx.asks.push("deleting for good");
       return this.erase(tx, input.collection as string, input.id as string);
     });
   }
@@ -1403,12 +1411,12 @@ export class Shop {
   private erase(tx: Tx, collection: string, id: string): Data {
     this.collection(collection);
     const row = this.raw(collection, id);
-    if (!row) return fail("not_found", `${collection} に「${id}」は見つかりません`);
-    if (!row.deletedAt) return fail("refused", "先に delete で消してください", "delete は戻せます。purge は戻せません。");
+    if (!row) return fail("not_found", `There is no "${id}" in ${collection}`);
+    if (!row.deletedAt) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
     const files = this.filesIn(collection, row.data).map((f) => f.file).filter((f) => !this.shown(f));
     this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
     this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id);
-    // いま認められようとしている purge の伺いだけは、結果を書き込むので残す。
+    // The request that is running this purge stays, because its result is written to it.
     this.db.all("DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND instr(basis, ?) > 0", id);
     this.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id);
     this.db.all("DELETE FROM outbox WHERE instr(body, ?) > 0", id);
@@ -1419,27 +1427,27 @@ export class Shop {
     return { purged: id };
   }
 
-  // ---- 設計図の変更 ----
+  // ---- Changing the blueprint ----
 
   private next(input: Data): Blueprint {
     if (input.revision !== undefined) {
       const row = this.db.all("SELECT body FROM blueprints WHERE rev = ?", Number(input.revision))[0];
-      if (!row) return fail("not_found", `設計図の ${String(input.revision)} 版はありません`);
+      if (!row) return fail("not_found", `There is no revision ${String(input.revision)} of the blueprint`);
       return validate(JSON.parse(String(row.body)), this.plugins);
     }
-    if (!input.blueprint === !input.patch) return fail("invalid", "blueprint（全体）か patch（差分）の、どちらか 1 つが必要です");
+    if (!input.blueprint === !input.patch) return fail("invalid", "Send either blueprint (all of it) or patch (what changes)");
     const base = this.renamed(this.blueprint, (input.rename as Record<string, string> | undefined) ?? {});
     return validate(input.blueprint ?? mergePatch(base, input.patch), this.plugins);
   }
 
-  /** rename に書いた項目を、いまの設計図の上で先に改名する。patch は新しい名前で書ける。 */
+  /** Renames fields in the current blueprint first, so that patch can use the new names. */
   private renamed(bp: Blueprint, rename: Record<string, string>): Blueprint {
     const out = structuredClone(bp);
     for (const [from, to] of Object.entries(rename)) {
       const [collection, field] = from.split(".") as [string, string];
       const fields = out.collections[collection]?.fields;
       if (!fields?.[field] || !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(to) || fields[to])
-        return fail("invalid", `rename の「${from}」→「${to}」はできません`, '{"customers.tel": "phone"} のように、いまある項目と、まだない名前を書きます。');
+        return fail("invalid", `Cannot rename "${from}" to "${to}"`, 'Write a field that exists and a name that does not, like {"customers.tel": "phone"}.');
       out.collections[collection]!.fields = Object.fromEntries(
         Object.entries(fields).map(([n, f]) => [n === field ? to : n, f]));
     }
@@ -1451,7 +1459,7 @@ export class Shop {
       ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: false })),
       ...diff(this.renamed(this.blueprint, rename), next, this.plugins),
     ];
-    // すでにあるデータが新しい形に合わない件数。止めはしないが、次にその 1 件を書くときに直す必要がある。
+    // How many records do not fit the new shape. This stops nothing, but each must be fixed the next time it is written.
     const misfits: Data[] = [];
     for (const [name, c] of Object.entries(next.collections)) {
       const old = this.blueprint.collections[name];
@@ -1476,7 +1484,7 @@ export class Shop {
   }
 
   plan(actor: Actor, input: Data) {
-    if (!this.runsShop(actor)) fail("forbidden", "設計図を変える権限がありません");
+    if (!this.runsShop(actor)) fail("forbidden", "You may not change the blueprint");
     const next = this.next(input);
     const { changes, misfits } = this.survey(next, (input.rename as Record<string, string>) ?? {});
     const notes = this.notesOn(next);
@@ -1486,17 +1494,17 @@ export class Shop {
     };
   }
 
-  /** 空の店の最初の設計図は、守るものがまだないので、そのまま通す。 */
+  /** The first blueprint of an empty shop goes through: there is nothing to protect yet. */
   private needsOwner(changes: Change[]) {
     return this.rev > 0 && changes.some((c) => c.careful);
   }
 
   apply(actor: Actor, input: Data, options: WriteOptions) {
-    if (!this.runsShop(actor)) fail("forbidden", "設計図を変える権限がありません");
+    if (!this.runsShop(actor)) fail("forbidden", "You may not change the blueprint");
     return this.write(actor, "apply", input, options, (tx) => {
       const base = input.baseRevision;
       if (base !== undefined && base !== this.rev)
-        fail("conflict", `設計図は、もう ${this.rev} 版に進んでいます`, "blueprint で読み直してください。");
+        fail("conflict", `The blueprint is already at revision ${this.rev}`, "Read it again with blueprint.");
       return this.install(tx, input);
     });
   }
@@ -1507,7 +1515,7 @@ export class Shop {
     const { changes, misfits } = this.survey(next, rename);
     if (!changes.length) return { revision: this.rev, changes, misfits };
     if (!this.isOwner(tx.actor) && !tx.approver && this.needsOwner(changes))
-      tx.asks.push(...changes.filter((c) => c.careful).map((c) => `設計図: ${c.path} を${{ add: "追加", change: "変更", remove: "削除" }[c.kind]}`));
+      tx.asks.push(...changes.filter((c) => c.careful).map((c) => `blueprint: ${c.kind} ${c.path}`));
     for (const [from, to] of Object.entries(rename)) {
       const [collection, field] = from.split(".") as [string, string];
       const move = (col: string) =>
@@ -1520,7 +1528,7 @@ export class Shop {
     }
     const rev = this.rev + 1;
     const body = JSON.stringify(next);
-    if (Buffer.byteLength(body) > 1_500_000) fail("too_large", "設計図は、ページを含めて 1.5 MB までです", "写真や大きな部品は upload でファイルにして、/files/<id> で使ってください。");
+    if (Buffer.byteLength(body) > 1_500_000) fail("too_large", "The blueprint can be at most 1.5 MB, pages included", "Upload pictures and large parts as files and use them as /files/<id>.");
     this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", rev, tx.now.toISOString(), tx.actor.id, tx.reason, body);
     createCollections(this.db, next);
     this.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
@@ -1532,10 +1540,10 @@ export class Shop {
   }
 
   readBlueprint(actor: Actor, input: Data) {
-    if (!this.runsShop(actor)) fail("forbidden", "設計図を見る権限がありません");
+    if (!this.runsShop(actor)) fail("forbidden", "You may not read the blueprint");
     if (typeof input.path === "string") {
       const from = input.revision === undefined ? this.blueprint : this.revision(Number(input.revision));
-      // 名前に「.」が入ることもある（/feed.xml）。残り全部が名前なら、それを使う。
+      // A name can contain "." (/feed.xml). If all the rest is a name, use it.
       let value: unknown = from;
       for (let rest = input.path; rest && value !== undefined; ) {
         const own = (key: string) => value !== null && typeof value === "object" && Object.hasOwn(value, key);
@@ -1543,7 +1551,7 @@ export class Shop {
         value = own(key) ? (value as Data)[key] : undefined;
         rest = rest.slice(key.length + 1);
       }
-      if (value === undefined) return fail("not_found", `設計図に ${input.path} はありません`);
+      if (value === undefined) return fail("not_found", `The blueprint has no ${input.path}`);
       return { revision: input.revision ?? this.rev, path: input.path, value };
     }
     if (input.revision === undefined) {
@@ -1555,11 +1563,11 @@ export class Shop {
 
   private revision(rev: number): Blueprint {
     const row = this.db.all("SELECT body FROM blueprints WHERE rev = ?", rev)[0];
-    if (!row) return fail("not_found", `設計図の ${rev} 版はありません`);
+    if (!row) return fail("not_found", `There is no revision ${rev} of the blueprint`);
     return JSON.parse(String(row.body)) as Blueprint;
   }
 
-  // ---- メンバーと鍵 ----
+  // ---- Members and keys ----
 
   member(id: string, as?: Kind): Actor | null {
     const r = this.db.all("SELECT * FROM members WHERE id = ? AND disabled = 0", id)[0];
@@ -1567,11 +1575,11 @@ export class Shop {
   }
 
   private onlyOwner(actor: Actor) {
-    if (actor.role !== "owner" || actor.kind !== "person") fail("forbidden", "メンバーと鍵を扱えるのは、店の持ち主（owner の人）だけです");
+    if (actor.role !== "owner" || actor.kind !== "person") fail("forbidden", "Only the owner, a person, can manage members and keys");
   }
 
   members(actor: Actor) {
-    if (!this.runsShop(actor)) fail("forbidden", "メンバーを見る権限がありません");
+    if (!this.runsShop(actor)) fail("forbidden", "You may not see the members");
     const keys = this.db.all(`SELECT id, member, label, scope, created_at, expires_at, revoked_at FROM keys
       UNION ALL SELECT id, member, label, 'device', created_at, NULL, NULL FROM passkeys ORDER BY created_at`);
     return {
@@ -1585,7 +1593,7 @@ export class Shop {
     };
   }
 
-  /** 人と鍵のことは、番頭にも頼める。ただし、必ず持ち主が認める。自分や仲間の力を、AI だけで増やせないように。 */
+  /** banto can be asked to manage people and keys, but the owner always approves. An AI must not give itself or others more power. */
   private entrust(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data) {
     if (actor.role !== "banto") this.onlyOwner(actor);
     return this.write(actor, op, input, options, (tx) => {
@@ -1604,7 +1612,7 @@ export class Shop {
     return { member };
   }
 
-  /** 人を招く。渡すのは、端末を 1 台だけ登録できる、期限つきのリンクの元。 */
+  /** Invites a person. Makes the secret of a link that registers one device and expires. */
   invite(actor: Actor, input: Data, options: WriteOptions) {
     const { requestId: _, ...rest } = options;
     return this.entrust(actor, "invite", input, rest, (tx) => this.keepInvite(tx, input));
@@ -1612,23 +1620,23 @@ export class Shop {
 
   private keepInvite(tx: Tx, input: Data): Data {
     const member = this.member(String(input.member));
-    if (member?.kind !== "person") return fail("refused", "招けるのは、登録した人だけです", "先に save_member で、kind を person にして登録してください。");
-    const key = this.newKey(member.id, "招待", "join", 3);
+    if (member?.kind !== "person") return fail("refused", "Only a person who is a member can be invited", "Add them first with save_member, with kind set to person.");
+    const key = this.newKey(member.id, "invitation", "join", 3);
     tx.notes.push({ invited: key.id, member: member.id, name: member.name, role: member.role });
     return { ...key, member: member.id, invite: true };
   }
 
   private putMember(input: Data) {
     const id = String(input.id);
-    if (!MEMBER_ID.test(id) || ["public", "system"].includes(id)) fail("invalid", "メンバーの id は、小文字の英数字と - _ で 40 文字までです");
+    if (!MEMBER_ID.test(id) || ["public", "system"].includes(id)) fail("invalid", "A member id uses lowercase letters, digits, - and _, up to 40 characters");
     const old = this.db.all("SELECT * FROM members WHERE id = ?", id)[0];
     const role = String(input.role ?? old?.role ?? "");
     const kind = String(input.kind ?? old?.kind ?? "person");
     const disabled = input.disabled ?? Boolean(old?.disabled);
-    if (!["person", "agent"].includes(kind)) fail("invalid", "kind は person（人）か agent（AI やプログラム）です");
+    if (!["person", "agent"].includes(kind)) fail("invalid", "kind is person, or agent for an AI or a program");
     if (!["owner", "banto"].includes(role) && !Object.hasOwn(this.blueprint.roles ?? {}, role))
-      fail("invalid", `役割「${role}」はありません`, `使える役割: ${["owner", "banto", ...Object.keys(this.blueprint.roles ?? {})].join(", ")}`);
-    if (role === "owner" && kind === "agent") fail("invalid", "AI を owner にはできません", "店を任せる AI の役割は banto です。");
+      fail("invalid", `There is no role "${role}"`, `Roles you can use: ${["owner", "banto", ...Object.keys(this.blueprint.roles ?? {})].join(", ")}`);
+    if (role === "owner" && kind === "agent") fail("invalid", "An AI cannot be owner", "The role of the AI that runs the shop is banto.");
     const member = { id, name: String(input.name ?? old?.name ?? id).slice(0, 100), role, kind, disabled: disabled === true };
     this.db.all(
       `INSERT INTO members(id,name,role,kind,disabled,created_at) VALUES(?,?,?,?,?,?)
@@ -1636,12 +1644,12 @@ export class Shop {
       id, member.name, role, kind, member.disabled ? 1 : 0, this.clock().toISOString(),
     );
     if (!this.db.all("SELECT 1 FROM members WHERE role = 'owner' AND disabled = 0").length)
-      fail("refused", "owner が 1 人もいなくなる変更はできません");
+      fail("refused", "This would leave the shop without an owner");
     return member;
   }
 
   issueKey(actor: Actor, input: Data, options: WriteOptions) {
-    const { requestId: _, ...rest } = options; // 鍵の本文を requests に残さない
+    const { requestId: _, ...rest } = options; // the key itself must not stay in requests
     return this.entrust(actor, "issue_key", input, rest, (tx) => this.keepKey(tx, input));
   }
 
@@ -1649,11 +1657,11 @@ export class Shop {
     const days = input.days === undefined ? null : Number(input.days);
     const key = this.newKey(String(input.member), (input.label as string) ?? null, "all", days);
     tx.notes.push({ issuedKey: key.id, member: input.member });
-    return { ...key, message: "この鍵が表示されるのは、いまだけです。" };
+    return { ...key, message: "This key is shown only now." };
   }
 
   newKey(member: string, label: string | null, scope: "all" | "mcp" | "join", days: number | null) {
-    if (!this.member(member)) return fail("not_found", `メンバー「${member}」は見つかりません`);
+    if (!this.member(member)) return fail("not_found", `There is no member "${member}"`);
     const id = newId("key", this.clock().getTime());
     const secret = newSecret("bnt");
     const now = this.clock();
@@ -1669,25 +1677,25 @@ export class Shop {
     return this.entrust(actor, "revoke_key", input, options, (tx) => this.dropKey(tx, input));
   }
 
-  /** 鍵と、登録した端末は、どちらも同じ「鍵」として止める。 */
+  /** Keys and registered devices are both stopped here. */
   private dropKey(tx: Tx, input: Data): Data {
     const id = String(input.id);
     const row = this.db.all("UPDATE keys SET revoked_at = coalesce(revoked_at, ?) WHERE id = ? RETURNING member", this.clock().toISOString(), id)[0]
       ?? this.db.all("DELETE FROM passkeys WHERE id = ? RETURNING member", id)[0];
-    if (!row) return fail("not_found", `鍵「${id}」は見つかりません`);
+    if (!row) return fail("not_found", `There is no key "${id}"`);
     this.db.all("DELETE FROM sessions WHERE connection = ?", id);
     tx.notes.push({ revokedKey: id, member: row.member });
     return { revoked: id };
   }
 
-  /** 登録した端末（パスキー）。site は登録した場所の名前で、店の引っ越し先では使えない。 */
+  /** Registered devices (passkeys). site is where it was registered; it does not work once the shop has moved. */
   addPasskey(member: Actor, passkey: { id: string; publicKey: string; site: string; label: string }, invite: string) {
-    if (member.kind !== "person") return fail("forbidden", "端末を登録できるのは、人だけです");
+    if (member.kind !== "person") return fail("forbidden", "Only a person can register a device");
     return this.db.tx(() => {
-      if (this.db.all("SELECT 1 FROM passkeys WHERE id = ?", passkey.id).length) failTo("joinedAlready", "refused", "この端末は、もう登録されています");
+      if (this.db.all("SELECT 1 FROM passkeys WHERE id = ?", passkey.id).length) failTo("joinedAlready", "refused", "This device is already registered");
       this.db.all("INSERT INTO passkeys(id,member,public_key,site,label,created_at) VALUES(?,?,?,?,?,?)",
         passkey.id, member.id, passkey.publicKey, passkey.site, passkey.label.slice(0, 80), this.clock().toISOString());
-      // 招待は 1 度だけ。
+      // An invitation works once.
       this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND scope = 'join'", this.clock().toISOString(), sha256(invite));
       return { registered: member.name };
     });
@@ -1703,7 +1711,7 @@ export class Shop {
     return this.db.all("SELECT 1 FROM passkeys WHERE site = ? LIMIT 1", site).length > 0;
   }
 
-  /** 店の場所。通知の中に承認のリンクを書くために、本人だと分かった相手が使った URL を覚える。 */
+  /** Where the shop is. Remembers the URL used by someone we know, to put links in messages. */
   get base(): string {
     return String(this.db.all("SELECT value FROM meta WHERE key = 'base'")[0]?.value ?? "");
   }
@@ -1711,21 +1719,21 @@ export class Shop {
     if (url !== this.base) this.db.all("INSERT INTO meta(key,value) VALUES('base',?1) ON CONFLICT(key) DO UPDATE SET value = ?1", url);
   }
 
-  /** 鍵から、誰かを決める。リクエストの中の名乗りは使わない。 */
+  /** The key decides who it is. What a request says about itself does not count. */
   authenticate(secret: string): { actor: Actor; scope: string } {
     const row = this.db.all("SELECT id, member, scope FROM keys WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", sha256(secret), this.clock().toISOString())[0];
     const actor = row ? this.member(String(row.member)) : null;
-    if (!row || !actor) return failTo("badKey", "unauthorized", "この鍵は使えません", "鍵が正しいか、期限が切れていないかを確かめてください。");
+    if (!row || !actor) return failTo("badKey", "unauthorized", "This key does not work", "Check that it is right and has not expired.");
     return { actor: { ...actor, connection: String(row.id) }, scope: String(row.scope) };
   }
 
-  /** 最初の 1 回だけ、持ち主と番頭の鍵を作る。 */
-  open(owner = "旦那"): { owner: string; banto: string; invite: string } {
+  /** Makes the keys of the owner and banto, once. */
+  open(owner = "Owner"): { owner: string; banto: string; invite: string } {
     return this.db.tx(() => {
-      if (this.db.all("SELECT 1 FROM members LIMIT 1").length) fail("refused", "この店は、もう開いています");
+      if (this.db.all("SELECT 1 FROM members LIMIT 1").length) fail("refused", "This shop is already open");
       this.putMember({ id: "owner", name: owner, role: "owner", kind: "person" });
-      this.putMember({ id: "banto", name: "番頭", role: "banto", kind: "agent" });
-      return { owner: this.newKey("owner", "最初の鍵", "all", null).key, banto: this.newKey("banto", "最初の鍵", "all", null).key, invite: this.newKey("owner", "最初の招待", "join", 3).key };
+      this.putMember({ id: "banto", name: "Banto", role: "banto", kind: "agent" });
+      return { owner: this.newKey("owner", "first key", "all", null).key, banto: this.newKey("banto", "first key", "all", null).key, invite: this.newKey("owner", "first invitation", "join", 3).key };
     });
   }
 
@@ -1733,7 +1741,7 @@ export class Shop {
     return this.db.all("SELECT 1 FROM members LIMIT 1").length > 0;
   }
 
-  // ---- ファイル ----
+  // ---- Files ----
 
   canUpload(actor: Actor) {
     return this.runsShop(actor) || this.role(actor)?.upload === true;
@@ -1745,11 +1753,11 @@ export class Shop {
   }
 
   assertUpload(actor: Actor) {
-    if (!this.canUpload(actor)) fail("forbidden", "ファイルを送る権限がありません");
+    if (!this.canUpload(actor)) fail("forbidden", "You may not upload files");
     this.countWrite(actor);
   }
 
-  /** ファイルは、それを載せているレコードの、その項目が読める人に見える。送った本人にも見える。 */
+  /** A file is visible to whoever can read the field that uses it, and to the one who uploaded it. */
   canOpen(actor: Actor, id: string): boolean {
     if (this.runsShop(actor)) return true;
     const own = this.db.all("SELECT by, at FROM files WHERE id = ?", id)[0];
@@ -1763,7 +1771,7 @@ export class Shop {
     });
   }
 
-  /** 部品が見せているファイル。サイトのページに書いた写真など、誰にでも見えるもの。 */
+  /** Files a plugin shows to everyone, such as pictures on a page of the site. */
   private shown(id: string) {
     return active(this.plugins, this.blueprint).some(({ plugin, config }) => plugin.shows?.(config, id));
   }
@@ -1774,11 +1782,11 @@ export class Shop {
 
   file(actor: Actor, id: string) {
     const r = this.db.all("SELECT * FROM files WHERE id = ? AND gone = 0", id)[0];
-    if (!r || !this.canOpen(actor, id)) return fail("not_found", `ファイル「${id}」は見つかりません`);
+    if (!r || !this.canOpen(actor, id)) return fail("not_found", `There is no file "${id}"`);
     return { id, name: String(r.name), type: String(r.type), size: Number(r.size) };
   }
 
-  /** 人が見るための、15 分で切れるリンク。鍵を持たないブラウザでも、この 1 つだけが開ける。 */
+  /** A link for a person, good for 15 minutes. A browser without a key can open this one file. */
   fileLink(actor: Actor, id: string) {
     const { name, type } = this.file(actor, id);
     const until = this.clock().getTime() + 15 * 60_000;
@@ -1791,13 +1799,13 @@ export class Shop {
     const right = Buffer.from(this.fileSign(id, until));
     const given = Buffer.from(sign);
     if (!(until > this.clock().getTime()) || right.length !== given.length || !timingSafeEqual(right, given))
-      return fail("not_found", "このリンクは、もう使えません");
+      return fail("not_found", "This link no longer works");
     return this.file(SYSTEM_ACTOR, id);
   }
 
   /**
-   * 7 日たっても、どこにも載らなかったアップロードを片付ける。
-   * 一度でも載ったものは、undo や前の版で戻せるように残す。調べるのは 1 つにつき 1 度だけ。
+   * Clears uploads that nothing has used for 7 days.
+   * Anything used even once stays, so that undo and earlier versions work. Each is looked at once.
    */
   private sweepFiles(now: Date) {
     const old = new Date(now.getTime() - UNUSED_FILE_MS).toISOString();
@@ -1819,9 +1827,9 @@ export class Shop {
     this.db.all("DELETE FROM files WHERE id = ? AND gone = 1", id);
   }
 
-  // ---- 通知と定期実行 ----
+  // ---- Messages and jobs ----
 
-  /** 通知は、変更と同じ取引の中で送信待ちに入れる。変更だけ、通知だけが残ることはない。 */
+  /** Messages are queued in the same transaction as the change. There is never one without the other. */
   private enqueue(tx: Pick<Tx, "events" | "now" | "actor" | "id">, ask?: Data) {
     const hooks = Object.entries(this.blueprint.hooks ?? {});
     if (!hooks.length) return;
@@ -1861,7 +1869,7 @@ export class Shop {
   }
 
   dueMessages() {
-    // 配送中に落ちても 2 分後に再開できるよう、取り出した時点で次の時刻を先に進める。
+    // The next attempt is set when a message is taken, so delivery goes on after 2 minutes even if we stop halfway.
     const now = this.clock();
     return this.db.tx(() =>
       this.db.all(
@@ -1880,11 +1888,11 @@ export class Shop {
   }
 
   messages(actor: Actor) {
-    if (!this.runsShop(actor)) fail("forbidden", "通知の状況を見る権限がありません");
+    if (!this.runsShop(actor)) fail("forbidden", "You may not see the messages");
     return { messages: this.db.all("SELECT id, at, hook, state, attempts, next_at AS nextAt, error FROM outbox ORDER BY id DESC LIMIT 100") };
   }
 
-  /** 期限の来た定期実行を進める。1 件ずつ別の取引にし、断られた 1 件が残りを止めないようにする。 */
+  /** Runs the jobs that are due. Each record is its own transaction, so one refusal does not stop the rest. */
   tick() {
     const now = this.clock();
     for (const due of this.db.all("SELECT name FROM jobs WHERE next_at <= ?", now.toISOString())) {
@@ -1901,13 +1909,13 @@ export class Shop {
       }
       for (const id of ids) {
         try {
-          this.run(SYSTEM_ACTOR, { action: job.run, ...(id ? { id } : {}) }, { reason: `定期実行 ${name}` });
+          this.run(SYSTEM_ACTOR, { action: job.run, ...(id ? { id } : {}) }, { reason: `Job ${name}` });
         } catch (e) {
           if (!(e instanceof BantoError)) throw e;
           errors.push(`${id ?? job.run}: ${e.message}`);
         }
       }
-      // 200 件で切れたときは、次の周期を待たずに続ける。条件が変わらない操作でも、休みなく回り続けないよう 1 分は空ける。
+      // After 200 records go on without waiting for the next round, but leave a minute, so that an action that never changes its own condition does not spin.
       const every = duration(job.every)!;
       const wait = ids.length === 200 && !errors.length ? Math.min(every, 60_000) : every;
       this.db.all("UPDATE jobs SET next_at = ?, error = ? WHERE name = ?", new Date(now.getTime() + wait).toISOString(), errors.slice(0, 5).join(" / ") || null, name);
@@ -1921,7 +1929,7 @@ export class Shop {
     this.sweepFiles(now);
   }
 
-  /** 次に tick や配送が必要になる時刻。Cloudflare ではこの時刻に自分を起こす。 */
+  /** When a tick or a delivery is next needed. On Cloudflare the shop wakes itself then. */
   nextWake(): number | null {
     const row = this.db.all(
       "SELECT min(at) at FROM (SELECT min(next_at) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT max(at) FROM (SELECT CASE WHEN count(*) THEN ? END at FROM files WHERE gone = 1))",
@@ -1932,13 +1940,13 @@ export class Shop {
     return times.length ? Math.min(...times) : null;
   }
 
-  // ---- 引っ越し ----
+  // ---- Moving ----
 
-  /** 引っ越しで、台帳にはあるのに中身がまだないファイルを受け取ってよいか。 */
+  /** Whether to accept a file that is on record but whose content has not arrived yet. */
   awaits(actor: Actor, id: string, size: number) {
     this.onlyOwner(actor);
     const info = this.file(actor, id);
-    if (info.size !== size) fail("invalid", `ファイルの大きさが台帳と違います（台帳は ${info.size}、届いたのは ${size}）`);
+    if (info.size !== size) fail("invalid", `The file size differs from the record (${info.size} on record, ${size} received)`);
     return info;
   }
 
@@ -1946,24 +1954,24 @@ export class Shop {
     this.onlyOwner(actor);
     const tables = [...SYSTEM_TABLES, ...Object.keys(this.blueprint.collections).map((c) => `c_${c}`)];
     if (input.table === undefined) return { tables };
-    if (!tables.includes(String(input.table) as never)) return fail("not_found", "その表はありません");
+    if (!tables.includes(String(input.table) as never)) return fail("not_found", "There is no such table");
     const offset = Math.max(0, Math.trunc(Number(input.offset ?? 0)));
     const rows = this.db.all(`SELECT * FROM "${String(input.table)}" ORDER BY rowid LIMIT ${PAGE_MAX} OFFSET ${offset}`);
     return { table: input.table, rows, next: rows.length === PAGE_MAX ? offset + PAGE_MAX : null };
   }
 
-  /** 空の店にだけ読み込む。鍵の照合用の値も移るので、配った鍵は引っ越し先でもそのまま使える。 */
+  /** Only loads into an empty shop. The hashes of the keys move too, so the keys people have keep working. */
   load(actor: Actor, input: Data) {
     this.onlyOwner(actor);
     const tables = input.tables as Record<string, SqlRow[]>;
     const done = this.db.tx(() => {
       const busy = this.rev > 0;
-      if (busy) return fail("refused", "すでに設計図のある店には読み込めません", "新しい店を用意してください。");
+      if (busy) return fail("refused", "Cannot load into a shop that already has a blueprint", "Start with a new shop.");
       const insert = (name: string, rows: SqlRow[]) => {
         const known = new Set(this.db.all(`SELECT name FROM pragma_table_info(?)`, name).map((r) => String(r.name)));
         for (const row of rows) {
           const columns = Object.keys(row);
-          if (columns.some((c) => !known.has(c))) fail("invalid", `${name} に知らない列があります`);
+          if (columns.some((c) => !known.has(c))) fail("invalid", `${name} has an unknown column`);
           this.db.all(`INSERT OR REPLACE INTO "${name}"(${columns.map((c) => `"${c}"`).join(",")}) VALUES(${columns.map(() => "?").join(",")})`, ...columns.map((c) => row[c]!));
         }
       };
@@ -1995,7 +2003,7 @@ function readCursor(text: string, size: number): SqlValue[] {
     const values = JSON.parse(Buffer.from(text, "base64url").toString()) as SqlValue[];
     if (Array.isArray(values) && values.length === size && values.every((v) => v === null || ["string", "number"].includes(typeof v))) return values;
   } catch {
-    // 下の案内に任せる
+    // handled below
   }
-  return fail("invalid", "cursor が正しくありません", "同じ sort で、前回の next をそのまま渡してください。");
+  return fail("invalid", "The cursor is not right", "Pass next from the last answer unchanged, with the same sort.");
 }

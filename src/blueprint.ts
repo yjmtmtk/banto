@@ -20,14 +20,14 @@ import {
   type Verb,
 } from "./types.ts";
 
-export const EMPTY: Blueprint = { name: "新しい店", collections: {} };
+export const EMPTY: Blueprint = { name: "New shop", collections: {} };
 export const VERBS: Verb[] = ["read", "create", "update", "delete"];
-/** 設計図に書かなくても必ずある役割。owner は旦那（人）、banto は番頭（AI）。 */
+/** Roles that always exist. owner is the person in charge, banto is the AI that runs the shop for them. */
 export const BUILTIN_ROLES = ["owner", "banto", "system"];
 
 const NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
-/** 操作の名前は MCP の道具の名前にもなるので、標準の道具と重ねられない。 */
+/** Action names become MCP tool names too, so they cannot repeat the standard ones. */
 export const RESERVED = new Set([
   "describe", "find", "get", "summarize", "create", "update", "delete", "run", "journal", "undo",
   "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
@@ -56,8 +56,8 @@ const kindOf = (value: unknown) =>
   Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
 
 /**
- * 設計図の検査。間違いを 1 つずつ返すと AI が何往復もするので、見つけたものを全部返す。
- * 式はここで一度 SQL に変換し、存在しない名前や書き間違いを、動かす前に見つける。
+ * Checks a blueprint. Returns every mistake at once, because one at a time costs an AI many round trips.
+ * Expressions are compiled to SQL here, so unknown names and typos are found before anything runs.
  */
 export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Blueprint {
   const problems: Problem[] = [];
@@ -65,7 +65,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
 
   function shape(at: string, value: unknown, allowed: Shape, need: string[] = []): value is Data {
     if (kindOf(value) !== "object") {
-      bad(at || "設計図", "オブジェクトが必要です");
+      bad(at || "blueprint", "must be an object");
       return false;
     }
     let ok = true;
@@ -73,16 +73,16 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     for (const [key, v] of Object.entries(data)) {
       const want = Object.hasOwn(allowed, key) ? allowed[key] : undefined;
       if (!want) {
-        bad(at ? `${at}.${key}` : key, `この設定はありません（使えるもの: ${Object.keys(allowed).join(", ")}）`);
+        bad(at ? `${at}.${key}` : key, `there is no such setting (you can use: ${Object.keys(allowed).join(", ")})`);
         ok = false;
       } else if (want !== "any" && kindOf(v) !== want) {
-        bad(at ? `${at}.${key}` : key, `${want} が必要です`);
+        bad(at ? `${at}.${key}` : key, `must be ${want}`);
         ok = false;
       }
     }
     for (const key of need)
       if (data[key] === undefined) {
-        bad(at ? `${at}.${key}` : key, "必須です");
+        bad(at ? `${at}.${key}` : key, "is required");
         ok = false;
       }
     return ok;
@@ -90,12 +90,12 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   const entries = (at: string, value: unknown, pattern: RegExp): [string, unknown][] => {
     if (value === undefined) return [];
     if (kindOf(value) !== "object") {
-      bad(at, "オブジェクトが必要です");
+      bad(at, "must be an object");
       return [];
     }
     return Object.entries(value as Data).filter(([name]) => {
       if (pattern.test(name)) return true;
-      bad(`${at}.${name}`, "名前は英字で始まる英数字と _ で 40 文字までです。表示名は label に書きます");
+      bad(`${at}.${name}`, "names start with a letter and use letters, digits and _, up to 40 characters. Put the display name in label");
       return false;
     });
   };
@@ -109,7 +109,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   try {
     offsetMinutes(new Date(), bp.timezone ?? "UTC");
   } catch {
-    bad("timezone", `「${bp.timezone}」という地域はありません（例: Asia/Tokyo）`);
+    bad("timezone", `there is no time zone "${bp.timezone}" (such as Asia/Tokyo)`);
     bp.timezone = "UTC";
   }
 
@@ -117,37 +117,37 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     for (const [name, value] of entries(at, fields, FIELD_NAME)) {
       const path = `${at}.${name}`;
       if (/^(and|or|not|in|true|false|null)$/.test(name)) {
-        bad(path, "式の中で使う言葉なので、項目名にはできません");
+        bad(path, "is a word used in expressions, so a field cannot have this name");
         continue;
       }
       if (where === "input" && ["id", "version", "reason", "requestId", "preview"].includes(name)) {
-        bad(path, "どの操作も最初から受け取る引数と同じ名前です");
+        bad(path, "every action already takes an argument with this name");
         continue;
       }
       if (where === "collection" && isSystemField(name)) {
-        bad(path, "番頭が自動で付ける項目と同じ名前です");
+        bad(path, "Banto adds a field with this name to every record");
         continue;
       }
       const type = (value as Data | null)?.type as Field["type"];
       if (typeof type !== "string" || !Object.hasOwn(FIELD_SHAPES, type)) {
-        bad(`${path}.type`, `型は ${Object.keys(FIELD_SHAPES).join(" / ")} のどれかです`);
+        bad(`${path}.type`, `must be one of ${Object.keys(FIELD_SHAPES).join(" / ")}`);
         continue;
       }
       if (!shape(path, value, { ...COMMON, ...FIELD_SHAPES[type] })) continue;
       const field = value as unknown as Field;
       if (where !== "collection" && (isComputed(field) || field.unique || field.locked))
-        bad(path, "formula, rollup, unique, locked は、コレクションの項目にだけ使えます");
+        bad(path, "formula, rollup, unique and locked only work on fields of a collection");
       if (isComputed(field) && (field.required || field.unique || field.locked || field.default !== undefined))
-        bad(path, "計算項目に required, unique, locked, default は付けられません");
+        bad(path, "a computed field cannot be required, unique or locked, or have a default");
       if (field.type === "select" && (!field.options?.length || field.options.some((o) => typeof o !== "string")))
-        bad(`${path}.options`, "文字列の選択肢が 1 つ以上必要です");
+        bad(`${path}.options`, "needs at least one option, as text");
       if (field.type === "select" && Object.entries(field.labels ?? {}).some(([o, l]) => !field.options?.includes(o) || typeof l !== "string"))
-        bad(`${path}.labels`, "選択肢と、その表示名の組が必要です");
+        bad(`${path}.labels`, "must map options to their display names");
       if ((field.type === "ref" && !bp.collections[field.to]) || (field.type === "rollup" && !bp.collections[field.from]))
-        bad(path, `コレクション「${field.type === "ref" ? field.to : field.from}」はありません`);
-      if (field.type === "formula" && !field.expr) bad(`${path}.expr`, "必須です");
+        bad(path, `there is no collection "${field.type === "ref" ? field.to : field.from}"`);
+      if (field.type === "formula" && !field.expr) bad(`${path}.expr`, "is required");
       if (field.type === "list") {
-        if (where === "list") bad(path, "list の中に list は置けません");
+        if (where === "list") bad(path, "a list cannot contain a list");
         else fieldsShape(`${path}.fields`, field.fields ?? null, "list");
       }
       if ("pattern" in field && field.pattern) {
@@ -155,7 +155,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
           if (field.pattern.length > 200) throw new Error();
           new RegExp(field.pattern, "u");
         } catch {
-          bad(`${path}.pattern`, "200 文字までの正規表現が必要です");
+          bad(`${path}.pattern`, "must be a regular expression of up to 200 characters");
         }
       }
       if (field.default !== undefined && !isExpression(field.default)) {
@@ -167,7 +167,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   }
   const checksShape = (at: string, list: unknown) => {
     if (list === undefined) return;
-    if (!Array.isArray(list)) return bad(at, "配列が必要です");
+    if (!Array.isArray(list)) return bad(at, "must be an array");
     list.forEach((c, i) => shape(`${at}[${i}]`, c, { check: "string", message: "string" }, ["check", "message"]));
   };
 
@@ -178,27 +178,27 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
-      for (const [verb, ask] of Object.entries(c.ask)) if (ask !== true && typeof ask !== "string") bad(`${at}.ask.${verb}`, "true か式が必要です");
+      for (const [verb, ask] of Object.entries(c.ask)) if (ask !== true && typeof ask !== "string") bad(`${at}.ask.${verb}`, "must be true or an expression");
     fieldsShape(`${at}.fields`, c.fields, "collection");
     checksShape(`${at}.rules`, c.rules);
     c.unique?.forEach((set, i) => {
       if (!Array.isArray(set) || !set.length || set.some((f) => !c.fields[f] || isComputed(c.fields[f]!)))
-        bad(`${at}.unique[${i}]`, "このコレクションの項目名の配列が必要です");
+        bad(`${at}.unique[${i}]`, "must be an array of this collection's field names");
     });
     for (const key of (c.sort ?? "").split(",").filter(Boolean)) {
       const field = key.trim().replace(/^-/, "");
-      if (!c.fields[field] && !isSystemField(field)) bad(`${at}.sort`, `${field} という項目はありません`);
+      if (!c.fields[field] && !isSystemField(field)) bad(`${at}.sort`, `there is no field ${field}`);
     }
   }
   for (const [name, value] of entries("actions", bp.actions, NAME)) {
     const at = `actions.${name}`;
-    if (RESERVED.has(name)) bad(at, "標準の道具と同じ名前です");
+    if (RESERVED.has(name)) bad(at, "is the name of a standard tool");
     if (!shape(at, value, {
       label: "string", description: "string", on: "string", input: "object", require: "array", ask: "any", faceId: "boolean", steps: "array",
     }, ["steps"])) continue;
     const a = value as unknown as Action;
-    if (a.ask !== undefined && a.ask !== true && typeof a.ask !== "string") bad(`${at}.ask`, "true か式が必要です");
-    if (a.on !== undefined && !bp.collections[a.on]) bad(`${at}.on`, `コレクション「${a.on}」はありません`);
+    if (a.ask !== undefined && a.ask !== true && typeof a.ask !== "string") bad(`${at}.ask`, "must be true or an expression");
+    if (a.on !== undefined && !bp.collections[a.on]) bad(`${at}.on`, `there is no collection "${a.on}"`);
     if (a.input) fieldsShape(`${at}.input`, a.input, "input");
     checksShape(`${at}.require`, a.require);
     a.steps.forEach((step, i) => {
@@ -210,30 +210,30 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       const s = step as Step;
       const targets = [s.create, s.update, typeof s.delete === "string" ? s.delete : undefined];
       if ([s.create, s.update, s.delete].filter((v) => v !== undefined).length > 1)
-        bad(path, "create, update, delete は 1 つの手順に 1 つだけです");
+        bad(path, "a step has only one of create, update and delete");
       for (const t of targets)
-        if (t !== undefined && !bp.collections[t]) bad(path, `コレクション「${t}」はありません`);
+        if (t !== undefined && !bp.collections[t]) bad(path, `there is no collection "${t}"`);
       const other = s.update !== undefined || typeof s.delete === "string";
-      if (other !== (s.where !== undefined)) bad(`${path}.where`, "where は、別のコレクションを update / delete するときに必須です");
-      if (!other && s.create === undefined && !a.on) bad(path, "対象の 1 件を変えるには、操作に on が必要です");
-      if (s.create === undefined && !s.update && !s.delete && !s.set) bad(path, "この手順は何もしません");
+      if (other !== (s.where !== undefined)) bad(`${path}.where`, "is required when, and only when, a step updates or deletes in another collection");
+      if (!other && s.create === undefined && !a.on) bad(path, "the action needs on to change its own record");
+      if (s.create === undefined && !s.update && !s.delete && !s.set) bad(path, "this step does nothing");
       if (s.delete !== undefined && (s.set || (s.delete !== true && typeof s.delete !== "string")))
-        bad(path, "delete は true かコレクション名で、set とは一緒に使えません");
+        bad(path, "delete is true or a collection name, and cannot be combined with set");
       if (s.as !== undefined && (s.create === undefined || s.each || !FIELD_NAME.test(s.as)))
-        bad(`${path}.as`, "as は、each のない create で使う名前です");
+        bad(`${path}.as`, "as names the record made by a create without each");
     });
   }
   const permission = (at: string, value: unknown, collection: Collection | null) => {
     if (typeof value === "boolean" || value === "ask") return;
     if (!shape(at, value, { where: "string", fields: "array", ask: "any" })) return;
     const g = value as Grant;
-    if (g.ask !== undefined && g.ask !== true && typeof g.ask !== "string") bad(`${at}.ask`, "true か式が必要です");
+    if (g.ask !== undefined && g.ask !== true && typeof g.ask !== "string") bad(`${at}.ask`, "must be true or an expression");
     for (const f of g.fields ?? [])
-      if (collection && !collection.fields[f] && !isSystemField(f)) bad(`${at}.fields`, `${f} という項目はありません`);
+      if (collection && !collection.fields[f] && !isSystemField(f)) bad(`${at}.fields`, `there is no field ${f}`);
   };
   for (const [name, value] of entries("roles", bp.roles, NAME)) {
     const at = `roles.${name}`;
-    if (BUILTIN_ROLES.includes(name)) bad(at, "owner, banto, system は最初からある役割で、変えられません");
+    if (BUILTIN_ROLES.includes(name)) bad(at, "owner, banto and system are built in and cannot be changed");
     if (!shape(at, value, {
       label: "string", description: "string", can: "object", run: "object", approve: "any",
       journal: "boolean", undo: "boolean", upload: "boolean", limit: "string",
@@ -241,61 +241,61 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     const role = value as unknown as Role;
     for (const [c, grants] of Object.entries(role.can ?? {})) {
       const collection = bp.collections[c];
-      if (c !== "*" && !collection) bad(`${at}.can.${c}`, "このコレクションはありません");
+      if (c !== "*" && !collection) bad(`${at}.can.${c}`, "there is no such collection");
       if (typeof grants === "boolean" || grants === "read") continue;
       if (!shape(`${at}.can.${c}`, grants, { read: "any", create: "any", update: "any", delete: "any" })) continue;
       for (const [verb, p] of Object.entries(grants)) {
         permission(`${at}.can.${c}.${verb}`, p, collection ?? null);
-        if (c === "*" && typeof p === "object") bad(`${at}.can.*.${verb}`, "* には true, false, \"ask\" だけを書けます");
+        if (c === "*" && typeof p === "object") bad(`${at}.can.*.${verb}`, "* only takes true, false or \"ask\"");
       }
-      if (typeof grants.read === "object" && grants.read.ask) bad(`${at}.can.${c}.read`, "読み取りは伺いにできません");
-      if (grants.read === "ask") bad(`${at}.can.${c}.read`, "読み取りは伺いにできません");
+      if (typeof grants.read === "object" && grants.read.ask) bad(`${at}.can.${c}.read`, "reading cannot ask a person");
+      if (grants.read === "ask") bad(`${at}.can.${c}.read`, "reading cannot ask a person");
     }
     for (const [a, p] of Object.entries(role.run ?? {})) {
-      if (a !== "*" && !bp.actions?.[a]) bad(`${at}.run.${a}`, "この操作はありません");
+      if (a !== "*" && !bp.actions?.[a]) bad(`${at}.run.${a}`, "there is no such action");
       permission(`${at}.run.${a}`, p, null);
-      if (typeof p === "object" && p.fields) bad(`${at}.run.${a}.fields`, "操作に fields は使えません");
+      if (typeof p === "object" && p.fields) bad(`${at}.run.${a}.fields`, "fields does not work on actions");
     }
     if (role.approve !== undefined && typeof role.approve !== "boolean" && !Array.isArray(role.approve))
-      bad(`${at}.approve`, "true か、コレクションと操作の名前の配列が必要です");
-    if (role.limit !== undefined && !parseLimit(role.limit)) bad(`${at}.limit`, "10/minute のように書きます（second minute hour day）");
+      bad(`${at}.approve`, "must be true or an array of collection and action names");
+    if (role.limit !== undefined && !parseLimit(role.limit)) bad(`${at}.limit`, "is written like 10/minute (second minute hour day)");
   }
   for (const key of ["session", "sessionMax"] as const) {
     const ms = typeof bp[key] === "string" ? duration(bp[key]) : 0;
-    if (ms === null || ms < 0 || ms > SESSION_MAX_MS) bad(key, "8h のように、0m から 7d までで書きます");
+    if (ms === null || ms < 0 || ms > SESSION_MAX_MS) bad(key, "is written like 8h, from 0m to 7d");
   }
-  if (typeof bp.agentLimit === "string" && !parseLimit(bp.agentLimit)) bad("agentLimit", "1000/hour のように書きます（second minute hour day）");
+  if (typeof bp.agentLimit === "string" && !parseLimit(bp.agentLimit)) bad("agentLimit", "is written like 1000/hour (second minute hour day)");
   for (const [name, value] of entries("hooks", bp.hooks, NAME)) {
     const at = `hooks.${name}`;
     if (!shape(at, value, { on: "any", when: "string", url: "string", body: "any" }, ["on", "url"])) continue;
     const url = (value as Data).url as string;
     if (!/^https?:\/\//.test(url) && !/^\$[A-Z][A-Z0-9_]*$/.test(url))
-      bad(`${at}.url`, "http(s) の URL か、環境変数を指す $名前 が必要です");
+      bad(`${at}.url`, "must be an http(s) URL or $NAME for an environment variable");
     for (const event of [(value as Data).on].flat()) {
       const [head, verb, more] = String(event).split(".");
       const known =
         (head === "run" && bp.actions?.[verb!]) || event === "ask.create" ||
         (bp.collections[head!] && ["create", "update", "delete"].includes(verb!));
-      if (!known || more) bad(`${at}.on`, `「${event}」という出来事はありません（例: bookings.create, run.cancel_booking, ask.create）`);
+      if (!known || more) bad(`${at}.on`, `there is no event "${event}" (such as bookings.create, run.cancel_booking, ask.create)`);
     }
   }
   for (const [name, value] of entries("jobs", bp.jobs, NAME)) {
     const at = `jobs.${name}`;
     if (!shape(at, value, { every: "string", run: "string", where: "string" }, ["every", "run"])) continue;
     const job = value as { every: string; run: string; where?: string };
-    if ((duration(job.every) ?? 0) < 60_000) bad(`${at}.every`, "1m 以上の間隔が必要です（例: 15m, 1h, 1d）");
+    if ((duration(job.every) ?? 0) < 60_000) bad(`${at}.every`, "must be 1m or longer (such as 15m, 1h, 1d)");
     const action = bp.actions?.[job.run];
-    if (!action) bad(`${at}.run`, "この操作はありません");
-    else if (!!action.on !== (job.where !== undefined)) bad(`${at}.where`, "対象を持つ操作には where が必要で、持たない操作には書けません");
+    if (!action) bad(`${at}.run`, "there is no such action");
+    else if (!!action.on !== (job.where !== undefined)) bad(`${at}.where`, "is required for an action with on, and not allowed without");
   }
   for (const [name, config] of entries("plugins", bp.plugins, NAME)) {
     const plugin = plugins.find((p) => p.name === name);
-    if (!plugin) bad(`plugins.${name}`, `この部品は入っていません（使えるもの: ${plugins.map((p) => p.name).join(", ") || "なし"}）`);
-    else if (kindOf(config) !== "object") bad(`plugins.${name}`, "オブジェクトが必要です");
-    // 台帳の形が崩れていると、部品は安心して設定を調べられない。
+    if (!plugin) bad(`plugins.${name}`, `this plugin is not installed (you can use: ${plugins.map((p) => p.name).join(", ") || "none"})`);
+    else if (kindOf(config) !== "object") bad(`plugins.${name}`, "must be an object");
+    // A plugin cannot check its settings against broken collections.
     else if (!problems.length) plugin.check(config as Data, bp, (at, message) => bad(`plugins.${name}${at ? `.${at}` : ""}`, message));
   }
-  // 形が崩れたまま式を調べても、二次的な間違いが並ぶだけになる。
+  // Compiling expressions over a broken shape would only list follow-on mistakes.
   if (problems.length) throwProblems(problems);
   expressions(bp, bad);
   if (problems.length) throwProblems(problems);
@@ -303,7 +303,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
 }
 
 const throwProblems = (problems: Problem[]): never =>
-  fail("invalid", `設計図に ${problems.length} 件の間違いがあります`, "details の場所をすべて直して、もう一度送ってください。", problems);
+  fail("invalid", `The blueprint has ${problems.length} ${problems.length === 1 ? "mistake" : "mistakes"}`, "Fix every place in details, then send it again.", problems);
 
 export const isExpression = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith("=");
@@ -323,13 +323,13 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
   const values = (at: string, set: Data, fields: Record<string, Field>, make: Partial<Scope>) => {
     for (const [name, value] of Object.entries(set)) {
       const field = fields[name];
-      if (!field) bad(`${at}.${name}`, `この項目はありません（ある項目: ${Object.keys(fields).join(", ")}）`);
-      else if (isComputed(field)) bad(`${at}.${name}`, "計算項目には書き込めません");
+      if (!field) bad(`${at}.${name}`, `there is no such field (fields: ${Object.keys(fields).join(", ")})`);
+      else if (isComputed(field)) bad(`${at}.${name}`, "a computed field cannot be written");
       else if (isExpression(value)) attempt(`${at}.${name}`, value.slice(1), make);
       else {
         const found: Problem[] = [];
         record({ v: { ...field, required: false } as Field }, { v: value }, { zone: bp.timezone ?? "UTC" }, found);
-        if (found[0]) bad(`${at}.${name}`, `${found[0].message}（式は "=" で始めます）`);
+        if (found[0]) bad(`${at}.${name}`, `${found[0].message} (an expression starts with "=")`);
       }
     }
   };
@@ -341,10 +341,10 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (field.type === "rollup") {
         const via = bp.collections[field.from]!.fields[field.via];
         if (via?.type !== "ref" || via.to !== name || via.multiple)
-          bad(`${at}.fields.${f}.via`, `${field.from} の中で ${name} を指す ref の項目が必要です`);
-        if (!["count", "sum", "min", "max"].includes(field.op)) bad(`${at}.fields.${f}.op`, "count, sum, min, max のどれかです");
+          bad(`${at}.fields.${f}.via`, `must be a ref field in ${field.from} that points to ${name}`);
+        if (!["count", "sum", "min", "max"].includes(field.op)) bad(`${at}.fields.${f}.op`, "must be count, sum, min or max");
         else if ((field.op !== "count") !== (field.field !== undefined))
-          bad(`${at}.fields.${f}.field`, "sum, min, max には必須で、count には書けません");
+          bad(`${at}.fields.${f}.field`, "is required for sum, min and max, and not allowed for count");
       }
       if (isComputed(field)) attempt(`${at}.fields.${f}`, f, row(name));
     }
@@ -369,7 +369,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
         const m = /^input\.(\w+)$/.exec(step.each);
         const field = m ? a.input?.[m[1]!] : undefined;
         if (field?.type === "list") local.item = { kind: "value", value: {}, fields: field.fields };
-        else bad(`${path}.each`, "input. に続けて、list 型の入力の名前が必要です");
+        else bad(`${path}.each`, "must be input. and the name of a list input");
       }
       if (step.if) attempt(`${path}.if`, step.if, { vars: local, ...own });
       const other = step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
@@ -400,7 +400,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
           vars: { ...vars, input: { kind: "value", value: {}, fields: action?.input ?? {} } },
           ...(action?.on ? row(action.on) : {}),
         };
-        if (p.where && !action?.on) bad(`${at}.run.${a}.where`, "where は、対象（on）を持つ操作にだけ使えます");
+        if (p.where && !action?.on) bad(`${at}.run.${a}.where`, "where only works on an action with on");
         else if (p.where) attempt(`${at}.run.${a}.where`, p.where, make);
         if (typeof p.ask === "string") attempt(`${at}.run.${a}.ask`, p.ask, make);
       }
@@ -425,13 +425,13 @@ function walk(value: unknown, visit: (expression: string) => void) {
   else if (value && typeof value === "object") for (const v of Object.values(value)) walk(v, visit);
 }
 
-/** 暴走の歯止め。ふつうの仕事では届かず、同じことを繰り返す AI は 1 時間のうちに止まる。まとめて 500 件作るのも 1 回と数える。 */
+/** A stop for runaway programs. Ordinary work never gets there; an AI stuck in a loop stops within the hour. Creating 500 records at once counts as one. */
 export const AGENT_LIMIT = "1000/hour";
 export const SESSION = "8h";
 export const SESSION_MAX = "24h";
 const SESSION_MAX_MS = 7 * 86_400_000;
 
-/** 上限を緩めているか。回数か、時間あたりの速さの、どちらかでも増えるなら緩めている。 */
+/** Whether a limit gets looser: either the count or the rate goes up. */
 function looser(before = AGENT_LIMIT, after = AGENT_LIMIT) {
   const [a, b] = [parseLimit(before)!, parseLimit(after)!];
   return b.count > a.count || b.count / b.ms > a.count / a.ms;
@@ -443,7 +443,7 @@ export function parseLimit(text: string): { count: number; ms: number } | null {
   return { count: Number(m[1]), ms: { second: 1000, minute: 60_000, hour: 3_600_000, day: 86_400_000 }[m[2]!]! };
 }
 
-/** 省略した書き方を、いつも同じ形にそろえる。null は「できない」。 */
+/** Turns the short forms into one shape. null means not allowed. */
 export function normalizePermission(p: Permission | undefined): Grant | null {
   if (!p) return null;
   if (p === true) return {};
@@ -451,7 +451,7 @@ export function normalizePermission(p: Permission | undefined): Grant | null {
   return p;
 }
 
-/** RFC 7396 の差分。null を書いた場所は消える。 */
+/** A patch as in RFC 7396. null removes the place it is written. */
 export function mergePatch(target: unknown, patch: unknown): unknown {
   if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return patch;
   const base: Data =
@@ -467,7 +467,7 @@ export function mergePatch(target: unknown, patch: unknown): unknown {
 export type Change = PluginChange;
 
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
-/** キーの並びに左右されない JSON。 */
+/** JSON that does not depend on the order of keys. */
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value && typeof value === "object")
@@ -479,39 +479,39 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-/** 承認の伺いを知らせる通知の中で、ask.url のように使える値。 */
+/** Values such as ask.url in the messages about a request. */
 export const ASK: Var = {
   kind: "value", value: {},
   fields: { id: { type: "text" }, url: { type: "text" }, title: { type: "text" }, reason: { type: "text" } },
 };
 
-/** 変える前の値。before.price のように使う。 */
+/** Values before the change, such as before.price. */
 export const beforeVar = (c: Collection, data: Data | null): Var => ({
   kind: "value", value: data ?? {}, fields: Object.fromEntries(Object.entries(c.fields).filter(([, f]) => !isComputed(f))),
 });
 
-/** 役割にだけ付いた確認の条件。番頭には役割の条件が効かないので、店の人の思い込みとずれやすい。 */
+/** Confirmations set only on a role. They do not apply to banto, which is easy to get wrong. */
 export function askNotes(bp: Blueprint): string[] {
   const notes: string[] = [];
   for (const [name, role] of Object.entries(bp.roles ?? {})) {
     const who = role.label ?? name;
     for (const [action, p] of Object.entries(role.run ?? {}))
       if (typeof p === "object" && typeof p.ask === "string" && !bp.actions?.[action]?.ask)
-        notes.push(`「${bp.actions?.[action]?.label ?? action}」の確認（${p.ask}）は「${who}」にだけ効き、番頭には効かない。番頭にも確かめさせるなら、actions.${action}.ask に書く。`);
+        notes.push(`The confirmation of "${bp.actions?.[action]?.label ?? action}" (${p.ask}) applies only to "${who}", not to banto. To make banto ask too, put it in actions.${action}.ask.`);
     for (const [collection, can] of Object.entries(role.can ?? {}))
       if (typeof can === "object")
         for (const verb of ["create", "update", "delete"] as const) {
           const p = can[verb];
           if (typeof p === "object" && typeof p.ask === "string" && !bp.collections[collection]?.ask?.[verb])
-            notes.push(`${collection} の ${verb} の確認（${p.ask}）は「${who}」にだけ効き、番頭には効かない。番頭にも確かめさせるなら、collections.${collection}.ask.${verb} に書く。`);
+            notes.push(`The confirmation of ${verb} in ${collection} (${p.ask}) applies only to "${who}", not to banto. To make banto ask too, put it in collections.${collection}.ask.${verb}.`);
         }
   }
   return notes;
 }
 
 /**
- * 役割に付いた条件つきの確認を、操作そのものへ移す。
- * はじめの版では役割にしか書けなかったので、そのままだと、店の人が決めた確認が番頭には効かない。
+ * Moves conditional confirmations from roles to the action itself.
+ * The first version only had them on roles, so a confirmation the owner decided on would not apply to banto.
  */
 export function liftAsks(bp: Blueprint): Blueprint | null {
   const next = structuredClone(bp);
@@ -527,11 +527,11 @@ export function liftAsks(bp: Blueprint): Blueprint | null {
   return found.size ? next : null;
 }
 
-/** 本人を確かめる決まりそのものを緩める変更。これだけは、開いている間でも、もう 1 度端末で確かめる。 */
+/** Changes that loosen how we make sure it is the person. These need the device again, even while the session is open. */
 export const loosensProof = (changes: Change[]) => changes.some((c) => c.careful && (
   c.path === "session" || c.path === "sessionMax" || c.path.endsWith(".faceId") || ((c.before as Data | null)?.faceId === true && (c.after as Data | null)?.faceId !== true)));
 
-/** 承認の条件が付いた操作と、それが書く項目。ここを変えられると、承認が抜け道だらけになる。 */
+/** Actions that ask a person, and the fields they write. If these could change freely, confirmations would be full of ways around. */
 function guarded(bp: Blueprint) {
   const actions = new Set(
     Object.entries(bp.actions ?? {})
@@ -551,11 +551,11 @@ function guarded(bp: Blueprint) {
 }
 
 type Ask = true | string | undefined;
-/** 確認の条件を、きつくしただけか。言い切れるものだけを true にし、分からないものは緩めたとみなす。 */
+/** Whether a confirmation only got stricter. True only when certain; anything else counts as looser. */
 export function tighter(before: Ask, after: Ask): boolean {
   if (same(before ?? null, after ?? null) || !before || after === true) return true;
   if (before === true || !after) return false;
-  // or はいちばん弱く結び付くので、頭が同じなら、条件は増えただけ。
+  // or binds loosest, so with the same beginning a condition was only added.
   if (after.startsWith(`${before} or `) || after.startsWith(`(${before}) or `)) return true;
   const [a, b] = [before, after].map((x) => /^([\w.]+)\s*([<>]=?)\s*(\d+(?:\.\d+)?)$/.exec(x.trim()));
   if (!a || !b || a[1] !== b[1] || a[2] !== b[2]) return false;
@@ -569,7 +569,7 @@ function narrowerGrant(before: Grant | null, after: Grant | null): boolean {
   return fields && (!before.where || before.where === after.where) && tighter(before.ask, after.ask);
 }
 
-/** 役割にできることを、減らしただけか。 */
+/** Whether a role can only do less. */
 function narrower(before: Role, after: Role): boolean {
   const verbs = ["read", "create", "update", "delete"] as const;
   const keys = (a: object = {}, b: object = {}) => new Set(["*", ...Object.keys(a), ...Object.keys(b)]);
@@ -588,8 +588,8 @@ function narrower(before: Role, after: Role): boolean {
 }
 
 /**
- * careful は、人の承認が要る変更。元に戻せる変更は任せ、次の 2 つだけを止める。
- * 外へ出たら戻せないもの（公開の範囲、通知の宛先）と、AI が自分への歯止めを外すもの（役割、承認の条件）。
+ * careful marks changes that need a person. Changes that can be undone go through; only two kinds stop:
+ * what cannot be taken back once outside (what is public, where messages go), and an AI loosening its own limits (roles, confirmations).
  */
 export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyPlugin[] = []): Change[] {
   const changes: Change[] = [];
@@ -634,9 +634,9 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
       if (!same(a[key], b[key]))
         changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: (key === "faceId" && !!a.faceId) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
   });
-  // 定期実行は人に尋ねずに動くので、確認の付いた台帳に届く道を、黙って作らせない。
+  // Jobs run without asking, so a path from a job to anything that asks must not appear silently.
   const scheduled = new Set([before, after].flatMap((bp) => Object.values(bp.jobs ?? {}).map((j) => j.run)));
-  // 確認を足すだけ、きつくするだけなら、人を待たせない。
+  // Adding a confirmation or making one stricter does not keep anyone waiting.
   const onlyTighter = (old: unknown, now: unknown) =>
     !!old && !!now && same({ ...words(old as Data), ask: null, faceId: null }, { ...words(now as Data), ask: null, faceId: null }) && (!(old as Action).faceId || !!(now as Action).faceId) && tighter((old as Action).ask, (now as Action).ask);
   section("actions", before.actions as Data, after.actions as Data, (_, name, old, now) => !onlyTighter(old, now) && (

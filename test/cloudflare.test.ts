@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { device, preset } from "./helpers.ts";
 
-test("Cloudflare の実行環境（workerd）でも、同じ店が動く", async () => {
+test("the same shop runs on workerd, the Cloudflare runtime", async () => {
   const { outputFiles } = await build({
     entryPoints: [fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url))],
     bundle: true, format: "esm", write: false, external: ["cloudflare:*", "node:*"], target: "es2022",
@@ -27,7 +27,7 @@ test("Cloudflare の実行環境（workerd）でも、同じ店が動く", async
     assert.equal(applied.body.revision, 1, JSON.stringify(applied.body));
     const session = (await post("create", { collection: "sessions", data: { title: "a", startsAt: "2099-01-01", capacity: 5, price: 3000 } }, keys.banto)).body.record.id;
     const results = await Promise.all(Array.from({ length: 9 }, (_, i) => post("book", { session, name: `客${i}`, seats: 1 })));
-    assert.equal(results.filter((r) => r.status === 200).length, 5, "同時に来ても、定員まで");
+    assert.equal(results.filter((r) => r.status === 200).length, 5, "up to capacity, even all at once");
     assert.equal((await post("find", { collection: "sessions", where: "left == 0" }, keys.banto)).body.records.length, 1);
     const booking = (await post("find", { collection: "bookings", sort: "name" }, keys.banto)).body.records[0].id;
     await post("delete", { collection: "bookings", id: booking }, keys.banto);

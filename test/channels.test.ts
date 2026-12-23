@@ -51,7 +51,7 @@ after(async () => {
   rmSync(folder, { recursive: true });
 });
 
-test("HTTP: 鍵、公開の範囲、GET と POST の区別", async () => {
+test("HTTP: keys, what is public, GET and POST", async () => {
   assert.equal((await post("/api/find", { collection: "bookings" })).status, 404);
   assert.equal((await post("/api/journal", {})).status, 401);
   assert.equal((await post("/api/find", { collection: "sessions" }, "bnt_wrong")).status, 401);
@@ -68,7 +68,7 @@ test("HTTP: 鍵、公開の範囲、GET と POST の区別", async () => {
   assert.equal("record" in booked.body, false);
 });
 
-test("HTTP: 伺いは 202 と、承認の画面への場所を返す。持ち主の鍵なら決められる", async () => {
+test("HTTP: a request returns 202 and the page to approve it on; the owner's key can decide", async () => {
   const made = await post("/api/save_member", { id: "new", role: "staff" }, keys.banto);
   assert.equal(made.status, 202);
   assert.equal(made.body.asked.url, `${running.url}/ask/${made.body.asked.id}`);
@@ -76,15 +76,15 @@ test("HTTP: 伺いは 202 と、承認の画面への場所を返す。持ち主
   assert.equal((await post("/api/decide", { id: made.body.asked.id, approve: true }, keys.owner)).body.state, "approved");
 });
 
-test("承認: 登録した端末の本人だけが、見た伺いを、その答えで 1 度だけ決められる", async () => {
+test("approval: only the person with a registered device decides, once, the request they saw, with that answer", async () => {
   const phone = device(running.url);
   const { invite } = keys;
-  assert.equal((await post("/api/find", { collection: "sessions" }, invite)).status, 403, "招待では、店に入れない");
+  assert.equal((await post("/api/find", { collection: "sessions" }, invite)).status, 403, "an invitation does not open the shop");
   assert.equal((await post("/mcp", { jsonrpc: "2.0", id: 1, method: "ping" }, invite)).status, 403);
-  assert.equal((await post("/join", { key: keys.banto })).status, 403, "AI の鍵では、端末を登録できない");
+  assert.equal((await post("/join", { key: keys.banto })).status, 403, "an AI's key cannot register a device");
   const who = (await post("/join", { key: invite })).body;
   assert.equal((await post("/join", { key: invite, passkey: phone.create(who.challenge) })).status, 200);
-  assert.equal((await post("/join", { key: invite })).status, 401, "招待は 1 度だけ");
+  assert.equal((await post("/join", { key: invite })).status, 401, "an invitation works once");
 
   const ask = async () => (await post("/api/save_member", { id: `m${randomBytes(3).toString("hex")}`, role: "staff", reason: "増員" }, keys.banto)).body.asked;
   const { url, id } = await ask();
@@ -95,33 +95,33 @@ test("承認: 登録した端末の本人だけが、見た伺いを、その答
   const say = (answer: string, passkey: unknown) => post(`/ask/${id}`, { answer, passkey });
   const { approve, decline } = slip.challenges;
   assert.equal((await say("approve", undefined)).status, 401);
-  assert.equal((await say("approve", device(running.url).get(approve))).status, 401, "登録していない端末");
-  assert.equal((await say("approve", phone.get(decline))).status, 401, "断る署名を、認める方に使えない");
-  assert.equal((await say("approve", phone.get(approve, 1))).status, 401, "本人の確認をしていない");
-  assert.equal((await say("approve", phone.get(approve, 5, "https://evil.example"))).status, 401, "別のサイトで取った署名");
+  assert.equal((await say("approve", device(running.url).get(approve))).status, 401, "a device that is not registered");
+  assert.equal((await say("approve", phone.get(decline))).status, 401, "a signature to decline cannot approve");
+  assert.equal((await say("approve", phone.get(approve, 1))).status, 401, "the device did not check the person");
+  assert.equal((await say("approve", phone.get(approve, 5, "https://evil.example"))).status, 401, "a signature made on another site");
   assert.equal((await say("approve", { ...phone.get(approve), signature: "AAAA" })).status, 401);
   const other = await ask();
-  assert.equal((await post(`/ask/${other.id}`, { answer: "approve", passkey: phone.get(approve) })).status, 401, "別の伺いには使えない");
+  assert.equal((await post(`/ask/${other.id}`, { answer: "approve", passkey: phone.get(approve) })).status, 401, "does not work for another request");
   assert.equal((await post(`/ask/${id}`, {})).body.state, "waiting");
   const again = (await post(`/ask/${id}`, {})).body.challenges.approve;
   assert.equal((await say("approve", phone.get(again))).body.state, "approved");
-  assert.equal((await say("approve", phone.get(again))).status, 401, "同じ署名は 2 度使えない");
+  assert.equal((await say("approve", phone.get(again))).status, 401, "a signature works once");
   const no = (await post(`/ask/${other.id}`, {})).body.challenges.decline;
   assert.equal((await post(`/ask/${other.id}`, { answer: "decline", passkey: phone.get(no) })).body.state, "declined");
 
   const invited = (await post("/api/invite", { member: "owner" }, keys.banto)).body;
-  assert.equal(JSON.stringify(invited).includes("/join#"), false, "AI には、招待のリンクを見せない");
+  assert.equal(JSON.stringify(invited).includes("/join#"), false, "the AI does not see the invitation link");
   const c = (await post(`/ask/${invited.asked.id}`, {})).body.challenges.approve;
   assert.match((await post(`/ask/${invited.asked.id}`, { answer: "approve", passkey: phone.get(c) })).body.result.url, /\/join#bnt_/);
 });
 
-test("管理画面はない", async () => {
-  assert.match(await (await fetch(running.url)).text(), /管理画面はありません/);
+test("there is no admin screen", async () => {
+  assert.match(await (await fetch(running.url)).text(), /no admin screen/);
   assert.equal((await fetch(`${running.url}/desk`)).status, 404);
   assert.equal((await fetch(`${running.url}/admin`)).status, 404);
 });
 
-test("ファイル: 載せたレコードが見える人にだけ見える。HTML は開かせない", async () => {
+test("files: seen by whoever sees the record that uses them; HTML does not open in place", async () => {
   const send = (name: string, type: string, key: string | null) =>
     fetch(`${running.url}/api/files?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": type, ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: "data" });
   assert.equal((await send("a.png", "image/png", null)).status, 403);
@@ -137,11 +137,11 @@ test("ファイル: 載せたレコードが見える人にだけ見える。HTM
   const page = await fetch(`${running.url}/files/${html}`, { headers: { Authorization: `Bearer ${keys.owner}` } });
   assert.match(page.headers.get("Content-Disposition")!, /^attachment/);
   const link = (await post("/api/file_link", { id: html }, keys.banto)).body.url;
-  assert.equal(await (await fetch(link)).text(), "data", "人に見せるリンクは、鍵なしで開ける");
-  assert.equal((await fetch(link.replace(html, png))).status, 404, "別のファイルには使えない");
+  assert.equal(await (await fetch(link)).text(), "data", "a link for a person opens without a key");
+  assert.equal((await fetch(link.replace(html, png))).status, 404, "does not work for another file");
   assert.equal((await fetch(link.replace(/until=\d+/, "until=9999999999999"))).status, 404);
   await post("/api/update", { collection: "sessions", id: session, data: { open: false } }, keys.banto);
-  assert.equal((await fetch(`${running.url}/files/${png}`)).status, 404, "見えなくなったレコードの写真も、見えなくなる");
+  assert.equal((await fetch(`${running.url}/files/${png}`)).status, 404, "the picture goes out of sight with its record");
   await post("/api/update", { collection: "sessions", id: session, data: { open: true } }, keys.banto);
 });
 
@@ -171,7 +171,7 @@ for (const mode of ["legacy", "auto"] as const)
     await client.close();
   });
 
-test("MCP: 版と見出しの食い違いを断る", async () => {
+test("MCP: refuses a version that does not match the header", async () => {
   const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };
   const send = (body: Data, headers: Record<string, string>) => post("/mcp", { jsonrpc: "2.0", id: 1, ...body }, keys.banto, headers);
   const good = { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "describe" };
@@ -187,7 +187,7 @@ test("MCP: 版と見出しの食い違いを断る", async () => {
   assert.equal((await post("/mcp", { jsonrpc: "2.0", id: 1, method: "ping" }, keys.banto, { Origin: "https://evil.example" })).status, 403);
 });
 
-test("MCP（stdio）: 手元の店に、番頭としてつながる", async () => {
+test("MCP over stdio: connects to a local shop as banto", async () => {
   const client = new Client({ name: "t", version: "1" });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "--dir", folder] }));
   const me = (await client.callTool({ name: "describe", arguments: {} })).structuredContent as any;
@@ -195,7 +195,7 @@ test("MCP（stdio）: 手元の店に、番頭としてつながる", async () =
   await client.close();
 });
 
-test("OAuth: 人の鍵から、MCP 専用の鍵が渡る。code は 1 度しか使えない", async () => {
+test("OAuth: a person's key gives a key for MCP only; a code works once", async () => {
   const meta = (await (await fetch(`${running.url}/.well-known/oauth-authorization-server`)).json()) as any;
   const redirect = "http://127.0.0.1:9999/cb";
   assert.equal((await post("/oauth/register", { redirect_uris: ["javascript:alert(1)"] })).status, 400);
@@ -212,7 +212,7 @@ test("OAuth: 人の鍵から、MCP 専用の鍵が渡る。code は 1 度しか�
   bad.set("redirect_uri", "https://evil.example/cb");
   assert.equal((await fetch(`${meta.authorization_endpoint}?${bad}`, { redirect: "manual" })).status, 400);
   const approve = (key: string) => fetch(meta.authorization_endpoint, { method: "POST", redirect: "manual", body: new URLSearchParams([...query, ["key", key], ["decision", "yes"]]) });
-  assert.equal((await approve("bnt_bad")).status, 200, "間違った鍵では進まない");
+  assert.equal((await approve("bnt_bad")).status, 200, "a wrong key goes nowhere");
   const done = await approve(keys.owner);
   assert.equal(done.status, 303);
   const to = new URL(done.headers.get("Location")!);
@@ -222,15 +222,15 @@ test("OAuth: 人の鍵から、MCP 専用の鍵が渡る。code は 1 度しか�
   const granted = (await (await token(to.searchParams.get("code")!)).json()) as any;
   assert.match(granted.access_token, /^bnt_/);
   assert.equal((await token(to.searchParams.get("code")!)).status, 400);
-  assert.equal((await post("/api/asks", {}, granted.access_token)).status, 403, "人の窓口には入れない");
+  assert.equal((await post("/api/asks", {}, granted.access_token)).status, 403, "does not open the API for people");
   const me = await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "describe", arguments: {} } }, granted.access_token);
   assert.equal(me.body.result.structuredContent.you.role, "banto");
-  assert.equal((await approve(granted.access_token)).status, 200, "MCP の鍵から、さらに鍵は作れない");
+  assert.equal((await approve(granted.access_token)).status, 200, "a key for MCP cannot make another key");
   const other = new URL((await approve(keys.owner)).headers.get("Location")!).searchParams.get("code")!;
-  assert.equal((await token(other, "w".repeat(50))).status, 400, "PKCE が違えば渡さない");
+  assert.equal((await token(other, "w".repeat(50))).status, 400, "nothing is given when PKCE does not match");
 });
 
-test("通知: 署名を付けて送り、失敗したら後で送り直す", async () => {
+test("messages: signed, and sent again later when they fail", async () => {
   const got: { signature: string; body: string }[] = [];
   let status = 500;
   const receiver = createServer((req, res) => {
@@ -251,14 +251,14 @@ test("通知: 署名を付けて送り、失敗したら後で送り直す", asy
   await work(local, { TELL: url });
   assert.equal((call(local.shop, owner, "messages", {}) as any).messages[0].state, "sent");
   assert.equal(got.length, 2);
-  assert.deepEqual(JSON.parse(got[1]!.body), { text: "訪問者 が予約" });
+  assert.deepEqual(JSON.parse(got[1]!.body), { text: "Visitor が予約" });
   const [, at, v1] = /^t=(\d+),v1=(\w+)$/.exec(got[1]!.signature)!;
   const { createHmac } = await import("node:crypto");
   assert.equal(createHmac("sha256", local.shop.hookSecret).update(`${at}.${got[1]!.body}`).digest("hex"), v1);
   receiver.close();
 });
 
-test("CLI: 型を補い、間違いは終了コード 1 と標準エラーに出す", () => {
+test("CLI: turns words into types; mistakes give exit code 1 and go to standard error", () => {
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args, "--dir", folder], { encoding: "utf8" });
   const made = JSON.parse(run("create", "sessions", "title=CLI", "startsAt=2099-02-01 10:00", "capacity=3", "open=false", "-m", "試し").stdout);
   assert.deepEqual([made.record.capacity, made.record.open], [3, false]);
@@ -270,10 +270,10 @@ test("CLI: 型を補い、間違いは終了コード 1 と標準エラーに出
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /not_found/);
   assert.equal(JSON.parse(run("approve", asked, "--owner").stdout).state, "approved");
-  assert.match(run("blueprint", "--guide").stdout, /# 設計図の書き方/);
+  assert.match(run("blueprint", "--guide").stdout, /# Writing a blueprint/);
 });
 
-test("2 つのプロセスが同時に予約しても、定員を超えない", async () => {
+test("two processes booking at once never go over capacity", async () => {
   const id = (call(local.shop, owner, "create", { collection: "sessions", data: { title: "競争", startsAt: "2099-01-01", capacity: 5 } }) as any).record.id;
   const script = `import { openLocal } from ${JSON.stringify(new URL("../src/node.ts", import.meta.url).href)};
     const { shop } = openLocal(${JSON.stringify(folder)}); let n = 0;
@@ -287,7 +287,7 @@ test("2 つのプロセスが同時に予約しても、定員を超えない", 
   assert.equal(counts.reduce((a, b) => a + b), 5);
 });
 
-test("引っ越し: 書き出しにファイルの中身も入り、別の店でそのまま開ける", async () => {
+test("moving: an export has the files too, and opens as it is in another shop", async () => {
   const photo = randomBytes(3000);
   const sent = await fetch(`${running.url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: photo });
   const id = ((await sent.json()) as any).file.id;
@@ -304,16 +304,16 @@ test("引っ越し: 書き出しにファイルの中身も入り、別の店で
     assert.ok(JSON.parse(run(next, "import", file)).files >= 1);
     const moved = openLocal(next);
     assert.deepEqual(Buffer.from((await moved.blobs.get(id)) as Uint8Array), photo);
-    assert.throws(() => moved.shop.awaits(owner, id, 1), /大きさ/);
+    assert.throws(() => moved.shop.awaits(owner, id, 1), /file size/);
     moved.close();
   } finally {
     rmSync(next, { recursive: true });
   }
 });
 
-test("前の版の店に、持ち主が Face ID でつないだ AI: 上限を超える返金は、必ず持ち主に確かめる", async () => {
+test("a shop from an earlier version, with an AI the owner connected by passkey: a refund over the limit always asks the owner", async () => {
   const dir = mkdtempSync(join(tmpdir(), "banto-old-"));
-  // 前の版では、確認の条件を役割にしか書けなかった。
+  // Earlier versions only had confirmations on roles.
   const bp = preset("booking");
   delete bp.actions!.cancel_booking!.ask;
   bp.roles!.staff!.run!.cancel_booking = { ask: "input.refund > 5000" };
@@ -333,7 +333,7 @@ test("前の版の店に、持ち主が Face ID でつないだ AI: 上限を超
     const phone = device(web.url);
     await send("/join", { key: secret, passkey: phone.create((await send("/join", { key: secret })).challenge) });
 
-    // claude.ai と同じ手順でつなぐ。
+    // Connect the way claude.ai does.
     const redirect = "http://127.0.0.1:9999/cb";
     const client = (await send("/oauth/register", { client_name: "Claude", redirect_uris: [redirect] })).client_id;
     const verifier = "v".repeat(50);
@@ -344,23 +344,23 @@ test("前の版の店に、持ち主が Face ID でつないだ AI: 上限を超
     const { access_token } = (await (await fetch(`${web.url}/oauth/token`, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: client, redirect_uri: redirect, code_verifier: verifier }) })).json()) as any;
     const tool = async (name: string, args: Data) => (await send("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, access_token)).result.structuredContent;
 
-    assert.ok((await tool("cancel_booking", { id: small, refund: 5000 })).tx, "上限までは、尋ねずに済ませる");
+    assert.ok((await tool("cancel_booking", { id: small, refund: 5000 })).tx, "up to the limit it does not ask");
     const { asked } = await tool("cancel_booking", { id: big, refund: 11000, reason: "旦那の依頼" });
     assert.ok(asked.url.startsWith(`${web.url}/ask/`));
-    assert.equal((await tool("get", { collection: "bookings", id: big })).record.state, "requested", "まだ何も変わっていない");
-    assert.ok((await tool("apply", { patch: { actions: { cancel_booking: { ask: null } } } })).asked, "確認を外すのも、持ち主に確かめる");
+    assert.equal((await tool("get", { collection: "bookings", id: big })).record.state, "requested", "nothing has changed yet");
+    assert.ok((await tool("apply", { patch: { actions: { cancel_booking: { ask: null } } } })).asked, "removing the confirmation asks the owner too");
     const slip = await send(`/ask/${asked.id}`, {});
-    assert.equal((await tool("asks", { id: asked.id, wait: 1 })).asks[0].state, "waiting", "決まらなければ、時間で返る");
+    assert.equal((await tool("asks", { id: asked.id, wait: 1 })).asks[0].state, "waiting", "returns after a while when nobody decides");
     const waited = tool("asks", { id: asked.id, wait: 45 });
     const started = Date.now();
     assert.equal((await send(`/ask/${asked.id}`, { answer: "approve", passkey: phone.get(slip.challenges.approve) })).state, "approved");
     const [told] = (await waited).asks;
-    assert.equal(told.state, "approved", "人が決めたことに、AI が自分で気づく");
+    assert.equal(told.state, "approved", "the AI notices the decision by itself");
     assert.ok(told.result && Date.now() - started < 3000);
     assert.equal((await tool("get", { collection: "bookings", id: big })).record.refund, 11000);
     const entry = (await tool("journal", { collection: "bookings", id: big })).entries[0];
-    assert.deepEqual([entry.by, entry.viaAi, entry.approvedBy], ["owner", true, "owner"], "AI がしたことと、認めた人が分かる");
-    assert.equal(shop.shop.rev, 2, "引き継ぎは 1 度だけ");
+    assert.deepEqual([entry.by, entry.viaAi, entry.approvedBy], ["owner", true, "owner"], "shows what the AI did and who approved");
+    assert.equal(shop.shop.rev, 2, "brought up to date only once");
   } finally {
     await web.stop();
     shop.close();

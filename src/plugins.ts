@@ -1,5 +1,5 @@
 import type { AnyPlugin } from "./plugin.ts";
 import { site } from "./plugins/site/index.ts";
 
-/** 入れておく部品。ここに並べても、設計図に書くまでは働かない。 */
+/** The plugins that are installed. They do nothing until the blueprint uses them. */
 export const PLUGINS: readonly AnyPlugin[] = [site];

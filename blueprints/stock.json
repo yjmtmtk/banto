@@ -1,56 +1,56 @@
 {
-  "name": "在庫と出荷",
-  "description": "商品の在庫を、入出庫の記録から計算する。在庫の数そのものは、どこにも書き込まない。",
-  "timezone": "Asia/Tokyo",
+  "name": "Stock and shipping",
+  "description": "Computes stock from every movement in and out. The stock itself is never written anywhere.",
+  "timezone": "UTC",
   "collections": {
     "products": {
-      "label": "商品",
+      "label": "Product",
       "sort": "code",
       "fields": {
-        "code": { "type": "text", "label": "品番", "required": true, "unique": true, "maxLength": 40, "pattern": "[A-Z0-9-]+" },
-        "name": { "type": "text", "label": "商品名", "required": true, "maxLength": 120 },
-        "price": { "type": "number", "label": "単価（円）", "integer": true, "min": 0, "required": true },
-        "reorderAt": { "type": "number", "label": "発注する残数", "integer": true, "min": 0, "default": 0 },
-        "stock": { "type": "rollup", "label": "在庫", "from": "moves", "via": "product", "op": "sum", "field": "qty" },
-        "low": { "type": "formula", "label": "残りわずか", "expr": "stock <= reorderAt" }
+        "code": { "type": "text", "label": "Code", "required": true, "unique": true, "maxLength": 40, "pattern": "[A-Z0-9-]+" },
+        "name": { "type": "text", "label": "Name", "required": true, "maxLength": 120 },
+        "price": { "type": "number", "label": "Price (USD)", "min": 0, "required": true },
+        "reorderAt": { "type": "number", "label": "Reorder at", "integer": true, "min": 0, "default": 0 },
+        "stock": { "type": "rollup", "label": "Stock", "from": "moves", "via": "product", "op": "sum", "field": "qty" },
+        "low": { "type": "formula", "label": "Running low", "expr": "stock <= reorderAt" }
       },
-      "rules": [{ "check": "stock >= 0", "message": "在庫が足りません" }]
+      "rules": [{ "check": "stock >= 0", "message": "There is not enough stock" }]
     },
     "moves": {
-      "label": "入出庫",
-      "description": "在庫の動き 1 回。入庫は正、出庫は負の数。",
+      "label": "Stock movement",
+      "description": "One movement of stock. In is positive, out is negative.",
       "fields": {
-        "product": { "type": "ref", "label": "商品", "to": "products", "required": true, "locked": true },
-        "qty": { "type": "number", "label": "数", "integer": true, "required": true, "locked": true },
-        "kind": { "type": "select", "label": "種類", "options": ["receive", "ship", "adjust"], "labels": {"receive": "入庫", "ship": "出荷", "adjust": "棚卸し"}, "required": true, "locked": true },
-        "order": { "type": "ref", "label": "注文", "to": "orders", "locked": true }
+        "product": { "type": "ref", "label": "Product", "to": "products", "required": true, "locked": true },
+        "qty": { "type": "number", "label": "Quantity", "integer": true, "required": true, "locked": true },
+        "kind": { "type": "select", "label": "Kind", "options": ["receive", "ship", "adjust"], "labels": {"receive": "Received", "ship": "Shipped", "adjust": "Stock count"}, "required": true, "locked": true },
+        "order": { "type": "ref", "label": "Order", "to": "orders", "locked": true }
       }
     },
     "orders": {
-      "label": "注文",
+      "label": "Order",
       "fields": {
-        "customer": { "type": "text", "label": "お客様", "required": true, "maxLength": 120 },
+        "customer": { "type": "text", "label": "Customer", "required": true, "maxLength": 120 },
         "lines": {
-          "type": "list", "label": "明細", "required": true, "locked": true,
+          "type": "list", "label": "Lines", "required": true, "locked": true,
           "fields": {
             "product": { "type": "ref", "to": "products", "required": true },
             "qty": { "type": "number", "integer": true, "min": 1, "required": true }
           }
         },
-        "state": { "type": "select", "label": "状態", "options": ["shipped", "returned"], "labels": {"shipped": "出荷済み", "returned": "返品"}, "default": "shipped", "locked": true }
+        "state": { "type": "select", "label": "State", "options": ["shipped", "returned"], "labels": {"shipped": "Shipped", "returned": "Returned"}, "default": "shipped", "locked": true }
       }
     }
   },
   "actions": {
     "receive": {
-      "label": "入庫する",
+      "label": "Receive",
       "on": "products",
-      "input": { "qty": { "type": "number", "label": "数", "integer": true, "min": 1, "required": true } },
+      "input": { "qty": { "type": "number", "label": "Quantity", "integer": true, "min": 1, "required": true } },
       "steps": [{ "create": "moves", "set": { "product": "=target.id", "qty": "=input.qty", "kind": "receive" } }]
     },
     "ship": {
-      "label": "出荷する",
-      "description": "注文を作り、明細の分だけ在庫を引く。1 つでも足りなければ、何も起きない。",
+      "label": "Ship",
+      "description": "Makes an order and takes its lines from stock. If anything is short, nothing happens.",
       "input": {
         "customer": { "type": "text", "required": true, "maxLength": 120 },
         "lines": {
@@ -67,31 +67,31 @@
       ]
     },
     "return_order": {
-      "label": "返品を受ける",
+      "label": "Take a return",
       "on": "orders",
-      "require": [{ "check": "state == 'shipped'", "message": "この注文は、もう返品済みです" }],
+      "require": [{ "check": "state == 'shipped'", "message": "This order has already been returned" }],
       "steps": [
         { "delete": "moves", "where": "order == target.id" },
         { "set": { "state": "returned" } }
       ]
     },
     "adjust": {
-      "label": "棚卸しで直す",
+      "label": "Correct by count",
       "ask": "abs(input.counted - stock) > 10",
-      "description": "数えた数を counted に入れる。差は自動で計算する。",
+      "description": "Put the number you counted in counted. The difference is computed.",
       "on": "products",
-      "input": { "counted": { "type": "number", "label": "数えた数", "integer": true, "min": 0, "required": true } },
-      "require": [{ "check": "stock != input.counted", "message": "在庫と同じ数です" }],
+      "input": { "counted": { "type": "number", "label": "Counted", "integer": true, "min": 0, "required": true } },
+      "require": [{ "check": "stock != input.counted", "message": "That is the same as the stock" }],
       "steps": [{ "create": "moves", "set": { "product": "=target.id", "qty": "=input.counted - target.stock", "kind": "adjust" } }]
     }
   },
   "roles": {
     "clerk": {
-      "label": "倉庫",
-      "description": "入出庫を扱う。棚卸しの差が 10 を超えたら、人に伺う。",
+      "label": "Warehouse",
+      "description": "Handles movements. Asks a person when a count is off by more than 10.",
       "can": { "*": "read" },
       "run": { "receive": true, "ship": true, "return_order": true, "adjust": true }
     },
-    "manager": { "label": "責任者", "can": { "*": true }, "run": { "*": true }, "approve": true, "journal": true, "undo": true }
+    "manager": { "label": "Manager", "can": { "*": true }, "run": { "*": true }, "approve": true, "journal": true, "undo": true }
   }
 }
