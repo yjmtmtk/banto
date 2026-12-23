@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.4.2
+
+2026-12-23
+
+- Banto talks less. An AI connected to it does what was asked and stops, and brings something up unasked only when staying silent would do real harm.
+- It no longer mentions new versions by itself, and no longer looks for them once a day. Ask your AI, or run `banto upgrade --look`.
+- The page after registering a device keeps the second device behind one line.
+
 ## 0.4.1
 
 2026-12-23
