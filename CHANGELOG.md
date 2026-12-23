@@ -4,6 +4,18 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.15
+
+2026-12-23
+
+Security. Bring this version in if visitors, members or other services use your workspace.
+
+- **A changed formula cannot show anyone what they may not read.** A formula, a sum or a notice is computed with the rights of the blueprint, so an AI that changed one could make a hidden field visible to members, or send it out with a hook, without a person hearing of it. Only visitors who read the field directly were looked after. Now `apply` follows every field to everyone it reaches, and asks. The usual value of a field that decides who may read a record asks too.
+- **One question cannot keep the workspace busy.** A visitor could write a condition that took more than half a minute with 60,000 records, while everyone else waited. What a question takes is estimated before it begins.
+- **A copy of a notice from another service does not run twice** when it comes under another id. GitHub and another Banto do not sign the id.
+- Changing the time zone asks whenever a confirmation goes by the clock, also through `time()` and `weekday()`.
+- Notices to phones go only to the exact addresses of the four push services.
+
 ## 0.8.14
 
 2026-12-23
