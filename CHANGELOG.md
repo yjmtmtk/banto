@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.11.3
+
+2026-12-24
+
+- The guide to the plugin site says how to protect a form: a check against bots, or taking it from one place only, with a small server in between that holds a key for nothing else. Banto itself stays as it is and works with any such service.
+
 ## 0.11.2
 
 2026-12-24
