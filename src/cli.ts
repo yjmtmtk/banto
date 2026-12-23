@@ -19,7 +19,9 @@ import type { Data, Field } from "./types.ts";
 const SELF = fileURLToPath(import.meta.url);
 /** From npm it has a name. From a copy of the repository it is found by its path. */
 const NAMED = /[\\/]node_modules[\\/]/.test(SELF);
-const BANTO = NAMED ? "banto" : `node ${SELF}`;
+const BANTO = NAMED ? "banto" : `node ${/\s/.test(SELF) ? JSON.stringify(SELF) : SELF}`;
+
+const LOCAL = "http://localhost:8787";
 
 const PRESETS = fileURLToPath(new URL("../blueprints/", import.meta.url));
 
@@ -158,7 +160,7 @@ function connect(folder: string, owner: boolean, shop?: string): { request: Requ
   const local = openLocal(folder);
   const own = localKeys(folder)[owner ? "owner" : "banto"];
   return {
-    url: "http://localhost:8787", key: own, close: local.close,
+    url: LOCAL, key: own, close: local.close,
     request: (path, init) =>
       handle(new Request(`http://localhost:8787${path}`, { ...init, headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${own}` } }), local),
   };
@@ -501,6 +503,7 @@ Ctrl+C stops it`);
     }
     const result = await api(shop.request, name, input);
     print(typeof result.guide === "string" ? result.guide : result);
+    if (result.asked && shop.url === LOCAL) console.error(`The link opens on this computer while the shop is running: ${BANTO} serve --dir ${folder}`);
   } finally {
     shop.close();
   }
