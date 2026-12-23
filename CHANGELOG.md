@@ -4,6 +4,19 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.10.0
+
+2026-12-24
+
+- **A dashboard with shortcuts, at `/dashboard`.** For work done over and over, an AI makes a shortcut: a card that people open with their device and use without an AI. One's own is seen by nobody else. `share_shortcut` puts one on the dashboards of a role, after someone who may decide it agreed. They can try it first.
+- `shortcuts` in a role says for which roles it may share them without asking, such as `"shortcuts": ["staff"]` for a manager.
+- The icon on the home screen of a phone now opens the dashboard, with requests that wait for you at the top. Notices are turned on there.
+- An AI hears which requests of others its person has to decide, in `asks` and in the news of `describe`. Until now it said that nothing waits.
+- When someone else decides, the answer names them and tells the AI not to wait.
+- A planned change is called by the name of the record, also for those who do not see everything. Until now it was called by the text that changes.
+- The page of a request promises answers in the conversation only to the one whose AI asked, not to another who decides.
+- What was made and undone since an AI last looked is no longer told as new. `asks` refuses a state that does not exist. A preview does not name a collection the reader has no part in.
+
 ## 0.9.1
 
 2026-12-24
