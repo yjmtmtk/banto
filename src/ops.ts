@@ -121,6 +121,14 @@ export const STANDARD: Op[] = [
     collection, id, tx: text("id of the transaction"), by: text("id of the member"), before: number("next from the last answer"), limit: number("How many. 50 unless set"),
   }, [], has("journal"), (shop, actor, input) => shop.journal(actor, input), { args: ["collection", "id"] }),
 
+  op("catch_up", "See what others did", "Returns what other AIs and people changed since this connection last looked, what was decided about its requests, open notes, and work that is taken. The shop remembers the place. describe includes the same at the start.", "read",
+    {}, [], (_, actor) => actor.kind !== "public", (shop, actor) => shop.catchUp(actor)),
+
+  op("note", "Leave a note or take work", "For working with other AIs. text leaves a note for whoever works here next, about a record or in general. take marks a record or a note as yours for a while, so that no other AI changes it. done closes it. Whoever can read the record can read its notes; a note without a record goes to your role and to those who run the shop.", "write", {
+    text: text("What is done, what is left, what to watch for. 600 characters at most"), collection, id, note: text("id of an open note, to take, change or close it"),
+    take: text("How long you need, such as 30m. 8h at most. 0m lets go"), done: flag("true when the work is finished"), over: flag("true takes it over from another AI. Only when a person tells you to"),
+  }, [], (_, actor) => actor.kind !== "public", (shop, actor, input, options) => shop.note(actor, input, options), { args: ["text"] }),
+
   op("undo", "Undo", "Reverses one whole transaction. If something changed since, you get conflict.", "danger",
     { tx: text("id of the transaction (tx_…)") }, ["tx"], has("undo"), (shop, actor, input, options) => shop.undo(actor, input, options)),
 

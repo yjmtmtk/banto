@@ -131,6 +131,10 @@ export interface Actor {
   lang?: string;
   /** Which connection it came from. A device check only counts for this one. */
   connection?: string;
+  /** The app behind an AI, such as "Codex", as the app itself says. For people to tell AIs apart, never for permissions. */
+  app?: string;
+  /** One conversation or app on the connection. Two AIs with the same key still count as two. */
+  work?: string;
 }
 
 export interface Row {

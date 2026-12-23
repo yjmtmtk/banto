@@ -116,6 +116,16 @@ Websites are the first [plugin](plugins.md). Its settings are in the blueprint, 
 
 The core draws the line for plugins. They read data only as a visitor without a key, so the `public` role applies as it is. Their pages always run with `sandbox`, in an origin of their own. If a page an AI wrote ran in the same place as the confirmation page, it could pose as a login and use the person's Face ID to approve.
 
+### Several AIs at once
+
+Writes go one after another, and `version` catches a change made on top of an old reading. That keeps the data right, but not the work: two AIs could still both rewrite the same text. Three small things in the core cover that.
+
+- **Who.** The journal keeps the app and the conversation next to the member, so two AIs with one key are still two. The app names itself, so this is for telling them apart and never for permissions.
+- **News.** `describe` ends with what others changed since this connection last looked, and `catch_up` returns the same later. The shop keeps the place. An AI forgets when a conversation ends, so it is the wrong one to ask. The news is a few lines, grouped, and has only what the role may read.
+- **Notes.** A note says what is left to do, on a record or in general. `take` makes the same note a hold for at most 8 hours. Until it ends, no other AI can write to that record. It ends by itself, because an AI can vanish in the middle. People, visitors and jobs are never held up: an AI must not be able to close the shop to customers.
+
+A note is data. It never counts as an instruction or an approval, and the AIs are told so. There is no message box between AIs. What one leaves for another belongs to the record it is about, where the person can also ask to read it. For work with states, people and dates, write a collection of tasks.
+
 ### Speed
 
 An expression becomes one SQL query, so a list does not query again for every row. Each rollup gets an index with every column it reads, and is counted without opening the rows. Tests check SQLite's query plan to make sure the index is used.

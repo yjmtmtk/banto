@@ -19,6 +19,7 @@ You answer in the conversation. Once at the start you show it is you, with Face 
 - **You set confirmations by talking.** Say "check with me on refunds over 50" and the AI writes `"ask": "input.refund > 50"` on the action. Smaller refunds go through. Saying so removes it too, after one confirmation. If the data moved after you approved and the outcome would differ, it does not run. No AI can approve, whatever its role.
 - **It does not store counts.** Seats left and stock are computed every time. Write `left >= 0` and you never go over capacity, even with bookings arriving together.
 - **A journal.** Who changed what, when and why, and every transaction can be undone.
+- **Several AIs at once.** The journal tells Claude Code from Codex, even with the same key. Each AI hears at the start what the others changed, and can leave notes on a record or take work for a while so that two do not do the same thing.
 - **Plugins add uses.** The core only has what every kind of work needs. Serving a website is a plugin that a shop adds if it wants one.
 - **Your language.** Pages and confirmations follow your device, in English and Japanese, and you can [add others](docs/pages.md). You talk to the AI in any language.
 - **Runs where you like.** The same engine runs on Node.js and on Cloudflare. It has no runtime dependencies.

@@ -143,7 +143,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
       createHash("sha256").update(verifier).digest("base64url") !== code.challenge)
       return problem("invalid_grant", "the code is not valid");
     if (!shop.member(String(code.member))) return problem("invalid_grant", "the member is gone");
-    const { id, key } = shop.newKey(String(code.member), `${String(code.name)}（MCP）`, "mcp", KEY_DAYS);
+    const { id, key } = shop.newKey(String(code.member), `${String(code.name)} (MCP)`, "mcp", KEY_DAYS);
     // A device check while connecting counts as the one at the start of the work.
     if (code.proven) shop.startSession(shop.member(String(code.member))!, id, String(code.member));
     return json({ access_token: key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });

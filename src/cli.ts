@@ -207,6 +207,7 @@ Ctrl+C stops it`);
       return null;
     }) : null;
     if (local) local.shop.base = `http://localhost:${port}`;
+    let session: string | null = null;
     // Standard output carries the protocol, so logs go to standard error.
     for await (const line of createInterface({ input: process.stdin })) {
       if (!line.trim()) continue;
@@ -220,7 +221,11 @@ Ctrl+C stops it`);
       const answer = async () => {
         try {
           let body: unknown;
-          if (local) body = (await handleMcp(local.shop, actor!, message, { base: `http://localhost:${port}` })).body;
+          if (local) {
+            const reply = await handleMcp(local.shop, actor!, message, { base: `http://localhost:${port}`, session });
+            session = reply.session ?? session;
+            body = reply.body;
+          }
           else {
             const params = (message.params ?? {}) as Data;
             const version = ((params._meta ?? {}) as Data)["io.modelcontextprotocol/protocolVersion"];
@@ -228,10 +233,11 @@ Ctrl+C stops it`);
               method: "POST",
               headers: {
                 "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Mcp-Method": String(message.method),
-                ...(version ? { "MCP-Protocol-Version": String(version) } : {}), ...(typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),
+                ...(version ? { "MCP-Protocol-Version": String(version) } : {}), ...(session ? { "Mcp-Session-Id": session } : {}), ...(typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),
               },
               body: line,
             });
+            session = response.headers.get("Mcp-Session-Id") ?? session;
             const text = await response.text();
             body = text ? JSON.parse(text) : null;
           }

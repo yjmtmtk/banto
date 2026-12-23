@@ -101,7 +101,7 @@ function shown(shop: Shop, url: URL, id: string, person: Actor | null, speak: Vo
     state: slip.state,
     lang: speak.lang,
     shop: slip.shop.name,
-    from: speak.t(slip.by.kind === "agent" ? "fromAi" : "from", { name: slip.by.name, time: moment(slip.at, slip.shop.timezone, speak) }),
+    from: speak.t(slip.by.app ? "fromApp" : slip.by.kind === "agent" ? "fromAi" : "from", { name: slip.by.name, app: slip.by.app ?? "", time: moment(slip.at, slip.shop.timezone, speak) }),
     reason: slip.reason,
     ...view(slip, speak),
     hidden: slip.hidden,

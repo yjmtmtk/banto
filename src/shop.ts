@@ -113,7 +113,17 @@ const UNUSED_FILE_MS = 7 * 86_400_000;
 const PUBLIC_LIMIT = "30/minute";
 export const PUBLIC: Actor = { id: "public", name: "Visitor", role: "public", kind: "public" };
 const SYSTEM_ACTOR: Actor = { id: "system", name: "Scheduled job", role: "system", kind: "system" };
+/** How far back the first look of a connection goes. */
+const FIRST_LOOK_MS = 3 * 86_400_000;
+/** Lines and notes in one catch-up. It has to stay short, because it uses up the AI's context. */
+const NEWS_MAX = 15;
+const NOTE_MAX = 600;
+const HOLD_MAX_MS = 8 * 3_600_000;
+const workOf = (actor: Actor) => actor.work ?? actor.connection ?? null;
 const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+
+/** The name an app gives itself. People see it next to requests, so it gets no room to say more than a name. */
+export const appName = (name: string) => name.replace(/[\p{C}\p{Z}\s]+/gu, " ").replace(/[^\p{L}\p{N} ._#-]/gu, "").trim().slice(0, 30);
 
 /**
  * A shop. One per database.
@@ -794,7 +804,7 @@ export class Shop {
     if (!row || row.deletedAt || (grant.where && this.evaluate([grant.where], make, { collection, id })[0] !== 1))
       return fail("not_found", `There is no "${id}" in ${collection}`);
     if (version !== undefined && version !== row.version)
-      fail("conflict", `It changed after you read it (version is now ${row.version})`, "Read it again with get, look at your change, then send it.");
+      fail("conflict", `It changed after you read it (version is now ${row.version}${this.lastBy(collection, id)})`, "Read it again with get, look at your change, then send it.");
     return row;
   }
 
@@ -938,6 +948,7 @@ export class Shop {
    * Also checks the parents that sum up a record, such as the session of a booking, so capacity and stock are protected the same way.
    */
   private settle(tx: Tx) {
+    this.assertFree(tx);
     const all = this.blueprint.collections;
     const seen = new Set<string>();
     const queue: { collection: string; id: string }[] = [];
@@ -1034,9 +1045,9 @@ export class Shop {
     const at = tx.now.toISOString();
     const log = (e: Partial<Entry> & { after?: unknown }) =>
       this.db.all(
-        "INSERT INTO journal(tx,at,actor,approver,op,collection,record,version,before,after,reason,agent,proof) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO journal(tx,at,actor,approver,op,collection,record,version,before,after,reason,agent,proof,via,work) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         tx.id, at, tx.actor.id, tx.approver, tx.op, e.collection ?? null, e.record ?? null, e.version ?? null,
-        e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null,
+        e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null, tx.actor.kind === "agent" ? (tx.actor.app ?? null) : null, workOf(tx.actor),
       );
     for (const note of tx.notes) log({ after: note });
     for (const entry of tx.entries) log(entry);
@@ -1091,7 +1102,7 @@ export class Shop {
     return {
       id: ask.id, state: ask.state, at: ask.at, reason: ask.reason,
       ...(ask.op.startsWith("run.") ? { action: this.opName(ask.op) } : {}),
-      by: { name: ask.actor.name, kind: ask.actor.kind }, shop: { name: bp.name, timezone: this.zone },
+      by: { name: ask.actor.name, kind: ask.actor.kind, ...(ask.actor.kind === "agent" && ask.actor.app ? { app: ask.actor.app } : {}) }, shop: { name: bp.name, timezone: this.zone },
       op: ask.op, why: ask.why, now: ask.basis.now, target: ask.input.id as string | undefined,
       ...(ask.op.startsWith("run.") && !hidden ? { given: { input: (ask.input.input as Data | undefined) ?? {}, fields: bp.actions?.[ask.op.slice(4)]?.input ?? {} } } : {}),
       ...(ask.state === "waiting" ? { changes: seen, names: this.namesIn(seen), words } : {}),
@@ -1130,7 +1141,7 @@ export class Shop {
       return [{
         ...rest,
         ...(proof ? { proof } : {}),
-        by: { id: by.id, name: by.name, kind: by.kind },
+        by: { id: by.id, name: by.name, kind: by.kind, ...(by.kind === "agent" && by.app ? { via: by.app } : {}) },
         ...(decides || this.runsShop(actor) ? { changes: preview, names: this.namesIn(preview) } : {}),
         youCanDecide: decides && ask.state === "waiting",
       }];
@@ -1233,7 +1244,7 @@ export class Shop {
         const requester = ask.actor.kind === "public" ? ask.actor : this.member(ask.actor.id, ask.actor.kind);
         if (!requester) return fail("refused", "The one who asked is no longer a member of this shop");
         // The owner's AI asks as banto, and it runs as banto too.
-        const as: Actor = { ...requester, role: ask.actor.role === "banto" && requester.role === "owner" ? "banto" : requester.role };
+        const as: Actor = { ...requester, role: ask.actor.role === "banto" && requester.role === "owner" ? "banto" : requester.role, ...(ask.actor.app ? { app: ask.actor.app } : {}), ...(ask.actor.connection ? { connection: ask.actor.connection } : {}), ...(ask.actor.work ? { work: ask.actor.work } : {}) };
         const tx: Tx = {
           id: newId("tx", this.clock().getTime()), now: this.clock(), actor: as, op: ask.op, reason: ask.reason,
           approver: actor.id, proof, entries: [], asks: [], subjects: new Set(), created: new Set(), events: [], notes: [],
@@ -1352,7 +1363,7 @@ export class Shop {
       const changed = r.collection ? [...new Set([...Object.keys(b ?? {}), ...Object.keys(a ?? {})])].filter((n) => canonical(b?.[n] ?? null) !== canonical(a?.[n] ?? null)) : [];
       const pick = (d: Data | null) => (d ? Object.fromEntries(changed.map((n) => [n, d[n] ?? null])) : null);
       return {
-        seq: Number(r.seq), tx: r.tx, at: r.at, by: r.actor, ...(r.agent ? { viaAi: true } : {}),
+        seq: Number(r.seq), tx: r.tx, at: r.at, by: r.actor, ...(r.agent ? { viaAi: true } : {}), ...(r.via ? { via: r.via } : {}),
         ...(r.approver ? { approvedBy: r.approver } : {}),
         ...(r.proof ? { proof: r.proof } : {}),
         op: r.op,
@@ -1363,6 +1374,171 @@ export class Shop {
       };
     });
     return { entries, names: this.namesIn(entries), next: rows.length > limit ? entries.at(-1)!.seq : null };
+  }
+
+  private lastBy(collection: string, id: string): string {
+    const last = this.db.all("SELECT actor, via FROM journal WHERE collection = ? AND record = ? ORDER BY seq DESC LIMIT 1", collection, id)[0];
+    return last ? `, last changed by ${String(last.actor)}${last.via ? ` through ${String(last.via)}` : ""}` : "";
+  }
+
+  // ---- Working together ----
+
+  /**
+   * What others did since this connection last looked, short enough to read at the start of any work.
+   * The shop keeps the place, so an AI has nothing to remember.
+   */
+  catchUp(actor: Actor): Data {
+    const now = this.clock();
+    const work = workOf(actor) ?? actor.id;
+    const connection = actor.connection ?? work;
+    // A new conversation goes on from where the last one on this connection looked.
+    const last = this.db.all("SELECT seq, at FROM seen WHERE work = ?1 OR connection = ?2 ORDER BY work = ?1 DESC, seq DESC LIMIT 1", work, connection)[0];
+    const from = String(last?.at ?? new Date(now.getTime() - FIRST_LOOK_MS).toISOString());
+    const seq = last ? Number(last.seq) : Number(this.db.all("SELECT seq n FROM journal WHERE at < ? ORDER BY seq DESC LIMIT 1", from)[0]?.n ?? 0);
+    const end = Number(this.db.all("SELECT max(seq) n FROM journal")[0]?.n ?? 0);
+    const rows = this.db.all(
+      `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session') ORDER BY seq DESC LIMIT ${PAGE_MAX}`, seq, end, work);
+    const keeper = this.runsShop(actor);
+    const lines = new Map<string, Data & { records?: Data[]; count?: number }>();
+    let setup = false;
+    for (const r of rows) {
+      const collection = r.collection as string | null;
+      const { by, via, op } = { by: r.actor, via: r.via, op: r.op };
+      if (!collection) {
+        setup ||= op === "apply";
+        if (keeper) lines.set(String(r.seq), { at: r.at, by, ...(via ? { via } : {}), op, ...(r.reason ? { reason: r.reason } : {}) });
+        continue;
+      }
+      if (!this.blueprint.collections[collection]) continue;
+      // Others may hold what this role cannot read, so it only hears of records it can still see.
+      if (!keeper && !this.visible(actor, collection, String(r.record))) continue;
+      const [b, a] = [r.before, r.after].map((v) => (v ? (JSON.parse(String(v)) as Data) : null));
+      const readable = this.readable(actor, collection);
+      const fields = b && a ? [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((n) => readable.has(n) && canonical(b[n] ?? null) !== canonical(a[n] ?? null)) : [];
+      if (b && a && !fields.length) continue;
+      const reason = keeper || this.role(actor)?.journal ? r.reason : null;
+      const key = JSON.stringify([by, via, op, collection, reason]);
+      const line = lines.get(key) ?? { at: r.at, by, ...(via ? { via } : {}), op, ...(reason ? { reason: String(reason).slice(0, 200) } : {}), collection, records: [], count: 0 };
+      const name = keeper || readable.has(this.titleField(collection)) ? this.titleOf(collection, a ?? b ?? {}) : "";
+      if (!line.records!.some((x) => x.id === r.record)) {
+        line.count!++;
+        if (line.records!.length < 3) line.records!.push({ id: r.record, ...(name ? { title: name } : {}), ...(!b ? { new: true } : !a ? { deleted: true } : { fields }) });
+      }
+      lines.set(key, line);
+    }
+    const all = [...lines.values()].map(({ count, ...line }) => ({ ...line, ...(count && count > line.records!.length ? { count } : {}) }));
+    const decided = this.db.all("SELECT id FROM asks WHERE decided_at > ? AND json_extract(actor,'$.connection') = ? AND proof IS NOT 'chat' ORDER BY id DESC LIMIT 5", from, connection)
+      .map((r) => this.readAsk(String(r.id))!)
+      .map((ask) => ({ id: ask.id, request: this.opName(ask.op), state: ask.state, ...(ask.note ? { note: ask.note } : {}) }));
+    const notes = this.openNotes(actor);
+    this.db.all("INSERT INTO seen(work,connection,seq,at) VALUES(?1,?2,?3,?4) ON CONFLICT(work) DO UPDATE SET seq = ?3, at = ?4", work, connection, end, now.toISOString());
+    return {
+      since: from,
+      ...(all.length ? { changes: all.slice(0, NEWS_MAX) } : {}),
+      ...(all.length > NEWS_MAX || rows.length === PAGE_MAX ? { more: "There are older changes too." } : {}),
+      ...(setup ? { blueprint: "The blueprint changed. Fields and actions may differ from what you read before." } : {}),
+      ...(decided.length ? { decided } : {}),
+      ...(notes.length ? { notes: notes.slice(0, NEWS_MAX) } : {}),
+      ...(notes.length > NEWS_MAX ? { moreNotes: notes.length - NEWS_MAX } : {}),
+    };
+  }
+
+  private titleField(collection: string): string {
+    return Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([, f]) => f.type === "text")?.[0] ?? "";
+  }
+
+  /** Whoever may read a record reads its notes. A note on nothing in particular stays with the writer's role and those who run the shop. */
+  private openNotes(actor: Actor, only?: { collection: string; record: string }): Data[] {
+    const now = this.clock().toISOString();
+    const rows = this.db.all(
+      `SELECT * FROM notes WHERE done_at IS NULL AND (text IS NOT NULL OR held_until > ?1)${only ? " AND collection = ?2 AND record = ?3" : ""} ORDER BY id DESC LIMIT 200`,
+      now, ...(only ? [only.collection, only.record] : []));
+    return rows.filter((r) => this.seesNote(actor, r)).map((r) => {
+      const collection = r.collection as string | null;
+      const row = collection && this.blueprint.collections[collection] ? this.raw(collection, r.record) : null;
+      const title = row && (this.runsShop(actor) || this.readable(actor, collection!).has(this.titleField(collection!))) ? this.titleOf(collection!, row.data) : "";
+      const held = r.held_until && String(r.held_until) > now;
+      return {
+        note: r.id, at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.text ? { text: r.text } : {}),
+        ...(collection ? { collection, id: r.record, ...(title ? { title } : {}) } : {}),
+        ...(held ? { taken: { by: r.holder === workOf(actor) ? "you" : r.holder_name, until: r.held_until } } : {}),
+      };
+    });
+  }
+
+  private seesNote(actor: Actor, row: SqlRow): boolean {
+    if (this.runsShop(actor)) return true;
+    if (!row.collection) return row.role === actor.role;
+    return !!this.blueprint.collections[String(row.collection)] && this.visible(actor, String(row.collection), String(row.record)) !== null;
+  }
+
+  /** Leaves a note, takes work so that nobody else does it too, or closes either. One row is both the note and the hold. */
+  note(actor: Actor, input: Data, options: WriteOptions): Data {
+    const { text, collection, id, note, take, done, over } = input as { text?: string; collection?: string; id?: string; note?: string; take?: string; done?: boolean; over?: boolean };
+    const hold = take === undefined ? null : duration(take);
+    if (take !== undefined && (hold === null || hold < 0 || hold > HOLD_MAX_MS)) fail("invalid", "take is written like 30m, from 0m to 8h");
+    if (text !== undefined && (!text.trim() || text.length > NOTE_MAX)) fail("invalid", `text needs 1 to ${NOTE_MAX} characters`, "Put longer content in a record and point to it.");
+    if (!collection !== !id) fail("invalid", "Send collection and id together");
+    if (note && collection) fail("invalid", "Send either note, or collection and id");
+    if (!note && text === undefined && take === undefined && !done) fail("invalid", "Send text to leave a note, take to take work, or done to finish");
+    return this.write(actor, "note", input, options, (tx) => {
+      const now = tx.now.toISOString();
+      const me = workOf(actor) ?? actor.id;
+      const name = `${actor.id}${actor.kind === "agent" && actor.app ? ` through ${actor.app}` : ""}`;
+      const until = hold ? new Date(tx.now.getTime() + hold).toISOString() : null;
+      if (collection && (!this.need(actor, collection, "read") || !this.visible(actor, collection, id!))) return fail("not_found", `There is no "${id}" in ${collection}`);
+      const find = (): SqlRow | undefined => {
+        if (note) return this.db.all("SELECT * FROM notes WHERE id = ? AND done_at IS NULL", note)[0];
+        if (!collection || (take === undefined && !done)) return undefined;
+        return this.db.all("SELECT * FROM notes WHERE collection = ? AND record = ? AND done_at IS NULL AND held_until > ? LIMIT 1", collection, id!, now)[0];
+      };
+      const row = find();
+      if (note && (!row || !this.seesNote(actor, row))) return fail("not_found", `There is no open note "${note}"`);
+      if (!row && (done || hold === 0)) return fail("not_found", "Nothing here is taken", "Pass the id of the note to close it.");
+      const held = row?.held_until && String(row.held_until) > now ? row : null;
+      // Work can also be taken through the record a note is about.
+      const other = held && held.holder !== me ? held : row?.collection && hold ? this.heldBy(String(row.collection), String(row.record), me) : null;
+      if (other && !over && (take !== undefined || done))
+        fail("conflict", `This is taken by ${String(other.holder_name)} until ${String(other.held_until)}${other.text ? `: ${String(other.text)}` : ""}`, "Do something else, or ask the person. Pass over: true only when they tell you to take it over.");
+      if (other && over) {
+        tx.notes.push({ takenOver: other.id, from: other.holder_name });
+        if (other.id !== row?.id) this.db.all("UPDATE notes SET held_until = NULL WHERE id = ?", other.id!);
+      }
+      const key = row ? String(row.id) : newId("note", tx.now.getTime());
+      if (!row)
+        this.db.all("INSERT INTO notes(id,at,actor,role,via,text,collection,record) VALUES(?,?,?,?,?,?,?,?)",
+          key, now, actor.id, actor.role, actor.kind === "agent" ? (actor.app ?? null) : null, text ?? null, collection ?? null, id ?? null);
+      else if (text !== undefined)
+        this.db.all("UPDATE notes SET text = ?, actor = ?, role = ?, via = ?, at = ? WHERE id = ?", text, actor.id, actor.role, actor.kind === "agent" ? (actor.app ?? null) : null, now, key);
+      if (take !== undefined) this.db.all("UPDATE notes SET holder = ?, holder_name = ?, held_until = ? WHERE id = ?", hold ? me : null, hold ? name : null, until, key);
+      // Letting go of work that never had a note leaves nothing to read.
+      if (done || (hold === 0 && !row!.text && text === undefined)) {
+        this.db.all("UPDATE notes SET done_at = ?, held_until = NULL WHERE id = ?", now, key);
+        return { note: key, done: true };
+      }
+      const about = row?.collection ? { collection: String(row.collection), record: String(row.record) } : collection ? { collection, record: id! } : null;
+      const also = hold && about ? this.openNotes(actor, about).filter((n) => n.note !== key) : [];
+      return {
+        note: key,
+        ...(until ? { takenUntil: until } : {}),
+        ...(until && held?.holder === me && !note ? { already: `This connection already had it, since ${String(held.at)}. If that was not you in this conversation, another conversation is on it: leave it alone.` } : {}),
+        ...(also.length ? { notes: also } : {}),
+      };
+    });
+  }
+
+  private heldBy(collection: string, record: string, me: string | null): SqlRow | null {
+    return this.db.all("SELECT * FROM notes WHERE collection = ? AND record = ? AND done_at IS NULL AND held_until > ? AND holder IS NOT ? LIMIT 1", collection, record, this.clock().toISOString(), me)[0] ?? null;
+  }
+
+  /** An AI cannot write to a record that another AI has taken. People, visitors and jobs are never held up. */
+  private assertFree(tx: Tx) {
+    if (tx.actor.kind !== "agent" || tx.approver) return;
+    for (const { collection, record } of tx.entries) {
+      const held = this.heldBy(collection, record, workOf(tx.actor) ?? tx.actor.id);
+      if (held)
+        fail("conflict", `"${record}" in ${collection} is taken by ${String(held.holder_name)} until ${String(held.held_until)}`, "Do something else, or ask the person. If they tell you to go on, call note with take and over: true.");
+    }
   }
 
   undo(actor: Actor, input: Data, options: WriteOptions) {
@@ -1419,6 +1595,7 @@ export class Shop {
     // The request that is running this purge stays, because its result is written to it.
     this.db.all("DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND instr(basis, ?) > 0", id);
     this.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id);
+    this.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id);
     this.db.all("DELETE FROM outbox WHERE instr(body, ?) > 0", id);
     for (const file of files)
       this.db.all("UPDATE files SET gone = 1 WHERE id = ?1 AND NOT EXISTS(SELECT 1 FROM links WHERE file = ?1)", file);
@@ -1721,10 +1898,10 @@ export class Shop {
 
   /** The key decides who it is. What a request says about itself does not count. */
   authenticate(secret: string): { actor: Actor; scope: string } {
-    const row = this.db.all("SELECT id, member, scope FROM keys WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", sha256(secret), this.clock().toISOString())[0];
+    const row = this.db.all("SELECT id, member, scope, label FROM keys WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", sha256(secret), this.clock().toISOString())[0];
     const actor = row ? this.member(String(row.member)) : null;
     if (!row || !actor) return failTo("badKey", "unauthorized", "This key does not work", "Check that it is right and has not expired.");
-    return { actor: { ...actor, connection: String(row.id) }, scope: String(row.scope) };
+    return { actor: { ...actor, connection: String(row.id), ...(row.label ? { app: appName(String(row.label).replace(/ ?[(（]MCP[)）]$/, "")) } : {}) }, scope: String(row.scope) };
   }
 
   /** Makes the keys of the owner and banto, once. */
@@ -1926,6 +2103,8 @@ export class Shop {
     this.db.all("DELETE FROM oauth WHERE expires_at < ?", now.toISOString());
     this.db.all("DELETE FROM sessions WHERE proven_at < ?", new Date(now.getTime() - 7 * 86_400_000).toISOString());
     this.db.all("DELETE FROM rates WHERE since < ?", now.getTime() - 86_400_000);
+    this.db.all("DELETE FROM notes WHERE done_at < ?1 OR (text IS NULL AND held_until < ?1)", old);
+    this.db.all("DELETE FROM seen WHERE at < ?", new Date(now.getTime() - 90 * 86_400_000).toISOString());
     this.sweepFiles(now);
   }
 

@@ -37,8 +37,8 @@ const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|audio\/|video
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type, Mcp-Method, Mcp-Name, MCP-Protocol-Version",
-  "Access-Control-Expose-Headers": "WWW-Authenticate",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, Mcp-Method, Mcp-Name, MCP-Protocol-Version, Mcp-Session-Id",
+  "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -174,6 +174,7 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup, p
     const extras: Extras = {
       base: url.origin,
       languages: pages.languages,
+      session: request.headers.get("Mcp-Session-Id"),
       ...(blobs ? {
         upload: (actor: Actor, input: Data) => {
           const { name, type, text, base64 } = input as Record<string, unknown>;
@@ -184,7 +185,7 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup, p
       } : {}),
     };
     const reply = await handleMcp(shop, known.actor, await readJson(request, JSON_MAX), extras, (n) => request.headers.get(n));
-    return reply.body ? json(reply.body, reply.status) : new Response(null, { status: reply.status, headers: CORS });
+    return reply.body ? json(reply.body, reply.status, reply.session ? { "Mcp-Session-Id": reply.session } : {}) : new Response(null, { status: reply.status, headers: CORS });
   }
 
   // Keys given through OAuth are for MCP only. They do not open the API, where they would act as the person.
