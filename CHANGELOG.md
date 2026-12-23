@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.12
+
+2026-12-23
+
+- **Many messages go out without pauses.** `banto serve` sent 20 every 5 seconds, so a long import with hooks kept notices to phones waiting for minutes.
+- **`messages` tells more.** Which record a hook was about, by name, and for each inbox the last notice it turned away and why, so that a wrong secret can be told from silence.
+- A job with `"missed": "each"` leaves a note when it catches up late, as the others do.
+- `verify` with `token` refuses settings that do nothing there, such as `prefix`.
+
 ## 0.8.11
 
 2026-12-23
