@@ -301,6 +301,8 @@ const mentions = (value: unknown): string[] => {
   const text = typeof value === "string" ? value : value && typeof value === "object" ? JSON.stringify(value) : "";
   return text.includes("file_") ? [...new Set(text.match(/\bfile_\w+/g) ?? [])] : [];
 };
+/** Messages sent at the same time. */
+const MESSAGE_BATCH = 20;
 const TIDY_MS = 10 * 60_000;
 const HOLD_MAX_MS = 8 * 3_600_000;
 /** The fields in which two states of a record differ. */
@@ -3933,13 +3935,16 @@ export class Workspace {
   dueMessages() {
     // The next attempt is set when a message is taken, so delivery goes on after 2 minutes even if we stop halfway.
     const now = this.clock();
-    return this.db.tx(() =>
+    const due = this.db.tx(() =>
       this.db.all(
         `UPDATE outbox SET attempts = attempts + 1, next_at = ? WHERE id IN
-          (SELECT id FROM outbox WHERE state = 'waiting' AND next_at <= ? ORDER BY next_at LIMIT 20) RETURNING id, hook, url, body, attempts`,
+          (SELECT id FROM outbox WHERE state = 'waiting' AND next_at <= ? ORDER BY next_at LIMIT ${MESSAGE_BATCH}) RETURNING id, hook, url, body, attempts`,
         new Date(now.getTime() + 120_000).toISOString(), now.toISOString(),
       ),
-    ).map((r) => ({ id: String(r.id), hook: String(r.hook), url: String(r.url), body: String(r.body), attempts: Number(r.attempts) }));
+    );
+    // More may be due already, and a notice to a person could stand behind a long import.
+    if (due.length === MESSAGE_BATCH) this.busy = true;
+    return due.map((r) => ({ id: String(r.id), hook: String(r.hook), url: String(r.url), body: String(r.body), attempts: Number(r.attempts) }));
   }
 
   settleMessage(id: string, attempts: number, error: string | null) {
@@ -4235,7 +4240,7 @@ export class Workspace {
   }
 
   private tidied = 0;
-  /** true while an index is still being built. Call tick again soon. */
+  /** true while more is due than one round takes: an index, jobs, messages, an import. Call work again soon. */
   busy = false;
 
   private onTime = 0;

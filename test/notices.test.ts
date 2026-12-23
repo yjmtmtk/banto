@@ -305,3 +305,13 @@ test("a purge before a notice goes out does not turn the phone off", async () =>
   assert.equal(t.sent.length, 0);
   assert.equal(t.do(banto, "messages").phones.on.length, 1);
 });
+
+test("while more messages are due than one round sends, the next round comes at once", async () => {
+  const t = open({ name: "x", collections: { a: { fields: { n: { type: "number" } } } }, hooks: { h: { on: "a.create", url: "https://example.com/h" } } });
+  t.do(owner, "create", { collection: "a", records: Array.from({ length: 45 }, (_, n) => ({ n })) });
+  let sent = 0;
+  const round = () => work({ workspace: t.workspace, blobs: null } as never, {}, (async () => (sent++, new Response(null))) as never);
+  let rounds = 0;
+  do { await round(); rounds++; } while (t.workspace.busy && rounds < 9);
+  assert.deepEqual([sent, rounds], [45, 3]);
+});
