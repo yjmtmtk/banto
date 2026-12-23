@@ -167,8 +167,9 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
   if (c.imported) {
     const { file, collection, ...counts } = c.imported as Data;
     const count = (label: keyof Messages, n: unknown) => (n ? [only(label, Number(n).toLocaleString(speak.locale))] : []);
-    const { created, updated, misfits, returned } = counts;
-    return [{ title: t("imported"), rows: [only("file", file), only("into", slip.words?.[String(collection)]?.label ?? collection), ...count("rowsNew", created), ...count("rowsChanged", updated), ...count("rowsLeft", misfits), ...count("rowsBack", returned)], ...(returned ? {} : { note: t("importedNote") }) }];
+    const { created, updated, misfits, returned, locked } = counts;
+    const fields = slip.words?.[String(collection)]?.fields;
+    return [{ title: t("imported"), rows: [only("file", file), only("into", slip.words?.[String(collection)]?.label ?? collection), ...count("rowsNew", created), ...count("rowsChanged", updated), ...count("rowsLeft", misfits), ...count("rowsBack", returned), ...(Array.isArray(locked) ? [only("rowsLocked", locked.map((n) => fields?.[n]?.label ?? n).join(speak.t("comma")))] : [])], ...(returned ? {} : { note: t("importedNote") }) }];
   }
   return [{ title: t("content"), rows: [only("content", JSON.stringify(c))] }];
 }

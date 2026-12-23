@@ -69,6 +69,8 @@ export interface NoOverlap {
   max?: number | string;
   /** The field that says how many a record takes. One unless set. */
   amount?: string;
+  /** A collection of times when nothing is open, such as holidays. Its fields of the same names as in by say for whom; empty means for all. */
+  closed?: { in: string; from: string; to?: string; message?: string };
 }
 export interface Step {
   if?: string;
@@ -78,6 +80,9 @@ export interface Step {
   /** Creates nothing when a record of that collection matches, and goes on with the first that does. */
   unless?: string;
   as?: string;
+  /** Looks up a record, which later steps and answer use by the name in as. With message, refuses when there is none. */
+  find?: string;
+  message?: string;
   update?: string;
   delete?: string | true;
   where?: string;
@@ -93,6 +98,8 @@ export interface Action {
   /** true asks for the person's device at every confirmation. */
   faceId?: boolean;
   steps: Step[];
+  /** What whoever runs it hears back, computed after the steps with the blueprint's rights. */
+  answer?: Data;
 }
 export interface Grant {
   where?: string;

@@ -5,8 +5,8 @@ For: a spreadsheet, a CSV file, another system, or a pile of paper.
 1. **Get it as CSV.** Excel and most systems save one, in any encoding: UTF-8, Shift_JIS or UTF-16. One sheet is one file. Send it with `upload_link` (the person chooses it on their phone or computer) and find its id with `files`. From the command line, give the path instead of an id. Never read the rows and send them yourself: it is slow, and rows get lost.
 2. **Look.** `read_csv` returns the headings, 5 rows, the number of rows, and the choices of columns with few different values. If there is a title above the headings, pass `header` with the number of the line they are on. Tell the person what you found in two sentences.
 3. **Shape.** One collection for each kind of thing, not one for each sheet. A name that repeats in many rows (a customer, a product) becomes its own collection with a `ref`. Totals and balances are not imported: they are computed. Give each collection a field with `unique: true` that the old system knew it by, such as a code. That makes a second try safe.
-4. **Order.** What others refer to goes first.
-5. **Try.** `import_csv` with `preview: true`. Read `problems`: each has the line in the file, the column, the value and what is wrong. Correct `columns` or the blueprint yourself. If the file is wrong, show the person the lines and ask.
+4. **Order.** What others refer to goes first. Locked fields, such as the states of old orders, can be filled in new records: leave out `key`. A person is asked once.
+5. **Try.** `import_csv` with `preview: true`. Read `problems`: each has the line in the file, the column, the value and what is wrong. A problem that many rows share is listed once, with `rows`. Correct `columns` or the blueprint yourself. If the file is wrong, show the person the lines and ask.
 6. **Bring it in**, with a `reason`. If it says that it goes on, call `import_status`.
 7. **Check.** `summarize` with `count()` and `sum(…)`, against the old numbers. Say what did not come over. If something is wrong, `undo` with its `tx` takes back all of it.
 

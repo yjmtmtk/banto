@@ -24,7 +24,7 @@ const { records, next } = await banto("find", { collection: "news" });
 - **何があるか。** `GET /api/openapi` が、送った鍵から見えるこのワークスペースを OpenAPI 3.1 で返す。その鍵が使えるコレクション、項目、操作だけが載る。ここからクライアントや型を作れる。設計図が変われば、これも変わる。短い説明は `GET /api/describe`。
 - **鍵。** ワークスペースの AI に、専用の役割を持つ `agent` のメンバーと、その鍵を頼む。持ち主が承認し、鍵は一度だけ表示される。鍵はサーバーに置き、ページには書かない。`public` の役割でできることは、鍵なしで、どのサイトからでも使える。
 - **読む。** `find` は `where` `search` `sort` `limit` `expand` `html` を取る。次のページは、同じ内容に `cursor`（前の答えの `next`）を足して送る。`next` が `null` なら終わり。`get` は `id` を 1 つ取る。`free_time` は、まだ予約できる時間を答える。`summarize` は数えて合計する。`expand` を使うと、参照が id ではなくレコードで返る。読むだけなら GET でもよい: `/api/find?collection=news&limit=10`。
-- **書く。** `create` は `data`、または 500 件までの `records`。`update` は `id` と `data`、または `{ id, data }` を並べた `records`。1 回の呼び出しは、全部成功するか、何も起きないかのどちらか。`"preview": true` なら、変えずに結果だけを見せる。
+- **書く。** `create` は `data`、または 500 件までの `records`。`update` は `id` と `data`、または `{ id, data }` を並べた `records`。1 回の呼び出しは、全部成功するか、何も起きないかのどちらか。`"preview": true` なら、変えずに結果だけを見せる。合計などの計算項目がどう変わるかは `computed` に入る。
 - **送り直す。** 返事が来なかったら、同じ `requestId` で同じ内容を送る。二重には実行されない。
 - **同時に書く。** 読んだときの `version` を送る。その後に誰かが変えていれば `conflict` になるので、読み直す。
 - **CSV。** ファイルを送り、その id で `import_csv` を呼びます。終われば答えが返ります。20 秒を超えると、続いていると `message` で知らせるので、`import` の値を `id` にして `import_status` を呼びます。`state` を見てください。保存されたのは `done` のときだけです。`export_csv` は、ファイルが流れてくる `url` を返します。

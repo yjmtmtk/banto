@@ -189,13 +189,20 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     });
     if (Array.isArray(c.noOverlap)) c.noOverlap.forEach((rule, i) => {
       const path = `${at}.noOverlap[${i}]`;
-      if (!shape(path, rule, { by: "array", from: "string", to: "string", where: "string", message: "string", max: "any", amount: "string" }, ["from", "to", "message"])) return;
+      if (!shape(path, rule, { by: "array", from: "string", to: "string", where: "string", message: "string", max: "any", amount: "string", closed: "object" }, ["from", "to", "message"])) return;
       if (rule.by?.some((f) => !c.fields[f] || isComputed(c.fields[f]!) || "multiple" in c.fields[f]! && c.fields[f].multiple)) bad(`${path}.by`, "must be an array of this collection's field names, with one value each");
       const [from, to] = [c.fields[rule.from]?.type, c.fields[rule.to]?.type];
       if ((to !== "formula" && from !== to) || (from !== "date" && from !== "datetime")) bad(path, "from must be a date or datetime field, and to a field of the same type, or a formula that gives one");
       if (rule.max !== undefined) {
         if (typeof rule.max !== "string" && !(typeof rule.max === "number" && rule.max >= 0)) bad(`${path}.max`, "must be a number or an expression, such as kind.count");
         if (to === "formula") bad(`${path}.to`, "must be a stored field with max, so that a busy calendar stays fast. Give that field a default such as =add(startsAt, minutes, 'minutes')");
+      }
+      if (rule.closed && shape(`${path}.closed`, rule.closed, { in: "string", from: "string", to: "string", message: "string" }, ["in", "from"])) {
+        const other = bp.collections[rule.closed.in]?.fields;
+        const types = [rule.closed.from, rule.closed.to].filter((n) => n !== undefined).map((n) => other?.[n]?.type);
+        if (!other) bad(`${path}.closed.in`, `there is no collection "${rule.closed.in}"`);
+        else if (types.some((t) => t !== types[0] || (t !== "date" && (t !== "datetime" || from === "date")))) bad(`${path}.closed`, from === "date" ? "from and to must be date fields there, because days are booked here" : "from and to must both be date fields, or both datetime fields, of that collection");
+        else if (types[0] === "datetime" && !rule.closed.to) bad(`${path}.closed.to`, "is required with times. Only days can do without");
       }
       if (rule.amount !== undefined && (rule.max === undefined || c.fields[rule.amount]?.type !== "number")) bad(`${path}.amount`, "must be a number field of this collection, and goes with max");
     });
@@ -208,7 +215,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     const at = `actions.${name}`;
     if (RESERVED.has(name)) bad(at, "is the name of a standard tool");
     if (!shape(at, value, {
-      label: "string", description: "string", on: "string", input: "object", require: "array", ask: "any", faceId: "boolean", steps: "array",
+      label: "string", description: "string", on: "string", input: "object", require: "array", ask: "any", faceId: "boolean", steps: "array", answer: "object",
     }, ["steps"])) continue;
     const a = value as unknown as Action;
     if (a.ask !== undefined && a.ask !== true && typeof a.ask !== "string") bad(`${at}.ask`, "must be true or an expression");
@@ -219,23 +226,25 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       const path = `${at}.steps[${i}]`;
       if (!shape(path, step, {
         if: "string", each: "string", set: "object", create: "string", unless: "string", as: "string", update: "string",
-        delete: "any", where: "string",
+        delete: "any", where: "string", find: "string", message: "string",
       })) return;
       const s = step as Step;
-      const targets = [s.create, s.update, typeof s.delete === "string" ? s.delete : undefined];
-      if ([s.create, s.update, s.delete].filter((v) => v !== undefined).length > 1)
-        bad(path, "a step has only one of create, update and delete");
+      const targets = [s.create, s.find, s.update, typeof s.delete === "string" ? s.delete : undefined];
+      if ([s.create, s.find, s.update, s.delete].filter((v) => v !== undefined).length > 1)
+        bad(path, "a step has only one of create, find, update and delete");
       for (const t of targets)
         if (t !== undefined && !bp.collections[t]) bad(path, `there is no collection "${t}"`);
-      const other = s.update !== undefined || typeof s.delete === "string";
-      if (other !== (s.where !== undefined)) bad(`${path}.where`, "is required when, and only when, a step updates or deletes in another collection");
+      const other = s.update !== undefined || s.find !== undefined || typeof s.delete === "string";
+      if (other !== (s.where !== undefined)) bad(`${path}.where`, "is required when, and only when, a step finds, updates or deletes in another collection");
       if (!other && s.create === undefined && !a.on) bad(path, "the action needs on to change its own record");
-      if (s.create === undefined && !s.update && !s.delete && !s.set) bad(path, "this step does nothing");
+      if (s.create === undefined && !s.find && !s.update && !s.delete && !s.set) bad(path, "this step does nothing");
       if (s.delete !== undefined && (s.set || (s.delete !== true && typeof s.delete !== "string")))
         bad(path, "delete is true or a collection name, and cannot be combined with set");
       if (s.unless !== undefined && s.create === undefined) bad(`${path}.unless`, "goes with create");
-      if (s.as !== undefined && (s.create === undefined || s.each || !FIELD_NAME.test(s.as)))
-        bad(`${path}.as`, "as names the record made by a create without each");
+      if (s.find !== undefined && (s.set || s.each || !s.as)) bad(path, "find takes where, as and message, without set and each");
+      if (s.message !== undefined && s.find === undefined) bad(`${path}.message`, "goes with find");
+      if (s.as !== undefined && ((s.create === undefined && s.find === undefined) || s.each || !FIELD_NAME.test(s.as)))
+        bad(`${path}.as`, "as names the record of a create or find without each");
     });
   }
   const permission = (at: string, value: unknown, collection: Collection | null) => {
@@ -409,7 +418,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       }
       if (step.if) attempt(`${path}.if`, step.if, { vars: local, ...own });
       if (step.unless && step.create) attempt(`${path}.unless`, step.unless, { vars: local, ...row(step.create) });
-      const other = step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
+      const other = step.find ?? step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
       if (other) attempt(`${path}.where`, step.where!, { vars: local, ...row(other) });
       const into = step.create ?? step.update ?? a.on;
       if (step.set && into)
@@ -417,8 +426,9 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
           vars: local,
           ...(step.create ? {} : row(into)),
         });
-      if (step.as) vars[step.as] = { kind: "row", collection: step.create!, id: null };
+      if (step.as) vars[step.as] = { kind: "row", collection: (step.create ?? step.find)!, id: null };
     });
+    for (const [key, value] of Object.entries(a.answer ?? {})) if (isExpression(value)) attempt(`${at}.answer.${key}`, value.slice(1), { vars, ...own });
   }
   for (const [name, role] of Object.entries(bp.roles ?? {})) {
     const at = `roles.${name}`;
@@ -748,7 +758,11 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   // Adding a confirmation or making one stricter does not keep anyone waiting.
   const onlyTighter = (old: unknown, now: unknown) =>
     !!old && !!now && same({ ...words(old as Data), ask: null, faceId: null }, { ...words(now as Data), ask: null, faceId: null }) && (!(old as Action).faceId || !!(now as Action).faceId) && tighter((old as Action).ask, (now as Action).ask);
+  // An answer is computed with the rights of the blueprint, so a new one can show what the role cannot read.
+  const tells = (name: string, old: Action | undefined, now: Action | undefined) => !!now?.answer && !same([old?.answer ?? null, old?.steps ?? null, old?.require ?? null], [now.answer, now.steps, now.require ?? null])
+    && Object.values(before.roles ?? {}).some((r) => r.run && (Object.hasOwn(r.run, name) ? r.run[name] : r.run["*"]));
   section("actions", before.actions as Data, after.actions as Data, (_, name, old, now) => !onlyTighter(old, now) && (
+    tells(name, old as Action | undefined, now as Action | undefined) ||
     guard.actions.has(name) || (scheduled.has(name) && guard.touches(now as Action | undefined)) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
   section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower(old as Role, now as Role)) || (kind === "add" && (name === "public" || (held.has(name) && !narrower({}, now as Role)))));
   section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");

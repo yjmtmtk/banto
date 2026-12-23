@@ -136,6 +136,8 @@
         request = crypto.randomUUID();
         say(el.dataset.done || words[1], "done");
         el.reset();
+        // What an action answers, such as the state of a repair.
+        el.querySelectorAll("[data-answer]").forEach((n) => (n.textContent = show(at(result.answer || {}, n.dataset.answer))));
         el.dispatchEvent(new CustomEvent("banto:done", { bubbles: true, detail: result }));
       } catch (e) {
         if (e.code) request = crypto.randomUUID();

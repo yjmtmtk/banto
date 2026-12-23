@@ -42,6 +42,7 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
         ...(a.description ? { description: a.description } : {}),
         ...(a.on ? { on: a.on } : {}),
         ...(a.input ? { input: Object.fromEntries(Object.entries(a.input).map(([n, f]) => [n, short(f)])) } : {}),
+        ...(a.answer ? { answers: Object.keys(a.answer) } : {}),
         ...(a.require?.length ? { requires: a.require.map((r) => r.message) } : {}),
         ...(grant.ask || a.ask ? { ask: [grant.ask, a.ask].filter(Boolean).length > 1 ? [grant.ask, a.ask] : (grant.ask ?? a.ask) } : {}),
       }]];

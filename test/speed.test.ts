@@ -113,6 +113,14 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   for (const collection of ["nights", "turns"])
     assert.ok(await s.watch(`free times in ${collection}`, () => s.do(ai, "free_time", { collection, from: hour(0), to: hour(200), length: "2h" })) <= 5);
   s.do(owner, "apply", { patch: { collections: {
+    closures: { fields: { room: { type: "ref", to: "rooms" }, from: { type: "date" }, to: { type: "date" } } },
+    nights: { noOverlap: [{ by: ["room"], from: "from", to: "to", where: "state == 'ok'", max: "room.count", message: "full", closed: { in: "closures", from: "from", to: "to" } }] },
+  } } });
+  s.do(owner, "create", { collection: "closures", records: Array.from({ length: 300 }, (_, i) => ({ from: hour(24 * i - 9000).slice(0, 10), room: rooms[i % 40] })) });
+  assert.ok(await s.watch("taking one of several rooms with closed days", () => s.do(ai, "create", { collection: "nights", data: { room: rooms[1], from: hour(100), to: hour(101) } })) <= 14);
+  assert.ok(await s.watch("free times with closed days", () => s.do(ai, "free_time", { collection: "nights", from: hour(0), to: hour(200), length: "2h" })) <= 6);
+  assert.ok(await s.watch("trying a booking", () => s.do(ai, "create", { collection: "bookings", data: { session: sessions[4], name: "x", seats: 1 }, preview: true })) <= 16);
+  s.do(owner, "apply", { patch: { collections: {
     tags: { fields: { name: { type: "text" }, posts: { type: "rollup", from: "posts", via: "tags", op: "count" }, views: { type: "rollup", from: "posts", via: "tags", op: "sum", field: "views" } } },
     posts: { fields: { tags: { type: "ref", to: "tags", multiple: true }, views: { type: "number" } } },
   } } });

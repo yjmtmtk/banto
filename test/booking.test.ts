@@ -194,3 +194,44 @@ test("a visit that grows through its lines cannot reach into the next one", () =
   refuses("refused", () => s.do(owner, "create", { collection: "lines", data: { visit: a, m: 60 } }), /taken/);
   s.do(owner, "create", { collection: "lines", data: { visit: b, m: 60 } });
 });
+
+test("closed days hold for whom they name, refuse bookings, and are never called free", () => {
+  const s = open({
+    name: "a", timezone: "Asia/Tokyo",
+    collections: {
+      staff: { fields: { name: { type: "text" } }, sort: "name" },
+      cuts: {
+        fields: { staff: { type: "ref", to: "staff" }, at: { type: "datetime" }, until: { type: "datetime" } },
+        noOverlap: [{ by: ["staff"], from: "at", to: "until", message: "taken", closed: { in: "closures", from: "first", to: "last", message: "closed" } }],
+      },
+      stays: {
+        fields: { from: { type: "date" }, to: { type: "date" } },
+        noOverlap: [{ from: "from", to: "to", max: 2, message: "full", closed: { in: "closures", from: "first", to: "last" } }],
+      },
+      closures: { fields: { staff: { type: "ref", to: "staff", multiple: true }, first: { type: "date" }, last: { type: "date" } } },
+      visits: {
+        fields: { at: { type: "datetime" }, until: { type: "datetime" } },
+        noOverlap: [{ from: "at", to: "until", message: "taken", closed: { in: "breaks", from: "from", to: "to" } }],
+      },
+      breaks: { fields: { from: { type: "datetime" }, to: { type: "datetime" } } },
+    },
+  });
+  const [x, y] = s.do(owner, "create", { collection: "staff", records: [{ name: "x" }, { name: "y" }] }).ids;
+  s.do(owner, "create", { collection: "closures", records: [{ first: "2027-01-01", last: "2027-01-03" }, { first: "2027-01-05", staff: [x] }] });
+  const cut = (staff: string, day: string, from: string, to: string) => s.do(owner, "create", { collection: "cuts", data: { staff, at: `${day} ${from}`, until: `${day} ${to}` } });
+  refuses("refused", () => cut(y, "2027-01-03", "23:00", "23:30"), /closed/);
+  cut(y, "2027-01-04", "00:00", "00:30");
+  refuses("refused", () => cut(x, "2027-01-05", "10:00", "11:00"), /closed/);
+  cut(y, "2027-01-05", "10:00", "11:00");
+  const free = (input: any) => s.do(owner, "free_time", input).free;
+  assert.deepEqual(free({ collection: "cuts", by: { staff: x }, from: "2027-01-01", to: "2027-01-06" }).map((f: any) => [f.from, f.to]), [["2027-01-03T15:00:00.000Z", "2027-01-04T15:00:00.000Z"], ["2027-01-05T15:00:00.000Z", "2027-01-06T15:00:00.000Z"]]);
+  // Nights: the last closed day is closed too.
+  refuses("refused", () => s.do(owner, "create", { collection: "stays", data: { from: "2027-01-03", to: "2027-01-04" } }), /full/);
+  s.do(owner, "create", { collection: "stays", data: { from: "2027-01-04", to: "2027-01-05" } });
+  assert.deepEqual(free({ collection: "stays", from: "2026-12-30", to: "2027-01-05" }).map((f: any) => [f.from, f.to, f.left]), [["2026-12-30", "2027-01-01", 2], ["2027-01-04", "2027-01-05", 1]].slice(0, 2));
+  // Without an end, a break goes on.
+  s.do(owner, "create", { collection: "breaks", data: { from: "2027-02-01 12:00" } });
+  s.do(owner, "create", { collection: "visits", data: { at: "2027-02-01 11:00", until: "2027-02-01 12:00" } });
+  refuses("refused", () => s.do(owner, "create", { collection: "visits", data: { at: "2027-03-01 11:00", until: "2027-03-01 12:00" } }), /taken/);
+  assert.equal(free({ collection: "visits", from: "2027-02-02", to: "2027-02-05" }).length, 0);
+});

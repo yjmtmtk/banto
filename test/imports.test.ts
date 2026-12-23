@@ -314,3 +314,33 @@ test("numbers the workspace gives go on over a whole file", async () => {
   const [last] = s.do(owner, "find", { collection: "invoices", sort: "-no", limit: 1 }).records;
   assert.deepEqual([last.no, last.amount], [450, 449]);
 });
+
+test("older records come with their locked states, when a person agrees", async () => {
+  const s = setup({ collections: { orders: { fields: { no: { type: "text", unique: true }, state: { type: "select", options: ["new", "paid"], default: "new", locked: true } } } }, roles: { staff: { can: { orders: true } } } });
+  const text = "no,state\n1,paid\n2,new\n";
+  const input = { collection: "orders", columns: { no: "no", state: "state" } };
+  // While the workspace is being set up, nobody has to answer.
+  assert.equal((await s.go(banto, "import_csv", { ...input, file: s.file(text), preview: true })).needsApproval, undefined);
+  s.do(owner, "create", { collection: "orders", data: { no: "0" } });
+  const asked = await s.go(banto, "import_csv", { ...input, file: s.file(text) });
+  assert.ok(asked.asked, JSON.stringify(asked));
+  assert.match(asked.asked.why.join(), /fills state/);
+  assert.deepEqual(s.do(owner, "asks").asks[0].changes[0].imported.locked, ["state"]);
+  const done = await s.go(owner, "import_csv", { ...input, file: s.file(text) });
+  assert.equal(done.state, "done", JSON.stringify(done));
+  assert.deepEqual(s.do(owner, "find", { collection: "orders", sort: "no" }).records.map((r: any) => r.state), ["new", "paid", "new"]);
+  assert.match((await s.go(owner, "import_csv", { ...input, key: "no", file: s.file(text) })).because, /only be filled in new records/);
+  s.do(owner, "save_member", { id: "s", role: "staff" });
+  const staff = { id: "s", name: "s", role: "staff", kind: "person" as const };
+  const denied = await s.go(staff, "import_csv", { ...input, file: s.file(text, staff) });
+  assert.match(String(denied.because), /only by an action/, JSON.stringify(denied));
+});
+
+test("a problem many rows share is listed once", async () => {
+  const s = setup({ collections: { orders: { fields: { state: { type: "select", options: ["new"] }, n: { type: "number" } } } }, roles: {} });
+  const file = s.file(`state,n\n${Array.from({ length: 300 }, (_, i) => `old${i % 12},${i === 250 ? "x" : 1}`).join("\n")}\n`);
+  const { problems, misfits } = await s.go(banto, "import_csv", { file, collection: "orders" });
+  assert.equal(misfits, 300);
+  assert.equal(problems.length, 2);
+  assert.deepEqual([problems[0].line, problems[0].rows, problems[0].lines.length, problems[0].values.length], [2, 300, 10, 10]);
+});

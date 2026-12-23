@@ -25,7 +25,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, daysOf, isCondition, listed, type Scope, scope, table, valuesOf, type Var } from "./expr.ts";
+import { actorVar, closedUntil, column, compile, daysOf, isCondition, listed, type Scope, scope, table, valuesOf, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -91,6 +91,11 @@ interface Tx {
   shown: Data[];
   /** Planned earlier. A record that an AI has taken meanwhile does not stop it. */
   due?: boolean;
+  /** Locked fields that an import of older records fills. */
+  fills?: readonly string[];
+  /** For a try: what the action would answer, and the computed fields around the change. */
+  answer?: Data | undefined;
+  around?: { places: { collection: string; id: string }[]; after: Map<string, Data> };
 }
 export interface WriteOptions {
   reason?: string;
@@ -212,6 +217,8 @@ const PAGE = 50;
 const PAGE_MAX = 500;
 /** From this many records on that have the value looked for, a page is found sooner along the order of the list. */
 const FEW = 5000;
+/** How many records around a tried change show what it does to their computed fields. */
+const TOTALS_MAX = 50;
 /** Each more makes the query longer for every row, and anyone may ask. */
 const SORT_MAX = 9;
 const GROUP_MAX = 5;
@@ -695,7 +702,11 @@ export class Workspace {
       return this.db.tx(() => {
         const tx = this.begin(actor, op, options.reason, approver);
         const result = fn(tx);
-        this.settle(tx);
+        const around = this.settle(tx);
+        if (options.preview) {
+          tx.answer = result.answer as Data | undefined;
+          tx.around = { places: around, after: this.totalsOf(actor, around) };
+        }
         if (options.preview || tx.asks.length) throw new Rollback(tx);
         const response = tx.entries.length || tx.notes.length ? { ...result, tx: tx.id } : result;
         this.commit(tx);
@@ -713,6 +724,8 @@ export class Workspace {
           preview: true,
           ...(tx.asks.length ? { needsApproval: tx.asks } : {}),
           changes: this.runsWorkspace(actor) ? changes : this.previewFor(actor, changes),
+          ...this.moved(actor, tx),
+          ...(tx.answer ? { answer: tx.answer } : {}),
         };
       return this.db.tx(() => {
         const id = newId("ask", tx.now.getTime());
@@ -732,6 +745,34 @@ export class Workspace {
         return response;
       });
     }
+  }
+
+  /** The computed fields of records around a change, as this reader sees them. */
+  private totalsOf(actor: Actor, places: { collection: string; id: string }[]): Map<string, Data> {
+    const found = new Map<string, Data>();
+    const some = places.slice(0, TOTALS_MAX);
+    for (const collection of new Set(some.map((p) => p.collection))) {
+      const { fields } = this.collection(collection);
+      const names = Object.keys(fields).filter((n) => isComputed(fields[n]!));
+      if (!names.length || !this.grant(actor, collection, "read")) continue;
+      const ids = some.filter((p) => p.collection === collection).map((p) => p.id);
+      for (const r of this.select(actor, collection, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(ids)})` })))
+        found.set(`${collection}/${r.id}`, Object.fromEntries(names.filter((n) => n in r).map((n) => [n, r[n]])));
+    }
+    return found;
+  }
+
+  /** What a tried change does to computed fields: totals, seats left, balances. */
+  private moved(actor: Actor, { around }: Tx): Data {
+    if (!around?.after.size) return {};
+    const before = this.totalsOf(actor, around.places);
+    const computed = around.places.flatMap(({ collection, id }) => {
+      const [old, now] = [before.get(`${collection}/${id}`), around.after.get(`${collection}/${id}`)];
+      const names = Object.keys(now ?? {}).filter((n) => canonical(old?.[n] ?? null) !== canonical(now![n] ?? null));
+      const pick = (d: Data) => Object.fromEntries(names.map((n) => [n, d[n] ?? null]));
+      return names.length ? [{ collection, record: id, before: old ? pick(old) : null, after: pick(now!) }] : [];
+    });
+    return computed.length ? { computed } : {};
   }
 
   private begin(actor: Actor, op: string, reason: string | null = null, approver: string | null = null): Tx {
@@ -1083,7 +1124,7 @@ export class Workspace {
 
   private createOne(tx: Tx, collection: string, data: Data, look = this.lookup(tx.actor), id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime())): string {
     const grant = this.need(tx.actor, collection, "create");
-    this.writable(tx.actor, collection, grant, data);
+    this.writable(tx.actor, collection, grant, tx.fills?.length ? Object.fromEntries(Object.entries(data).filter(([n]) => !tx.fills!.includes(n))) : data);
     const fields = this.collection(collection).fields;
     const clean = this.checked(fields, this.withDefaults(tx, fields, data, { collection }), look, "notCreated");
     this.put(tx, collection, id, null, clean);
@@ -1230,17 +1271,42 @@ export class Workspace {
         if (step.if && this.evaluate([step.if], make(extra), record)[0] !== 1) continue;
         this.step(tx, step, i, record, make, extra, (as, collection, created) => {
           vars[as] = { kind: "row", collection, id: created };
+          if (step.find || created === null) return;
           // Whether it was there before is not for everyone to hear.
           if (!step.unless || this.visible(tx.actor, collection, created)) made[as] = { collection, id: created };
         });
       }
     });
+    const answer = action.answer && this.answerOf(action.answer, make(), record, vars, on);
     tx.events.push({ event: `run.${name}`, ...(record ? { collection: record.collection, record: record.id } : {}) });
     return {
       done: name,
       ...(record ? { record: this.after(tx.actor, record.collection, record.id) } : {}),
       ...(Object.keys(made).length ? { made } : {}),
+      ...(answer ? { answer } : {}),
     };
+  }
+
+  /** What an action tells whoever ran it, as the fields it is made from would be shown. */
+  private answerOf(answer: Data, make: (params: Params) => Scope, record: { collection: string; id: string } | undefined, vars: Record<string, Var>, on: string | undefined): Data {
+    const named = Object.entries(answer).filter((e): e is [string, string] => isExpression(e[1]));
+    const values = this.evaluate(named.map(([, e]) => e.slice(1)), make, record);
+    const field = (source: string): Field | undefined => {
+      const path = source.trim().split(".");
+      const variable = Object.hasOwn(vars, path[0]!) && path.length > 1 ? vars[path.shift()!]! : undefined;
+      let fields = variable?.kind === "value" ? variable.fields : this.blueprint.collections[variable?.collection ?? on ?? ""]?.fields;
+      let found: Field | undefined;
+      for (const name of path) {
+        found = fields && Object.hasOwn(fields, name) ? fields[name] : undefined;
+        fields = found?.type === "ref" ? this.blueprint.collections[found.to]?.fields : undefined;
+      }
+      return found;
+    };
+    return { ...answer, ...Object.fromEntries(named.map(([key, e], i) => {
+      const known = field(e.slice(1));
+      const yesNo = isCondition(e.slice(1)) || (known?.type === "formula" && isCondition(known.expr));
+      return [key, yesNo && values[i] !== null ? values[i] === 1 : known ? fromSql(known, values[i]) : values[i]];
+    })) };
   }
 
   /** The days from one date up to, but not including, another: as many as days(a, b) says, such as the nights of a stay. */
@@ -1255,7 +1321,7 @@ export class Workspace {
   private step(
     tx: Tx, step: Step, index: number, target: { collection: string; id: string } | undefined,
     make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope,
-    extra: Record<string, Var>, name: (as: string, collection: string, id: string) => void,
+    extra: Record<string, Var>, name: (as: string, collection: string, id: string | null) => void,
   ) {
     // Steps run with the blueprint's rights, so they reach records the caller cannot see.
     const look = this.lookup(null);
@@ -1283,6 +1349,13 @@ export class Workspace {
       if (step.as) name(step.as, step.create, id);
       return;
     }
+    if (step.find) {
+      const params = new Params();
+      const where = compile(step.where!, { ...make(extra, step.find)(params), few: this.few });
+      const there = this.query(`SELECT r.id FROM ${table(step.find)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY r.created_at, r.id LIMIT 1`, params)[0];
+      if (!there && step.message) fail("refused", step.message, `No record in ${step.find} where ${step.where}`);
+      return name(step.as!, step.find, there ? String(there.id) : null);
+    }
     const other = step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
     let targets = target ? [target] : [];
     if (other) {
@@ -1309,7 +1382,7 @@ export class Workspace {
    * Checks the rules on the state at the end of the transaction, not on the way.
    * Also checks the parents that sum up a record, such as the session of a booking, so capacity and stock are protected the same way.
    */
-  private settle(tx: Tx) {
+  private settle(tx: Tx): { collection: string; id: string }[] {
     this.assertFree(tx);
     const all = this.blueprint.collections;
     const seen = new Set<string>();
@@ -1378,6 +1451,7 @@ export class Workspace {
       // A record nobody wrote still moves when its length is summed up from others.
       for (const rule of def.noOverlap ?? []) if (written.has(key) || rule.where || isComputed(def.fields[rule.to]!)) this.assertApart(tx, collection, id, row.data, rule);
     }
+    return queue;
   }
 
   /**
@@ -1393,6 +1467,11 @@ export class Workspace {
     if (start === null || by.some((name) => (data[name] ?? null) === null)) return;
     if (where && this.evaluate([where], make, { collection, id })[0] !== 1) return;
     if (end !== null && String(end) <= String(start)) fail("refused", message, `${to} must be after ${from}. Nothing was saved.`);
+    if (rule.closed) {
+      const until = end === null ? Infinity : timeOf(end);
+      const shut = this.closures(collection, rule, timeOf(start), until).find((c) => c.holds(data));
+      if (shut) fail("refused", rule.closed.message ?? message, `Closed${shut.to === Infinity ? "" : ` until ${this.clockOf(String(start).length === 10 ? new Date(shut.to).toISOString().slice(0, 10) : new Date(shut.to).toISOString())}`} by "${shut.id}" in ${rule.closed.in}. Nothing was saved.`);
+    }
     if (rule.max !== undefined) return this.assertRoom(tx, collection, id, data, rule);
     const params = new Params();
     const conditions = [
@@ -1406,6 +1485,32 @@ export class Workspace {
       `SELECT r.id AS id, ${column("r", from)} AS start, ${compile(to, make(params))} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column("r", from)} DESC LIMIT 10`, params);
     const hit = near.find((n) => n.start !== null && (n.until === null || String(n.until) > String(start)));
     if (hit) fail("refused", message, `Taken${this.inTheWay(tx.actor, collection, String(hit.id))} from ${this.clockOf(hit.start)} to ${this.clockOf(hit.until)}. Nothing was saved.`);
+  }
+
+  /** When nothing is open between two moments. Days are closed from the first to the last, both included. */
+  private closures(collection: string, rule: NoOverlap, from: number, to: number): { id: string; from: number; to: number; holds: (data: Data) => boolean }[] {
+    const closed = rule.closed!;
+    const { fields } = this.collection(closed.in);
+    const daily = fields[closed.from]!.type === "date";
+    const hourly = this.collection(collection).fields[rule.from]!.type === "datetime";
+    // Where times are booked, a day begins at midnight where the workspace is.
+    const midnight = (day: number) => (hourly ? Date.parse(normalizeDateTime(new Date(day).toISOString().slice(0, 10), this.zone)!) : day);
+    const text = (ms: number, more: number) => (daily ? new Date(ms + more).toISOString().slice(0, 10) : new Date(ms).toISOString());
+    const params = new Params();
+    // A day more on both sides, for what the time zone moves. The exact look comes after.
+    const rows = this.query(
+      `SELECT r.id AS id, r.data AS data FROM ${table(closed.in)} r WHERE r.deleted_at IS NULL AND ${closedUntil(this.blueprint, closed, "r")} >= ${params.add(text(from, -DAY))}` +
+      `${to === Infinity ? "" : ` AND ${column("r", closed.from)} < ${params.add(text(to, 2 * DAY))}`}`, params);
+    const shared = (rule.by ?? []).filter((n) => Object.hasOwn(fields, n));
+    return rows.flatMap((r) => {
+      const data = JSON.parse(String(r.data)) as Data;
+      if (data[closed.from] == null) return [];
+      const [first, last] = [timeOf(data[closed.from]), timeOf((closed.to ? data[closed.to] : null) ?? (daily ? data[closed.from] : null))];
+      return [{
+        id: String(r.id), ...(daily ? { from: midnight(first), to: midnight(last + DAY) } : { from: first, to: last }),
+        holds: (of: Data) => shared.every((n) => { const own = [data[n] ?? []].flat() as unknown[]; return !own.length || own.includes(of[n]); }),
+      }].filter((c) => c.from < to && c.to > from);
+    });
   }
 
   /** The record in the way, for those who may read it. */
@@ -1531,6 +1636,9 @@ export class Workspace {
       if (list) list.push(span);
       else spans.set(key, [span]);
     }
+    // While it is closed, more is taken than there could ever be.
+    for (const shut of rule.closed ? this.closures(name, rule, first, last) : [])
+      sets.forEach((set, i) => { if (shut.holds(set)) spans.set(choices[i], [...(spans.get(choices[i]) ?? []), { from: shut.from, to: shut.to, amount: Number.MAX_SAFE_INTEGER / 1000 }]); });
     const count = Math.min(Math.max(1, Number(input.limit ?? 20)), 200);
     const windows = hours ? openHours(first, last, hours, this.zone) : [{ from: first, to: last }];
     const show = (ms: number) => (daily ? new Date(ms).toISOString().slice(0, 10) : new Date(ms).toISOString());
@@ -2891,9 +2999,10 @@ export class Workspace {
    */
   private needsOwner(changes: Change[]) {
     if (this.rev === 0 || !changes.some((c) => c.careful)) return false;
-    const used = this.db.all("SELECT 1 FROM journal WHERE collection IS NOT NULL LIMIT 1").length || this.db.all("SELECT 1 FROM passkeys LIMIT 1").length;
-    return !!used || loosensProof(changes);
+    return this.used() || loosensProof(changes);
   }
+
+  private used = () => this.db.all("SELECT 1 FROM journal WHERE collection IS NOT NULL LIMIT 1").length > 0 || this.db.all("SELECT 1 FROM passkeys LIMIT 1").length > 0;
 
   apply(actor: Actor, input: Data, options: WriteOptions) {
     if (!this.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");
@@ -3699,7 +3808,7 @@ export class Workspace {
   }
 
   /** Counted and understood. From here on only rows can be wrong. */
-  beginImport(id: string, actor: Actor, targets: Target[], found: { total: number } & Data) {
+  beginImport(id: string, actor: Actor, targets: Target[], found: { total: number } & Data): Importing {
     const { total, ...more } = found;
     const { collection, input } = this.importing(id);
     const given = [...targets.map((t) => t.name).filter((n) => n !== "id"), ...Object.keys((input.data as Data | undefined) ?? {})];
@@ -3708,13 +3817,17 @@ export class Workspace {
     if (key && !targets.some((t) => t.name === key)) fail("invalid", `No column goes to the key ${key}`);
     const fields = this.collection(collection).fields;
     for (const name of given) if (Object.hasOwn(fields, name) && isComputed(fields[name]!)) fail("invalid", `${name} is computed and cannot be imported`, "Leave it out of columns.");
+    // Records from before Banto come with their states and settled amounts. After that, only actions change those.
+    const fills = this.runsWorkspace(actor) ? given.filter((n) => Object.hasOwn(fields, n) && fields[n]!.locked) : [];
+    if (fills.length && key) fail("forbidden", `${fills.join(", ")} can only be filled in new records`, "Only actions change it later. Leave it out of columns, or leave out key when every row is a new record.");
     for (const verb of [...(!key || input.create !== false ? ["create" as const] : []), ...(key ? ["update" as const] : [])])
-      this.writable(actor, collection, this.need(actor, collection, verb), Object.fromEntries(given.map((n) => [n, null])));
+      this.writable(actor, collection, this.need(actor, collection, verb), Object.fromEntries(given.filter((n) => !fills.includes(n)).map((n) => [n, null])));
     if (!key || input.create !== false) {
       const missing = Object.entries(fields).filter(([n, f]) => f.required && f.default === undefined && !given.includes(n)).map(([n]) => n);
       if (missing.length && !key) fail("invalid", `Every new record needs ${missing.join(", ")}, and no column goes there`, "Add it to columns, or give every row the same value with data.");
     }
-    this.setImport(id, { total, input: { ...input, ...more } });
+    this.setImport(id, { total, input: { ...input, ...more, ...(fills.length ? { fills, ...(this.isOwner(actor) || !this.used() ? {} : { fillsAsk: true }) } : {}) } });
+    return this.importing(id);
   }
 
   importProgress(id: string, done: number) {
@@ -3817,7 +3930,8 @@ export class Workspace {
     // Both trials, the one before a person is asked and the one after, count from the same moment, so they only differ when something changed.
     const trial = done === null;
     const attempt = (careful: boolean) => {
-      const tx: Tx = { ...this.begin(actor, "import_csv", job.reason, job.approver), id: job.tx, ...(trial ? { now: new Date(job.at) } : {}), ...(job.proof ? { proof: job.proof } : {}) };
+      const tx: Tx = { ...this.begin(actor, "import_csv", job.reason, job.approver), id: job.tx, ...(trial ? { now: new Date(job.at) } : {}), ...(job.proof ? { proof: job.proof } : {}), fills: (input.fills as string[] | undefined) ?? [] };
+      if (input.fillsAsk && !job.approver) tx.asks.push(`fills ${tx.fills!.join(", ")} in ${collection}, which only actions change otherwise`);
       const look = this.lookup(actor);
       const counts: Counts = { created: 0, updated: 0, same: 0, misfits: 0 };
       const misfits: Misfit[] = [];
@@ -3933,7 +4047,7 @@ export class Workspace {
         const { asked } = this.write(actor, "import_csv", { import: id, file, collection: job.collection, columns, key, data }, job.reason ? { reason: job.reason } : {}, (tx) => {
           tx.asks.push(...asks);
           tx.subjects.add(job.collection);
-          tx.shown.push({ imported: { file: name, collection: job.collection, ...counts } }, ...shown);
+          tx.shown.push({ imported: { file: name, collection: job.collection, ...counts, ...(input.fills ? { locked: input.fills } : {}) } }, ...shown);
           return {};
         }) as { asked: { id: string } };
         return this.setImport(id, { state: "waiting", next_at: null, ask: asked.id, counts, problems, input: { ...input, tried: counts, content, design: this.rev } });

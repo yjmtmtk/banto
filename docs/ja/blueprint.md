@@ -62,6 +62,7 @@
 - `unique` は、複数の項目の組にも使える。コレクションに書く。「同じ人は、同じ回を 2 度予約できない」なら `"unique": [{ "fields": ["session", "person"], "where": "state != 'cancelled'", "message": "もう予約があります" }]`。条件が要らなければ `[["session", "person"]]` だけでよい。何度も来る人は、人のコレクションを作って `ref` にする。手で打った名前は、なかなか同じにならない。文字はそのまま比べ、どれかの項目が空の記録は比べない。
 - `noOverlap` は、2 つのレコードが同じ時間を取るのを防ぐ: `"noOverlap": [{ "by": ["room"], "from": "startsAt", "to": "endsAt", "where": "state != 'cancelled'", "message": "その時間は埋まっています" }]`。部屋、機材、車、勤務、担当者ごとの予約などに使う。`to` は計算の項目でもよいので、長さで決めることもできる: `"endsAt": { "type": "formula", "expr": "add(startsAt, minutes, 'minutes')" }`。前の終わりと次の始まりは同じでよい。`to` が空なら「まだ終わっていない」とみなし、始まりから先をすべて取る。だから、退勤前の二重の出勤も断られる。`by` を書かなければ、コレクション全体で重ならない。
 - **同じ種類がいくつもあるもの**（同じ型の部屋が 5 つ、自転車が 12 台など）は、`noOverlap` に `"max"` を足す。数か、`by` の項目を使う式を書く。`"noOverlap": [{ "by": ["kind"], "from": "arrives", "to": "leaves", "max": "kind.count", "amount": "rooms", "message": "満室です" }]`。いちばん混む瞬間で数える。`amount` は、1 件がいくつ使うかを持つ数の項目。書かなければ 1 つ。`max` を使うときの `to` は、計算ではなく保存する項目にする。`"=add(startsAt, minutes, 'minutes')"` のような `default` を付け、開始を動かす操作で一緒に直す。
+- **休みの日**は記録として持ち、決まりの中で指す。`"closed": { "in": "closures", "from": "first", "to": "last", "message": "休業日です" }`。その間の予約は断られ、`free_time` も空いていると答えない。日付の項目なら、最初の日も最後の日も休み。`to` が空なら、その 1 日だけ。`closures` に `by` と同じ名前の項目（`stylist` など）があれば、誰の休みかを表し、空なら全員の休み。すでにある予約はそのまま残るので、休みを足したときは、重なる予約を探す。
 - **いつ空いているか**は、同じ決まりから `free_time` が答える: `{ "collection": "stays", "from": "2027-05-01", "to": "2027-05-31", "length": "2d" }`。`by` で、どの部屋や人かを指定する。1 つ省くと、全部の部屋や人を調べる。`hours` を付けると営業時間の中だけになる。予約の一覧から自分で計算しない。
 - **1 ずつ増える番号**（請求書の番号など）は、番号の系列を 1 件のレコードにして最後の番号を持たせ、次の番号を `default` で取る。`"series": { "fields": { "last": { "type": "rollup", "from": "invoices", "via": "series", "op": "max", "field": "no" } } }` とし、`invoices` には `"no": { "type": "number", "default": "=coalesce(series.last, 0) + 1", "unique": true, "locked": true }` を置く。削除すると番号が戻って使い直されるので、請求書の取り消しは状態で表す。
 - **税の入る金額**は、1 枚の請求書につき、税率ごとに 1 回だけ丸める。明細ごとには丸めない。明細はそのまま持ち、`rollup` で合計し、合計に `round()` を使う。
@@ -104,10 +105,13 @@
 | ほかの行を変える | `{ "update": "tasks", "where": "project == target.id", "set": {…} }` |
 | 消す | `{ "delete": true }` か `{ "delete": "moves", "where": "order == target.id" }` |
 | なければ作る | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }`。合うものがあれば何も作らず、`customer` はその 1 件になる |
+| 探す | `{ "find": "repairs", "where": "code == input.code", "as": "repair", "message": "この番号の修理はありません" }`。合うものの最初の 1 件を使う。`message` を書かなければ、なくても先へ進み、`repair.id` は空になる |
 | 明細の数だけ繰り返す | `"each": "input.lines"` を足し、`item.` で読む |
 | 日の数だけ繰り返す | `"each": "days(input.from, input.to)"`。最初の日から、最後の日の前日まで（宿泊の各泊）、`item.date` と `item.number`（1 から）で読む。最後の日も含めるなら `days(input.from, add(input.to, 1, 'days'))` |
 
-**`set` の値は、`=` で始めると式、それ以外はそのままの値になる。** 条件（`check` `where` `if` `when` `ask` `expr`）は、いつも式なので `=` を付けない。
+- `answer`: 実行した人に返す答え。手順の後で計算する。`"answer": { "state": "=repair.state", "ready": "=repair.readyOn" }`。読む権限のない訪問者が、受け取った番号で状態を確かめる、といったことに使う。ここに書いたものは相手に見えるので、見せるものだけを書く。
+
+**`set` と `answer` の値は、`=` で始めると式、それ以外はそのままの値になる。** 条件（`check` `where` `if` `when` `ask` `expr`）は、いつも式なので `=` を付けない。
 
 ## 式
 

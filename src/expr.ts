@@ -6,6 +6,7 @@ import {
   type Blueprint,
   type Data,
   type Field,
+  type NoOverlap,
   isSystemField,
   SYSTEM_FIELDS,
 } from "./types.ts";
@@ -223,6 +224,11 @@ export function actorVar(actor: Actor): Var {
 export const table = (collection: string) => `"c_${collection}"`;
 /** The values of a field that holds several, each with the records that have it. SQLite keeps it in step, see schema.ts. */
 export const valuesOf = (collection: string, field: string) => `"m:${collection}:${field}"`;
+/** When a closure ends, as an index has it: a day without an end is that day, a time without one goes on. */
+export const closedUntil = (bp: Blueprint, { in: name, from, to }: NonNullable<NoOverlap["closed"]>, alias = "") => {
+  const at = (field: string) => `json_extract(${alias && `${alias}.`}data,'$.${field}')`;
+  return !to ? at(from) : `coalesce(${at(to)},${bp.collections[name]!.fields[from]!.type === "date" ? at(from) : "'9999'"})`;
+};
 export const holdsSeveral = (field: Field | undefined) => (field?.type === "ref" || field?.type === "select") && field.multiple === true;
 export const column = (alias: string, field: string) =>
   isSystemField(field)

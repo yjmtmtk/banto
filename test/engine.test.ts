@@ -874,3 +874,50 @@ test("what a role cannot use is said, and looking comes before the first collect
   refuses("not_found", () => s.do(as("staff"), "secret_action"), /no operation/);
   assert.equal(s.do(as("staff"), "describe").workspace.now, "2026-12-23 09:00 (Wednesday)");
 });
+
+const repairs = {
+  name: "a",
+  collections: {
+    shops: { fields: { name: { type: "text" }, open: { type: "rollup", from: "repairs", via: "shop", op: "count", where: "done == false" } } },
+    repairs: { fields: { code: { type: "text", unique: true }, state: { type: "select", options: ["in", "ready"], default: "in", locked: true }, done: { type: "boolean", default: false }, price: { type: "number" }, total: { type: "formula", expr: "round(price * 1.1)" }, note: { type: "text" }, shop: { type: "ref", to: "shops" } } },
+  },
+  actions: {
+    look: {
+      input: { code: { type: "text", required: true } },
+      steps: [{ find: "repairs", where: "code == input.code", as: "it", message: "No repair with this number" }],
+      answer: { state: "=it.state", done: "=it.done", cheap: "=it.price < 100", shop: "=it.shop.name", hint: "Call us" },
+    },
+    maybe: { input: { code: { type: "text" } }, steps: [{ find: "repairs", where: "code == input.code", as: "it" }, { if: "not empty(it.id)", update: "repairs", where: "id == it.id", set: { note: "seen" } }], answer: { found: "=it.code" } },
+  },
+  roles: { public: { run: { look: true, maybe: true } } },
+};
+
+test("an action can look something up and answer, without showing the rest", () => {
+  const s = open(repairs);
+  const shop = s.do(owner, "create", { collection: "shops", data: { name: "North" } }).record.id;
+  s.do(owner, "create", { collection: "repairs", data: { code: "a1", price: 50, note: "secret", shop } });
+  const visitor = as("public", "public", "public" as any);
+  assert.deepEqual(s.do(visitor, "look", { code: "a1" }), { done: "look", answer: { state: "in", done: false, cheap: true, shop: "North", hint: "Call us" } });
+  refuses("refused", () => s.do(visitor, "look", { code: "a2" }), /No repair/);
+  assert.equal(s.do(visitor, "maybe", { code: "a2" }).answer.found, null);
+  assert.equal(s.do(visitor, "maybe", { code: "a1" }).answer.found, "a1");
+  assert.equal(s.do(owner, "find", { collection: "repairs" }).records[0].note, "seen");
+  // Telling visitors more is a wider right, so a person is asked. Telling nobody in particular is not.
+  inUse(s.workspace);
+  assert.ok(s.do(banto, "apply", { patch: { actions: { look: { answer: { note: "=it.note" } } } } }).asked);
+  assert.ok(!s.do(banto, "apply", { patch: { actions: { mine: { steps: repairs.actions.look.steps.map((x) => ({ ...x, where: "code == 'a1'" })), answer: { note: "=it.note" } } } } }).asked);
+  for (const steps of [[{ find: "repairs", as: "it" }], [{ find: "repairs", where: "code == 'a'" }], [{ find: "repairs", where: "code == 'a'", as: "it", set: {} }]])
+    refuses("invalid", () => s.do(owner, "apply", { patch: { actions: { bad: { steps } } } }));
+});
+
+test("trying a change shows what it does to totals, and only to who may see them", () => {
+  const s = open({ ...repairs, roles: { staff: { can: { repairs: { read: { fields: ["code", "price"] }, create: true } } } } });
+  const shop = s.do(owner, "create", { collection: "shops", data: { name: "North" } }).record.id;
+  const { id } = s.do(owner, "create", { collection: "repairs", data: { code: "a1", price: 50, shop } }).record;
+  const tried = s.do(owner, "update", { collection: "repairs", id, data: { price: 100, done: true }, preview: true });
+  assert.deepEqual(tried.computed, [{ collection: "repairs", record: id, before: { total: 55 }, after: { total: 110 } }, { collection: "shops", record: shop, before: { open: 1 }, after: { open: 0 } }]);
+  const made = s.do(owner, "create", { collection: "repairs", data: { code: "b", price: 10, shop }, preview: true });
+  assert.deepEqual(made.computed.map((c: any) => [c.collection, c.before, c.after]), [["repairs", null, { total: 11 }], ["shops", { open: 1 }, { open: 2 }]]);
+  assert.equal(s.do(as("staff"), "create", { collection: "repairs", data: { code: "b", price: 10 }, preview: true }).computed, undefined);
+  assert.equal(s.do(owner, "get", { collection: "shops", id: shop }).record.open, 1);
+});

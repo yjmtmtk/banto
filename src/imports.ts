@@ -46,6 +46,10 @@ export interface Problem {
   column?: string;
   value?: string;
   problem: string;
+  /** When several rows have the same problem, it is listed once: how many they are, the first lines, and the values that differ. */
+  rows?: number;
+  lines?: number[];
+  values?: string[];
 }
 export interface Counts {
   created: number;
@@ -117,6 +121,17 @@ async function openCsv(workspace: Workspace, actor: Actor, input: Data): Promise
   };
   for await (const _ of all()) if (headings) break;
   return { name: info.name, encoding, delimiter, headings: headings ?? fail("invalid", header > 1 ? `The file ends before line ${header}` : "The file is empty"), rows: all };
+}
+
+/** Adds a problem to the list, or to the one of the same cause. */
+function gather(list: Problem[], problem: Problem) {
+  const same = list.find((p) => p.problem === problem.problem && p.column === problem.column && p.record === undefined);
+  if (!same) return void (list.length < PROBLEMS_MAX && list.push({ ...problem }));
+  if ((same.lines ??= [same.line]).length < 10) same.lines.push(problem.line);
+  same.rows = (same.rows ?? 1) + 1;
+  if (problem.value === undefined || problem.value === same.value) return;
+  same.values ??= same.value === undefined ? [] : [same.value];
+  if (same.values.length < 10 && !same.values.includes(problem.value)) same.values.push(problem.value);
 }
 
 const alike = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s_-]/g, "");
@@ -301,7 +316,8 @@ async function step(workspace: Workspace, job: Importing, until: number) {
     for await (const rows of opened.rows()) total += rows.length;
     if (!total) fail("invalid", "The file has headings but no rows");
     if (total > ROWS_MAX) fail("too_large", `The file has ${total} rows. One import takes at most ${ROWS_MAX}`, "Split it into several files.");
-    workspace.beginImport(job.id, actor, targets, {
+    // It may fill locked fields, which the batches have to know.
+    job = workspace.beginImport(job.id, actor, targets, {
       ...(input.columns ? {} : { used: Object.fromEntries(targets.map((t) => [t.heading, t.via ? `${t.name}.${t.via.name}` : t.name])) }), total, encoding: opened.encoding, delimiter: opened.delimiter, ignored: opened.headings.filter((_, i) => !targets.some((t) => t.at === i)),
     });
   }
@@ -318,7 +334,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
     batch = [];
     runner.position = position;
     for (const name of ["created", "updated", "same", "misfits"] as const) runner.counts[name] += result.counts[name];
-    runner.problems.push(...result.problems.slice(0, PROBLEMS_MAX - runner.problems.length));
+    result.problems.forEach((p) => gather(runner.problems, p));
     for (const ask of result.asks) if (!runner.asks.includes(ask)) runner.asks.push(ask);
     if (runner.shown.length < SAMPLE) runner.shown.push(...result.shown.slice(0, SAMPLE - runner.shown.length));
     runner.content = sha256(runner.content + result.content);

@@ -1,6 +1,6 @@
 import { prepareSearch } from "./search.ts";
 import { type Db, Params } from "./sql.ts";
-import { compile, holdsSeveral, scope, table, valuesOf } from "./expr.ts";
+import { closedUntil, compile, holdsSeveral, scope, table, valuesOf } from "./expr.ts";
 import type { Blueprint } from "./types.ts";
 
 const SYSTEM = `
@@ -196,6 +196,9 @@ export function createCollections(db: Db, bp: Blueprint) {
       : index(`i_${name}_m_${[...by, to, from, ...(amount ? [amount] : [])].join("_")}`, target, [...by, to, from, ...(amount ? [amount] : [])].map(at).join(",")));
     collection.unique?.map((u) => (Array.isArray(u) ? u : u.fields)).forEach((set) => index(`i_${name}_u_${set.join("_")}`, target, set.map(at).join(",")));
   }
+  // By now every table is there.
+  for (const { closed } of Object.values(bp.collections).flatMap((c) => c.noOverlap ?? []))
+    if (closed) index(`i_${closed.in}__until_${closed.to ?? closed.from}`, table(closed.in), closedUntil(bp, closed));
   for (const { from, via, columns } of rollups) {
     const names = columns.map((c) => c.replace(/.*\$\.(\w+).*/, "$1"));
     index(`i_${from}__${via}_for_${names.join("_")}`, table(from), [`json_extract(data,'$.${via}')`, "deleted_at", ...columns].join(","));

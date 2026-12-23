@@ -519,7 +519,7 @@ Ctrl+C stops it`);
       const action = actions[topic!] ?? fail("not_found", `There is no command or action "${topic}"`, `Actions here: ${Object.keys(actions).join(", ") || "none"}. All commands: ${BANTO} help`);
       const about = [action.label, action.description].filter(Boolean).join(": ");
       const lines = Object.entries(action.input ?? {}).map(([n, f]) => `  ${`${n}=`.padEnd(14)} ${[f.label, f.type === "select" ? f.options.join(" | ") : f.type === "ref" ? `id of ${f.to}` : f.type, f.required ? "required" : "", f.default === undefined ? "" : `default ${JSON.stringify(f.default)}`].filter(Boolean).join(", ")}`);
-      return print([`banto ${topic}${action.on ? ` <id of ${action.on}>` : ""}${lines.length ? " name=value …" : ""}`, about, lines.join("\n"), action.requires?.length ? `Needs:\n${action.requires.map((r) => `  ${r}`).join("\n")}` : "", "--preview tries it, -m gives a reason"].filter(Boolean).join("\n\n"));
+      return print([`banto ${topic}${action.on ? ` <id of ${action.on}>` : ""}${lines.length ? " name=value …" : ""}`, about, lines.join("\n"), action.requires?.length ? `Refused when:\n${action.requires.map((r) => `  ${r}`).join("\n")}` : "", "--preview tries it, -m gives a reason"].filter(Boolean).join("\n\n"));
     }
     if (command === "upload") {
       const path = rest[0] ?? fail("invalid", "A file name is needed");
