@@ -138,7 +138,7 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 | `{ "fields": [...] }` | Only these fields |
 
 - A collection also takes `true` (everything) or `"read"`. `"*"` stands for everything not named.
-- `approve`: may approve requests (`true`, or an array of collection and action names). Only works for people.
+- `approve`: may approve requests (`true`, or an array of collection and action names). Only works for people. People, keys and changes to the blueprint are for the owner alone, whatever is written here.
 - `journal`: may read the journal. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
 - A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise.
 - `owner` and `banto`, the AI that runs the workspace, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
@@ -160,7 +160,7 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 }
 ```
 
-`$NAME` in `url` is read from an environment variable. Always do this for a URL that contains a key. Without `body`, only the event and the id are sent.
+`$NAME` in `url` is read from an environment variable. Always do this for a URL that contains a key. The name cannot begin with `BANTO_`. Without `body`, only the event and the id are sent.
 Field names work when every event in `on` is about the same collection. A failed message is sent again up to 8 times, with growing gaps.
 `ask.create` has `ask.id` `ask.title` `ask.reason` `ask.url`. `ask.url` is the link to the page for deciding.
 

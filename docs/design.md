@@ -57,6 +57,8 @@ Only these ask from the start. Without them the other protections mean nothing.
 | Giving a role more, opening `public` | An AI could give itself or others more power |
 | Loosening the write limit of AIs | An AI could remove its own stop |
 | Adding or changing people, invitations, making and stopping keys | Changes who can enter the workspace |
+| Changing what a confirmation or a condition of a role is computed from | The confirmation would stay, and never come |
+| Adding a role back that members still have | They would have its rights at once |
 | Adding or changing messages to the outside | Data leaves and cannot be taken back |
 | Removing a confirmation, or adding an action that gets around it | The confirmation would mean nothing |
 | Undoing what a person approved | An AI would overturn a person's decision |

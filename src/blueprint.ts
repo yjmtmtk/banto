@@ -283,6 +283,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     const url = (value as Data).url as string;
     if (!/^https?:\/\//.test(url) && !/^\$[A-Z][A-Z0-9_]*$/.test(url))
       bad(`${at}.url`, "must be an http(s) URL or $NAME for an environment variable");
+    if (url.startsWith("$BANTO_")) bad(`${at}.url`, "cannot be a setting of Banto itself. Use another name, such as $HOOK_URL");
     for (const event of [(value as Data).on].flat()) {
       const [head, verb, more] = String(event).split(".");
       const known =
@@ -320,12 +321,13 @@ const throwProblems = (problems: Problem[]): never =>
 export const isExpression = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith("=");
 
-function expressions(bp: Blueprint, bad: (field: string, message: string) => void) {
+/** reads hears of every field that the expression at a place depends on. */
+function expressions(bp: Blueprint, bad: (field: string, message: string) => void, reads?: (at: string, collection: string, field: string) => void) {
   const now = new Date();
   const someone = actorVar({ id: "x", name: "x", role: "x", kind: "agent" });
   const attempt = (at: string, source: string, make: Partial<Scope>) => {
     try {
-      compile(source, scope({ blueprint: bp, params: new Params(), now, ...make }));
+      compile(source, scope({ blueprint: bp, params: new Params(), now, ...(reads ? { reads: (c: string, f: string) => reads(at, c, f) } : {}), ...make }));
     } catch (e) {
       if (!(e instanceof BantoError)) throw e;
       bad(at, e.hint ? `${e.message}（${e.hint}）` : e.message);
@@ -561,7 +563,21 @@ function guarded(bp: Blueprint) {
   const touches = (action: Action | undefined) =>
     !!action?.steps.some((s) => asked.has(String(s.create ?? s.update ?? (typeof s.delete === "string" ? s.delete : action.on))));
   for (const [name, a] of Object.entries(bp.actions ?? {})) if (a.faceId) actions.add(name);
-  return { actions, written, touches, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
+  // What a confirmation or a condition of a role is computed from decides as much as the condition itself.
+  const asks = new Set<string>();
+  const shows = new Set<string>();
+  expressions(bp, () => {}, (at, collection, field) => {
+    if (/^(collections|actions)\.\w+\.ask\b|^roles\..*\.ask$/.test(at)) asks.add(`${collection}.${field}`);
+    else if (/^roles\..*\.where$/.test(at)) shows.add(`${collection}.${field}`);
+  });
+  return { actions, written, touches, asks, shows, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
+}
+
+/** Whether renaming this field could free its name for one that no longer stops anyone. */
+export function holdsBack(bp: Blueprint, path: string): boolean {
+  const { asks, shows, fields } = guarded(bp);
+  const [collection, name] = path.split(".") as [string, string];
+  return asks.has(path) || shows.has(path) || (fields.has(path) && !!bp.collections[collection]?.fields[name]?.locked);
 }
 
 type Ask = true | string | undefined;
@@ -617,8 +633,9 @@ function narrower(before: Role, after: Role): boolean {
 /**
  * careful marks changes that need a person. Changes that can be undone go through; only two kinds stop:
  * what cannot be taken back once outside (what is public, where messages go), and an AI loosening its own limits (roles, confirmations).
+ * held are the roles that members have. Adding one of these back gives them something at once.
  */
-export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyPlugin[] = []): Change[] {
+export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyPlugin[] = [], held: ReadonlySet<string> = new Set()): Change[] {
   const changes: Change[] = [];
   const guard = guarded(before);
   const plain = (field: unknown) => ({ ...(field as Data | undefined), label: null, description: null });
@@ -653,10 +670,12 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     if (before[key] !== after[key])
       changes.push({ path: key, kind: !before[key] ? "add" : !after[key] ? "remove" : "change", careful: duration(after[key] ?? usual)! > duration(before[key] ?? usual)! });
 
-  const holds = (collection: string) => [...guard.fields].some((f) => f.startsWith(`${collection}.`));
+  const holds = (collection: string) => [...guard.fields, ...guard.asks].some((f) => f.startsWith(`${collection}.`));
   section("collections", before.collections, after.collections, (kind, name) => kind === "remove" && (holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId), (collection, path, a, b) => {
     section(`${path}.fields`, a.fields as Data, b.fields as Data, (kind, field, old, now) =>
-      kind !== "add" && !same(plain(old), plain(now)) && Object.values((a.ask as Collection["ask"]) ?? {}).some((ask) => typeof ask === "string" && new RegExp(`\\b${field}\\b`).test(ask)) ||
+      kind !== "add" && !same(plain(old), plain(now)) && guard.asks.has(`${collection}.${field}`) ||
+      // A choice more in a stored field shows nothing by itself. A new formula does.
+      kind !== "add" && !same(plain(old), plain(now)) && guard.shows.has(`${collection}.${field}`) && (isComputed(old as Field) || !now || (old as Field).type !== (now as Field).type) ||
       kind !== "add" && guard.fields.has(`${collection}.${field}`) && !!(old as Field).locked && !(now as Field | undefined)?.locked);
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
@@ -670,7 +689,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     !!old && !!now && same({ ...words(old as Data), ask: null, faceId: null }, { ...words(now as Data), ask: null, faceId: null }) && (!(old as Action).faceId || !!(now as Action).faceId) && tighter((old as Action).ask, (now as Action).ask);
   section("actions", before.actions as Data, after.actions as Data, (_, name, old, now) => !onlyTighter(old, now) && (
     guard.actions.has(name) || (scheduled.has(name) && guard.touches(now as Action | undefined)) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
-  section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower(old as Role, now as Role)) || (kind === "add" && name === "public"));
+  section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower(old as Role, now as Role)) || (kind === "add" && (name === "public" || (held.has(name) && !narrower({}, now as Role)))));
   section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");
   section("jobs", before.jobs as Data, after.jobs as Data, (kind, _, __, now) => kind !== "remove" && (guard.actions.has((now as Job).run) || guard.touches(after.actions?.[(now as Job).run])));
   const at = (bp: Blueprint, path: string) => path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);

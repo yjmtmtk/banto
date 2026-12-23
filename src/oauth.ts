@@ -3,6 +3,7 @@ import { newCode, newSecret, sha256 } from "./ids.ts";
 import { challenge as prove, escape, page, proven } from "./person.ts";
 import { lasting, type Voice, voice } from "./messages.ts";
 import type { Pages } from "./pages.ts";
+import { readBody } from "./http.ts";
 import type { Workspace } from "./workspace.ts";
 import type { Actor, Data } from "./types.ts";
 
@@ -15,6 +16,11 @@ import type { Actor, Data } from "./types.ts";
  */
 const CODE_MS = 5 * 60_000;
 const CLIENT_MS = 365 * 86_400_000;
+/** An app that nobody has connected with yet. */
+const CLIENT_NEW_MS = 3_600_000;
+const CLIENTS = 5000;
+const DEVICES = 1000;
+const BODY_MAX = 64 * 1024;
 const DEVICE_MS = 10 * 60_000;
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const KEY_DAYS = 90;
@@ -49,6 +55,12 @@ function read(workspace: Workspace, kind: string, secret: string): Data | null {
   return row ? (JSON.parse(String(row.body)) as Data) : null;
 }
 
+/** When there are too many, the one that ends first goes. Apps somebody connected with end last. */
+function makeRoom(workspace: Workspace, kind: "client" | "device", max: number) {
+  if (Number(workspace.db.all("SELECT count(*) n FROM oauth WHERE kind = ?", kind)[0]!.n) < max) return;
+  workspace.db.all("DELETE FROM oauth WHERE id = (SELECT id FROM oauth WHERE kind = ? ORDER BY expires_at LIMIT 1)", kind);
+}
+
 const said = (speak: Voice) => (...args: Parameters<Voice["t"]>) => escape(speak.t(...args));
 
 /** The button to decline comes after the hidden answer of the form. */
@@ -78,9 +90,12 @@ function permission(workspace: Workspace, o: { app: string; about: string; actio
   );
 }
 
-export async function handleOauth(workspace: Workspace, request: Request, url: URL, pages: Pages): Promise<Response | null> {
+export async function handleOauth(workspace: Workspace, request: Request, url: URL, pages: Pages, from = ""): Promise<Response | null> {
   const issuer = url.origin;
   const path = url.pathname;
+  // Anyone may send these, so they are kept small.
+  const text = async () => new TextDecoder().decode(await readBody(request, BODY_MAX));
+  const fields = async () => new URLSearchParams(await text());
   if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp")
     return json({ resource: `${issuer}/mcp`, authorization_servers: [issuer], bearer_methods_supported: ["header"], resource_name: workspace.blueprint.name });
   if (path === "/.well-known/oauth-authorization-server")
@@ -99,20 +114,25 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
     });
 
   if (path === "/oauth/register" && request.method === "POST") {
-    const body = (await request.json().catch(() => null)) as Data | null;
+    if (!workspace.spare("register", from, 30, 3_600_000)) return problem("temporarily_unavailable", "too many from this address, try again in an hour", 429);
+    let body: Data | null = null;
+    try {
+      body = JSON.parse(await text()) as Data | null;
+    } catch (e) {
+      if (!(e instanceof SyntaxError)) throw e;
+    }
     const uris = body?.redirect_uris;
     if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every(redirectable))
       return problem("invalid_redirect_uri", "redirect_uris must be https, loopback http, or an app scheme");
-    const count = Number(workspace.db.all("SELECT count(*) n FROM oauth WHERE kind = 'client'")[0]!.n);
-    if (count > 5000) return problem("temporarily_unavailable", "too many clients", 503);
+    makeRoom(workspace, "client", CLIENTS);
     const id = newSecret("client");
     const name = typeof body?.client_name === "string" ? body.client_name.slice(0, 80) : "Unnamed app";
-    put(workspace, "client", id, { name, uris }, CLIENT_MS);
+    put(workspace, "client", id, { name, uris }, CLIENT_NEW_MS);
     return json({ client_id: id, client_name: name, redirect_uris: uris, token_endpoint_auth_method: "none", grant_types: ["authorization_code"], response_types: ["code"] }, 201);
   }
 
   if (path === "/oauth/authorize" && (request.method === "GET" || request.method === "POST")) {
-    const form = request.method === "POST" ? new URLSearchParams(await request.text()) : url.searchParams;
+    const form = request.method === "POST" ? await fields() : url.searchParams;
     const accept = request.headers.get("Accept-Language");
     const speak = voice(accept, pages.languages);
     const t = said(speak);
@@ -139,6 +159,8 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
       try {
         const { actor, passkey } = whose(workspace, url, form, `connect:${challenge}`, accept);
         const code = newSecret("code");
+        // Somebody uses it, so it stays.
+        workspace.db.all("UPDATE oauth SET expires_at = ? WHERE id = ? AND kind = 'client'", new Date(Date.now() + CLIENT_MS).toISOString(), sha256(clientId));
         put(workspace, "code", code, { member: actor.id, proven: passkey, client: clientId, name: client.name, redirect, challenge }, CODE_MS);
         return back({ code });
       } catch {
@@ -154,8 +176,9 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
   }
 
   if (path === "/oauth/device" && request.method === "POST" && !url.searchParams.has("code")) {
-    const form = new URLSearchParams(await request.text());
-    if (Number(workspace.db.all("SELECT count(*) n FROM oauth WHERE kind = 'device'")[0]!.n) > 1000) return problem("temporarily_unavailable", "too many are waiting, try again in ten minutes", 503);
+    if (!workspace.spare("device", from, 30, DEVICE_MS)) return problem("temporarily_unavailable", "too many from this address, try again in ten minutes", 429);
+    const form = await fields();
+    makeRoom(workspace, "device", DEVICES);
     const secret = newSecret("device");
     const code = newCode();
     put(workspace, "device", secret, { code }, DEVICE_MS);
@@ -172,7 +195,7 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
     if (!asked || asked.member || asked.declined) return page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t("connectEnded")}</p>`, { status: 404, speak, pages });
     let notice = "";
     if (request.method === "POST") {
-      const form = new URLSearchParams(await request.text());
+      const form = await fields();
       const settle = (answer: Data) => workspace.db.all("UPDATE oauth SET body = ? WHERE id = ? AND kind = 'ask'", JSON.stringify({ ...asked, ...answer }), sha256(code));
       if (refuses(form)) {
         settle({ declined: true });
@@ -193,12 +216,12 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
   }
 
   if (path === "/oauth/revoke" && request.method === "POST") {
-    workspace.endKey(new URLSearchParams(await request.text()).get("token") ?? "");
+    workspace.endKey((await fields()).get("token") ?? "");
     return json({});
   }
 
   if (path === "/oauth/token" && request.method === "POST") {
-    const form = new URLSearchParams(await request.text());
+    const form = await fields();
     if (form.get("grant_type") === DEVICE_GRANT) {
       const secret = form.get("device_code") ?? "";
       const asked = workspace.db.tx(() => {

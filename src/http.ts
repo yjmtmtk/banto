@@ -49,7 +49,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   });
 
 /** Counts while reading instead of trusting the declared length. */
-async function readBody(request: Request, max: number): Promise<Uint8Array> {
+export async function readBody(request: Request, max: number): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   const reader = request.body?.getReader();
@@ -64,7 +64,7 @@ async function readBody(request: Request, max: number): Promise<Uint8Array> {
     }
     if (size <= max) chunks.push(value);
   }
-  if (size > max) fail("too_large", `At most ${Math.floor(max / 1024 / 1024)} MB`);
+  if (size > max) fail("too_large", `At most ${max < 1024 * 1024 ? `${Math.floor(max / 1024)} KB` : `${Math.floor(max / 1024 / 1024)} MB`}`);
   const body = new Uint8Array(size);
   let at = 0;
   for (const chunk of chunks) {
@@ -153,7 +153,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
 
   const person = await handlePerson(workspace, request, url, () => readJson(request, 64 * 1024), pages, recover);
   if (person) return person;
-  const oauth = await handleOauth(workspace, request, url, pages);
+  const oauth = await handleOauth(workspace, request, url, pages, origin);
   if (oauth) return oauth;
 
   const header = request.headers.get("Authorization");
@@ -161,6 +161,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (path === "/api/open" && request.method === "POST") {
     if (!setup || setup.length < 16 || !key || sha256(key) !== sha256(setup)) fail("unauthorized", "The setup secret is wrong");
     const { invite, ...keys } = workspace.open();
+    workspace.base = url.origin;
     return json({ ...keys, join: `${url.origin}/join#${invite}` });
   }
   const files = (actor: Actor, open: boolean) => handleFiles(request, url, backend, actor, () => readJson(request, 64 * 1024), json, open);
@@ -172,7 +173,8 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   }
   const known = key ? workspace.authenticate(key) : null;
   if (known?.scope === "join") fail("forbidden", "This is an invitation. It only registers a device at /join");
-  if (known) workspace.base = url.origin;
+  // On one's own computer the address is whatever the caller wrote. Links in messages to others go by those who run the workspace.
+  if (known && ["owner", "banto"].includes(known.actor.role)) workspace.base = url.origin;
   if (header && !known) fail("unauthorized", "Send it as Authorization: Bearer <key>");
 
   if (path === "/mcp") {
@@ -221,6 +223,9 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   return json(linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
 }
 
+/** Why a message was not sent, in words of our own. */
+class Unsent extends Error {}
+
 /** Sends queued messages and clears files that can go. Whoever runs the workspace calls it regularly. */
 export async function work(backend: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
   const { workspace } = backend;
@@ -230,7 +235,8 @@ export async function work(backend: Backend, secrets: Record<string, string | un
       let error: string | null = null;
       try {
         const url = message.url.startsWith("$") ? secrets[message.url.slice(1)] : message.url;
-        if (!url) throw new Error(`The environment variable ${message.url.slice(1)} is not set`);
+        if (!url) throw new Unsent(`The environment variable ${message.url.slice(1)} is not set`);
+        if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) throw new Unsent("The address is not an http(s) URL");
         const at = Math.floor(Date.now() / 1000);
         const response = await send(url, {
           method: "POST",
@@ -242,7 +248,8 @@ export async function work(backend: Backend, secrets: Record<string, string | un
         await response.body?.cancel();
         if (response.status >= 300) error = `HTTP ${response.status}`;
       } catch (e) {
-        error = e instanceof Error ? e.message : String(e);
+        // The text of other errors can hold the address, and with it a secret.
+        error = e instanceof Unsent ? e.message : e instanceof Error && e.name === "TimeoutError" ? "No answer within 10 seconds" : "Could not connect";
       }
       workspace.settleMessage(message.id, message.attempts, error);
     }),

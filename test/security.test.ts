@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { handle, work } from "../src/http.ts";
+import type { Data } from "../src/types.ts";
+import { PUBLIC } from "../src/workspace.ts";
+import { banto, inUse, open, owner, refuses } from "./helpers.ts";
+
+/** Ways around permissions and confirmations that once worked. Each stays closed. */
+const made = (bp: unknown) => {
+  const t = open(structuredClone(bp) as never);
+  inUse(t.workspace);
+  return t;
+};
+const change = (t: ReturnType<typeof open>, collections: Data, more: Data = {}) => t.do(banto, "apply", { patch: { collections }, ...more });
+
+test("visitors see nothing of each other's requests", () => {
+  const t = made({
+    name: "x", collections: { wishes: { fields: { name: { type: "text" }, phone: { type: "text" } } } },
+    actions: { wish: { ask: true, input: { name: { type: "text" }, phone: { type: "text" } }, steps: [{ create: "wishes", set: { name: "=input.name", phone: "=input.phone" } }] } },
+    roles: { public: { run: { wish: true } } },
+  });
+  const { id } = t.do(PUBLIC, "wish", { name: "山田", phone: "090" }).asked;
+  for (const input of [{}, { state: "all" }]) assert.deepEqual(t.do(PUBLIC, "asks", input).asks, []);
+  assert.deepEqual(t.do(PUBLIC, "asks", { id }).asks, [{ id, state: "waiting" }]);
+  const own = t.do(banto, "purge", { collection: "wishes", id: (t.do(owner, "decide", { id, approve: true }), del(t)) }).asked.id;
+  refuses("not_found", () => t.do(PUBLIC, "asks", { id: own }));
+});
+const del = (t: ReturnType<typeof open>) => {
+  const { id } = t.do(owner, "find", { collection: "wishes" }).records[0];
+  t.do(owner, "delete", { collection: "wishes", id });
+  return id;
+};
+
+test("an expression cannot grow into one that keeps the workspace busy", () => {
+  const t = made({
+    name: "x", collections: { posts: { fields: { title: { type: "text" }, tags: { type: "select", options: ["a", "b"], multiple: true }, at: { type: "datetime" } } } }, roles: { public: { can: { posts: "read" } } },
+  });
+  t.do(owner, "create", { collection: "posts", data: { title: "12345", at: "2027-01-30T00:00:00Z" } });
+  const started = performance.now();
+  for (const f of ["floor(#)", "date(#)", "month(#)", "add(#, 1, 'days')", "add('2027-01-01', #, 'days')", "coalesce(#, #)", "-#", "not #"])
+    for (const depth of [3, 12, 38, 300]) {
+      let where = "title";
+      for (let i = 0; i < depth && where.length < 1900; i++) where = f.replace(/#/g, () => where);
+      try {
+        t.do(PUBLIC, "find", { collection: "posts", where: `len(${where}) > 0` });
+      } catch (e) {
+        assert.equal((e as { code: string }).code, "invalid", `${f} ${depth}`);
+      }
+    }
+  assert.ok(performance.now() - started < 3000);
+  const left = (expression: string) => t.do(PUBLIC, "find", { collection: "posts", where: expression }).records.length;
+  assert.equal(left("floor(floor(floor(-(2.5)))) == -3"), 1, "and the result stays right");
+  assert.equal(left("floor(add(date(add(at, 1, 'days')), 1, 'days') == '2027-02-01') == 1"), 1);
+  refuses("invalid", () => t.do(PUBLIC, "find", { collection: "posts", sort: Array(50).fill("title").join() }));
+  refuses("invalid", () => t.do(PUBLIC, "summarize", { collection: "posts", group: Array(5).fill("tags") }));
+});
+
+test("a role that members have does not come back wider without a person, and only the owner decides who gets in", () => {
+  const t = made({ name: "x", collections: { a: { fields: { n: { type: "number" } } } }, roles: { staff: { can: { a: "read" } }, lead: { can: { a: "read" }, approve: true } } });
+  t.member("sato", "staff");
+  const lead = t.member("abe", "lead");
+  t.do(banto, "apply", { patch: { roles: { staff: null } } });
+  assert.ok(t.do(banto, "apply", { patch: { roles: { staff: { can: { "*": true } } } } }).asked);
+  assert.ok(t.do(banto, "apply", { revision: 1 }).asked ?? t.do(banto, "apply", { revision: 2 }).asked, "nor by going back");
+  assert.ok(t.do(banto, "apply", { patch: { roles: { fresh: { can: { a: "read" } } } } }).revision, "a role nobody has is free");
+  const id = t.do(banto, "invite", { member: "x", name: "x", role: "fresh" }).asked.id;
+  refuses("not_found", () => t.do(lead, "decide", { id, approve: true }));
+  t.do(banto, "apply", { patch: { roles: { fresh: null } } });
+  t.do(banto, "apply", { patch: { roles: { fresh: { can: { "*": true } } } } });
+  refuses("conflict", () => t.do(owner, "decide", { id, approve: true }), /changed after this was asked/);
+});
+
+test("what a confirmation or a condition is computed from does not change without a person", () => {
+  const bp = {
+    name: "x", collections: {
+      orders: { fields: { title: { type: "text" }, price: { type: "number" }, base: { type: "formula", expr: "price * 1" }, total: { type: "formula", expr: "base + 0" }, state: { type: "select", options: ["open", "paid"], locked: true, default: "open" }, who: { type: "ref", to: "people" } } },
+      people: { fields: { name: { type: "text" }, vip: { type: "formula", expr: "name == 'a'" }, spent: { type: "rollup", from: "orders", via: "who", op: "sum", field: "price" } } },
+      pays: { fields: { who: { type: "ref", to: "people" }, amount: { type: "number" } }, ask: { create: "who.spent > 100" } },
+      posts: { fields: { title: { type: "text" }, live: { type: "formula", expr: "title == 'x'" }, kind: { type: "select", options: ["a"] } } },
+    },
+    actions: { refund: { on: "orders", ask: "total >= 100 and not who.vip", steps: [{ set: { state: "paid" } }] } },
+    roles: { public: { can: { posts: { read: { where: "live and kind == 'a'" } } } } },
+  };
+  const asks = (collections: Data, more: Data = {}) => !!change(made(bp), collections, more).asked;
+  assert.ok(asks({ orders: { fields: { base: { expr: "0" } } } }), "two formulas away");
+  assert.ok(asks({ people: { fields: { vip: { expr: "true" } } } }), "through a reference");
+  assert.ok(asks({ people: { fields: { spent: { where: "price < 0" } } } }), "through a rollup");
+  assert.ok(asks({ posts: { fields: { live: { expr: "true" } } } }), "what visitors see");
+  assert.ok(asks({ orders: { fields: { state: { type: "text" } } } }, { rename: { "orders.state": "old" } }), "a new field under the name of a locked one");
+  assert.ok(!asks({ posts: { fields: { kind: { options: ["a", "b"] } } } }), "one more choice shows nothing by itself");
+  assert.ok(!asks({ orders: { fields: { note: { type: "text" } } } }));
+  assert.ok(!asks({ orders: { fields: { heading: { label: "題" } } } }, { rename: { "orders.title": "heading" } }));
+});
+
+test("a release at a time does what was approved, or nothing", () => {
+  const start = () => {
+    const t = made({
+      name: "x", collections: { orders: { fields: { price: { type: "number" }, note: { type: "text" }, at: { type: "datetime" } } }, payouts: { fields: { amount: { type: "number" }, at: { type: "datetime" } } } },
+      actions: { payout: { on: "orders", ask: true, steps: [{ create: "payouts", set: { amount: "=target.price", at: "=now()" } }, { set: { at: "=now()" } }] } },
+    });
+    const order = t.do(banto, "create", { collection: "orders", data: { price: 100 } }).record.id;
+    const set = t.do(banto, "prepare", { changes: [{ op: "payout", id: order }] }).prepared;
+    const at = "2026-12-23T01:00:00Z";
+    const { id } = t.do(banto, "release", { id: set, at }).asked;
+    const end = () => {
+      t.advance(3_700_000);
+      t.workspace.tick();
+      return t.do(owner, "find", { collection: "payouts" }).records.map((r: Data) => r.amount);
+    };
+    return { t, order, id, end };
+  };
+  const calm = start();
+  calm.t.do(owner, "decide", { id: calm.id, approve: true });
+  calm.t.do(banto, "update", { collection: "orders", id: calm.order, data: { note: "something else" } });
+  assert.deepEqual(calm.end(), [100]);
+  const late = start();
+  late.t.do(owner, "decide", { id: late.id, approve: true });
+  late.t.do(banto, "update", { collection: "orders", id: late.order, data: { price: 999 } });
+  assert.deepEqual(late.end(), []);
+  const early = start();
+  early.t.do(banto, "update", { collection: "orders", id: early.order, data: { price: 999 } });
+  refuses("conflict", () => early.t.do(owner, "decide", { id: early.id, approve: true }));
+});
+
+test("messages tell nothing of the server's settings", async () => {
+  const bp = (url: string) => ({ name: "x", collections: { a: { fields: { t: { type: "text" } } } }, hooks: { h: { on: "a.create", url } } });
+  refuses("invalid", () => made(bp("$BANTO_FILES")));
+  for (const [secret, says] of [["not-a-url-SECRET", /not an http/], ["https://127.0.0.1:1/SECRET", /Could not connect/]] as const) {
+    const t = made(bp("$HOOK_URL"));
+    t.do(owner, "create", { collection: "a", data: { t: "x" } });
+    await work({ workspace: t.workspace, blobs: null } as never, { HOOK_URL: secret });
+    const [message] = t.do(banto, "messages").messages;
+    assert.match(message.error, says);
+    assert.doesNotMatch(message.error, /SECRET/);
+  }
+});
+
+test("rows and names out of sight stay so in cursors, previews and requests", async () => {
+  const t = made({
+    name: "x", collections: {
+      tasks: { sort: "-secret", fields: { title: { type: "text" }, who: { type: "text" }, secret: { type: "text" }, customer: { type: "ref", to: "customers" } } },
+      customers: { fields: { name: { type: "text" } } },
+    },
+    actions: { bump: { steps: [{ update: "tasks", where: "title != ''", set: { title: "=title & '!'" } }, { create: "tasks", set: { title: "mine too", who: "=actor.id" } }] }, own: { on: "tasks", ask: true, steps: [{ set: { title: "z", customer: "=input.customer" } }], input: { customer: { type: "text" } } } },
+    roles: { staff: { can: { tasks: { read: { where: "who == actor.id", fields: ["title", "who", "customer"] } } }, run: { bump: true, own: { where: "who == actor.id" } } } },
+  });
+  const staff = t.member("sato", "staff");
+  const customer = t.do(owner, "create", { collection: "customers", data: { name: "HIDDEN CUSTOMER" } }).record.id;
+  const boss = t.do(owner, "create", { collection: "tasks", data: { title: "OF THE BOSS", who: "boss" } }).record.id;
+  for (const n of [1, 2, 3]) t.do(owner, "create", { collection: "tasks", data: { title: `mine ${n}`, who: "sato", secret: `SECRET ${n}` } });
+  const seen: string[] = [];
+  for (let cursor: string | undefined; ; ) {
+    const page = t.do(staff, "find", { collection: "tasks", limit: 1, ...(cursor ? { cursor } : {}) });
+    seen.push(...page.records.map((r: Data) => String(r.title)));
+    if (!page.next) break;
+    assert.doesNotMatch(Buffer.from(page.next, "base64url").toString(), /SECRET/);
+    cursor = page.next;
+  }
+  assert.deepEqual(seen, ["mine 3", "mine 2", "mine 1"]);
+  const forged = Buffer.from(JSON.stringify(["SECRET 2", "z"])).toString("base64url");
+  refuses("invalid", () => t.do(staff, "find", { collection: "tasks", limit: 1, cursor: forged }));
+
+  const { changes } = t.do(staff, "bump", { preview: true });
+  assert.equal(changes.length, 5);
+  assert.doesNotMatch(JSON.stringify(changes), /BOSS|SECRET/);
+  assert.equal(changes.filter((c: Data) => c.record).length, 4, "their own, and the one it makes");
+  refuses("not_found", () => t.do(staff, "own", { id: boss, version: 99, customer }));
+
+  const mine = t.do(staff, "find", { collection: "tasks", limit: 1 }).records[0].id;
+  const { id } = t.do(staff, "own", { id: mine, customer }).asked;
+  const page = await (await handle(new Request(`https://x.example/ask/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }), { workspace: t.workspace, blobs: null } as never)).text();
+  assert.doesNotMatch(page, /HIDDEN/);
+  assert.match(JSON.stringify(t.workspace.slip(id, owner)), /HIDDEN/, "the one who decides sees it");
+});
+
+test("strangers cannot fill up the places where apps connect, nor move the links of the workspace", async () => {
+  const t = made({ name: "x", collections: { a: { fields: { t: { type: "text" } } } }, roles: { staff: { can: { a: true } } } });
+  const send = (path: string, body: string, from: string, type = "application/json", base = "https://x.example", key = "") =>
+    handle(new Request(base + path, { method: "POST", headers: { "Content-Type": type, ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body }), { workspace: t.workspace, blobs: null, origin: from } as never);
+  const app = JSON.stringify({ redirect_uris: ["https://a.example/"] });
+  let last = 0;
+  for (let i = 0; i < 40; i++) last = (await send("/oauth/register", app, `2001:db8:1:2::${i}`)).status;
+  assert.equal(last, 429);
+  assert.equal((await send("/oauth/register", app, "192.0.2.1")).status, 201);
+  assert.equal((await send("/oauth/register", JSON.stringify({ redirect_uris: ["https://a.example/"], client_name: "x".repeat(400_000) }), "192.0.2.1")).status, 413);
+  const left = Number(t.db.all("SELECT count(*) n FROM oauth WHERE kind = 'client' AND expires_at > ?", new Date(Date.now() + 2 * 3_600_000).toISOString())[0]!.n);
+  assert.equal(left, 0, "an app nobody connected with is soon forgotten");
+
+  t.member("sato", "staff");
+  const [boss, staff] = ["owner", "sato"].map((member) => t.do(owner, "issue_key", { member }).key as string);
+  await send("/api/describe", "{}", "", undefined, undefined, boss);
+  await send("/api/describe", "{}", "", undefined, "https://evil.example", staff);
+  assert.equal(t.workspace.base, "https://x.example");
+});

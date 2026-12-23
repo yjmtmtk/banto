@@ -309,7 +309,7 @@ test("what is erased for good is not left in the files of the database, nor in o
   const name = "Yamada-Hanako-7";
   for (const old of [false, true]) {
     const dir = mkdtempSync(join(tmpdir(), "banto-erase-"));
-    const here = openLocal(dir, true);
+    let here = openLocal(dir, true);
     if (old) here.workspace.db.all("PRAGMA user_version = 0"), here.workspace.db.all("PRAGMA secure_delete = OFF");
     const act = (op: string, input: Data) => call(here.workspace, owner, op, input) as any;
     act("apply", { blueprint: { name: "x", collections: { people: { fields: { name: { type: "text" }, about: { type: "text" } } } } } });
@@ -319,7 +319,13 @@ test("what is erased for good is not left in the files of the database, nor in o
     act("delete", { collection: "people", id });
     const found = () => readdirSync(join(dir, ".banto")).filter((f) => /\.db/.test(f) && readFileSync(join(dir, ".banto", f)).includes(name));
     assert.notEqual(found().length, 0);
-    act("purge", { collection: "people", id });
+    if (old) {
+      // Erased before there was any cleaning: opening it with this version is enough.
+      here.workspace.db.scrub = () => {};
+      act("purge", { collection: "people", id });
+      here.close();
+      here = openLocal(dir);
+    } else act("purge", { collection: "people", id });
     assert.deepEqual(found(), []);
     here.close();
     rmSync(dir, { recursive: true });

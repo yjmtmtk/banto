@@ -48,6 +48,9 @@ const PRECEDENCE: Record<string, number> = {
 };
 const MAX_LENGTH = 2000;
 const MAX_DEPTH = 40;
+/** Length of the SQL of one expression, and of all in one call. A few words can otherwise grow into something that keeps the database busy for minutes. */
+const MAX_SQL = 60_000;
+const MAX_SQL_ALL = 600_000;
 
 const broken = (source: string, why: string, hint?: string) =>
   fail("invalid", `Cannot read the expression "${source}": ${why}`, hint);
@@ -133,7 +136,12 @@ export function parse(source: string): Node {
         return inner;
       }
       if (token.text === "[") return { t: "list", items: list("]") };
-      if (token.text === "-") return { t: "unary", op: "-", arg: primary() };
+      if (token.text === "-") {
+        if (++depth > MAX_DEPTH) broken(source, "it is nested too deeply");
+        const arg = primary();
+        depth--;
+        return { t: "unary", op: "-", arg };
+      }
     }
     return broken(source, `"${token.text}" cannot be here`);
   }
@@ -186,13 +194,15 @@ export interface Scope {
   guard?: (collection: string, field: string) => void;
   /** When a caller's expression follows a reference, row permissions apply to where it leads too. */
   policy?: (collection: string, alias: string) => string | null;
-  state: { aliases: number; depth: number };
+  /** Hears of every field an expression reads, those behind computed fields and references included. */
+  reads?: (collection: string, field: string) => void;
+  state: { aliases: number; depth: number; size: number };
 }
 
 export function scope(
   base: Pick<Scope, "blueprint" | "params" | "now"> & Partial<Scope>,
 ): Scope {
-  return { vars: {}, state: { aliases: 0, depth: 0 }, ...base };
+  return { vars: {}, state: { aliases: 0, depth: 0, size: 0 }, ...base };
 }
 
 export function actorVar(actor: Actor): Var {
@@ -239,6 +249,7 @@ export function compile(source: string, s: Scope): string {
     let sql: string;
     if (field.type === "formula") sql = `(${compile(field.expr, inner({ collection, alias }))})`;
     else if (field.type === "rollup") {
+      s.reads?.(field.from, field.via);
       const child = `t${++s.state.aliases}`;
       const childScope = inner({ collection: field.from, alias: child });
       const value = field.field ? compile(field.field, childScope) : "1";
@@ -261,6 +272,7 @@ export function compile(source: string, s: Scope): string {
     if (!field && !isSystemField(name))
       return unknown(`${collection} has no field ${name}`, Object.keys(fields));
     s.guard?.(collection, name);
+    s.reads?.(collection, name);
     const value =
       field && (field.type === "formula" || field.type === "rollup")
         ? computed(collection, alias, name, field)
@@ -289,6 +301,7 @@ export function compile(source: string, s: Scope): string {
       const field = variable.fields?.[name];
       if (variable.fields && !field)
         return unknown(`${head} has no ${name}`, Object.keys(variable.fields).map((n) => `${head}.${n}`));
+      if (head === "before" && s.row) s.reads?.(s.row.collection, name);
       const value = Object.hasOwn(variable.value, name) ? variable.value[name] : null;
       if (!deeper.length) return s.params.add(value);
       if (field?.type === "ref" && !field.multiple) return follow(field.to, s.params.add(value), deeper);
@@ -312,6 +325,13 @@ export function compile(source: string, s: Scope): string {
     return `json_each(coalesce(${emit(arg)},'[]'))`;
   }
 
+  /** For functions that need a value several times. Writing a long one out each time would multiply with every level, so it is computed once, as a row. */
+  function once(value: string, use: (value: string) => string): string {
+    if (value.length <= 80 && !value.includes("SELECT")) return `(${use(value)})`;
+    const alias = `v${++s.state.aliases}`;
+    return `(SELECT ${use(`${alias}.value`)} FROM json_each(json_array(${value})) ${alias})`;
+  }
+
   function call(name: string, args: Node[]): string {
     const arity = (min: number, max = min) => {
       if (args.length < min || args.length > max)
@@ -333,9 +353,8 @@ export function compile(source: string, s: Scope): string {
         return s.params.add(localDate(shifted(), zoneOf(s)));
       case "date": {
         arity(1);
-        const value = arg(0);
         const minutes = offsetMinutes(s.now, zoneOf(s));
-        return `(CASE WHEN length(${value}) = 10 THEN ${value} ELSE date(${value},'${minutes} minutes') END)`;
+        return once(arg(0), (value) => `CASE WHEN length(${value}) = 10 THEN ${value} ELSE date(${value},'${minutes} minutes') END`);
       }
       case "month":
         arity(1);
@@ -348,9 +367,10 @@ export function compile(source: string, s: Scope): string {
         const unit = args[2]!;
         if (unit.t !== "lit" || !["minutes", "hours", "days", "months"].includes(String(unit.v)))
           broken(source, "the unit of add(date, number, unit) is 'minutes', 'hours', 'days' or 'months'");
-        const step = `(${arg(1)}) || ' ${(unit as { v: string }).v}'`;
-        const value = arg(0);
-        return `(CASE WHEN length(${value}) = 10 THEN date(${value},${step}) ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${value},${step}) END)`;
+        return once(arg(1), (amount) => once(arg(0), (value) => {
+          const step = `(${amount}) || ' ${(unit as { v: string }).v}'`;
+          return `CASE WHEN length(${value}) = 10 THEN date(${value},${step}) ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${value},${step}) END`;
+        }));
       }
       case "days":
         arity(2);
@@ -382,7 +402,7 @@ export function compile(source: string, s: Scope): string {
         return `round(${args.map(emit).join(",")})`;
       case "floor":
         arity(1);
-        return `(CAST(${arg(0)} AS INTEGER) - (${arg(0)} < CAST(${arg(0)} AS INTEGER)))`;
+        return once(arg(0), (value) => `CAST(${value} AS INTEGER) - (${value} < CAST(${value} AS INTEGER))`);
       case "contains":
         arity(2);
         return `(instr(lower(${arg(0)}),lower(${arg(1)})) > 0)`;
@@ -398,6 +418,12 @@ export function compile(source: string, s: Scope): string {
   }
 
   function emit(n: Node): string {
+    const sql = write(n);
+    if (sql.length > MAX_SQL || (n.t === "path" && (s.state.size += sql.length) > MAX_SQL_ALL)) return broken(source.slice(0, 80), "it is too large to compute", "Split it, or keep a part of it in a field of its own.");
+    return sql;
+  }
+
+  function write(n: Node): string {
     switch (n.t) {
       case "lit":
         if (n.v === null) return "NULL";

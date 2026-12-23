@@ -10,6 +10,8 @@ For: someone wants to keep track of something, and the workspace is empty or lac
 6. `plan`, then `apply`. Until the first record or device is there, any change goes through without asking, so reshape freely now. Try the rules that must never break with `preview: true`, which leaves no trace: `create` with several `records` at once shows what happens when it fills up. If the person is there, make two or three real records with them. If not, leave the workspace empty.
 7. **Say it back** in a few sentences: what is kept, what the workspace refuses, what you will ask about. Not the blueprint itself.
 
+Then stop. No list of what else could be added.
+
 Later wishes are small patches: read the blueprint again, send only what changes. A mistake goes back with `apply` and `revision`.
 
 **When a person must answer** (a request, or a sign-in), show the link and wait yourself: `asks` with `id` and `wait: 45`, or `banto wait <id>`. It returns when they decide. Do not ask them to report back. Then go on with what they first asked for.

@@ -56,6 +56,11 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     assert.match(await (await mf.dispatchFetch(link.url)).text(), /later/);
     await post("release", { id: prepared }, keys.banto);
     assert.equal((await post("get", { collection: "articles", id: art }, keys.banto)).body.record.title, "later");
+    // A cursor that holds what the reader may not see is sealed, by the crypto of workerd.
+    await post("apply", { patch: { collections: { articles: { sort: "-body" } }, roles: { public: { can: { articles: { read: { fields: ["title"] } } } } } } }, keys.owner);
+    const first = (await post("find", { collection: "articles", limit: 1 })).body as any;
+    assert.doesNotMatch(Buffer.from(first.next, "base64url").toString(), /花火|温泉/);
+    assert.notEqual((await post("find", { collection: "articles", limit: 1, cursor: first.next })).body.records[0].title, first.records[0].title);
     // Large files go to R2 in parts and play from the middle.
     const film = new Uint8Array(16 * 1024 * 1024 + 5).map((_, i) => i % 251);
     const files = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>

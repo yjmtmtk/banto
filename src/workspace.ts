@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   ASK,
   canonical,
@@ -10,6 +10,7 @@ import {
   normalizePermission,
   AGENT_LIMIT,
   askNotes,
+  holdsBack,
   loosensProof,
   SESSION,
   SESSION_MAX,
@@ -116,7 +117,8 @@ interface Prepared {
   via: string | null;
   changes: Planned[];
   releaseAt: string | null;
-  releaser: { who: Actor; approver: string | null; reason: string | null } | null;
+  /** approved is what the person saw, when someone had to approve it. */
+  releaser: { who: Actor; approver: string | null; reason: string | null; approved?: { now: string; rows: Data[] } } | null;
   error: string | null;
 }
 /** What a preview link shows: a prepared set, a time, or both. */
@@ -203,6 +205,11 @@ const LOOK_DAYS = 7;
 const LOOK_DAYS_MAX = 30;
 const PAGE = 50;
 const PAGE_MAX = 500;
+/** Each more makes the query longer for every row, and anyone may ask. */
+const SORT_MAX = 9;
+const GROUP_MAX = 5;
+/** Only the owner decides these, whatever else a role may approve. */
+const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
 const STEP_MAX = 1000;
 const KEEP_REQUESTS_MS = 30 * 86_400_000;
 const UNUSED_FILE_MS = 7 * 86_400_000;
@@ -497,7 +504,7 @@ export class Workspace {
 
   private expand(actor: Actor, collection: string, records: Record_[], names: string[] | undefined) {
     const fields = this.collection(collection).fields;
-    for (const name of names ?? []) {
+    for (const name of new Set(names)) {
       const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
       if (field?.type !== "ref" || !this.readable(actor, collection).has(name)) {
         fail("invalid", `${name} is not a reference, so it cannot be expanded`);
@@ -530,7 +537,10 @@ export class Workspace {
       .split(",").map((k) => k.trim()).filter(Boolean)
       .map((key) => ({ name: key.replace(/^-/, ""), desc: key.startsWith("-") }));
     if (!sort.some((k) => k.name === "id")) sort.push({ name: "id", desc: sort.at(-1)?.desc ?? false });
-    const after = input.cursor === undefined ? null : readCursor(String(input.cursor), sort.length);
+    if (sort.length > SORT_MAX) return fail("invalid", `sort takes at most ${SORT_MAX - 1} fields`);
+    // The usual order may go by a field this reader cannot see. Then the cursor, which holds its value, is sealed.
+    const sealed = sort.every((k) => readable.has(k.name)) ? null : `${collection}:${sort.map((k) => `${k.desc}${k.name}`).join()}`;
+    const after = input.cursor === undefined ? null : readCursor(String(input.cursor), sort.length, sealed === null ? null : { key: this.hookSecret, about: sealed });
 
     const rows = this.select(
       actor, collection,
@@ -569,7 +579,7 @@ export class Workspace {
     );
     const more = rows.length > limit;
     const records = rows.slice(0, limit);
-    const cursor = more ? writeCursor(records.at(-1)!.$sort!) : null;
+    const cursor = more ? writeCursor(records.at(-1)!.$sort!, sealed === null ? null : { key: this.hookSecret, about: sealed }) : null;
     this.expand(actor, collection, records, expand);
     return { records: records as Record_[], next: cursor, ...(html ? { html: this.htmlFields(actor, collection) } : {}) };
   }
@@ -593,6 +603,7 @@ export class Workspace {
     const { collection, where } = input as { collection: string; where?: string };
     this.need(actor, collection, "read");
     const groups = [input.group ?? []].flat() as string[];
+    if (groups.length > GROUP_MAX || new Set(groups.map((g) => g.trim())).size < groups.length) return fail("invalid", `group takes up to ${GROUP_MAX} different things`);
     const measures = (input.measures as Record<string, string> | undefined) ?? { count: "count()" };
     const params = new Params();
     const now = this.clock();
@@ -670,7 +681,7 @@ export class Workspace {
         return {
           preview: true,
           ...(tx.asks.length ? { needsApproval: tx.asks } : {}),
-          changes: this.runsWorkspace(actor) ? changes : changes.map((c) => this.previewFor(actor, c)),
+          changes: this.runsWorkspace(actor) ? changes : this.previewFor(actor, changes),
         };
       return this.db.tx(() => {
         const id = newId("ask", tx.now.getTime());
@@ -747,17 +758,48 @@ export class Workspace {
     ];
   }
 
-  private previewFor(actor: Actor, change: Data): Data {
-    if (!change.collection) return change;
-    const readable = this.readable(actor, change.collection as string);
-    const pick = (d: unknown) =>
-      d ? Object.fromEntries(Object.entries(d as Data).filter(([name]) => readable.has(name))) : null;
-    const { title: _, ...rest } = change;
-    return { ...rest, before: pick(change.before), after: pick(change.after) };
+  private previewFor(actor: Actor, changes: Data[]): Data[] {
+    const seen = this.seenIn(actor, changes);
+    return changes.map((change, i) => {
+      if (!change.collection) return change;
+      if (!seen.has(i)) return { collection: change.collection, kind: change.kind, before: null, after: null };
+      const readable = this.readable(actor, change.collection as string);
+      const pick = (d: unknown) =>
+        d ? Object.fromEntries(Object.entries(d as Data).filter(([name]) => readable.has(name))) : null;
+      const { title: _, ...rest } = change;
+      return { ...rest, before: pick(change.before), after: pick(change.after) };
+    });
   }
 
-  /** Names for the ids in the changes. Nobody can decide on an id alone. */
-  private namesIn(changes: Data[]): Record<string, string> {
+  /** Which of the changes are about records this reader may see: as they are now, or for new ones, as they will be. */
+  private seenIn(actor: Actor, changes: Data[]): Set<number> {
+    const seen = new Set<number>();
+    const wanted = new Map<string, number[]>();
+    changes.forEach((c, i) => {
+      if (!c.collection) return;
+      const grant = this.blueprint.collections[String(c.collection)] && this.grant(actor, String(c.collection), "read");
+      if (grant && !grant.where) seen.add(i);
+      else if (grant) wanted.set(String(c.collection), [...(wanted.get(String(c.collection)) ?? []), i]);
+    });
+    for (const [collection, list] of wanted)
+      for (const fresh of [false, true]) {
+        const some = list.filter((i) => !changes[i]!.before === fresh);
+        if (!some.length) continue;
+        const params = new Params();
+        const now = this.clock();
+        const [at, by] = [now.toISOString(), actor.id];
+        const from = fresh
+          ? `(SELECT json_extract(j.value,'$.id') AS id, 1 AS version, ${params.add(at)} AS created_at, ${params.add(by)} AS created_by, ${params.add(at)} AS updated_at, ${params.add(by)} AS updated_by, NULL AS deleted_at, json_extract(j.value,'$.data') AS data FROM ${params.each(some.map((i) => ({ id: changes[i]!.record, data: changes[i]!.after ?? {} })))} j) r WHERE 1`
+          : `${table(collection)} r WHERE r.deleted_at IS NULL AND r.id IN (SELECT value FROM ${params.each(some.map((i) => changes[i]!.record))})`;
+        const policy = this.policy(actor, collection, "read", "r", params, now);
+        const found = new Set(this.query(`SELECT r.id AS id FROM ${from}${policy ? ` AND (${policy})` : ""}`, params).map((r) => r.id));
+        for (const i of some) if (found.has(String(changes[i]!.record))) seen.add(i);
+      }
+    return seen;
+  }
+
+  /** Names for the ids in the changes. Nobody can decide on an id alone. With reader, only what they may read anyway. */
+  private namesIn(changes: Data[], reader?: Actor): Record<string, string> {
     const names: Record<string, string> = {};
     const wanted = new Map<string, Set<string>>();
     const look = (fields: Record<string, Field>, data: Data) => {
@@ -774,9 +816,15 @@ export class Workspace {
       for (const side of [c.before, c.after])
         if (side && typeof c.collection === "string") look(this.blueprint.collections[c.collection]?.fields ?? {}, side as Data);
     for (const [to, ids] of wanted) {
-      const rows = this.db.all(`SELECT id, data FROM ${table(to)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify([...ids]));
-      const titles = this.titlesOf(rows.map((row) => ({ collection: to, data: JSON.parse(String(row.data)) as Data })));
-      rows.forEach((row, i) => (names[String(row.id)] = titles[i] || String(row.id)));
+      const limited = reader && !this.runsWorkspace(reader) ? reader : null;
+      if (limited && !this.grant(limited, to, "read")) continue;
+      const params = new Params();
+      const where = `r.id IN (SELECT value FROM ${params.each([...ids])})`;
+      const policy = limited && this.policy(limited, to, "read", "r", params, this.clock());
+      const rows = this.query(`SELECT r.id AS id, r.data AS data FROM ${table(to)} r WHERE ${where}${policy ? ` AND r.deleted_at IS NULL AND (${policy})` : ""}`, params);
+      const data = rows.map((row) => ({ collection: to, data: JSON.parse(String(row.data)) as Data }));
+      const titles = limited ? data.map((d) => this.titleFor(limited, to, d.data)) : this.titlesOf(data);
+      rows.forEach((row, i) => { if (titles[i] || !limited) names[String(row.id)] = titles[i] || String(row.id); });
     }
     return names;
   }
@@ -797,6 +845,13 @@ export class Workspace {
       for (const row of this.db.all(`SELECT id, data FROM ${table(to)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify([...of.keys()])))
         for (const i of of.get(String(row.id))!) titles[i] = this.titleOf(to, JSON.parse(String(row.data)) as Data);
     return titles;
+  }
+
+  /** The title made only from what this reader may read. */
+  private titleFor(actor: Actor, collection: string, data: Data): string {
+    if (this.runsWorkspace(actor)) return this.titleOf(collection, data);
+    const readable = this.readable(actor, collection);
+    return this.titleOf(collection, Object.fromEntries(Object.entries(data).filter(([name]) => readable.has(name))));
   }
 
   titleOf(collection: string, data: Data): string {
@@ -1106,7 +1161,7 @@ export class Workspace {
     if (on) {
       if (!id) return fail("invalid", `The action "${name}" needs the id of a record in ${on}`);
       // Row conditions here can also use input, so they apply here and not in target().
-      this.target(tx, on, id, version, {});
+      this.target(tx, on, id, undefined, {});
       record = { collection: on, id };
       vars.target = { kind: "row", collection: on, id };
     } else if (id !== undefined) fail("invalid", `The action "${name}" does not take an id`);
@@ -1117,6 +1172,7 @@ export class Workspace {
       });
     if (grant.where && this.evaluate([grant.where], make(), record)[0] !== 1)
       return this.outOfReach(tx.actor, on!, id!, grant.where);
+    if (record && version !== undefined) this.target(tx, record.collection, record.id, version, {});
     for (const rule of action.require ?? [])
       if (this.evaluate([rule.check], make(), record)[0] !== 1) fail("refused", rule.message, `Condition: ${rule.check}`);
     this.maybeAsk(tx, grant, action.label ?? name, make(), record);
@@ -1361,6 +1417,8 @@ export class Workspace {
    */
   private mayDecide(actor: Actor, ask: AskRow): boolean {
     if (actor.role !== "owner" && ask.actor.id === actor.id && ask.actor.kind === "person") return false;
+    // Whoever decides these could give themselves or others any right.
+    if (OWNER_ONLY.has(ask.op)) return actor.role === "owner" && actor.kind === "person";
     return this.approves(actor, ask.subject);
   }
 
@@ -1390,7 +1448,7 @@ export class Workspace {
     if (person && !full) return failTo("notYours", "forbidden", "You cannot decide this request");
     const by = ask.actor.kind === "public" ? ask.actor : (this.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
     const preview = ask.state === "waiting" ? ask.preview.map((c) => this.withLost(c)) : ask.preview;
-    const seen = full || this.runsWorkspace({ ...by, role: ask.actor.role }) ? preview : preview.map((c) => this.previewFor(by, c));
+    const seen = full || this.runsWorkspace({ ...by, role: ask.actor.role }) ? preview : this.previewFor(by, preview);
     const bp = this.blueprint;
     const words = this.wordsFor(preview);
     const hidden = !full && canonical(seen) !== canonical(preview);
@@ -1400,7 +1458,7 @@ export class Workspace {
       by: { name: ask.actor.name, kind: ask.actor.kind, ...(ask.actor.kind === "agent" && ask.actor.app ? { app: ask.actor.app } : {}) }, workspace: { name: bp.name, timezone: this.zone },
       op: ask.op, why: ask.why, now: ask.basis.now, target: ask.input.id as string | undefined,
       ...(ask.op.startsWith("run.") && !hidden ? { given: { input: (ask.input.input as Data | undefined) ?? {}, fields: bp.actions?.[ask.op.slice(4)]?.input ?? {} } } : {}),
-      ...(ask.state === "waiting" ? { changes: seen.map((c) => this.withFile(c)), names: this.namesIn(seen), words } : {}),
+      ...(ask.state === "waiting" ? { changes: seen.map((c) => this.withFile(c)), names: this.namesIn(seen, full ? undefined : { ...by, role: ask.actor.role }), words } : {}),
       ...(ask.state === "waiting" && ask.op === "apply" ? { designs: this.designs(ask.input) } : {}),
       ...(ask.state === "waiting" && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) && !this.keptInFile(ask.actor.connection) ? { session: this.sessionText } : {}),
       hidden,
@@ -1437,6 +1495,12 @@ export class Workspace {
   }
 
   asks(actor: Actor, input: Data) {
+    if (actor.kind === "public") {
+      // All visitors are one member, so what one of them sent must not reach the next. Whoever has the id hears how it ended.
+      const ask = input.id === undefined ? null : this.readAsk(String(input.id));
+      if (input.id !== undefined && ask?.actor.kind !== "public") return fail("not_found", `There is no request "${String(input.id)}"`);
+      return { asks: ask ? [{ id: ask.id, state: ask.state, ...(ask.note ? { note: ask.note } : {}) }] : [] };
+    }
     const state = (input.state as string | undefined) ?? (input.id ? undefined : "waiting");
     const rows = input.id
       ? this.db.all("SELECT id FROM asks WHERE id = ?", String(input.id))
@@ -1598,13 +1662,17 @@ export class Workspace {
 
   private replay(tx: Tx, ask: AskRow): Data {
     const { input } = ask;
+    // The person approved this role as it was then.
+    if ((ask.op === "invite" || ask.op === "save_member") && typeof input.role === "string" && ask.basis.rev !== this.rev
+      && canonical((ask.basis.rev ? this.revision(ask.basis.rev).roles?.[input.role] : null) ?? null) !== canonical(this.blueprint.roles?.[input.role] ?? null))
+      return fail("conflict", `What the role "${input.role}" may do changed after this was asked`);
     if (ask.op.startsWith("run.") || ["create", "update", "delete"].includes(ask.op)) return this.redo(tx, ask.op, input);
     const collection = input.collection as string;
     switch (ask.op) {
       case "restore":
         return this.bringBack(tx, input);
       case "release":
-        return input.at ? this.schedule(tx, input, (mark) => ask.preview.some((p) => (p.scheduled as Data | undefined)?.mark === mark)) : this.carryOut(tx, String(input.id));
+        return input.at ? this.schedule(tx, input, ask.preview) : this.carryOut(tx, String(input.id));
       case "undo":
         return this.revert(tx, input.tx as string, input.leaveChanged === true);
       case "import_csv":
@@ -1647,24 +1715,33 @@ export class Workspace {
 
   /** Whether what happens now is what the person saw. Only times and new ids may differ. */
   private assertSame(ask: AskRow, tx: Tx) {
-    const then = new Date(ask.basis.now);
-    const ids = (entries: Entry[]) => [...new Set(entries.filter((e) => e.version === 1).map((e) => e.record))];
-    const oldIds = ids(ask.basis.entries);
-    const newIds = ids(tx.entries);
+    const ids = (entries: Entry[]) => entries.filter((e) => e.version === 1).map((e) => e.record);
+    this.assertAlike([ask.basis.entries, new Date(ask.basis.now), ids(ask.basis.entries)], [tx.entries, tx.now, ids(tx.entries)]);
+  }
+
+  /** The same for a release at a time, where only what changes counts and not what else happened to a record since. */
+  private assertAsApproved(approved: { now: string; rows: Data[] }, tx: Tx) {
+    const rows = this.net(tx);
+    const ids = (list: Data[]) => list.filter((r) => r.kind === "create").map((r) => String(r.record));
+    this.assertAlike([bare(approved.rows), new Date(approved.now), ids(approved.rows)], [bare(rows), tx.now, ids(rows)]);
+  }
+
+  private assertAlike([before, then, first]: [unknown, Date, string[]], [after, now, second]: [unknown, Date, string[]]) {
+    const [oldIds, newIds] = [[...new Set(first)], [...new Set(second)]];
     const equal = (a: unknown, b: unknown): boolean => {
       if (a === b) return true;
       if (typeof a === "string" && typeof b === "string") {
         const at = oldIds.indexOf(a);
         if (at >= 0) return newIds[at] === b;
         if (/^\d{4}-\d{2}-\d{2}T/.test(a) && /^\d{4}-\d{2}-\d{2}T/.test(b))
-          return Date.parse(a) - then.getTime() === Date.parse(b) - tx.now.getTime();
-        return a === localDate(then, this.zone) && b === localDate(tx.now, this.zone);
+          return Date.parse(a) - then.getTime() === Date.parse(b) - now.getTime();
+        return a === localDate(then, this.zone) && b === localDate(now, this.zone);
       }
       if (!a || !b || typeof a !== "object" || typeof b !== "object") return (a ?? null) === (b ?? null);
       const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
       return Array.isArray(a) === Array.isArray(b) && [...keys].every((k) => equal((a as Data)[k], (b as Data)[k]));
     };
-    if (!equal(ask.basis.entries, tx.entries))
+    if (!equal(before, after))
       failTo("changed", "conflict", "The data changed after this was asked, so the result would differ from what was approved");
   }
 
@@ -1704,7 +1781,7 @@ export class Workspace {
           : { note: a }),
       };
     });
-    return { entries, names: this.namesIn(entries), next: rows.length > limit ? entries.at(-1)!.seq : null };
+    return { entries, names: this.namesIn(entries, actor), next: rows.length > limit ? entries.at(-1)!.seq : null };
   }
 
   private lastBy(collection: string, id: string): string {
@@ -1751,7 +1828,7 @@ export class Workspace {
       const reason = keeper || this.role(actor)?.journal ? r.reason : null;
       const key = JSON.stringify([by, via, op, collection, reason]);
       const line = lines.get(key) ?? { at: r.at, by, ...(via ? { via } : {}), op, ...(reason ? { reason: String(reason).slice(0, 200) } : {}), collection, records: [], count: 0 };
-      const name = keeper || readable.has(this.titleField(collection)) ? this.titleOf(collection, a ?? b ?? {}) : "";
+      const name = this.titleFor(actor, collection, a ?? b ?? {});
       if (!line.records!.some((x) => x.id === r.record)) {
         line.count!++;
         if (line.records!.length < 3) line.records!.push({ id: r.record, ...(name ? { title: name } : {}), ...(!b ? { new: true } : !a ? { deleted: true } : { fields }) });
@@ -1784,10 +1861,6 @@ export class Workspace {
     };
   }
 
-  private titleField(collection: string): string {
-    return Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([, f]) => f.type === "text")?.[0] ?? "";
-  }
-
   /** Whoever may read a record reads its notes. A note on nothing in particular stays with the writer's role and those who run the workspace. */
   private openNotes(actor: Actor, only?: { collection: string; record: string }): Data[] {
     const now = this.clock().toISOString();
@@ -1797,7 +1870,7 @@ export class Workspace {
     return rows.filter((r) => this.seesNote(actor, r)).map((r) => {
       const collection = r.collection as string | null;
       const row = collection && this.blueprint.collections[collection] ? this.raw(collection, r.record) : null;
-      const title = row && (this.runsWorkspace(actor) || this.readable(actor, collection!).has(this.titleField(collection!))) ? this.titleOf(collection!, row.data) : "";
+      const title = row ? this.titleFor(actor, collection!, row.data) : "";
       const held = r.held_until && String(r.held_until) > now;
       return {
         note: r.id, at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.text ? { text: r.text } : {}),
@@ -2318,7 +2391,7 @@ export class Workspace {
     return { released: id, records: new Set(tx.entries.map((e) => `${e.collection}/${e.record}`)).size };
   }
 
-  private schedule(tx: Tx, input: Data, same?: (mark: string) => boolean): Data {
+  private schedule(tx: Tx, input: Data, seen?: Data[]): Data {
     const p = this.preparedOf(null, String(input.id));
     const at = normalizeDateTime(String(input.at), this.zone);
     if (!at) return fail("invalid", "at is a time such as 2027-04-01T00:00");
@@ -2327,13 +2400,15 @@ export class Workspace {
     if (problem) return fail("refused", problem);
     // Only what was approved may happen, so the approval is for this content.
     const mark = sha256(canonical([p.changes, at]));
-    if (same && !same(mark)) return fail("conflict", "The prepared changes are not the same as when this was asked");
+    if (seen && !seen.some((p) => (p.scheduled as Data | undefined)?.mark === mark)) return fail("conflict", "The prepared changes are not the same as when this was asked");
     if (!tx.approver) tx.asks.push(...new Set(then.asks));
     for (const subject of then.subjects) tx.subjects.add(subject);
     tx.notes.push({ scheduled: { id: p.id, ...(p.name ? { name: p.name } : {}), at, mark } });
-    tx.shown.push(...this.net(then));
+    const rows = this.net(then);
+    if (seen) this.assertAsApproved({ now: at, rows: seen.filter((p) => p.collection) }, then);
+    tx.shown.push(...rows);
     const { id, name, role, kind, app } = tx.actor;
-    this.db.all("UPDATE prepared SET release_at = ?, releaser = ?, error = NULL WHERE id = ?", at, JSON.stringify({ who: { id, name, role, kind, ...(app ? { app } : {}) }, approver: tx.approver, reason: tx.reason }), p.id);
+    this.db.all("UPDATE prepared SET release_at = ?, releaser = ?, error = NULL WHERE id = ?", at, JSON.stringify({ who: { id, name, role, kind, ...(app ? { app } : {}) }, approver: tx.approver, reason: tx.reason, ...(seen ? { approved: { now: at, rows } } : {}) }), p.id);
     return { scheduled: p.id, at };
   }
 
@@ -2346,7 +2421,10 @@ export class Workspace {
         const who = this.asNow(p.releaser!.who) ?? fail("refused", "Whoever planned it is no longer a member");
         const result = this.write(who, "release", { id: p.id }, p.releaser!.reason ? { reason: p.releaser!.reason } : {}, (tx) => {
           tx.due = true;
-          return this.carryOut(tx, p.id);
+          const done = this.carryOut(tx, p.id);
+          this.settle(tx);
+          if (p.releaser!.approved) this.assertAsApproved(p.releaser!.approved, tx);
+          return done;
         }, p.releaser!.approver);
         if (!result.asked) continue;
         error = "A person must approve it first.";
@@ -2412,8 +2490,8 @@ export class Workspace {
     return this.peek(() => {
       const tx = this.begin(look.actor, "release", null, look.actor.id);
       this.carry(tx, p.changes, { authors: true, clashes: [] });
-      const changes = this.runsWorkspace(look.actor) ? this.net(tx) : this.net(tx).map((c) => this.previewFor(look.actor, c));
-      return { name: p.name, releaseAt: p.releaseAt, op: "release", why: [] as string[], now: tx.now.toISOString(), workspace: { name: this.blueprint.name, timezone: this.zone }, changes, names: this.namesIn(changes), words: this.wordsFor(changes) };
+      const changes = this.runsWorkspace(look.actor) ? this.net(tx) : this.previewFor(look.actor, this.net(tx));
+      return { name: p.name, releaseAt: p.releaseAt, op: "release", why: [] as string[], now: tx.now.toISOString(), workspace: { name: this.blueprint.name, timezone: this.zone }, changes, names: this.namesIn(changes, look.actor), words: this.wordsFor(changes) };
     }, look.at);
   }
 
@@ -2483,7 +2561,7 @@ export class Workspace {
     this.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id);
     this.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id);
     this.db.all("DELETE FROM outbox WHERE instr(body, ?) > 0", id);
-    for (const r of this.db.all("SELECT * FROM prepared WHERE instr(changes, ?) > 0", id)) {
+    for (const r of this.db.all("SELECT * FROM prepared WHERE instr(changes, ?1) > 0 OR instr(releaser, ?1) > 0", id)) {
       const rest = this.readPrepared(r).changes.filter((c) => !JSON.stringify(c).includes(id));
       if (rest.length && !r.done_at) this.db.all("UPDATE prepared SET changes = ?, release_at = NULL, releaser = NULL WHERE id = ?", JSON.stringify(rest), r.id!);
       else this.db.all("DELETE FROM prepared WHERE id = ?", r.id!);
@@ -2528,8 +2606,8 @@ export class Workspace {
 
   private survey(next: Blueprint, rename: Record<string, string>) {
     const changes: Change[] = [
-      ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: false })),
-      ...diff(this.renamed(this.blueprint, rename), next, this.plugins),
+      ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: holdsBack(this.blueprint, from) })),
+      ...diff(this.renamed(this.blueprint, rename), next, this.plugins, new Set(this.db.all("SELECT DISTINCT role FROM members").map((r) => String(r.role)))),
     ];
     // How many records do not fit the new shape. This stops nothing, but each must be fixed the next time it is written.
     const misfits: Data[] = [];
@@ -2818,6 +2896,17 @@ export class Workspace {
   }
 
   private lastBase = "";
+
+  /** Whether this may happen once more. For the few things anyone can ask for without a key. */
+  spare(what: string, from: string, count: number, ms: number): boolean {
+    const now = this.clock().getTime();
+    // One household or server has a whole block of IPv6 addresses.
+    const place = from.includes(":") ? from.split(":").slice(0, 4).join(":") : from;
+    const row = this.db.all(`INSERT INTO rates(key,since,count) VALUES(?1,?2,1) ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN since <= ?2 - ?3 THEN 1 ELSE count + 1 END, since = CASE WHEN since <= ?2 - ?3 THEN ?2 ELSE since END
+       RETURNING count`, `${what}:${place}`, now, ms)[0]!;
+    return Number(row.count) <= count;
+  }
 
   /** Where the workspace is. Remembers the URL used by someone we know, to put links in messages. */
   get base(): string {
@@ -3785,12 +3874,29 @@ export class Workspace {
   }
 }
 
+/** Rows of a preview without their titles, which may change by themselves. */
+const bare = (rows: Data[]) => rows.map(({ title: _, ...row }) => row);
+
 const sqlScalar = (value: unknown) => (typeof value === "boolean" ? Number(value) : typeof value === "object" ? JSON.stringify(value) : value);
 
-const writeCursor = (values: SqlValue[]) => Buffer.from(JSON.stringify(values)).toString("base64url");
-function readCursor(text: string, size: number): SqlValue[] {
+type Seal = { key: string; about: string } | null;
+const sealKey = (key: string) => createHash("sha256").update(`cursor:${key}`).digest();
+function writeCursor(values: SqlValue[], seal: Seal): string {
+  const text = Buffer.from(JSON.stringify(values));
+  if (!seal) return text.toString("base64url");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", sealKey(seal.key), iv).setAAD(Buffer.from(seal.about));
+  const body = Buffer.concat([cipher.update(text), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url");
+}
+function readCursor(text: string, size: number, seal: Seal): SqlValue[] {
   try {
-    const values = JSON.parse(Buffer.from(text, "base64url").toString()) as SqlValue[];
+    let body = Buffer.from(text, "base64url");
+    if (seal) {
+      const open = createDecipheriv("aes-256-gcm", sealKey(seal.key), body.subarray(0, 12), { authTagLength: 16 }).setAAD(Buffer.from(seal.about)).setAuthTag(body.subarray(12, 28));
+      body = Buffer.concat([open.update(body.subarray(28)), open.final()]);
+    }
+    const values = JSON.parse(body.toString()) as SqlValue[];
     if (Array.isArray(values) && values.length === size && values.every((v) => v === null || ["string", "number"].includes(typeof v))) return values;
   } catch {
     // handled below

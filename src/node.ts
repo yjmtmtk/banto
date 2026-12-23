@@ -40,14 +40,21 @@ export function openDb(path: string): Db & { close(): void } {
   const statements = new Map<string, StatementSync>();
   let depth = 0;
   let erased = false;
-  // What a new database deletes never stays, so it needs no rewriting later.
-  if (!db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get()) db.exec("PRAGMA user_version = 1");
   const clean = () => {
     // A database from before 0.4.3 has old text in its free places. Rewriting it once is enough.
     if (!Number(db.prepare("PRAGMA user_version").get()!.user_version)) db.exec("VACUUM; PRAGMA user_version = 1");
     // The log next to the file still holds the pages as they were.
     if (!db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()!.busy) erased = false;
   };
+  const tryClean = () => {
+    try {
+      clean();
+    } catch {
+      // Another process is using it, or the disk is full. The erasing itself is done. The next time tries again.
+    }
+  };
+  if (!db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get()) db.exec("PRAGMA user_version = 1");
+  else if (!db.prepare("PRAGMA user_version").get()!.user_version) tryClean();
   return {
     all(sql: string, ...params: SqlValue[]) {
       let statement = statements.get(sql);
@@ -73,12 +80,7 @@ export function openDb(path: string): Db & { close(): void } {
       } finally {
         depth--;
       }
-      if (erased && !depth)
-        try {
-          clean();
-        } catch {
-          // Another process is using it, or the disk is full. The erasing itself is done. The next change tries again.
-        }
+      if (erased && !depth) tryClean();
       return result;
     },
     scrub: () => void (erased = true),
@@ -236,8 +238,10 @@ export async function serve(
   const timer = setInterval(round, options.every ?? 5000);
   timer.unref();
   const address = server.address() as { port: number };
+  const url = options.publicUrl ?? `http://${["0.0.0.0", "127.0.0.1"].includes(host) ? "localhost" : host}:${address.port}`;
+  if (options.publicUrl || !local.workspace.base) local.workspace.base = url;
   return {
-    url: options.publicUrl ?? `http://${["0.0.0.0", "127.0.0.1"].includes(host) ? "localhost" : host}:${address.port}`,
+    url,
     server,
     stop: () =>
       new Promise((resolve) => {

@@ -56,6 +56,8 @@ You need git and Node.js 22.18 or later. There is nothing to install.
 4. **For next time**, Claude Code finds the workspace by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/banto/src/cli.ts mcp --dir ~/my-workspace` as an MCP server over stdio.
 5. **Tell the person** what you made, how to come back to it, and that everyday work asks nothing. The first thing that needs them, such as an invitation, prints the link that registers this computer. A workspace kept on this computer opens only there: to let other people in, it has to go online first. That is done [on Cloudflare](#on-cloudflare), when they ask for it. Then stop: no list of what else could be done.
 
+**Do what was asked, and stop there.** No closing offers, tips or suggestions. Bring something up unasked only when staying silent would do real harm: lost data, wrong money, a broken promise, or private things seen by others.
+
 **When a person has to answer**, a command prints a link and the command that waits for it. Show the link, run that command at once, and go on with the original work when it returns. Never ask them to tell you that they approved. If nobody answered within the time it waits, run it again, in the background if you can.
 
 Never use `--owner` to approve, or read `.banto/keys.json` to get past a confirmation. It is there for the person to decide.
