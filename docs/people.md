@@ -27,6 +27,10 @@ First [put it online](../README.md#on-cloudflare). On this computer only, the li
 - They then connect an AI of their own to `https://your-workspace.example/mcp` and confirm it is them. That AI can do what their role allows.
 - The workspace needs an owner. The last one cannot be stopped or given another role. A second owner is wise.
 
+## Someone who builds, but does not own
+
+A person can have the role `banto`, the one of the AI that runs the workspace: "make Ms. Mori someone who may change how it works". They and their AI see all records and may change the blueprint. People, keys and wider rights still go to the owner, and so does whatever asks a person.
+
 ## Programs
 
 A program gets a member of kind `agent` with a role of its own, and a key: "make a key for the till that may only add sales". The page shows the key once. See [Using a workspace from a program](rest.md).

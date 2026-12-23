@@ -2,6 +2,8 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import {
   ASK,
   canonical,
+  DAY_FIELDS,
+  VERBS,
   type Change,
   diff,
   EMPTY,
@@ -23,7 +25,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, isCondition, type Scope, scope, table, type Var } from "./expr.ts";
+import { actorVar, column, compile, daysOf, isCondition, type Scope, scope, table, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -35,7 +37,8 @@ import { type Blobs, type Content, OWN } from "./store.ts";
 import { buildSearch, candidates, indexRecord, searchWaits } from "./search.ts";
 import { createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, type SqlRow, type SqlValue } from "./sql.ts";
-import { duration, localDate, normalizeDateTime } from "./time.ts";
+import { busiest, DAY, gaps, lengthOf, openHours, type Span, timeOf } from "./spans.ts";
+import { duration, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
   type Action,
   type Actor,
@@ -214,6 +217,10 @@ const MEASURE_MAX = 20;
 /** Only the owner decides these, whatever else a role may approve. */
 const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
 const STEP_MAX = 1000;
+const DAYS_MAX = 400;
+const FREE_DAYS = 400;
+/** How many rooms, people or machines one question about free time looks at. */
+const FREE_CHOICES = 100;
 const KEEP_REQUESTS_MS = 30 * 86_400_000;
 const UNUSED_FILE_MS = 7 * 86_400_000;
 const PUBLIC_LIMIT = "30/minute";
@@ -1195,15 +1202,17 @@ export class Workspace {
 
     const made: Record<string, Data> = {};
     action.steps.forEach((step, i) => {
-      const items = step.each ? ((input[step.each.slice(6)] as Data[] | null) ?? []) : [null];
+      const days = step.each ? daysOf(step.each) : null;
+      const items = days ? this.datesOf(this.evaluate(days, make(), record), step.each!) : step.each ? ((input[step.each.slice(6)] as Data[] | null) ?? []) : [null];
       for (const item of items) {
         const extra: Record<string, Var> = item
-          ? { item: { kind: "value", value: item, fields: (fields[step.each!.slice(6)] as Field & { type: "list" }).fields } }
+          ? { item: { kind: "value", value: item, fields: days ? DAY_FIELDS : (fields[step.each!.slice(6)] as Field & { type: "list" }).fields } }
           : {};
         if (step.if && this.evaluate([step.if], make(extra), record)[0] !== 1) continue;
         this.step(tx, step, i, record, make, extra, (as, collection, created) => {
           vars[as] = { kind: "row", collection, id: created };
-          made[as] = { collection, id: created };
+          // Whether it was there before is not for everyone to hear.
+          if (!step.unless || this.visible(tx.actor, collection, created)) made[as] = { collection, id: created };
         });
       }
     });
@@ -1213,6 +1222,15 @@ export class Workspace {
       ...(record ? { record: this.after(tx.actor, record.collection, record.id) } : {}),
       ...(Object.keys(made).length ? { made } : {}),
     };
+  }
+
+  /** The days from one date up to, but not including, another: as many as days(a, b) says, such as the nights of a stay. */
+  private datesOf([from, to]: SqlValue[], source: string): Data[] {
+    if (typeof from !== "string" || typeof to !== "string") return fail("refused", `${source} needs two dates`);
+    const [a, b] = [from, to].map((d) => Date.parse(d.length === 10 ? d : localDate(new Date(d), this.zone))) as [number, number];
+    const count = Math.max(0, Math.round((b - a) / DAY));
+    if (count > DAYS_MAX) fail("too_large", `One step can repeat over at most ${DAYS_MAX} days`);
+    return Array.from({ length: count }, (_, i) => ({ date: new Date(a + i * DAY).toISOString().slice(0, 10), number: i + 1 }));
   }
 
   private step(
@@ -1233,6 +1251,12 @@ export class Workspace {
     };
     const set = step.set ?? {};
     if (step.create) {
+      if (step.unless) {
+        const params = new Params();
+        const where = compile(step.unless, make(extra, step.create)(params));
+        const there = this.query(`SELECT r.id FROM ${table(step.create)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY r.created_at, r.id LIMIT 1`, params)[0];
+        if (there) return void (step.as && name(step.as, step.create, String(there.id)));
+      }
       const fields = this.collection(step.create).fields;
       const data = this.checked(fields, this.withDefaults(tx, fields, values(step.create, set), { collection: step.create }), look, "notCreated");
       const id = newId(step.create.slice(0, 4).replace(/_/g, ""), tx.now.getTime());
@@ -1349,6 +1373,7 @@ export class Workspace {
     if (start === null || by.some((name) => (data[name] ?? null) === null)) return;
     if (where && this.evaluate([where], make, { collection, id })[0] !== 1) return;
     if (end !== null && String(end) <= String(start)) fail("refused", message, `${to} must be after ${from}. Nothing was saved.`);
+    if (rule.max !== undefined) return this.assertRoom(tx, collection, id, data, rule);
     const params = new Params();
     const conditions = [
       "r.deleted_at IS NULL",
@@ -1358,9 +1383,166 @@ export class Workspace {
       `r.id != ${params.add(id)}`,
     ];
     const near = this.query(
-      `SELECT ${column("r", from)} AS start, ${compile(to, make(params))} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column("r", from)} DESC LIMIT 10`, params);
+      `SELECT r.id AS id, ${column("r", from)} AS start, ${compile(to, make(params))} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column("r", from)} DESC LIMIT 10`, params);
     const hit = near.find((n) => n.start !== null && (n.until === null || String(n.until) > String(start)));
-    if (hit) fail("refused", message, `Taken from ${hit.start} to ${hit.until ?? "no end yet"}. Nothing was saved.`);
+    if (hit) fail("refused", message, `Taken${this.inTheWay(tx.actor, collection, String(hit.id))} from ${this.clockOf(hit.start)} to ${this.clockOf(hit.until)}. Nothing was saved.`);
+  }
+
+  /** The record in the way, for those who may read it. */
+  private inTheWay = (actor: Actor, collection: string, id: string) => (this.visible(actor, collection, id) ? ` by "${id}" in ${collection}` : "");
+  /** A time as it can be read and sent back. */
+  private clockOf(value: SqlValue | undefined): string {
+    if (value === null || value === undefined) return "no end yet";
+    return String(value).length === 10 ? String(value) : `${localTime(new Date(String(value)), this.zone)} (${this.zone})`;
+  }
+
+  /** The stretches records take, for a rule with max. An index by when they end leaves out everything that is over. */
+  private taken(collection: string, rule: NoOverlap, now: Date, by: (add: (value: unknown) => string) => string[], from: string, to: string | null, not?: string): SqlRow[] {
+    const params = new Params();
+    const add = (value: unknown) => params.add(value);
+    const shared = [
+      "r.deleted_at IS NULL", ...by(add), `${column("r", rule.from)} IS NOT NULL`,
+      ...(to === null ? [] : [`${column("r", rule.from)} < ${add(to)}`]),
+      ...(rule.where ? [`(${compile(rule.where, scope({ blueprint: this.blueprint, params, now, row: { collection, alias: "r" } }))})`] : []),
+      ...(not ? [`r.id != ${add(not)}`] : []),
+    ].join(" AND ");
+    const until = column("r", rule.to);
+    const pick = (end: string) => `SELECT r.id AS id, ${column("r", rule.from)} AS start, ${until} AS until, ${rule.amount ? `coalesce(${column("r", rule.amount)},1)` : "1"} AS amount${(rule.by ?? []).map((name, i) => `, ${column("r", name)} AS b${i}`).join("")} FROM ${table(collection)} r WHERE ${end} AND ${shared}`;
+    return this.query(`${pick(`${until} > ${add(from)}`)} UNION ALL ${pick(`${until} IS NULL`)}`, params);
+  }
+
+  /** How many fit at once, for each set of values in by. It is asked of a record with nothing but these. */
+  private mostOf(collection: string, rule: NoOverlap, now: Date, sets: Data[]): (number | null)[] {
+    if (typeof rule.max !== "string") return sets.map(() => (rule.max as number | undefined) ?? 1);
+    const params = new Params();
+    const rows = params.each(sets);
+    const value = compile(rule.max, scope({ blueprint: this.blueprint, params, now, row: { collection, alias: "r" } }));
+    return this.query(`SELECT ${value} AS most FROM (SELECT key, NULL AS id, value AS data FROM ${rows}) r ORDER BY r.key`, params).map((r) => (r.most === null ? null : Number(r.most)));
+  }
+
+  /** Up to max at the same time, each taking amount. What counts is the busiest moment, not how many records touch this one. */
+  private assertRoom(tx: Tx, collection: string, id: string, data: Data, rule: NoOverlap) {
+    const { by = [], from, to, message, amount } = rule;
+    const [start, end] = [data[from], data[to] ?? null] as [string, string | null];
+    const [most] = this.mostOf(collection, rule, tx.now, [Object.fromEntries(by.map((name) => [name, data[name] ?? null]))]);
+    const mine = amount ? Number(data[amount] ?? 1) : 1;
+    if (!(mine > 0)) fail("refused", message, `${amount} must be more than 0. Nothing was saved.`);
+    if (most === null || most === undefined) return fail("refused", message, `${rule.max} is empty, so nothing fits. Nothing was saved.`);
+    const rows = this.taken(collection, rule, tx.now, (add) => by.map((name) => `${column("r", name)} IS ${add(sqlScalar(data[name]))}`), start, end, id);
+    const { used, at } = busiest(rows.map((r) => ({ from: timeOf(r.start), to: timeOf(r.until), amount: Number(r.amount) })), timeOf(start), timeOf(end));
+    if (used + mine <= most) return;
+    const when = start.length === 10 ? new Date(at).toISOString().slice(0, 10) : new Date(at).toISOString();
+    fail("refused", message, `At most ${most} at the same time. From ${this.clockOf(when)}, ${used} are taken and this needs ${mine}. Nothing was saved.`);
+  }
+
+  /** Whether they may ask when something is free: whoever sees all its records, and roles that say so. */
+  private mayAskFree(actor: Actor, collection: string): boolean {
+    if (!this.blueprint.collections[collection]?.noOverlap?.length) return false;
+    const read = this.grant(actor, collection, "read");
+    if (read && !read.where && !read.fields) return true;
+    const can = this.role(actor)?.can ?? {};
+    const grants = Object.hasOwn(can, collection) ? can[collection] : can["*"];
+    return typeof grants === "object" && grants.free === true;
+  }
+  /** Collections with times to ask for. */
+  bookable = (actor: Actor): string[] => Object.keys(this.blueprint.collections).filter((c) => this.mayAskFree(actor, c));
+
+  /** When something is free, by a rule in noOverlap: the same rule that refuses a booking. Only times and numbers come back, never who took them. */
+  freeTime(actor: Actor, input: Data): Data {
+    const name = String(input.collection);
+    if (!this.mayAskFree(actor, name)) return fail("not_found", `There are no free times to ask for in "${name}"`, `You can use: ${this.bookable(actor).join(", ") || "none"}. A collection needs noOverlap, and a role that cannot read all of it needs "free": true.`);
+    const def = this.collection(name);
+    const given = (input.by as Data | undefined) ?? {};
+    const rule = def.noOverlap![Number(input.rule ?? 1) - 1] ?? fail("invalid", `${name} has ${def.noOverlap!.length} rules in noOverlap`);
+    const { by = [] } = rule;
+    const strange = Object.keys(given).find((k) => !by.includes(k));
+    if (strange) fail("invalid", `by has no ${strange}`, by.length ? `It takes ${by.join(", ")}.` : "This rule holds for the whole collection.");
+    const now = this.clock();
+    const daily = def.fields[rule.from]!.type === "date";
+    const read = (value: unknown, what: string) => {
+      const text = String(value);
+      const found = daily ? (isDate(text) ? text : null) : normalizeDateTime(text, this.zone);
+      return found ?? fail("invalid", `${what} is a ${daily ? "date, such as 2027-05-01" : "date or time, such as 2027-05-01 10:00"}`);
+    };
+    const start = input.from === undefined ? (daily ? localDate(now, this.zone) : now.toISOString()) : read(input.from, "from");
+    // A day without a time includes that day.
+    const end = !daily && isDate(String(input.to)) ? new Date(Date.parse(read(input.to, "to")) + DAY).toISOString() : read(input.to, "to");
+    const [first, last] = [timeOf(start), timeOf(end)];
+    if (!(last > first)) fail("invalid", "to must be after from");
+    const days = actor.kind === "public" ? FREE_DAYS / 4 : FREE_DAYS;
+    if (last - first > days * DAY) fail("invalid", `One question covers at most ${days} days`);
+    const length = input.length === undefined ? (daily ? DAY : 1) : lengthOf(String(input.length)) ?? fail("invalid", daily ? "length is written like 2d" : "length is written like 90m, 2h or 1d");
+    if (daily && length % DAY) fail("invalid", "Days are booked here, so length is written like 2d");
+    const amount = Number(input.amount ?? 1);
+    if (!(amount > 0)) fail("invalid", "amount must be more than 0");
+    const hours = input.hours as { open: string; close: string; days?: number[] } | undefined;
+    if (hours) {
+      const clock = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$|^24:00$/.test(v);
+      if (daily) fail("invalid", "hours does not go with days");
+      if (!clock(hours.open) || !clock(hours.close) || hours.open === "24:00" || Object.keys(hours).some((k) => !["open", "close", "days"].includes(k)) || (hours.days && !(Array.isArray(hours.days) && hours.days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7))))
+        fail("invalid", 'hours is written like { "open": "10:00", "close": "18:00", "days": [1, 2, 3, 4, 5] }, where 1 is Monday');
+    }
+
+    // Whatever by leaves open is looked at for each choice there is.
+    const open = by.filter((n) => given[n] === undefined);
+    if (open.length > 1) fail("invalid", `by needs all of ${by.join(", ")} but one`);
+    const fixed = this.checked(Object.fromEntries(by.filter((n) => !open.includes(n)).map((n) => [n, def.fields[n]!])), given, this.lookup(actor), "badInput");
+    const left = open[0] === undefined ? null : def.fields[open[0]]!;
+    const names = new Map<string, string>();
+    let choices: unknown[] = [null];
+    let more = false;
+    if (left?.type === "ref") {
+      const found = this.find(actor, { collection: left.to, limit: FREE_CHOICES, ...(input.where === undefined ? {} : { where: input.where }) });
+      more = found.next !== null;
+      choices = found.records.map((r) => r.id);
+      for (const r of found.records) names.set(r.id, this.titleOf(left.to, r));
+    } else if (left?.type === "select") choices = left.options;
+    else if (left) return fail("invalid", `by needs ${open[0]}`);
+    if (input.where !== undefined && left?.type !== "ref") fail("invalid", "where chooses among the records that by leaves open, and here is nothing to choose");
+
+    const sets = choices.map((choice) => ({ ...fixed, ...(open.length ? { [open[0]!]: choice } : {}) }));
+    const most = this.mostOf(name, rule, now, sets);
+    const rows = this.spansOf(name, rule, now, fixed, open[0], choices, start, end);
+    const spans = new Map<unknown, Span[]>();
+    for (const r of rows) {
+      const key = open.length ? r.choice : null;
+      const list = spans.get(key);
+      const span = { from: timeOf(r.start), to: timeOf(r.until), amount: Number(r.amount) };
+      if (list) list.push(span);
+      else spans.set(key, [span]);
+    }
+    const count = Math.min(Math.max(1, Number(input.limit ?? 20)), 200);
+    const windows = hours ? openHours(first, last, hours, this.zone) : [{ from: first, to: last }];
+    const show = (ms: number) => (daily ? new Date(ms).toISOString().slice(0, 10) : new Date(ms).toISOString());
+    const free = sets.flatMap((set, i) => gaps(spans.get(choices[i]) ?? [], most[i] ?? 0, amount, windows, length, count).map((gap) => ({ set, gap })))
+      .sort((a, b) => a.gap.from - b.gap.from).slice(0, count)
+      .map(({ set, gap }) => ({
+        ...(by.length ? { by: set } : {}), ...(open.length && names.has(String(set[open[0]!])) ? { name: names.get(String(set[open[0]!])) } : {}),
+        from: show(gap.from), to: show(gap.to), ...(rule.max === undefined ? {} : { left: gap.left }),
+      }));
+    return { free, ...(more ? { note: `Only the first ${FREE_CHOICES} of ${open[0]} were looked at. Choose with where or by.` } : {}) };
+  }
+
+  /** What is taken between two moments, for several choices in one question. */
+  private spansOf(collection: string, rule: NoOverlap, now: Date, fixed: Data, open: string | undefined, choices: unknown[], from: string, to: string): SqlRow[] {
+    const at = open === undefined ? -1 : rule.by!.indexOf(open);
+    if (rule.max !== undefined)
+      return this.taken(collection, rule, now, (add) => [
+        ...Object.entries(fixed).map(([n, v]) => `${column("r", n)} IS ${add(sqlScalar(v))}`),
+        ...(open === undefined ? [] : [`${column("r", open)} IN (SELECT value FROM json_each(${add(choices)}))`]),
+      ], from, to).map((r) => (at < 0 ? r : { ...r, choice: r[`b${at}`]! }));
+    // These are apart from each other, so of all that began before, only the last can still go on.
+    const params = new Params();
+    const make = (alias: string) => scope({ blueprint: this.blueprint, params, now, row: { collection, alias } });
+    const own = (alias: string) => [
+      `${alias}.deleted_at IS NULL`, ...Object.entries(fixed).map(([n, v]) => `${column(alias, n)} IS ${params.add(sqlScalar(v))}`),
+      ...(open === undefined ? [] : [`${column(alias, open)} = c.value`]), ...(rule.where ? [`(${compile(rule.where, make(alias))})`] : []),
+    ].join(" AND ");
+    const start = (alias: string) => column(alias, rule.from);
+    const pick = (where: string) => `SELECT c.value AS choice, ${start("r")} AS start, ${compile(rule.to, make("r"))} AS until, 1 AS amount FROM ${params.each(choices)} c CROSS JOIN ${table(collection)} r WHERE ${where}`;
+    return this.query(
+      `${pick(`${own("r")} AND ${start("r")} >= ${params.add(from)} AND ${start("r")} < ${params.add(to)}`)} UNION ALL ` +
+      pick(`r.id IN (SELECT e.id FROM ${table(collection)} e WHERE ${own("e")} AND ${start("e")} < ${params.add(from)} ORDER BY ${start("e")} DESC LIMIT 10)`), params);
   }
 
   private assertUnreferenced(collection: string, id: string) {
@@ -2016,7 +2198,9 @@ export class Workspace {
       const collection = String(last.collection);
       if (!this.blueprint.collections[collection]) return fail("refused", `The blueprint no longer has the collection "${collection}"`);
       const row = this.raw(collection, last.record);
-      if (!row || row.version !== last.version)
+      // What changed and was taken back since is as it was.
+      const still = row && canonical(row.deletedAt ? null : row.data) === canonical(last.after ? JSON.parse(String(last.after)) : null);
+      if (!row || (row.version !== last.version && !still))
         return fail("conflict", `"${last.record}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
       this.put(tx, collection, row.id, row, first.before ? this.restorable(collection, JSON.parse(String(first.before)) as Data, lost) : null);
     }
@@ -2662,11 +2846,21 @@ export class Workspace {
     return { changes, misfits };
   }
 
+  /** A default is for new records. Those that exist stay empty, and sums and conditions would quietly leave them out. */
+  private unfilled(changes: Change[], next: Blueprint): string[] {
+    return changes.flatMap(({ kind, path }) => {
+      const [, collection, field] = /^collections\.(\w+)\.fields\.(\w+)$/.exec(path) ?? [];
+      if (kind !== "add" || !field || next.collections[collection!]!.fields[field]!.default === undefined || !this.blueprint.collections[collection!]) return [];
+      const count = Number(this.db.all(`SELECT count(*) n FROM ${table(collection!)} WHERE deleted_at IS NULL`)[0]!.n);
+      return count ? [`The default of ${collection}.${field} is only for new records. ${count} that exist are empty there. If they should have a value, fill them with update.`] : [];
+    });
+  }
+
   plan(actor: Actor, input: Data) {
     if (!this.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");
     const next = this.next(input);
     const { changes, misfits } = this.survey(next, (input.rename as Record<string, string>) ?? {});
-    const notes = this.notesOn(next);
+    const notes = [...this.unfilled(changes, next), ...this.notesOn(next)];
     return {
       revision: this.rev, changes, misfits, ...(notes.length ? { notes } : {}),
       needsApproval: !this.isOwner(actor) && this.needsOwner(changes),
@@ -2724,7 +2918,7 @@ export class Workspace {
     if (changes.some((c) => c.path.endsWith("keepFiles")))
       for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0 AND free_at IS NOT NULL")) this.weigh(String(id), tx.now.toISOString());
     tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
-    const notes = this.notesOn(next);
+    const notes = [...this.unfilled(changes, next), ...this.notesOn(next)];
     return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
   }
 
@@ -2798,7 +2992,35 @@ export class Workspace {
   private keepMember(tx: Tx, input: Data): Data {
     const member = this.putMember(input);
     tx.notes.push({ member });
-    return { member };
+    return { member, ...(member.kind === "person" && !member.disabled ? this.unnamed(member.id) : {}) };
+  }
+
+  /**
+   * A role may only reach records through one that names the member, such as staff.account == actor.id. Until that one does, the
+   * member sees nothing, and nobody would know why.
+   */
+  private unnamed(id: string): { attention?: string[] } {
+    const { collections } = this.blueprint;
+    const { can = {}, run = {} } = this.role(this.member(id) ?? PUBLIC) ?? {};
+    const wheres = [
+      ...Object.entries(can).flatMap(([c, g]) => (typeof g === "object" ? VERBS.map((v) => [c, normalizePermission(g[v])?.where] as const) : [])),
+      ...Object.entries(run).map(([a, p]) => [this.blueprint.actions?.[a]?.on ?? "", normalizePermission(p)?.where] as const),
+    ];
+    const missing = new Set<string>();
+    for (const [from, where] of wheres)
+      for (const [, path] of (where ?? "").matchAll(/(?<![\w.])([A-Za-z_][\w.]*)\s*==\s*actor\.id\b/g)) {
+        const steps = path!.split(".");
+        const last = steps.pop()!;
+        const place = steps.reduce<string | undefined>((c, step) => {
+          const field = c === undefined ? undefined : collections[c]?.fields[step];
+          return field?.type === "ref" ? field.to : undefined;
+        }, from);
+        const field = place === undefined ? undefined : collections[place]?.fields[last];
+        // A task may have nobody yet. Someone's own record is what is looked for: it is reached through a reference, or there is one for each.
+        if (field?.type !== "member" || !(steps.length || field.unique)) continue;
+        if (!this.db.all(`SELECT 1 FROM ${table(place!)} r WHERE r.deleted_at IS NULL AND ${column("r", last)} = ? LIMIT 1`, id).length) missing.add(`${place}.${last}`);
+      }
+    return missing.size ? { attention: [...missing].map((at) => `The role of "${id}" depends on ${at}, and no record there names "${id}" yet, so they will not see what is theirs. Create that record, or set ${at} to "${id}" on the one that is them.`) } : {};
   }
 
   /** Invites a person. Makes the secret of a link that registers one device and expires. */
@@ -2809,6 +3031,7 @@ export class Workspace {
 
   private keepInvite(tx: Tx, input: Data): Data {
     const id = String(input.member);
+    const about = () => this.unnamed(id);
     const there = this.db.all("SELECT 1 FROM members WHERE id = ?", id).length > 0;
     if (there && (input.name !== undefined || input.role !== undefined)) return fail("refused", `"${id}" is already a member`, "For another person choose another id. To invite this one again, send only member. To change them, use save_member.");
     if (!there && input.role === undefined) return fail("refused", `There is no member "${id}"`, "For someone new, send name and role too.");
@@ -2817,7 +3040,7 @@ export class Workspace {
     if (member?.kind !== "person") return fail("refused", "Only a person who has not been stopped can be invited", "An AI or a program gets a key with issue_key.");
     const key = this.newKey(member.id, "invitation", "join", 3);
     tx.notes.push({ invited: key.id, member: member.id, name: member.name, role: this.blueprint.roles?.[member.role]?.label ?? member.role, ...(there ? {} : { added: true }) });
-    return { ...key, member: member.id, invite: true };
+    return { ...key, member: member.id, invite: true, ...about() };
   }
 
   private putMember(input: Data) {
@@ -3545,7 +3768,9 @@ export class Workspace {
       }
     }
     const grant = key ? this.need(actor, collection, "update") : {};
-    const uniques = done === null ? [...Object.entries(def.fields).filter(([, f]) => f.unique).map(([n]) => [n]), ...(def.unique ?? []).flatMap((u) => (Array.isArray(u) ? [u] : u.where ? [] : [u.fields]))] : [];
+    // A number the workspace gives itself, such as the next one of a series, starts again with every batch of a trial, since each is taken back.
+    const given = new Set([...targets.map((t) => t.name), ...Object.keys(constants)]);
+    const uniques = done === null ? [...Object.entries(def.fields).filter(([, f]) => f.unique).map(([n]) => [n]), ...(def.unique ?? []).flatMap((u) => (Array.isArray(u) ? [u] : u.where ? [] : [u.fields]))].filter((set) => set.some((n) => given.has(n))) : [];
 
     const one = (tx: Tx, row: ImportRow, look: Lookup): "created" | "updated" | "same" => {
       const old = key ? found.get(row.key) : undefined;

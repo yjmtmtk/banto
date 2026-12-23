@@ -301,3 +301,16 @@ test("an export has what the caller may read, and comes back in without a change
   s.advance(16 * 60_000);
   refuses("not_found", () => s.workspace.exported(token));
 });
+
+test("numbers the workspace gives go on over a whole file", async () => {
+  const s = setup({ collections: {
+    series: { fields: { last: { type: "rollup", from: "invoices", via: "series", op: "max", field: "no" } } },
+    invoices: { fields: { series: { type: "ref", to: "series" }, amount: { type: "number" }, no: { type: "number", default: "=coalesce(series.last, 0) + 1", unique: true, locked: true } } },
+  }, roles: {} });
+  const series = s.do(owner, "create", { collection: "series", data: {} }).record.id;
+  const file = s.file(`amount\n${Array.from({ length: 450 }, (_, i) => i).join("\n")}\n`);
+  const done = await s.go(banto, "import_csv", { file, collection: "invoices", data: { series } });
+  assert.equal(done.state, "done", JSON.stringify(done));
+  const [last] = s.do(owner, "find", { collection: "invoices", sort: "-no", limit: 1 }).records;
+  assert.deepEqual([last.no, last.amount], [450, 449]);
+});

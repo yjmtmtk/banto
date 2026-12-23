@@ -105,8 +105,8 @@ export async function follow(theirs: string | null, self: string) {
   const note = resolve(ROOT, (await git("rev-parse", "--git-path", "banto-follow")).out.trim());
   try {
     const last = JSON.parse(readFileSync(note, "utf8")) as { version: string; at: number };
-    // Another command is at it, or it did not work a moment ago.
-    if (last.version === theirs && Date.now() - last.at < AGAIN_MS) return;
+    // Another command is at it, or it did not work a moment ago. Another number does not make it try at every answer.
+    if (Date.now() - last.at < (last.version === theirs ? AGAIN_MS : AGAIN_MS / 24)) return;
   } catch {
     // Not tried yet.
   }
@@ -122,6 +122,7 @@ export async function follow(theirs: string | null, self: string) {
     // After this the data of a workspace kept on this computer could not go back. That is for a person to decide.
     if (Number(/FORMAT = (\d+)/.exec((await git("show", `${target}:src/version.ts`)).out)?.[1]) !== FORMAT) return stay("it keeps data in another way");
     await must("reset", "--quiet", "--keep", target);
+    rmSync(note, { force: true });
     say(`This copy of Banto went from ${VERSION} to ${theirs}, the version of the workspace`);
   } catch {
     stay("it could not be fetched");

@@ -61,6 +61,10 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     const first = (await post("find", { collection: "articles", limit: 1 })).body as any;
     assert.doesNotMatch(Buffer.from(first.next, "base64url").toString(), /花火|温泉/);
     assert.notEqual((await post("find", { collection: "articles", limit: 1, cursor: first.next })).body.records[0].title, first.records[0].title);
+    await post("apply", { patch: { collections: { stays: { fields: { kind: { type: "text" }, from: { type: "date" }, to: { type: "date" } }, noOverlap: [{ by: ["kind"], from: "from", to: "to", max: 2, message: "full" }] } } } }, keys.owner);
+    for (const day of ["01", "02"]) await post("create", { collection: "stays", data: { kind: "a", from: `2027-05-${day}`, to: "2027-05-04" } }, keys.banto);
+    assert.equal((await post("create", { collection: "stays", data: { kind: "a", from: "2027-05-03", to: "2027-05-04" } }, keys.banto)).body.error.code, "refused");
+    assert.deepEqual((await post("free_time", { collection: "stays", by: { kind: "a" }, from: "2027-05-01", to: "2027-05-05" }, keys.banto)).body.free.map((f: any) => [f.from, f.left]), [["2027-05-01", 1], ["2027-05-04", 2]]);
     // Large files go to R2 in parts and play from the middle.
     const film = new Uint8Array(16 * 1024 * 1024 + 5).map((_, i) => i % 251);
     const files = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>

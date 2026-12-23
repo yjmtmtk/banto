@@ -192,6 +192,8 @@ test("a copy here follows the workspace it speaks to, and only when nothing of i
     assert.match((await find(engine)).err, /stays at 90\.0\.0, because the place it came from does not have/);
     assert.equal((await find(engine)).err, "", "said once");
     says = oneWay;
+    assert.equal((await find(engine)).err, "", "not at every new number either");
+    rmSync(join(engine, ".git/banto-follow"));
     assert.match((await find(engine)).err, /keeps data in another way/);
 
     says = next;

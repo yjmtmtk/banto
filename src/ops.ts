@@ -49,7 +49,7 @@ const WRITE: Record<string, Schema> = {
   preview: flag("true returns what would change without changing it"),
 };
 /** What may also be asked with GET, because it changes nothing and shows no secret. */
-export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "asks", "journal", "blueprint", "members", "messages", "file_link", "files", "history", "prepared"]);
+export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "asks", "journal", "blueprint", "members", "messages", "file_link", "files", "history", "prepared"]);
 const collection = text("Name of the collection");
 const id = text("id of the record");
 const version = number("The version you read. If it has changed since, you get conflict");
@@ -160,6 +160,14 @@ export const STANDARD: Op[] = [
     collection, where: text(WHERE), group: strings("What to group by, such as [\"category\", \"month(soldAt)\", \"product.name\"]"),
     measures: object('Names and measures, such as {"sales": "sum(price * qty)", "orders": "count()"}'), sort: text("Order, by a group or a measure. - means descending"),
   }, ["collection"], verb("read"), (workspace, actor, input) => workspace.summarize(actor, input)),
+
+  op("free_time", "Find free times", "Returns when something can still be booked: a room, a person, a machine. It goes by the noOverlap of the collection that holds the bookings, the same rule that refuses one. Each answer is a stretch in which a booking of that length fits anywhere; left says how many are free all the way through.", "read", {
+    collection: text("The collection that holds the bookings"), from: text("From this date or time. Now unless set"), to: text("Up to this time, or through this day"),
+    length: text("How long it has to be free, such as 90m, 2h or 3d"), by: object('Whose time: values for the fields the rule goes by, such as {"room": "room_…"}. Leave one out to look at every choice'),
+    where: text("Which records to look at for the field left out, such as seats >= 4"), amount: { type: "number", description: "How many are needed at the same time. 1 unless set" },
+    hours: object('Only within these hours, by the clock of the workspace: {"open": "10:00", "close": "18:00", "days": [1, 2, 3, 4, 5]}. 1 is Monday'), limit: number("How many stretches. 20 unless set, 200 at most"),
+    rule: number("Which rule, when noOverlap has several. 1 unless set"),
+  }, ["collection", "to"], (workspace, actor) => workspace.bookable(actor).length > 0, (workspace, actor, input) => workspace.freeTime(actor, input)),
 
   op("create", "Create", "Creates records: one with data, up to 500 with records (all of them or none).", "write",
     { collection, data: object("Fields and values"), records: { type: "array", items: { type: "object" }, description: "A list of fields and values" } },

@@ -12,19 +12,22 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
   for (const [name, c] of Object.entries(bp.collections)) {
     if (only && name !== only) continue;
     const verbs = (["read", "create", "update", "delete"] as const).map((v) => [v, workspace.grant(actor, name, v)] as const).filter(([, g]) => g);
-    if (!verbs.length) continue;
+    // The rule for bookings, for whoever may ask when something is free.
+    const free = workspace.bookable(actor).includes(name);
+    const by = free ? c.noOverlap!.flatMap((r) => r.by ?? []) : [];
+    if (!verbs.length && !free) continue;
     const readable = workspace.readable(actor, name);
     const writes = verbs.some(([v]) => v === "create" || v === "update");
     const fields = Object.fromEntries(
       Object.entries(c.fields)
-        .filter(([f]) => readable.has(f) || verbs.some(([v, g]) => v !== "read" && (g!.fields ? g!.fields.includes(f) : !readable.size)))
+        .filter(([f]) => readable.has(f) || by.includes(f) || verbs.some(([v, g]) => v !== "read" && (g!.fields ? g!.fields.includes(f) : !readable.size)))
         .map(([f, def]) => [f, short(def)]),
     );
     collections[name] = {
       ...(c.label ? { label: c.label } : {}),
       ...(c.description ? { description: c.description } : {}),
       fields,
-      can: Object.fromEntries(verbs.map(([v, g]) => [v, allowance(g!)])),
+      can: { ...Object.fromEntries(verbs.map(([v, g]) => [v, allowance(g!)])), ...(free ? { free: true } : {}) },
       ...(c.ask ? { ask: c.ask } : {}),
       ...(writes && (c.rules?.length || c.noOverlap?.length || c.unique?.length) ? { rules: [...[...(c.rules ?? []), ...(c.noOverlap ?? [])].map((r) => r.message), ...(c.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)).map((u) => u.message ?? `${u.fields.join(" + ")} must be unique${u.where ? ` where ${u.where}` : ""}`)] } : {}),
     };

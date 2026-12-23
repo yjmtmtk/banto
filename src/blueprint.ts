@@ -1,5 +1,5 @@
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, compile, type Scope, scope, type Var } from "./expr.ts";
+import { actorVar, compile, daysOf, type Scope, scope, type Var } from "./expr.ts";
 import { type Problem, record } from "./fields.ts";
 import { Params } from "./sql.ts";
 import type { AnyPlugin, PluginChange } from "./plugin.ts";
@@ -29,7 +29,7 @@ const NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 /** Action names become MCP tool names too, so they cannot repeat the standard ones. */
 export const RESERVED = new Set([
-  "describe", "openapi", "check", "guide", "hook_secret", "find", "get", "summarize", "create", "update", "delete", "run", "journal", "undo",
+  "describe", "openapi", "check", "guide", "hook_secret", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
   "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
   "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "help", "invite", "join", "ask", "open",
 ]);
@@ -189,10 +189,15 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     });
     if (Array.isArray(c.noOverlap)) c.noOverlap.forEach((rule, i) => {
       const path = `${at}.noOverlap[${i}]`;
-      if (!shape(path, rule, { by: "array", from: "string", to: "string", where: "string", message: "string" }, ["from", "to", "message"])) return;
+      if (!shape(path, rule, { by: "array", from: "string", to: "string", where: "string", message: "string", max: "any", amount: "string" }, ["from", "to", "message"])) return;
       if (rule.by?.some((f) => !c.fields[f] || isComputed(c.fields[f]!) || "multiple" in c.fields[f]! && c.fields[f].multiple)) bad(`${path}.by`, "must be an array of this collection's field names, with one value each");
       const [from, to] = [c.fields[rule.from]?.type, c.fields[rule.to]?.type];
       if ((to !== "formula" && from !== to) || (from !== "date" && from !== "datetime")) bad(path, "from must be a date or datetime field, and to a field of the same type, or a formula that gives one");
+      if (rule.max !== undefined) {
+        if (typeof rule.max !== "string" && !(typeof rule.max === "number" && rule.max >= 0)) bad(`${path}.max`, "must be a number or an expression, such as kind.count");
+        if (to === "formula") bad(`${path}.to`, "must be a stored field with max, so that a busy calendar stays fast. Give that field a default such as =add(startsAt, minutes, 'minutes')");
+      }
+      if (rule.amount !== undefined && (rule.max === undefined || c.fields[rule.amount]?.type !== "number")) bad(`${path}.amount`, "must be a number field of this collection, and goes with max");
     });
     for (const key of (c.sort ?? "").split(",").filter(Boolean)) {
       const field = key.trim().replace(/^-/, "");
@@ -213,7 +218,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     a.steps.forEach((step, i) => {
       const path = `${at}.steps[${i}]`;
       if (!shape(path, step, {
-        if: "string", each: "string", set: "object", create: "string", as: "string", update: "string",
+        if: "string", each: "string", set: "object", create: "string", unless: "string", as: "string", update: "string",
         delete: "any", where: "string",
       })) return;
       const s = step as Step;
@@ -228,6 +233,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       if (s.create === undefined && !s.update && !s.delete && !s.set) bad(path, "this step does nothing");
       if (s.delete !== undefined && (s.set || (s.delete !== true && typeof s.delete !== "string")))
         bad(path, "delete is true or a collection name, and cannot be combined with set");
+      if (s.unless !== undefined && s.create === undefined) bad(`${path}.unless`, "goes with create");
       if (s.as !== undefined && (s.create === undefined || s.each || !FIELD_NAME.test(s.as)))
         bad(`${path}.as`, "as names the record made by a create without each");
     });
@@ -252,8 +258,10 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       const collection = bp.collections[c];
       if (c !== "*" && !collection) bad(`${at}.can.${c}`, "there is no such collection");
       if (typeof grants === "boolean" || grants === "read") continue;
-      if (!shape(`${at}.can.${c}`, grants, { read: "any", create: "any", update: "any", delete: "any" })) continue;
+      if (!shape(`${at}.can.${c}`, grants, { read: "any", create: "any", update: "any", delete: "any", free: "boolean" })) continue;
+      if (grants.free && c !== "*" && !collection?.noOverlap?.length) bad(`${at}.can.${c}.free`, "works on a collection with noOverlap");
       for (const [verb, p] of Object.entries(grants)) {
+        if (verb === "free") continue;
         permission(`${at}.can.${c}.${verb}`, p, collection ?? null);
         if (c === "*" && typeof p === "object") bad(`${at}.can.*.${verb}`, "* only takes true, false or \"ask\"");
       }
@@ -364,7 +372,16 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     }
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
     c.unique?.forEach((u, i) => { if (!Array.isArray(u) && u.where) attempt(`${at}.unique[${i}].where`, u.where, row(name)); });
-    c.noOverlap?.forEach((rule, i) => { if (rule.where) attempt(`${at}.noOverlap[${i}].where`, rule.where, row(name)); });
+    c.noOverlap?.forEach((rule, i) => { 
+      if (rule.where) attempt(`${at}.noOverlap[${i}].where`, rule.where, row(name));
+      if (typeof rule.max !== "string") return;
+      const others = new Set<string>();
+      attempt(`${at}.noOverlap[${i}].max`, rule.max, { ...row(name), reads: (c, f) => {
+        reads?.(`${at}.noOverlap[${i}].max`, c, f);
+        if (c === name && !rule.by?.includes(f)) others.add(f);
+      } });
+      if (others.size) bad(`${at}.noOverlap[${i}].max`, `can only use the fields in by, because all records with the same ones share it. It uses ${[...others].join(", ")}`);
+    });
     for (const [verb, ask] of Object.entries(c.ask ?? {}))
       if (typeof ask === "string") attempt(`${at}.ask.${verb}`, ask, { vars: { actor: someone, before: beforeVar(c, null) }, ...row(name) });
   }
@@ -384,10 +401,14 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (step.each) {
         const m = /^input\.(\w+)$/.exec(step.each);
         const field = m ? a.input?.[m[1]!] : undefined;
+        const days = m ? null : spanOf(step.each);
+        for (const end of days ?? []) attempt(`${path}.each`, end, { vars, ...own });
         if (field?.type === "list") local.item = { kind: "value", value: {}, fields: field.fields };
-        else bad(`${path}.each`, "must be input. and the name of a list input");
+        else if (days) local.item = { kind: "value", value: {}, fields: DAY_FIELDS };
+        else bad(`${path}.each`, "must be input. and the name of a list input, or days(from, to)");
       }
       if (step.if) attempt(`${path}.if`, step.if, { vars: local, ...own });
+      if (step.unless && step.create) attempt(`${path}.unless`, step.unless, { vars: local, ...row(step.create) });
       const other = step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
       if (other) attempt(`${path}.where`, step.where!, { vars: local, ...row(other) });
       const into = step.create ?? step.update ?? a.on;
@@ -435,6 +456,16 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     if (job.where && on) attempt(`jobs.${name}.where`, job.where, row(on));
   }
 }
+
+/** What item. is in a step that repeats over days: the date, and which one it is, from 1. */
+export const DAY_FIELDS: Record<string, Field> = { date: { type: "date" }, number: { type: "number" } };
+const spanOf = (each: string) => {
+  try {
+    return daysOf(each);
+  } catch {
+    return null;
+  }
+};
 
 function walk(value: unknown, visit: (expression: string) => void) {
   if (isExpression(value)) visit(value);
@@ -624,7 +655,13 @@ function narrower(before: Role, after: Role): boolean {
   };
   const approve = !after.approve || before.approve === true
     || (Array.isArray(before.approve) && Array.isArray(after.approve) && after.approve.every((x) => (before.approve as string[]).includes(x)));
+  const free = (role: Role, key: string) => {
+    const p = pick(role.can, key);
+    const read = can(role, key, "read");
+    return (typeof p === "object" && !!p.free) || (!!read && !read.where && !read.fields);
+  };
   return approve
+    && [...keys(before.can, after.can)].every((k) => !free(after, k) || free(before, k))
     && (["journal", "undo"] as const).every((k) => !after[k] || before[k])
     && uploads(after) <= uploads(before)
     && (before.limit === after.limit || (!!before.limit && !!after.limit && !looser(before.limit, after.limit)))

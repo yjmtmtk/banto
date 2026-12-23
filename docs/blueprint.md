@@ -58,6 +58,10 @@ Any field takes `label` `description` `required` `default` (a value or `"=expres
 - `ask`: when to ask a person. `"ask": { "delete": true, "update": "before.price != price" }` applies whichever action writes it, and to banto too. `before.field` is the value before the change.
 - `unique` also works for several fields together, on the collection. "The same person cannot book the same session twice": `"unique": [{ "fields": ["session", "person"], "where": "state != 'cancelled'", "message": "Already booked" }]`, or just `[["session", "person"]]`. Make the person a `ref` to a collection of people when they come back often: names typed twice are rarely the same. Text is compared as it is, and a record with one of the fields empty is not compared.
 - `noOverlap` keeps two records from taking the same time: `"noOverlap": [{ "by": ["room"], "from": "startsAt", "to": "endsAt", "where": "state != 'cancelled'", "message": "The room is taken" }]`. For rooms, equipment, vehicles, shifts, or a stylist's appointments. `to` may be a formula, so length works too: `"endsAt": { "type": "formula", "expr": "add(startsAt, minutes, 'minutes')" }`. One may start when another ends. An empty `to` has not ended yet and takes all time from its start, so a second open shift is refused too. Without `by`, it holds for the whole collection.
+- **Several of the same kind**, such as 5 rooms of a type or 12 bicycles: add `"max"` to `noOverlap`, a number or an expression on the fields in `by`. `"noOverlap": [{ "by": ["kind"], "from": "arrives", "to": "leaves", "max": "kind.count", "amount": "rooms", "message": "Fully booked" }]`. It counts at the busiest moment. `amount` names the number field that says how many one record takes; one without it. With `max`, `to` must be a stored field: give it a default such as `"=add(startsAt, minutes, 'minutes')"`, and set it in the action that moves the start.
+- **When is something free?** `free_time` answers from the same rule: `{ "collection": "stays", "from": "2027-05-01", "to": "2027-05-31", "length": "2d" }`. `by` says whose time; leave one of its fields out to look at every room or person. `hours` keeps to opening hours. Never work it out from a list of bookings.
+- **Numbers that go up by one**, such as invoice numbers: keep a record for the series, let it know the last number, and take the next as a default. `"series": { "fields": { "last": { "type": "rollup", "from": "invoices", "via": "series", "op": "max", "field": "no" } } }`, and in `invoices`: `"no": { "type": "number", "default": "=coalesce(series.last, 0) + 1", "unique": true, "locked": true }`. A deleted record gives its number back, so cancel invoices with a state instead.
+- **Money with tax**: round once for the whole invoice and tax rate, not on every line. Keep the lines exact, sum them with a `rollup`, and `round()` the total.
 - `sort` is the usual order of a list, and gets an index. Write `-startsAt` for newest first.
 - `search` in `find` looks for a piece of text in every text field the reader may see. Collections with a `markdown` field have an index for it, which works for short Japanese words too. `"search": true` adds it to a collection with very many short records, and `false` leaves it out.
 - **Markdown** is stored as written and comes out as HTML when reading with `html: true`, or on a page with `data-html`. It follows CommonMark, with tables (`:--`, `:-:`, `--:` align a column), `~~strikethrough~~` and check lists (`- [ ]` and `- [x]`, which only show). A line break stays a line break. Bold works next to Japanese brackets, as in `**「A」**です`. A bare URL becomes a link that ends before Japanese text; for a URL with Japanese in it, write `<https://…>` or `[label](https://…)`. Raw HTML comes out as text, and only links to http, https, mailto, tel or a place on the same site work, so text from a public form is safe to show. There are no footnotes and no embedded videos: put a link.
@@ -96,7 +100,9 @@ An action means something, like cancelling a booking. If any step is refused, no
 | Create | `{ "create": "orders", "as": "order", "set": {…} }` (later steps can use `order.id`) |
 | Change other records | `{ "update": "tasks", "where": "project == target.id", "set": {…} }` |
 | Delete | `{ "delete": true }` or `{ "delete": "moves", "where": "order == target.id" }` |
+| Create unless it is there | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }` creates nothing when one matches, and `customer` is the one that was there |
 | Repeat for each line | Add `"each": "input.lines"` and read it with `item.` |
+| Repeat for each day | `"each": "days(input.from, input.to)"` gives `item.date` and `item.number` (from 1) for every day from the first up to, but not including, the last: the nights of a stay. For both ends, `days(input.from, add(input.to, 1, 'days'))` |
 
 **In `set`, a value that starts with `=` is an expression. Anything else is the value itself.** Conditions (`check` `where` `if` `when` `ask` `expr`) are always expressions, without `=`.
 
@@ -106,7 +112,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 - Text goes in `'…'`. Empty is `null`.
 - References can be followed: `session.title`, `order.customer.name`
 - Names: fields, `actor.id` `actor.role`, `input.…`, `target.…` (the record of an action), `item.…` (one line of a repeat)
-- Functions: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `has(field with multiple values, value)`
+- Functions: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `weekday(x)` (1 is Monday, 7 is Sunday) `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `has(field with multiple values, value)`
 
 A simple condition in `ask`, such as `input.refund > 50`, is shown to people in words, using the labels of the fields. Others are shown as written, so prefer simple ones there.
 
@@ -139,6 +145,7 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 
 - A collection also takes `true` (everything) or `"read"`. `"*"` stands for everything not named.
 - `approve`: may approve requests (`true`, or an array of collection and action names). Only works for people. People, keys and changes to the blueprint are for the owner alone, whatever is written here.
+- `"free": true` in a collection with `noOverlap` lets a role ask `free_time` without reading the bookings: `"can": { "stays": { "free": true } }` for visitors who book. Only times and numbers come back.
 - `journal`: may read the journal, of the collections, records and fields they may read anyway. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
 - A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise.
 - `owner` and `banto`, the AI that runs the workspace, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.

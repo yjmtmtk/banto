@@ -364,6 +364,9 @@ export function compile(source: string, s: Scope): string {
       case "year":
         arity(1);
         return `substr(${call("date", args)},1,4)`;
+      case "weekday":
+        arity(1);
+        return once(call("date", args), (value) => `(CAST(strftime('%w',${value}) AS INTEGER) + 6) % 7 + 1`);
       case "add": {
         arity(3);
         const unit = args[2]!;
@@ -464,6 +467,20 @@ export function compile(source: string, s: Scope): string {
   return emit(node);
 }
 
+/** The two dates of "days(a, b)", as they are written, for a step that repeats over the days between them. null when it is anything else. */
+export function daysOf(source: string): [string, string] | null {
+  const node = parse(source);
+  if (node.t !== "call" || node.name !== "days" || node.args.length !== 2) return null;
+  const inner = source.slice(source.indexOf("(") + 1, source.lastIndexOf(")"));
+  let depth = 0;
+  for (const { 0: token, index } of inner.matchAll(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[()[\],]/g)) {
+    if (token === "(" || token === "[") depth++;
+    else if (token === ")" || token === "]") depth--;
+    else if (token === "," && !depth) return [inner.slice(0, index), inner.slice(index + 1)];
+  }
+  return null;
+}
+
 /** The list of functions, for describe and the documentation. */
 export const FUNCTIONS = [
   "now('-2d') the current time, shifted by the argument (m h d w)",
@@ -471,6 +488,7 @@ export const FUNCTIONS = [
   "date(x) the date of a time in the workspace's time zone",
   "month(x) as '2026-12'",
   "year(x) as '2026'",
+  "weekday(x) 1 for Monday to 7 for Sunday, in the workspace's time zone",
   "add(x, 3, 'days') adds to a date or time (minutes hours days months)",
   "days(a, b) days from a to b",
   "if(condition, a, b)",

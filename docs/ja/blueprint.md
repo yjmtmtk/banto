@@ -60,6 +60,10 @@
 - `ask`: 人に確かめる条件。`"ask": { "delete": true, "update": "before.price != price" }` と書くと、どの操作を通っても、番頭にも効く。`before.項目` は、変える前の値。
 - `unique` は、複数の項目の組にも使える。コレクションに書く。「同じ人は、同じ回を 2 度予約できない」なら `"unique": [{ "fields": ["session", "person"], "where": "state != 'cancelled'", "message": "もう予約があります" }]`。条件が要らなければ `[["session", "person"]]` だけでよい。何度も来る人は、人のコレクションを作って `ref` にする。手で打った名前は、なかなか同じにならない。文字はそのまま比べ、どれかの項目が空の記録は比べない。
 - `noOverlap` は、2 つのレコードが同じ時間を取るのを防ぐ: `"noOverlap": [{ "by": ["room"], "from": "startsAt", "to": "endsAt", "where": "state != 'cancelled'", "message": "その時間は埋まっています" }]`。部屋、機材、車、勤務、担当者ごとの予約などに使う。`to` は計算の項目でもよいので、長さで決めることもできる: `"endsAt": { "type": "formula", "expr": "add(startsAt, minutes, 'minutes')" }`。前の終わりと次の始まりは同じでよい。`to` が空なら「まだ終わっていない」とみなし、始まりから先をすべて取る。だから、退勤前の二重の出勤も断られる。`by` を書かなければ、コレクション全体で重ならない。
+- **同じ種類がいくつもあるもの**（同じ型の部屋が 5 つ、自転車が 12 台など）は、`noOverlap` に `"max"` を足す。数か、`by` の項目を使う式を書く。`"noOverlap": [{ "by": ["kind"], "from": "arrives", "to": "leaves", "max": "kind.count", "amount": "rooms", "message": "満室です" }]`。いちばん混む瞬間で数える。`amount` は、1 件がいくつ使うかを持つ数の項目。書かなければ 1 つ。`max` を使うときの `to` は、計算ではなく保存する項目にする。`"=add(startsAt, minutes, 'minutes')"` のような `default` を付け、開始を動かす操作で一緒に直す。
+- **いつ空いているか**は、同じ決まりから `free_time` が答える: `{ "collection": "stays", "from": "2027-05-01", "to": "2027-05-31", "length": "2d" }`。`by` で、どの部屋や人かを指定する。1 つ省くと、全部の部屋や人を調べる。`hours` を付けると営業時間の中だけになる。予約の一覧から自分で計算しない。
+- **1 ずつ増える番号**（請求書の番号など）は、番号の系列を 1 件のレコードにして最後の番号を持たせ、次の番号を `default` で取る。`"series": { "fields": { "last": { "type": "rollup", "from": "invoices", "via": "series", "op": "max", "field": "no" } } }` とし、`invoices` には `"no": { "type": "number", "default": "=coalesce(series.last, 0) + 1", "unique": true, "locked": true }` を置く。削除すると番号が戻って使い直されるので、請求書の取り消しは状態で表す。
+- **税の入る金額**は、1 枚の請求書につき、税率ごとに 1 回だけ丸める。明細ごとには丸めない。明細はそのまま持ち、`rollup` で合計し、合計に `round()` を使う。
 - `sort` は一覧のふだんの並び順で、索引が付く。新しい順は `-startsAt` と書く。
 - `find` の `search` は、読む人に見える文字の項目すべてから、言葉の一部を探す。`markdown` の項目があるコレクションには、そのための索引が付く。日本語の短い言葉にも効く。短いレコードがとても多いコレクションには `"search": true` で付け、要らなければ `false` にする。
 - **Markdown** は、書いたまま保存する。HTML になるのは、読むときに `html: true` を付けたときと、ページで `data-html` を使ったとき。書き方は CommonMark に従い、表（`:--` `:-:` `--:` で列を揃える）、`~~取り消し線~~`、チェックリスト（`- [ ]` と `- [x]`。表示だけで、押しても変わらない）も使える。改行は、そのまま改行になる。`**「重要」**です` のように、かっこの隣でも太字になる。URL は、そのまま書けばリンクになり、日本語の手前で終わる。日本語を含む URL は、`<https://…>` か `[名前](https://…)` と書く。直接書いた HTML は、文字のまま表示される。リンクは、http、https、mailto、tel と、同じサイトの中だけが有効。だから、公開フォームから届いた文章も安全に表示できる。脚注と動画の埋め込みはないので、動画はリンクで置く。
@@ -98,7 +102,9 @@
 | 作る | `{ "create": "orders", "as": "order", "set": {…} }`（`as` の名前を、後の手順で `order.id` のように使える） |
 | ほかの行を変える | `{ "update": "tasks", "where": "project == target.id", "set": {…} }` |
 | 消す | `{ "delete": true }` か `{ "delete": "moves", "where": "order == target.id" }` |
+| なければ作る | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }`。合うものがあれば何も作らず、`customer` はその 1 件になる |
 | 明細の数だけ繰り返す | `"each": "input.lines"` を足し、`item.` で読む |
+| 日の数だけ繰り返す | `"each": "days(input.from, input.to)"`。最初の日から、最後の日の前日まで（宿泊の各泊）、`item.date` と `item.number`（1 から）で読む。最後の日も含めるなら `days(input.from, add(input.to, 1, 'days'))` |
 
 **`set` の値は、`=` で始めると式、それ以外はそのままの値になる。** 条件（`check` `where` `if` `when` `ask` `expr`）は、いつも式なので `=` を付けない。
 
@@ -108,7 +114,7 @@
 - 文字は `'` で囲む。空は `null`。
 - 参照はたどれる: `session.title`、`order.customer.name`
 - 使える名前: 項目名、`actor.id` `actor.role`、`input.…`、`target.…`（操作の対象）、`item.…`（繰り返しの 1 行）
-- 関数: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `has(複数の項目, 値)`
+- 関数: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `weekday(x)`（1 が月曜、7 が日曜）`add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `has(複数の項目, 値)`
 
 `ask` に書いた `input.refund > 5000` のような簡単な条件は、項目の表示名を使って、人に言葉で見せる。ほかの条件は、書いたまま見せる。だから、`ask` にはなるべく簡単な条件を書く。
 
@@ -141,6 +147,7 @@
 
 - コレクションには `true`（全部） `"read"` も書ける。`"*"` は、名前を書いていないものすべて。
 - `approve`: 伺いを認められる（`true` か、コレクションと操作の名前の配列）。人だけに効く。人、鍵、設計図の変更は、ここに何と書いても、持ち主だけが認める。
+- `noOverlap` のあるコレクションに `"free": true` と書くと、予約を読めない役割も `free_time` で空きを聞ける: 予約する訪問者なら `"can": { "stays": { "free": true } }`。返るのは時間と数だけ。
 - `journal`: 帳簿を見られる。見えるのは、もともと読める種類、記録、項目の分だけ。`undo`: 自分の取引を取り消せる。`upload`: ファイルを送れる。`"50mb"` のように書くと、1 つの大きさの上限になる。
 - `public` という役割を書くと、鍵のない人（サイトの訪問者）にも、その範囲だけが開く。書かなければ、鍵のない人は何もできない。書き込みは、`limit` がなければ 1 分 30 回まで。
 - `owner`（持ち主）と `banto`（番頭の AI）は最初からある。番頭は何でもできる。役割に付けた `ask` は、その役割にだけ効き、番頭には効かない。番頭が止まるのは、操作かコレクションに `ask` を付けたときと、下の「変えるとき」に挙げたもの、完全な消去（purge）、人と鍵の変更だけ。

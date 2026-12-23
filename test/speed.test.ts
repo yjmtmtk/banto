@@ -101,6 +101,17 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   const hour = (n: number) => new Date(1.8e12 + n * 3_600_000).toISOString();
   s.do(owner, "create", { collection: "uses", records: Array.from({ length: 300 }, (_, i) => ({ room: `r${i % 3}`, from: hour(i), to: hour(i + 3) })) });
   assert.ok(await s.watch("taking a room", () => s.do(ai, "create", { collection: "uses", data: { room: "r1", from: hour(400), to: hour(401) } })) <= 12);
+  s.do(owner, "apply", { patch: { collections: {
+    rooms: { fields: { name: { type: "text" }, count: { type: "number" } } },
+    nights: { fields: { room: { type: "ref", to: "rooms" }, from: { type: "datetime" }, to: { type: "datetime" }, state: { type: "text", default: "ok" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", where: "state == 'ok'", max: "room.count", message: "full" }] },
+    turns: { fields: { room: { type: "ref", to: "rooms" }, from: { type: "datetime" }, minutes: { type: "number" }, to: { type: "formula", expr: "add(from, minutes, 'minutes')" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", message: "taken" }] },
+  } } });
+  const rooms = s.do(owner, "create", { collection: "rooms", records: Array.from({ length: 40 }, (_, i) => ({ name: `r${i}`, count: 4 })) }).ids as string[];
+  s.do(owner, "create", { collection: "nights", records: Array.from({ length: 300 }, (_, i) => ({ room: rooms[i % 40], from: hour(i), to: hour(i + 9) })) });
+  s.do(owner, "create", { collection: "turns", records: Array.from({ length: 300 }, (_, i) => ({ room: rooms[i % 40], from: hour(i), minutes: 60 })) });
+  assert.ok(await s.watch("taking one of several rooms", () => s.do(ai, "create", { collection: "nights", data: { room: rooms[1], from: hour(100), to: hour(101) } })) <= 13);
+  for (const collection of ["nights", "turns"])
+    assert.ok(await s.watch(`free times in ${collection}`, () => s.do(ai, "free_time", { collection, from: hour(0), to: hour(200), length: "2h" })) <= 5);
   const many = await s.watch("create 100", () => s.do(ai, "create", { collection: "bookings", records: Array.from({ length: 100 }, (_, i) => ({ session: sessions[i % 3], name: "x", seats: 1 })) }));
   assert.ok(many <= 3 * 100 + 20, `creating 100 records took ${many} statements`);
 });

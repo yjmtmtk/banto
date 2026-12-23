@@ -567,7 +567,7 @@ Ctrl+C stops it`);
       const type = op?.input[camel]?.type ?? (["preview"].includes(camel) ? "boolean" : camel === "version" ? "integer" : "string");
       input[camel] =
         value === true || type === "boolean" ? value === true || value === "true"
-        : type === "integer" ? Number(value)
+        : type === "integer" || type === "number" ? Number(value)
         : type === "object" || (type === "array" && /^[[@]/.test(value)) ? parseJson(value, key)
         : type === "array" ? value.split(",").map((v) => v.trim()) : content(value);
     }

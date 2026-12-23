@@ -30,6 +30,12 @@ export function localDate(at: Date, zone: string): string {
   return `${p.year}-${p.month}-${p.day}`;
 }
 
+/** A moment as the workspace's clock shows it, such as 2027-05-01 10:00. It can be sent back like that. */
+export function localTime(at: Date, zone: string): string {
+  const p = parts(at, zone);
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
+
 export function isDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const at = new Date(`${value}T00:00:00Z`);

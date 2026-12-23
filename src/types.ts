@@ -65,12 +65,18 @@ export interface NoOverlap {
   to: string;
   where?: string;
   message: string;
+  /** How many fit at the same time: a number, or an expression on the fields in by. One unless set. */
+  max?: number | string;
+  /** The field that says how many a record takes. One unless set. */
+  amount?: string;
 }
 export interface Step {
   if?: string;
   each?: string;
   set?: Data;
   create?: string;
+  /** Creates nothing when a record of that collection matches, and goes on with the first that does. */
+  unless?: string;
   as?: string;
   update?: string;
   delete?: string | true;
@@ -98,7 +104,7 @@ export type Verb = "read" | "create" | "update" | "delete";
 export interface Role {
   label?: string;
   description?: string;
-  can?: Record<string, boolean | "read" | Partial<Record<Verb, Permission>>>;
+  can?: Record<string, boolean | "read" | (Partial<Record<Verb, Permission>> & { free?: boolean })>;
   run?: Record<string, Permission>;
   approve?: boolean | string[];
   journal?: boolean;

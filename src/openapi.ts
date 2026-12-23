@@ -67,12 +67,14 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
     summarize: () => object({ rows: list({ type: "object" }) }),
     create: () => ({ anyOf: [object({ record: any(can.create), tx }), object({ created: { type: "integer" }, ids: list(string), tx })] }),
     update: () => ({ anyOf: [object({ record: any(can.update), tx }), object({ updated: { type: "integer" }, tx })] }),
+    free_time: () => object({ free: list(object({ by: { type: "object" }, name: string, from: string, to: string, left: { type: "number" } }, ["from", "to"])), note: string }, ["free"]),
     delete: () => object({ deleted: { type: ["string", "integer"] }, tx }),
   };
   /** The body, narrowed to the collections this member may use. */
   const body = (op: Op): Schema => {
     const verb = op.name === "find" || op.name === "get" || op.name === "summarize" ? "read" : op.name as keyof typeof can;
     const plain = (properties: Record<string, Schema>): Schema => ({ ...object(properties, op.required), additionalProperties: false });
+    if (op.name === "free_time") return plain({ ...op.input, collection: { ...op.input.collection, enum: workspace.bookable(actor) } });
     if (!op.input.collection || !can[verb]) return plain(op.input);
     if (verb !== "create" && verb !== "update") return plain({ ...op.input, collection: { ...op.input.collection, enum: can[verb] } });
     const each = can[verb].map((name) => {

@@ -282,7 +282,10 @@ test("undo: reverses one whole call, and stops if something changed since", () =
   assert.equal(t.do(owner, "find", { collection: "orders" }).records.length, 0);
   t.do(owner, "undo", { tx: undone.tx });
   assert.equal(stock(), 2, "undoing the undo");
+  const again = t.do(owner, "undo", { tx: shipped.tx });
+  assert.equal(stock(), 5, "what was undone since does not count as a change");
   refuses("conflict", () => t.do(owner, "undo", { tx: shipped.tx }));
+  t.do(owner, "undo", { tx: again.tx });
   const order = t.do(owner, "find", { collection: "orders" }).records[0].id;
   t.do(owner, "return_order", { id: order });
   const first = t.do(owner, "journal", { collection: "moves", limit: 50 }).entries.at(-1);

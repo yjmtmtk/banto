@@ -92,7 +92,7 @@ function fromQuery(workspace: Workspace, actor: Actor, name: string, query: URLS
   return Object.fromEntries(
     [...query].map(([key, value]) => {
       const type = schemas[key]?.type;
-      if (type === "integer") return [key, Number(value)];
+      if (type === "integer" || type === "number") return [key, Number(value)];
       if (type === "boolean") return [key, value === "true" || value === "1"];
       if (type === "array") return [key, value.split(",").map((v) => v.trim()).filter(Boolean)];
       if (type === "object") {
