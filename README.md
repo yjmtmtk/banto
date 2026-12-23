@@ -127,7 +127,8 @@ It shows what is new, tries the new version on a copy of the data, and only then
 - `--look` only shows what is new. `--to 0.2.1` chooses a version, also an earlier one.
 - Some versions change how data is kept, and then there is no way back. The command says so first, and on this computer it keeps a copy.
 - If you changed files of Banto yourself, it never overwrites them. It stops and says how to bring the two together.
-- Banto never brings up a new version by itself. Ask your AI "is there a new version?" when you want to know, or run `banto upgrade --look`.
+- The Banto on your computer follows your workspace: when a command or an AI speaks to a workspace with a newer version, this copy moves up to the same one and says so in a line. The files come only from where the copy came from, never from the workspace. A copy with changes of its own stays as it is.
+- A workspace itself never changes its version unasked. Ask your AI "is there a new version?" when you want to know, or run `banto upgrade --look`.
 - A workspace you only use through `banto login` is upgraded by whoever put it online, in the folder they did it from.
 
 What changed: [Changes](CHANGELOG.md).

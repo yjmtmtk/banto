@@ -18,7 +18,7 @@ import { loggedIn, login, WAIT, logout, workspacesKnown, workspaceUrl } from "./
 import { hasLocal, type LocalWorkspace, localKeys, openLocal, serve } from "./node.ts";
 import { STANDARD, WAIT_MAX, waits } from "./ops.ts";
 import type { Data, Field } from "./types.ts";
-import { upgrade } from "./upgrade.ts";
+import { follow, upgrade } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -144,8 +144,13 @@ function coerce(field: Field | undefined, value: string): unknown {
 
 type Request_ = (path: string, init?: RequestInit) => Promise<Response>;
 
-const far = (url: string, key: string): Request_ => (path, init) =>
-  fetch(url + path, { ...init, redirect: "error", headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${key}` } });
+/** The version of the workspace this command spoke to. */
+let theirs: string | null = null;
+const far = (url: string, key: string): Request_ => async (path, init) => {
+  const response = await fetch(url + path, { ...init, redirect: "error", headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${key}` } });
+  theirs = response.headers.get("Banto-Version") ?? theirs;
+  return response;
+};
 
 /** Tells Claude Code about the workspace of a folder. Other servers named there stay. Answers whether it is ours to write. */
 function tellAi(folder: string, server: Data): boolean {
@@ -441,6 +446,8 @@ Ctrl+C stops it`);
     }) : null;
     if (local) local.workspace.base = `http://localhost:${port}`;
     let session: string | null = null;
+    let followed: string | null = null;
+    let following: Promise<void> | undefined;
     // Standard output carries the protocol, so logs go to standard error.
     for await (const line of createInterface({ input: process.stdin })) {
       if (!line.trim()) continue;
@@ -471,6 +478,8 @@ Ctrl+C stops it`);
               body: line,
             });
             session = response.headers.get("Mcp-Session-Id") ?? session;
+            // This one goes on as it is. The next start finds the newer files.
+            if (theirs !== followed) following = follow((followed = theirs), BANTO);
             const text = await response.text();
             body = text ? JSON.parse(text) : null;
           }
@@ -486,6 +495,7 @@ Ctrl+C stops it`);
       if (!waits(name, input)) await done;
     }
     await window?.stop();
+    await following;
     return local?.close();
   }
 
@@ -609,4 +619,4 @@ main(process.argv.slice(2).map((word, i) => (!i && word === "--version" ? "versi
   const body = e instanceof BantoError ? e.toJSON() : (e as { body?: unknown }).body ?? { error: { code: "internal", message: e instanceof Error ? e.message : String(e) } };
   console.error(JSON.stringify(body, null, 2));
   process.exitCode = 1;
-});
+}).then(() => follow(theirs, BANTO));

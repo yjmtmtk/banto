@@ -170,6 +170,53 @@ if (args[0] === "deploy") {
   }
 });
 
+test("a copy here follows the workspace it speaks to, and only when nothing of its own is lost", async () => {
+  let says = next;
+  const server = createServer((_, res) => void res.writeHead(200, { "Content-Type": "application/json", "Banto-Version": says }).end(JSON.stringify({ records: [], next: null })));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const env = { BANTO_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}`, BANTO_KEY: "k" };
+  const find = (engine: string, more: Record<string, string> = {}) => banto(engine, ["find", "a"], { ...env, ...more });
+  try {
+    const engine = clone("follows");
+    const first = await find(engine);
+    assert.equal(first.code, 0, first.err);
+    assert.deepEqual(JSON.parse(first.out).records, []);
+    assert.match(first.err, /went from .* to 90\.0\.0/);
+    assert.equal(git(engine, "rev-parse", "HEAD"), commits[next]);
+    assert.equal((await find(engine)).err, "");
+    says = VERSION;
+    await find(engine);
+    assert.equal(versionOf(engine), next, "never back");
+
+    says = "99.0.0";
+    assert.match((await find(engine)).err, /stays at 90\.0\.0, because the place it came from does not have/);
+    assert.equal((await find(engine)).err, "", "said once");
+    says = oneWay;
+    assert.match((await find(engine)).err, /keeps data in another way/);
+
+    says = next;
+    const own = clone("follows-own");
+    writeFileSync(join(own, "src/pages.ts"), `${readFileSync(join(own, "src/pages.ts"), "utf8")}\n// mine\n`);
+    assert.match((await find(own)).err, /changes of its own/);
+    assert.match(readFileSync(join(own, "src/pages.ts"), "utf8"), /mine/);
+    const branch = clone("follows-branch");
+    git(branch, "switch", "-qc", "work");
+    assert.match((await find(branch)).err, /not on the branch main/);
+    assert.equal(versionOf(branch), VERSION);
+
+    const mcp = clone("follows-mcp");
+    const child = spawn(process.execPath, [join(mcp, "src/cli.ts"), "mcp"], { cwd: all, env: { ...process.env, ...env, BANTO_HOME: join(all, "home") }, stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stdin.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
+    await new Promise((r) => child.on("close", r));
+    assert.deepEqual(out.trim().split("\n").length, 1, "nothing but the protocol");
+    assert.equal(versionOf(mcp), next);
+  } finally {
+    server.close();
+  }
+});
+
 test("a version that cannot open the workspace changes nothing", async () => {
   release(broken, () => edit(join(origin, "src/workspace.ts"), "createSystem(db);", 'throw new Error("broken on purpose");'));
   const engine = clone("safe", oneWay), folder = join(all, "safe-ws");

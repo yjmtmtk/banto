@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { onlineAt, versionAt } from "./deploy.ts";
 import { fail } from "./errors.ts";
@@ -85,12 +85,53 @@ const deployWith = (cli: string, folder: string, older = false) =>
     spawn(process.execPath, [cli, "deploy", "--dir", folder], { stdio: ["inherit", process.stderr, process.stderr], env: { ...process.env, ...(older ? { BANTO_OLDER: "1" } : {}) } })
       .on("error", () => resolve(false)).on("close", (code) => resolve(code === 0)));
 
-export async function upgrade(folder: string, options: { self: string; look: boolean; to?: string; yes: boolean; ja: boolean }): Promise<string> {
-  const { self, look } = options;
+const fromGit = async () => {
   const top = await git("rev-parse", "--show-toplevel");
-  if (top.code || realpathSync(top.out.trim()) !== realpathSync(ROOT)) fail("invalid", `${ROOT} is not a copy made with git, so it cannot be brought up to date by itself`, "Get it again: git clone https://github.com/yjmtmtk/banto");
+  return !top.code && realpathSync(top.out.trim()) === realpathSync(ROOT);
+};
+async function news() {
   const shallow = (await must("rev-parse", "--is-shallow-repository")) === "true";
   await must("fetch", "--quiet", ...(shallow ? ["--unshallow"] : []), "origin", "+refs/heads/*:refs/remotes/origin/*");
+}
+
+const AGAIN_MS = 86_400_000;
+/**
+ * Brings this copy to the version of a workspace it just spoke to, when that one is newer. The workspace only gives the number;
+ * the files come from where this copy came from. It never goes back, never touches a workspace, and leaves alone a copy that
+ * somebody changed. The command at hand is done by now, so nothing runs twice.
+ */
+export async function follow(theirs: string | null, self: string) {
+  if (!theirs || !/^\d+\.\d+\.\d+$/.test(theirs) || compareVersions(theirs, VERSION) <= 0 || !(await fromGit())) return;
+  const note = resolve(ROOT, (await git("rev-parse", "--git-path", "banto-follow")).out.trim());
+  try {
+    const last = JSON.parse(readFileSync(note, "utf8")) as { version: string; at: number };
+    // Another command is at it, or it did not work a moment ago.
+    if (last.version === theirs && Date.now() - last.at < AGAIN_MS) return;
+  } catch {
+    // Not tried yet.
+  }
+  const stay = (why: string) => say(`The workspace runs Banto ${theirs}, and this copy stays at ${VERSION}, because ${why}. To do it by hand: ${self} upgrade`);
+  try {
+    writeFileSync(note, JSON.stringify({ version: theirs, at: Date.now() }));
+    if ((await must("status", "--porcelain", "--untracked-files=no")) || (await must("log", "--oneline", "HEAD", "--not", "--remotes"))) return stay("it has changes of its own");
+    if ((await must("branch", "--show-current")) !== "main") return stay("it is not on the branch main");
+    await news();
+    const target = (await released()).get(theirs);
+    if (!target) return stay("the place it came from does not have that version");
+    if ((await git("merge-base", "--is-ancestor", "HEAD", target)).code) return stay("it holds something that came after that version");
+    // After this the data of a workspace kept on this computer could not go back. That is for a person to decide.
+    if (Number(/FORMAT = (\d+)/.exec((await git("show", `${target}:src/version.ts`)).out)?.[1]) !== FORMAT) return stay("it keeps data in another way");
+    await must("reset", "--quiet", "--keep", target);
+    say(`This copy of Banto went from ${VERSION} to ${theirs}, the version of the workspace`);
+  } catch {
+    stay("it could not be fetched");
+  }
+}
+
+export async function upgrade(folder: string, options: { self: string; look: boolean; to?: string; yes: boolean; ja: boolean }): Promise<string> {
+  const { self, look } = options;
+  if (!(await fromGit())) fail("invalid", `${ROOT} is not a copy made with git, so it cannot be brought up to date by itself`, "Get it again: git clone https://github.com/yjmtmtk/banto");
+  await news();
   const versions = await released();
   const wanted: string = options.to?.replace(/^v/, "") ?? newest(versions) ?? fail("not_found", "No version was found where this copy came from", "In a copy of your own, bring the versions over first: git pull https://github.com/yjmtmtk/banto main");
   const target = versions.get(wanted);
