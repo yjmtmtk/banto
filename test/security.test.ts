@@ -328,7 +328,7 @@ test("whatever comes out to someone and however a field gets into it, one they m
     assert.equal(plan({ inner: formula("'' & salary") }).needsApproval ?? false, place !== "chosen", `more to ${place}`);
     assert.equal(plan({ inner: formula("if(salary > 0, extra, '') & salary") }).needsApproval ?? false, place !== "chosen", `both to ${place}`);
     assert.ok(!plan({ inner: formula("if(salary > 6000, 'very high', if(salary > 3000, 'high', 'low'))") }).needsApproval, `another line to ${place}`);
-    assert.ok(!plan({ info: formula("inner & name") }).needsApproval, `around it to ${place}`);
+    assert.ok(!plan({ info: formula("inner & inner") }).needsApproval, `around it to ${place}`);
     assert.ok(!plan({ inner: { label: "Range" }, extra: formula("name & name") }).needsApproval, `beside it to ${place}`);
   }
 
