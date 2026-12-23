@@ -635,7 +635,8 @@ test("confirmations on a collection: hold whichever action writes, and jobs or b
   assert.ok(t.do(banto, "wipe", { id: b }).asked, "deleting through a new action stops too");
   assert.ok(t.do(banto, "apply", { patch: { jobs: { wipe: { every: "1h", run: "wipe", where: "true" } } } }).asked);
   assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { min: null } } } } } }).asked);
-  assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { label: "料金" } } } } } }).revision, "changing a label does not ask");
+  assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { label: "料金" } } } } } }).asked, "what the person reads before saying yes");
+  assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { description: "税込" } } } } } }).revision, "a description does not ask");
   assert.ok(set(null).asked);
   assert.ok(t.do(owner, "delete", { collection: "sessions", id: b }).tx, "someone who may approve it is not asked");
 });

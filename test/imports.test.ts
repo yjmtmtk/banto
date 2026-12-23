@@ -239,6 +239,11 @@ test("when one row needs a person, one request covers the whole file", async () 
   s.do(owner, "apply", { patch: { collections: { customers: { fields: { phone: { default: "090" } } } } } });
   s.do(owner, "decide", { id: other.asked.id, approve: true });
   assert.match((await s.go(banto, "import_status", { id: other.import })).because, /differ from what was approved/);
+  // Neither what is filled in by the time nor the day itself is a way to change it.
+  const timed = await s.go(banto, "import_csv", { file: s.file("code,name\n7,社長\n"), collection: "customers" });
+  s.do(owner, "apply", { patch: { collections: { customers: { fields: { phone: { default: "=if(now() > '2000-01-01', '1', '2')" } } } } } });
+  s.do(owner, "decide", { id: timed.asked.id, approve: true });
+  assert.match((await s.go(banto, "import_status", { id: timed.import })).because, /differ from what was approved/);
   s.do(owner, "apply", { patch: { collections: { customers: { fields: { since: { default: "=today()" } } } } } });
   const day = await s.go(banto, "import_csv", { file: s.file("code,name\n9,社長\n"), collection: "customers" });
   s.advance(86_400_000);

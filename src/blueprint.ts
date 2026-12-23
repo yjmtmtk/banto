@@ -577,7 +577,9 @@ function guarded(bp: Blueprint) {
 export function holdsBack(bp: Blueprint, path: string): boolean {
   const { asks, shows, fields } = guarded(bp);
   const [collection, name] = path.split(".") as [string, string];
-  return asks.has(path) || shows.has(path) || (fields.has(path) && !!bp.collections[collection]?.fields[name]?.locked);
+  const seen = !!bp.collections[collection]?.ask || [...asks, ...fields].some((f) => f.startsWith(`${collection}.`));
+  // Without a label, the page shows the name itself.
+  return asks.has(path) || shows.has(path) || (seen && !bp.collections[collection]?.fields[name]?.label) || (fields.has(path) && !!bp.collections[collection]?.fields[name]?.locked);
 }
 
 type Ask = true | string | undefined;
@@ -644,33 +646,37 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     const { label: _, description: __, labels: ___, ...rest } = value;
     return rest;
   };
-  /** Whether a name moved to something else. A person who confirms reads the names, so exchanging two misleads them. */
-  const misnames = (a: Record<string, unknown> = {}, b: Record<string, unknown> = {}) => {
-    const name = (map: Record<string, unknown>, key: string) => String((map[key] as Data | undefined)?.label ?? key);
-    return Object.keys(a).some((key) => key in b && name(a, key) !== name(b, key) && Object.keys(a).some((other) => other !== key && name(a, other) === name(b, key)));
-  };
-  const renamed = (old: unknown, now: unknown) => {
-    const [a, b] = [old, now].map((f) => (f as { labels?: Record<string, string> } | undefined)?.labels ?? {});
-    return ((old as { options?: string[] }).options ?? []).some((o) => (a![o] ?? o) !== (b![o] ?? o));
-  };
-  /** Of changes in words alone, those that could make a confirmation say something else than what happens. */
-  function misled(path: string, a: Record<string, unknown>, b: Record<string, unknown>, name: string): boolean {
-    const [section, collection = ""] = path.split(".");
-    if (section === "actions") return guard.actions.has(name) && misnames(a, b);
-    if (section !== "collections" || !(holds(collection) || before.collections[collection]?.ask)) return false;
-    return misnames(a, b) || renamed(a[name], b[name]);
+  const names = (map: Record<string, unknown> = {}) => Object.entries(map).map(([key, v]) => String((v as Data | undefined)?.label ?? key));
+  const options = (field: unknown) => ((field as { options?: string[] } | undefined)?.options ?? []).map((o) => [o, (field as { labels?: Record<string, string> }).labels?.[o] ?? o] as const);
+  const twice = (list: readonly string[]) => new Set(list).size < list.length;
+  /** A person who confirms reads the names of fields and choices, so other names could make the page say something else than what happens. */
+  function misled(path: string, name: string, a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+    const [part, collection = ""] = path.split(".");
+    if (part === "actions") {
+      const said = (action: unknown) => canonical([(action as Data).label ?? name, Object.entries(((action as Data).input ?? {}) as Data).map(([n, f]) => [n, (f as Data).label ?? n, options(f)])]);
+      // Another input is judged with the action itself. The same inputs under other names are not.
+      return guard.actions.has(name) && !!b[name] && same(Object.keys((a[name] as Action).input ?? {}), Object.keys((b[name] as Action).input ?? {})) && said(a[name]) !== said(b[name]);
+    }
+    if (part !== "collections" || !(holds(collection) || before.collections[collection]?.ask)) return false;
+    const [old, now] = [a[name], b[name]] as (Data | undefined)[];
+    if (!now) return false;
+    if (twice(names(b)) && !twice(names(a))) return true;
+    if (!old) return false;
+    const known = new Map(options(old));
+    return (old.label ?? name) !== (now.label ?? name) || options(now).some(([o, label]) => known.has(o) && known.get(o) !== label)
+      || (twice(options(now).map(([, label]) => label)) && !twice([...known.values()]));
   }
   type Judge = (kind: Change["kind"], name: string, before: unknown, after: unknown) => boolean;
   function section(at: string, a: Record<string, unknown> = {}, b: Record<string, unknown> = {}, careful: Judge, inner?: (name: string, path: string, a: Data, b: Data) => void) {
     for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
       const path = `${at}.${name}`;
-      if (!(name in a)) changes.push({ path, kind: "add", careful: careful("add", name, undefined, b[name]) });
+      if (!(name in a)) changes.push({ path, kind: "add", careful: careful("add", name, undefined, b[name]) || misled(path, name, a, b) });
       else if (!(name in b)) changes.push({ path, kind: "remove", careful: careful("remove", name, a[name], undefined) });
       else if (same(a[name], b[name])) continue;
       else if (inner) inner(name, path, a[name] as Data, b[name] as Data);
       else {
         const wordsOnly = same(words(a[name] as Data), words(b[name] as Data));
-        changes.push({ path, kind: "change", careful: wordsOnly ? misled(path, a, b, name) : careful("change", name, a[name], b[name]) });
+        changes.push({ path, kind: "change", careful: (!wordsOnly && careful("change", name, a[name], b[name])) || misled(path, name, a, b) });
       }
     }
   }

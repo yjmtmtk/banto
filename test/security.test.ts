@@ -89,7 +89,8 @@ test("what a confirmation or a condition is computed from does not change withou
   assert.ok(asks({ orders: { fields: { state: { type: "text" } } } }, { rename: { "orders.state": "old" } }), "a new field under the name of a locked one");
   assert.ok(!asks({ posts: { fields: { kind: { options: ["a", "b"] } } } }), "one more choice shows nothing by itself");
   assert.ok(!asks({ orders: { fields: { note: { type: "text" } } } }));
-  assert.ok(!asks({ orders: { fields: { heading: { label: "題" } } } }, { rename: { "orders.title": "heading" } }));
+  assert.ok(asks({}, { rename: { "orders.title": "heading" } }), "the name shown where a confirmation applies");
+  assert.ok(!asks({ news: { fields: { a: { type: "text", label: "A" } } } }));
 });
 
 test("a release at a time does what was approved, or nothing", () => {
@@ -226,12 +227,17 @@ test("a file somebody cannot open does not open through a record that others cha
 
 test("names cannot be exchanged under a confirmation, and the time zone it counts by does not change by itself", () => {
   const t = made({
-    name: "x", collections: { pay: { fields: { state: { type: "select", options: ["yes", "no"], labels: { yes: "OK", no: "NO" } }, fee: { type: "number", label: "Fee" }, total: { type: "number", label: "Total" }, on: { type: "date" } }, ask: { update: "on < today()" } }, free: { fields: { s: { type: "select", options: ["a", "b"] } } } },
+    name: "x", collections: { pay: { fields: { state: { type: "select", options: ["yes", "no"], labels: { yes: "OK", no: "NO" } }, fee: { type: "number", label: "Fee" }, total: { type: "number", label: "Total" }, on: { type: "date" }, memo: { type: "text" } }, ask: { update: "on < today()" } }, free: { fields: { s: { type: "select", options: ["a", "b"] } } } },
   });
   assert.ok(change(t, { pay: { fields: { state: { labels: { yes: "NO", no: "OK" } } } } }).asked);
   assert.ok(change(t, { pay: { fields: { fee: { label: "Total" }, total: { label: "Fee" } } } }).asked);
   assert.ok(t.do(banto, "apply", { patch: { timezone: "Asia/Tokyo" } }).asked);
-  assert.ok(change(t, { pay: { fields: { fee: { label: "Service fee" } } }, free: { fields: { s: { labels: { a: "b" } } } } }).revision);
+  // One step at a time is no way around it.
+  assert.ok(change(t, { pay: { fields: { fee: { label: "tmp" } } } }).asked);
+  assert.ok(change(t, { pay: { fields: { extra: { type: "number", label: "Fee" } } } }).asked);
+  assert.ok(change(t, { pay: { fields: { state: { options: ["yes", "no", "maybe"], labels: { maybe: "OK" } } } } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: {}, rename: { "pay.memo": "Fee" } }).asked);
+  assert.ok(change(t, { pay: { fields: { state: { options: ["yes", "no", "later"], labels: { later: "Later" } }, note: { type: "text" }, fee: { description: "for us" } } }, free: { fields: { s: { label: "S", labels: { a: "b" } } } } }).revision);
 });
 
 test("a device that is stopped closes what it opened, and a key does not take its place", () => {

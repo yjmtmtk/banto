@@ -3571,8 +3571,10 @@ export class Workspace {
 
     const problems = rows.flatMap((r) => r.problems);
     const good = rows.filter((r) => !r.problems.length);
+    // Both trials, the one before a person is asked and the one after, count from the same moment, so they only differ when something changed.
+    const trial = done === null;
     const attempt = (careful: boolean) => {
-      const tx: Tx = { ...this.begin(actor, "import_csv", job.reason, job.approver), id: job.tx, ...(job.proof ? { proof: job.proof } : {}) };
+      const tx: Tx = { ...this.begin(actor, "import_csv", job.reason, job.approver), id: job.tx, ...(trial ? { now: new Date(job.at) } : {}), ...(job.proof ? { proof: job.proof } : {}) };
       const look = this.lookup(actor);
       const counts: Counts = { created: 0, updated: 0, same: 0, misfits: 0 };
       const misfits: Misfit[] = [];
@@ -3612,9 +3614,8 @@ export class Workspace {
         }
       }
       if (!careful) this.settle(tx);
-      return { tx, counts, misfits, met, content: trial ? this.contentOf(collection, tx.entries, targets.map((t) => t.name)) : "" };
+      return { tx, counts, misfits, met, content: trial ? this.contentOf(tx.entries) : "" };
     };
-    const trial = done === null;
     const run = (slow: boolean): ReturnType<typeof attempt> => {
       let out!: ReturnType<typeof attempt>;
       try {
@@ -3648,11 +3649,9 @@ export class Workspace {
     return { counts, problems: all, asks: tx.asks, shown: trial ? this.previewOf({ ...tx, entries: tx.entries.slice(0, 5) }) : [], go, content };
   }
 
-  /** What a batch would write, in short, to compare it with what a person approved. Ids and what is filled in with the time differ each time. */
-  private contentOf(collection: string, entries: Entry[], given: string[]): string {
-    const passing = new Set(Object.entries(this.collection(collection).fields)
-      .filter(([n, f]) => !given.includes(n) && isExpression(f.default) && /\b(now|today)\b/.test(f.default)).map(([n]) => n));
-    return sha256(canonical(entries.map((e) => [e.before ? e.record : null, e.after && Object.fromEntries(Object.entries(e.after).filter(([n]) => !passing.has(n)))])));
+  /** What a batch would write, in short, to compare it with what a person approved. Only the ids of new records differ each time. */
+  private contentOf(entries: Entry[]): string {
+    return sha256(canonical(entries.map((e) => [e.before ? e.record : null, e.after])));
   }
 
   /** All at once, or one by one when something is refused. */
@@ -3683,7 +3682,7 @@ export class Workspace {
     const actor = this.importer(job);
     if (counts.misfits && !input.skip) return this.closeImport(id, "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
     if (input.preview) return this.closeImport(id, "checked", { counts, problems, input: { ...input, ...(asks.length ? { asks } : {}) } });
-    if (job.approver && (canonical(input.tried) !== canonical(counts) || input.content !== content)) return this.closeImport(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
+    if (job.approver && (canonical(input.tried) !== canonical(counts) || input.content !== content || input.design !== this.rev)) return this.closeImport(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
     if (!counts.created && !counts.updated) return this.closeImport(id, "done", { counts, problems });
     this.db.tx(() => {
       if (asks.length && !job.approver) {
@@ -3694,7 +3693,7 @@ export class Workspace {
           tx.shown.push({ imported: { file: name, collection: job.collection, ...counts } }, ...shown);
           return {};
         }) as { asked: { id: string } };
-        return this.setImport(id, { state: "waiting", next_at: null, ask: asked.id, counts, problems, input: { ...input, tried: counts, content } });
+        return this.setImport(id, { state: "waiting", next_at: null, ask: asked.id, counts, problems, input: { ...input, tried: counts, content, design: this.rev } });
       }
       // The call itself was the first.
       const writes = Math.ceil(job.total! / PAGE_MAX) - 1;
