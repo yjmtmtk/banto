@@ -35,4 +35,4 @@
 
 プログラムには、種類が `agent` のメンバーと、専用の役割、それに鍵を作ります。「レジ用に、売上を足すことしかできない鍵を作って」と言うと、認めたページに鍵が 1 度だけ出ます。[プログラムからワークスペースを使う](rest.md)も見てください。
 
-AI へ: `invite` に、新しい人なら `member` `name` `role` を、もういる人なら `member` だけを渡します。役割の変更と停止（`disabled`）は `save_member`、端末や鍵を 1 つ止めるのは `revoke_key`、一覧は `members` です。
+AI へ: `invite` に、新しい人なら `member` `name` `role` を、もういる人なら `member` だけを渡します。何人もいるときは、`people` に並べれば（20 人まで）確認は 1 回で済みます。役割の変更と停止（`disabled`）は `save_member`、端末や鍵を 1 つ止めるのは `revoke_key`、一覧は `members` です。

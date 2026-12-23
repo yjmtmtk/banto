@@ -324,7 +324,7 @@ export const STANDARD: Op[] = [
     }, { mcp: false, args: ["hook"] }),
 
   op("purge", "Purge", "Removes a deleted record for good, its content in the journal included. Cannot be undone. For erasing personal data.", "danger",
-    { collection, id }, ["collection", "id"], keeper, (workspace, actor, input, options) => workspace.purge(actor, input, options)),
+    { collection, id, records: { type: "array", items: { type: "object" }, description: 'Up to 100 at once, of any collections, with one approval. Each is { "collection": "…", "id": "…" }' } }, [], keeper, (workspace, actor, input, options) => workspace.purge(actor, input, options), { args: ["collection", "id"] }),
 
   op("save_member", "Save a member", "Adds a person or an AI, or changes their role. disabled stops them.", "write", {
     id: text("Lowercase letters, digits, - and _"), name: text("Display name"), role: text("Name of the role"),
@@ -332,7 +332,7 @@ export const STANDARD: Op[] = [
   }, ["id"], keeper, (workspace, actor, input, options) => workspace.saveMember(actor, input, options)),
 
   op("invite", "Invite a person", "Makes a link with which a person registers their device: once, within 3 days. For someone new, give name and role too, and one approval adds and invites them. Only the owner who approves sees the link, and passes it on.", "write",
-    { member: text("id of the member. For someone new, make one from their name: lowercase letters, digits, - and _"), name: text("Someone new: display name"), role: text("Someone new: name of the role") }, ["member"], keeper, (workspace, actor, input, options) => workspace.invite(actor, input, options), { args: ["member"] }),
+    { member: text("id of the member. For someone new, make one from their name: lowercase letters, digits, - and _"), name: text("Someone new: display name"), role: text("Someone new: name of the role"), people: { type: "array", items: { type: "object" }, description: 'Up to 20 at once, with one approval. Each is { "member": "…", "name": "…", "role": "…" } and gets their own link' } }, [], keeper, (workspace, actor, input, options) => workspace.invite(actor, input, options), { args: ["member"] }),
 
   op("issue_key", "Make a key", "Makes a key for a program. Only the owner who approves sees it, once. For people, use invite.", "write",
     { member: text("id of the member"), label: text("What it is for"), days: number("Days until it expires") }, ["member"], keeper,
@@ -405,6 +405,7 @@ export function linked(result: Data, base: string): Data {
     const { path, ...rest } = result;
     return { ...rest, url: base + path };
   }
+  if (Array.isArray(result.people)) return { ...result, people: (result.people as Data[]).map((p) => linked(p, base)) };
   if (result.invite === true) {
     const { key, invite: _, ...rest } = result;
     return { ...rest, url: `${base}/join#${String(key)}`,

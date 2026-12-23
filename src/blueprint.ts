@@ -403,7 +403,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
   const someone = actorVar({ id: "x", name: "x", role: "x", kind: "agent" });
   const attempt = (at: string, source: string, make: Partial<Scope>): boolean => {
     try {
-      compile(source, scope({ blueprint: bp, params: new Params(), now, ...(reads ? { reads: (c: string, f: string) => reads(at, c, f) } : {}), ...make }));
+      compile(source, scope({ blueprint: bp, params: new Params(), now, strict: true, ...(reads ? { reads: (c: string, f: string) => reads(at, c, f) } : {}), ...make }));
       return true;
     } catch (e) {
       if (!(e instanceof BantoError)) throw e;

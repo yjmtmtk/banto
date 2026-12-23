@@ -73,6 +73,7 @@ const pair = (r) => [
 
 /** A key or an invitation, shown only to the person who approved it. */
 function secret(result) {
+  if (result?.people) return h("section", {}, h("p", {}, t("secretLinks")), result.people.map((p) => h("section", {}, h("h2", {}, p.name || p.member), h("code", {}, p.url), h("div.row", {}, copier(p.url, t("copy"))))));
   const body = result?.url || result?.key;
   return body && h("section", {}, h("p", {}, t(result.url ? "secretLink" : "secretKey")), h("code", {}, body), h("div.row", {}, copier(body, t("copy"))));
 }

@@ -35,4 +35,4 @@ A person can have the role `banto`, the one of the AI that runs the workspace: "
 
 A program gets a member of kind `agent` with a role of its own, and a key: "make a key for the till that may only add sales". The page shows the key once. See [Using a workspace from a program](rest.md).
 
-For an AI: `invite` with `member`, `name` and `role` for someone new, `member` alone for one who is there. `save_member` changes a role or stops someone (`disabled`), `revoke_key` stops one device or key, `members` lists all.
+For an AI: `invite` with `member`, `name` and `role` for someone new, `member` alone for one who is there, or `people` with up to 20 of these for one approval. `save_member` changes a role or stops someone (`disabled`), `revoke_key` stops one device or key, `members` lists all.

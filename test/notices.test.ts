@@ -121,7 +121,8 @@ test("a phone is turned on with its passkey, hears once per oven and bill, and g
   assert.equal(t.sent[0]!.url, subscription.endpoint);
   assert.deepEqual([await heat(220), await heat(190), await heat(205)], [[], [], ["A is at 205"]]);
   const before = t.do(banto, "messages").notices.length;
-  assert.equal(t.do(owner, "hot", { id: oven, preview: true }).preview, true);
+  assert.deepEqual(t.do(owner, "hot", { id: oven, preview: true }).notices, [{ member: "owner", title: "A is at 205", state: "waiting" }]);
+  assert.equal(t.do(banto, "create", { collection: "ovens", data: { name: "B", temp: 300 }, preview: true }).notices[0].title, "B is at 300");
   assert.equal(t.do(banto, "messages").notices.length, before, "a try tells nobody");
 
   // Rent: one for each tenant, never again the next day.
@@ -202,7 +203,7 @@ test("a phone that cannot be reached: tried again, then said", async () => {
 
 test("a loop does not ring all night, and a refused change tells nobody", async () => {
   const t = started({ ...shop, collections: { ...shop.collections, ovens: { ...shop.collections.ovens, rules: [{ check: "temp < 500", message: "broken" }] } } });
-  await t.on(await t.register());
+  const device = await t.on(await t.register());
   await t.round();
   refuses("refused", () => t.do(owner, "create", { collection: "ovens", data: { name: "X", temp: 900 } }));
   await t.round();
@@ -211,7 +212,25 @@ test("a loop does not ring all night, and a refused change tells nobody", async 
   let count = 0;
   for (let i = 0; i < 6; i++) { await t.round(); count += t.sent.length; }
   assert.equal(count, 29, "30 in an hour, the first one included");
-  assert.equal(t.do(banto, "messages").notices.filter((n: Data) => n.state === "held").length >= 30, true);
+  // The rest come as one, a minute later, and again only after an hour.
+  t.advance(61_000);
+  await t.round();
+  assert.equal(t.sent.length, 1);
+  const { title, body } = device.read(t.sent[0]!.body);
+  assert.equal(title, "ほかに 31 件の知らせ");
+  assert.match(body, /^o29 is at 300\n/);
+  const last = t.do(owner, "create", { collection: "ovens", data: { name: "late", temp: 300 } }).record.id;
+  t.advance(10 * 60_000);
+  await t.round();
+  assert.equal(t.sent.length, 0);
+  t.advance(55 * 60_000);
+  await t.round();
+  assert.deepEqual(t.sent.map((s) => [device.read(s.body).title, device.read(s.body).body]), [["ほかに 1 件の知らせ", "late is at 300"]]);
+  t.do(owner, "delete", { collection: "ovens", id: last });
+  t.workspace.db.all("DELETE FROM passkeys");
+  t.do(owner, "purge", { collection: "ovens", id: last });
+  assert.equal(JSON.stringify(t.workspace.db.all("SELECT * FROM notices")).includes("late is"), false);
+  assert.equal(t.do(banto, "messages").notices.filter((n: Data) => n.state === "summed").length >= 30, true);
 });
 
 test("notices for others ask a person, and mistakes are found early", () => {

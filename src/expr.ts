@@ -197,6 +197,8 @@ export interface Scope {
   vars: Record<string, Var>;
   /** For expressions a caller wrote. Throws when one touches a field they cannot read. Does not look inside computed fields. */
   guard?: (collection: string, field: string) => void;
+  /** While a blueprint is checked: refuses sums with dates. One that is in use already keeps working, so its records stay readable. */
+  strict?: boolean;
   /** When a caller's expression follows a reference, row permissions apply to where it leads too. */
   policy?: (collection: string, alias: string) => string | null;
   /** Hears of every field an expression reads, those behind computed fields and references included. */
@@ -399,6 +401,24 @@ export function compile(source: string, s: Scope): string {
     return type === "date" || type === "datetime" ? type : null;
   }
 
+  /** The same through references and names such as input, to tell a mistake in time. */
+  function dated(n: Node): boolean {
+    if (n.t === "call") return ["today", "date", "now", "add"].includes(n.name) || (["min", "max", "coalesce", "if"].includes(n.name) && n.args.slice(n.name === "if" ? 1 : 0).some(dated));
+    if (n.t !== "path") return false;
+    const path = [...n.path];
+    const variable = Object.hasOwn(s.vars, path[0]!) && path.length > 1 ? s.vars[path.shift()!] : undefined;
+    let collection = variable?.kind === "row" ? variable.collection : variable ? undefined : s.row?.collection;
+    let fields = variable?.kind === "value" ? variable.fields : s.blueprint.collections[collection ?? ""]?.fields;
+    for (const [i, name] of path.entries()) {
+      const field = fields && Object.hasOwn(fields, name) ? fields[name] : undefined;
+      if (!field) return !!collection && /^(created|updated)At$/.test(name);
+      if (i === path.length - 1) return field.type === "date" || field.type === "datetime";
+      collection = field.type === "ref" ? field.to : undefined;
+      fields = s.blueprint.collections[collection ?? ""]?.fields;
+    }
+    return false;
+  }
+
   /** A value as it is joined to text: 6, not 6.0. */
   function written(n: Node, sql: string): string {
     if (n.t === "lit" || (n.t === "binary" && n.op === "&") || (n.t === "call" && ["now", "today", "date", "month", "year", "add", "lower", "upper", "trim"].includes(n.name))) return sql;
@@ -557,6 +577,10 @@ export function compile(source: string, s: Scope): string {
           }
           return holds(n.right, n.left);
         }
+        if (s.strict && ["+", "-", "*", "/"].includes(n.op) && (dated(n.left) || dated(n.right)))
+          return n.op === "-" && dated(n.left) && dated(n.right)
+            ? broken(source, "one date cannot be taken from another with -", "days(from, to) counts the days between them. Between two moments it has fractions, so days(from, to) * 24 are the hours.")
+            : broken(source, `a date cannot be used with ${n.op}`, "To move a date, use add(date, 3, 'days'). To count between two, use days(from, to).");
         const a = emit(n.left);
         const b = emit(n.right);
         const compares = /^[=!<>]/.test(n.op);

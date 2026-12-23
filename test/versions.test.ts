@@ -286,3 +286,36 @@ test("the journal tells nothing of hidden records, fields and settings, and a pu
   s.do(owner, "purge", { collection: "jobs", id });
   for (const { name } of s.db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%:%'")) assert.equal(JSON.stringify(s.db.all(`SELECT * FROM "${name}"`)).includes("Yamada"), false, String(name));
 });
+
+test("several purged or invited with one approval, and no message keeps the words", () => {
+  const s = open({ name: "a", collections: { people: { fields: { name: { type: "text" } } }, pets: { fields: { name: { type: "text" }, of: { type: "ref", to: "people" } } } },
+    hooks: { say: { on: ["people.create", "pets.create"], url: "https://x.example/", body: { text: "='New: ' & name" } } }, roles: { nurse: { can: { pets: "read" } } } } as Data);
+  const person = s.do(owner, "create", { collection: "people", data: { name: "Yamada" } }).record.id;
+  s.advance(5);
+  const pet = s.do(owner, "create", { collection: "pets", data: { name: "Pochi", of: person } }).record.id;
+  s.advance(5);
+  s.do(owner, "create", { collection: "pets", data: { name: "Tama" } });
+  assert.match(JSON.stringify(s.db.all("SELECT * FROM outbox")), /Yamada.*Pochi.*Tama/);
+  // One that has arrived keeps no words.
+  s.workspace.settleMessage(String(s.db.all("SELECT id FROM outbox WHERE body LIKE '%Yamada%'")[0]!.id), 1, null);
+  assert.equal(JSON.stringify(s.db.all("SELECT * FROM outbox")).includes("Yamada"), false);
+  s.advance(5);
+  s.do(owner, "delete", { collection: "pets", id: pet });
+  s.do(owner, "delete", { collection: "people", id: person });
+  for (const bad of [{}, { records: [] }, { collection: "pets" }, { records: [{ id: pet }] }, { collection: "pets", id: pet, records: [{ collection: "pets", id: pet }] }]) refuses("invalid", () => s.do(owner, "purge", bad));
+  const { asked } = s.do(banto, "purge", { records: [{ collection: "pets", id: pet }, { collection: "people", id: person }] });
+  s.do(owner, "decide", { id: asked.id, approve: true });
+  for (const { name } of s.db.all("SELECT name FROM sqlite_master WHERE type = 'table'")) assert.equal(/Yamada|Pochi/.test(JSON.stringify(s.db.all(`SELECT * FROM "${name}"`))), false, String(name));
+  assert.match(JSON.stringify(s.db.all("SELECT * FROM outbox")), /Tama/);
+
+  const people = [{ member: "ann", name: "Ann", role: "nurse" }, { member: "bob", name: "Bob", role: "nurse" }];
+  refuses("invalid", () => s.do(banto, "invite", { people: [people[0], people[0]] }));
+  const waiting = s.do(banto, "invite", { people }).asked.id;
+  const done = s.do(owner, "decide", { id: waiting, approve: true }).result;
+  assert.deepEqual(done.people.map((p: Data) => [p.member, /^bnt_/.test(String(p.key))]), [["ann", true], ["bob", true]]);
+  assert.equal(JSON.stringify([s.db.all("SELECT * FROM asks"), s.db.all("SELECT * FROM journal"), s.do(banto, "asks", {})]).includes("bnt_"), false, "the links are only for who approved");
+  // The role changed while it waited.
+  const later = s.do(banto, "invite", { people: [{ member: "cat", name: "Cat", role: "nurse" }] }).asked.id;
+  s.do(owner, "apply", { patch: { roles: { nurse: { can: { people: "read" } } } } });
+  refuses("conflict", () => s.do(owner, "decide", { id: later, approve: true }));
+});

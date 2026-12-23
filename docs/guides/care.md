@@ -14,6 +14,6 @@ For: "is everything all right?". Only when they ask.
 
 **When it is slow.** A `where` on a field that is not a reference, `select` or `sort` reads everything. Sort by the usual order, page with `limit`, count with `summarize`, and search with `search`.
 
-**Personal data someone wants gone.** `delete` and then `purge`: the content leaves the journal too. A person confirms, and sees whose record it is. Two places keep a copy for a while: files made by `banto export`, and on Cloudflare the point in time history, which goes back 30 days. Say so if they need it gone everywhere.
+**Personal data someone wants gone.** `delete` and then `purge`: the content leaves the journal too. A person confirms, and sees whose record it is. For several that belong together, such as a customer and their orders, give `purge` all of them in `records`: one approval. Two places keep a copy for a while: files made by `banto export`, and on Cloudflare the point in time history, which goes back 30 days. Say so if they need it gone everywhere.
 
 **Bringing Banto itself up to date.** On the computer it was set up on, an AI runs `banto upgrade` in the folder of the workspace. From here it cannot be done; say so when they ask for it, with the sentence to give that AI: "Bring Banto up to date".

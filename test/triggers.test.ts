@@ -96,7 +96,8 @@ test("jobs: what passed while nothing ran is made up for once, each time, or not
   assert.deepEqual(each.months, ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"]);
   assert.equal(each.notes.length, 0);
   const late = after("2h");
-  assert.deepEqual([late.months, late.notes.length], [[], 0], "they said it need not");
+  assert.deepEqual(late.months, [], "they said it need not");
+  assert.match(String(late.notes[0]!.text), /did not run for 2026-10-01 09:00, nor 5 times before that since 2026-05-01 09:00.*\(2h\)/);
   late.t.clock.now = new Date("2026-11-01T01:00:00Z");
   round(late.t);
   assert.deepEqual(late.t.workspace.db.all("SELECT count(*) n FROM c_fees")[0]!.n, 1, "an hour late is not too late");

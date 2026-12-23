@@ -105,6 +105,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 | Delete | `{ "delete": true }` or `{ "delete": "moves", "where": "order == target.id" }` |
 | Create unless it is there | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }` creates nothing when one matches, and `customer` is the one that was there |
 | Look up | `{ "find": "repairs", "where": "code == input.code", "as": "repair", "message": "No repair with this number" }` takes the first that matches. Without `message` it goes on, and `repair.id` is empty |
+| Only sometimes | Add `"if": "input.total > 10000"`. What a step left out would have named with `as` is empty for the later ones, so `order.id != null` tells whether it ran |
 | Tell a person | `{ "tell": "owner", "title": "='Rent late: ' & target.tenant.name", "once": "=target.id" }` sends a notice to their phone. See "Telling a person" |
 | Repeat for each line | Add `"each": "input.lines"` and read it with `item.` A list on the record works too, `target.lines`, and one on what they refer to, such as the parts of a product: `input.product.parts` |
 | Repeat for each day | `"each": "days(input.from, input.to)"` gives `item.date` and `item.number` (from 1) for every day from the first up to, but not including, the last: the nights of a stay. For both ends, `days(input.from, add(input.to, 1, 'days'))` |
@@ -123,6 +124,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 - Names: fields, `actor.id` `actor.role`, `input.…`, `target.…` (the record of an action), `item.…` (one line of a repeat)
 - Functions: `now('-2d')` `today('+1d')` `date(x)` `time(x)` (such as 09:30) `month(x)` `year(x)` `weekday(x)` (1 is Monday, 7 is Sunday) `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `replace(x, '-', '')` `has(field with multiple values, value)`
 
+- Dates do not take `+` or `-`. `days(from, to)` counts between two: whole days between dates, and with fractions between moments, so `days(startsAt, endsAt) * 24` are the hours.
 - A date with hours or minutes added becomes a moment, counted from midnight in the workspace: opening hours are `"rules": [{ "check": "startsAt >= add(date(startsAt), 9, 'hours') and endsAt <= add(date(startsAt), 18, 'hours')", "message": "We are open from 9 to 18" }]`.
 
 A simple condition in `ask`, such as `input.refund > 50`, is shown to people in words, using the labels of the fields. Others are shown as written, so prefer simple ones there.
@@ -205,7 +207,8 @@ When someone says "let me know when …", a `tell` step sends a notice to the ph
 - `"hidden": true` keeps the words off the lock screen. The phone then only says that there is a notice, and shows it after checking that it is them. Use it for health, money and the like.
 - A notice is part of the change: when that is refused or only tried, nobody is told. An undo cannot take back what the phone already showed.
 - **On the phone, once:** the person opens `/notify` of the workspace and turns notices on. `messages` has the link in `phones.turnOn`. An iPhone or iPad needs iOS 16.4 and the page on the home screen; the page shows how. The phone must be able to open the workspace, so one that runs only on a computer can tell only that computer.
-- A phone that is off gets the notice when it is back, within 3 days. When a notice reaches no phone, the AI finds a note about it, and `messages` shows the text. `retry` sends it again. More than 30 in an hour for one person do not ring any more, but are kept there.
+- A phone that is off gets the notice when it is back, within 3 days. When a notice reaches no phone, the AI finds a note about it, and `messages` shows the text. `retry` sends it again. After 30 in an hour for one person, the rest come as one notice with their titles, at most once an hour.
+- `preview` lists in `notices` whom an action, or what it sets off, would tell what.
 
 ## What runs by itself
 
@@ -225,7 +228,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 - `days` goes with `at`: `mon-fri`, `sat`, `25` (of the month; `31` is the last day of a shorter one), `last`, `last weekday` (Monday to Friday), `2nd tue`, `last fri`, `04-01` (once a year), or a list of these. Every day without it.
 - With `where`, the action runs on every record that matches, each on its own, so one refusal does not stop the rest. An action without `on` runs once and takes no `where`.
 - `job.due` is the time it was due, also when it runs later. Use it rather than `today()` for what belongs to a period.
-- `missed` says what happens with times that passed while Banto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, with the latest of the times as `job.due`, and a note says how many there were. `"each"`: one run for each, oldest first. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder.
+- `missed` says what happens with times that passed while Banto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, with the latest of the times as `job.due`, and a note says how many there were. `"each"`: one run for each, oldest first. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder, and a note says so.
 - A job due once a day or less often does not give up at once. When it worked for no record, or something other than a rule stopped it, it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later, and with `"missed": "each"` every 6 hours until the cause is gone. What already went through is not done twice. A note says so, and `retry` with the name of the job runs it at once.
 - Nothing looks at the clock every minute. The workspace knows its next time and sleeps until then. On your own computer, jobs run while an AI is connected through `banto mcp`, or while `banto serve` runs.
 

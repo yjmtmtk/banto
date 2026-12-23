@@ -980,3 +980,14 @@ test("trying a change shows what it does to totals, and only to who may see them
   assert.equal(s.do(as("staff"), "create", { collection: "repairs", data: { code: "b", price: 10 }, preview: true }).computed, undefined);
   assert.equal(s.do(owner, "get", { collection: "shops", id: shop }).record.open, 1);
 });
+
+test("a step left out leaves its name empty, and dates do not take a minus", () => {
+  const blueprint = { name: "a", collections: { pets: { fields: { t: { type: "number" }, note: { type: "text" }, s: { type: "datetime" }, e: { type: "datetime" } } } },
+    actions: { add: { input: { t: { type: "number" } }, steps: [{ if: "input.t > 200", create: "pets", as: "a", set: { t: "=input.t" } }, { if: "input.t > 100 and a.id != null", update: "pets", where: "id == a.id", set: { note: "hot" } }], answer: { made: "=a.id != null" } } } };
+  const s = open(blueprint);
+  assert.deepEqual([50, 150, 250].map((t) => s.do(owner, "add", { t }).answer.made), [false, false, true]);
+  assert.deepEqual(s.do(owner, "find", { collection: "pets" }).records.map((r: Data) => r.note), ["hot"]);
+  const formula = (expr: string) => () => s.do(owner, "plan", { patch: { collections: { pets: { fields: { x: { type: "formula", expr } } } } } });
+  for (const bad of ["e - s", "s + 3", "today() - date(s)", "coalesce(e, now()) - s", "createdAt * 1"]) refuses("invalid", formula(bad));
+  for (const good of ["days(s, e) * 24", "t - 1", "e > s", "days(s, e) - t"]) formula(good)();
+});

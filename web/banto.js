@@ -111,6 +111,8 @@
       event.preventDefault();
       if (el.dataset.state === "sending") return;
       say(words[0], "sending");
+      // What the last try answered is not the answer to this one.
+      el.querySelectorAll("[data-answer]").forEach((n) => (n.textContent = ""));
       const data = {};
       const files = [];
       // Boxes that share a name, and lists that take several, are one field with several values. Nothing ticked is an empty one.

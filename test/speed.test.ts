@@ -18,6 +18,7 @@ const GROWS = /\b(c_\w+|journal|files|links|file_uses|asks|requests|outbox|notes
 const FINE = [
   /FROM \(SELECT NULL AS id/, // one row that is not stored yet
   /^(DELETE FROM (asks|requests|notes|outbox)|UPDATE notices SET .*) WHERE .*instr\(/, // erasing for good, which a person approves each time
+  /^UPDATE outbox SET body = '' WHERE state = 'sent'/, // the same
   /^DELETE FROM (requests|outbox|notes) WHERE /, // cleaning up, every ten minutes
   /^SELECT count\(\*\) n, coalesce\(sum\(size\)/, // how much space files take
 ];
@@ -91,7 +92,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["asks", 5, () => s.do(owner, "asks")],
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
-    ["purge", 19, () => s.do(owner, "purge", { collection: "bookings", id })],
+    ["purge", 20, () => s.do(owner, "purge", { collection: "bookings", id })],
     ["telling a person", 14, () => s.do(ai, "ring", { id: sessions[2] })],
     ["messages", 9, () => s.do(ai, "messages")],
     ["the regular round", 18, () => s.workspace.tick()],
