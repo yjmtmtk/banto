@@ -1,7 +1,10 @@
 import { BantoError } from "./errors.ts";
 import { issue, type Mode, question, redeem } from "./confirm.ts";
+import { lasting, voice } from "./messages.ts";
 import { available, callAndWait, inputSchema, linked, WAIT_MAX } from "./ops.ts";
+import type { Pages } from "./pages.ts";
 import type { Shop } from "./shop.ts";
+import { view } from "./view.ts";
 import type { Actor, Data } from "./types.ts";
 
 /**
@@ -24,21 +27,23 @@ export interface Extras {
   upload?: (actor: Actor, input: Data) => Promise<unknown>;
   /** 店の URL。承認やファイルのリンクを作るのに使う。 */
   base?: string;
+  languages?: Pages["languages"];
 }
 
 /** AI の接続は、誰の鍵を使っていても AI として扱う。持ち主の鍵でつないでも、立場は番頭になる。 */
 export const asAgent = (actor: Actor): Actor => ({ ...actor, kind: "agent", role: actor.role === "owner" ? "banto" : actor.role });
 
 /** 伺いになった呼び出しを、その場で人に尋ねる形にする。尋ねられないときは null で、リンクを渡すだけになる。 */
-function confirm(shop: Shop, person: Actor, id: string, elicitation: Data | undefined, base: string | undefined, call: Data): Data | null {
+function confirm(shop: Shop, person: Actor, id: string, elicitation: Data | undefined, base: string | undefined, call: Data, languages: Pages["languages"]): Data | null {
   if (!elicitation || person.kind !== "person" || !person.connection || !shop.mayAnswer(id, person)) return null;
   const can = (mode: Mode) => mode in elicitation || (mode === "form" && !Object.keys(elicitation).length);
   const slip = shop.slip(id, null);
-  const message = shop.chatty(id, person, person.connection) && can("form") ? question(slip) : null;
+  const speak = voice(shop.speaks(person.id), languages);
+  const message = shop.chatty(id, person, person.connection) && can("form") ? question(slip, speak) : null;
   if (!message && !(can("url") && base)) return null;
   const params = message
     ? { mode: "form", message, requestedSchema: { type: "object", properties: {} } }
-    : { mode: "url", url: `${base}/ask/${id}`, message: `${slip.title}。Face ID で${slip.session ? `1 度確かめると、このあと ${slip.session}は会話の中で答えられます` : "確かめてください"}。内容は、開いたページに出ます。` };
+    : { mode: "url", url: `${base}/ask/${id}`, message: slip.session ? speak.t("openPageSession", { title: view(slip, speak).title, time: lasting(slip.session, speak) }) : speak.t("openPage", { title: view(slip, speak).title }) };
   return {
     resultType: "input_required",
     inputRequests: { confirm: { method: "elicitation/create", params } },
@@ -205,7 +210,7 @@ export async function handleMcp(shop: Shop, who: Actor, message: unknown, extras
           ? await extras.upload(actor, input)
           : await callAndWait(shop, actor, name, input, true)) as Data;
         const asked = (result.asked as Data | undefined)?.id;
-        const request = asked ? confirm(shop, who, String(asked), capable, extras.base, call) : null;
+        const request = asked ? confirm(shop, who, String(asked), capable, extras.base, call, extras.languages) : null;
         if (request) return ok(request);
         const shown = extras.base === undefined ? result : linked(result, extras.base);
         return ok({ content: [{ type: "text", text: JSON.stringify(shown) }], structuredContent: shown });

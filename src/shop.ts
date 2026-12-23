@@ -18,7 +18,7 @@ import {
   parseLimit,
   validate,
 } from "./blueprint.ts";
-import { BantoError, fail } from "./errors.ts";
+import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, type Scope, scope, table, type Var } from "./expr.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
@@ -26,7 +26,7 @@ import { newId, newSecret, sha256 } from "./ids.ts";
 import { toHtml } from "./markdown.ts";
 import { createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, type SqlRow, type SqlValue } from "./sql.ts";
-import { duration, localDate, span } from "./time.ts";
+import { duration, localDate } from "./time.ts";
 import {
   type Action,
   type Actor,
@@ -1068,23 +1068,27 @@ export class Shop {
   /** 承認のページに出す 1 件。person がなければ、頼んだ側に見せてよい範囲だけを返し、隠した分があることを伝える。 */
   slip(id: string, person: Actor | null) {
     const ask = this.readAsk(id);
-    if (!ask) return fail("not_found", "この伺いは見つかりません");
+    if (!ask) return failTo("noAsk", "not_found", "この伺いは見つかりません");
     const full = person !== null && this.mayDecide(person, ask);
-    if (person && !full) return fail("forbidden", "この伺いは、あなたには決められません");
+    if (person && !full) return failTo("notYours", "forbidden", "この伺いは、あなたには決められません");
     const by = ask.actor.kind === "public" ? ask.actor : (this.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
     const seen = full || this.runsShop({ ...by, role: ask.actor.role }) ? ask.preview : ask.preview.map((c) => this.previewFor(by, c));
     const bp = this.blueprint;
-    const words: Record<string, Data> = {};
+    const words: Record<string, { label: string; fields: Record<string, { label: string; type: string; labels?: Record<string, string> }> }> = {};
     for (const c of ask.preview) {
       const def = bp.collections[String(c.collection)];
-      if (def) words[String(c.collection)] = { label: def.label ?? c.collection, fields: Object.fromEntries(Object.entries(def.fields).map(([n, f]) => [n, { label: f.label ?? n, type: f.type, ...(f.type === "select" && f.labels ? { labels: f.labels } : {}) }])) };
+      if (def) words[String(c.collection)] = { label: def.label ?? String(c.collection), fields: Object.fromEntries(Object.entries(def.fields).map(([n, f]) => [n, { label: f.label ?? n, type: f.type, ...(f.type === "select" && f.labels ? { labels: f.labels } : {}) }])) };
     }
+    const hidden = !full && canonical(seen) !== canonical(ask.preview);
     return {
-      id: ask.id, state: ask.state, at: ask.at, title: this.opName(ask.op), reason: ask.reason,
+      id: ask.id, state: ask.state, at: ask.at, reason: ask.reason,
+      ...(ask.op.startsWith("run.") ? { action: this.opName(ask.op) } : {}),
       by: { name: ask.actor.name, kind: ask.actor.kind }, shop: { name: bp.name, timezone: this.zone },
+      op: ask.op, why: ask.why, now: ask.basis.now, target: ask.input.id as string | undefined,
+      ...(ask.op.startsWith("run.") && !hidden ? { given: { input: (ask.input.input as Data | undefined) ?? {}, fields: bp.actions?.[ask.op.slice(4)]?.input ?? {} } } : {}),
       ...(ask.state === "waiting" ? { changes: seen, names: this.namesIn(seen), words } : {}),
-      ...(ask.state === "waiting" && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) ? { session: span(this.sessionMs) } : {}),
-      hidden: !full && canonical(seen) !== canonical(ask.preview),
+      ...(ask.state === "waiting" && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) ? { session: this.sessionText } : {}),
+      hidden,
       ...(ask.state === "failed" ? { problem: ((ask.result as Data).error as Data).message } : {}),
     };
   }
@@ -1127,6 +1131,17 @@ export class Shop {
 
   get sessionMs(): number {
     return Math.min(duration(this.blueprint.session ?? SESSION)!, duration(this.blueprint.sessionMax ?? SESSION_MAX)!);
+  }
+
+  get sessionText(): string {
+    const { session = SESSION, sessionMax = SESSION_MAX } = this.blueprint;
+    return duration(session)! <= duration(sessionMax)! ? session : sessionMax;
+  }
+
+  /** The language a member last used on our pages. A confirmation inside a conversation has no browser to ask. */
+  speaks(member: string, accept?: string | null): string {
+    if (accept) this.db.all("UPDATE members SET lang = ?1 WHERE id = ?2 AND lang IS NOT ?1", accept.slice(0, 200), member);
+    return String(this.db.all("SELECT lang FROM members WHERE id = ?", member)[0]?.lang ?? "");
   }
 
   /** 本人を確かめた端末の持ち主と、接続の持ち主が同じときだけ、しばらく会話の中で答えられるようにする。 */
@@ -1182,10 +1197,10 @@ export class Shop {
     const { id, approve, note } = input as { id: string; approve: boolean; note?: string };
     const ask = this.readAsk(id);
     if (!ask || (!this.mayDecide(actor, ask) && ask.actor.id !== actor.id && !this.runsShop(actor)))
-      return fail("not_found", `伺い「${id}」は見つかりません`);
+      return failTo("noAsk", "not_found", `伺い「${id}」は見つかりません`);
     if (!this.mayDecide(actor, ask))
-      return fail("forbidden", "この伺いを決めることはできません", actor.kind === "person" ? undefined : "決められるのは人だけです。担当の人に頼んでください。");
-    if (ask.state !== "waiting") return fail("conflict", `この伺いは、もう決まっています（${ask.state}）`);
+      return failTo("notYours", "forbidden", "この伺いを決めることはできません", actor.kind === "person" ? undefined : "決められるのは人だけです。担当の人に頼んでください。");
+    if (ask.state !== "waiting") return failTo("decided", "conflict", `この伺いは、もう決まっています（${ask.state}）`);
     const settle = (state: string, result: unknown = null) =>
       this.db.all(
         "UPDATE asks SET proof=?, state=?, decided_by=?, decided_at=?, note=?, result=? WHERE id=?",
@@ -1219,7 +1234,7 @@ export class Shop {
       if (!(e instanceof BantoError) || e.code === "internal") throw e;
       // 認めた内容のままでは実行できない。伺いを閉じ、理由を頼んだ側にも残す。
       this.db.tx(() => settle("failed", e.toJSON()));
-      return fail(e.code, `実行できませんでした: ${e.message}`, "何も変えていません。必要なら、頼んだ側から改めて伺いを出してください。", e.details);
+      throw new BantoError(e.code, `実行できませんでした: ${e.message}`, "何も変えていません。必要なら、頼んだ側から改めて伺いを出してください。", e.details, e.say);
     }
   }
 
@@ -1290,7 +1305,7 @@ export class Shop {
       return Array.isArray(a) === Array.isArray(b) && [...keys].every((k) => equal((a as Data)[k], (b as Data)[k]));
     };
     if (!equal(ask.basis.entries, tx.entries))
-      fail("conflict", "伺いの後にデータが変わり、認めた内容と違う結果になります");
+      failTo("changed", "conflict", "伺いの後にデータが変わり、認めた内容と違う結果になります");
   }
 
   // ---- 帳簿 ----
@@ -1659,7 +1674,7 @@ export class Shop {
   addPasskey(member: Actor, passkey: { id: string; publicKey: string; site: string; label: string }, invite: string) {
     if (member.kind !== "person") return fail("forbidden", "端末を登録できるのは、人だけです");
     return this.db.tx(() => {
-      if (this.db.all("SELECT 1 FROM passkeys WHERE id = ?", passkey.id).length) fail("refused", "この端末は、もう登録されています");
+      if (this.db.all("SELECT 1 FROM passkeys WHERE id = ?", passkey.id).length) failTo("joinedAlready", "refused", "この端末は、もう登録されています");
       this.db.all("INSERT INTO passkeys(id,member,public_key,site,label,created_at) VALUES(?,?,?,?,?,?)",
         passkey.id, member.id, passkey.publicKey, passkey.site, passkey.label.slice(0, 80), this.clock().toISOString());
       // 招待は 1 度だけ。
@@ -1690,7 +1705,7 @@ export class Shop {
   authenticate(secret: string): { actor: Actor; scope: string } {
     const row = this.db.all("SELECT id, member, scope FROM keys WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", sha256(secret), this.clock().toISOString())[0];
     const actor = row ? this.member(String(row.member)) : null;
-    if (!row || !actor) return fail("unauthorized", "この鍵は使えません", "鍵が正しいか、期限が切れていないかを確かめてください。");
+    if (!row || !actor) return failTo("badKey", "unauthorized", "この鍵は使えません", "鍵が正しいか、期限が切れていないかを確かめてください。");
     return { actor: { ...actor, connection: String(row.id) }, scope: String(row.scope) };
   }
 

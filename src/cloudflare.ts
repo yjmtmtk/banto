@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { type Blobs, handle, work } from "./http.ts";
+import { PAGES, type Pages } from "./pages.ts";
 import { PLUGINS } from "./plugins.ts";
 import { Shop } from "./shop.ts";
 import type { Db, SqlRow } from "./sql.ts";
@@ -15,6 +16,8 @@ interface Env {
  * データベースが処理と同じ場所にあり、取引の途中に他の要求が割り込まないので、Node とまったく同じエンジンが動く。
  */
 export class BantoShop extends DurableObject<Env> {
+  /** Extend this class to give one Worker its own look. */
+  protected readonly pages: Pages = PAGES;
   private readonly shop: Shop;
   private readonly blobs: Blobs | null;
 
@@ -40,6 +43,7 @@ export class BantoShop extends DurableObject<Env> {
     const response = await handle(request, {
       shop: this.shop,
       blobs: this.blobs,
+      pages: this.pages,
       origin: request.headers.get("CF-Connecting-IP") ?? "",
       ...(this.env.BANTO_SETUP ? { setup: this.env.BANTO_SETUP } : {}),
     });

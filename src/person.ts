@@ -1,16 +1,20 @@
 import { createHash, createHmac, createPublicKey, createVerify, timingSafeEqual } from "node:crypto";
-import { PERSON } from "./assets.gen.ts";
-import { fail } from "./errors.ts";
+import { CONFIRM, PERSON } from "./assets.gen.ts";
+import { BantoError, fail, failTo } from "./errors.ts";
 import { newSecret, sha256 } from "./ids.ts";
+import { lasting, type Messages, type Voice, voice } from "./messages.ts";
 import { linked } from "./ops.ts";
+import type { Pages } from "./pages.ts";
 import type { Shop } from "./shop.ts";
 import type { Actor, Data } from "./types.ts";
+import { moment, view } from "./view.ts";
 
 /**
- * 人が決めるための窓口。管理画面はなく、あるのは 1 件だけの承認と、端末の登録だけ。
+ * Where a person decides. There is no admin screen: only one confirmation at a time, and registering a device.
  *
- * 本人だと確かめるのは、端末のパスキー（Face ID や指紋）。署名は「どの伺いに、どう答えたか」に結び付くので、
- * リンクを知っているだけの AI や、別の答えに使い回した署名では、何も決められない。
+ * The person is checked with the passkey on their device (Face ID, a fingerprint). The signature is tied to
+ * which request they answered and how, so an AI that only knows the link, or a signature made for
+ * another answer, cannot decide anything. This holds whatever page asks for it.
  */
 const LIVE_MS = 15 * 60_000;
 const decode = (text: unknown) => Buffer.from(String(text ?? ""), "base64url");
@@ -19,7 +23,7 @@ const digest = (data: Uint8Array | string) => createHash("sha256").update(data).
 const seal = (shop: Shop, purpose: string, nonce: string, until: string) =>
   createHmac("sha256", shop.hookSecret).update(`prove:${purpose}:${nonce}:${until}`).digest("base64url");
 
-/** 目的（どの伺いを、どうするか）に結び付いた、15 分だけ使える合言葉。使うまでは何も保存しない。 */
+/** A challenge tied to its purpose (which request, which answer), good for 15 minutes. Nothing is stored until it is used. */
 export function challenge(shop: Shop, purpose: string): string {
   const nonce = newSecret("n");
   const until = String(Date.now() + LIVE_MS);
@@ -31,119 +35,172 @@ function spend(shop: Shop, purpose: string, text: string) {
   const right = Buffer.from(seal(shop, purpose, nonce, until));
   const given = Buffer.from(sign);
   if (right.length !== given.length || !timingSafeEqual(right, given) || !(Number(until) > Date.now()))
-    fail("unauthorized", "時間が経ったため、もう一度やり直してください");
+    failTo("expired", "unauthorized", "The challenge is not valid or has expired");
   const id = sha256(nonce);
-  if (shop.db.all("SELECT 1 FROM oauth WHERE id = ?", id).length) fail("unauthorized", "この確認は、もう使われています");
+  if (shop.db.all("SELECT 1 FROM oauth WHERE id = ?", id).length) failTo("used", "unauthorized", "The challenge has already been used");
   shop.db.all("INSERT INTO oauth(id,kind,body,expires_at) VALUES(?,'used','{}',?)", id, new Date(Number(until)).toISOString());
 }
 
-/** 端末からの答えのうち、登録と確認に共通する部分。場所、本人の確認が済んだこと、合言葉の順に見る。 */
-function inspect(shop: Shop, url: URL, purpose: string, type: "webauthn.get" | "webauthn.create", passkey: Data) {
+/** What registering and answering have in common: the place, that the person was verified, then the challenge. */
+function inspect(shop: Shop, url: URL, origins: readonly string[], purpose: string, type: "webauthn.get" | "webauthn.create", passkey: Data) {
   const clientData = decode(passkey.clientData);
   const authData = decode(passkey.authData);
   let client: Data = {};
   try {
     client = JSON.parse(clientData.toString()) as Data;
   } catch {
-    // 下の検査で断る
+    // Refused by the check below.
   }
   const present = 0x01;
   const verified = 0x04;
-  if (client.type !== type || client.origin !== url.origin || client.crossOrigin === true || authData.length < 37 ||
+  if (client.type !== type || !origins.includes(String(client.origin)) || client.crossOrigin === true || authData.length < 37 ||
     !authData.subarray(0, 32).equals(digest(url.hostname)) || (authData[32]! & present) === 0 || (authData[32]! & verified) === 0)
-    fail("unauthorized", "本人の確認ができませんでした");
+    failTo("unproven", "unauthorized", "The person could not be verified");
   spend(shop, purpose, decode(client.challenge).toString());
   return { clientData, authData };
 }
 
-/** 登録した端末の署名を確かめ、誰かを返す。 */
-export function proven(shop: Shop, url: URL, purpose: string, passkey: unknown): Actor {
-  if (!passkey || typeof passkey !== "object") return fail("unauthorized", "本人の確認が必要です");
+/** Checks the signature of a registered device and says whose it is. origins are the sites it may be made on. */
+export function proven(shop: Shop, url: URL, purpose: string, passkey: unknown, origins: readonly string[] = [url.origin]): Actor {
+  if (!passkey || typeof passkey !== "object") return failTo("unproven", "unauthorized", "A passkey is required");
   const p = passkey as Data;
   const known = shop.passkey(String(p.id), url.hostname);
-  if (!known) return fail("unauthorized", "この端末は、まだ登録されていません");
-  const { clientData, authData } = inspect(shop, url, purpose, "webauthn.get", p);
+  if (!known) return failTo("unregistered", "unauthorized", "This device is not registered");
+  const { clientData, authData } = inspect(shop, url, origins, purpose, "webauthn.get", p);
   const key = createPublicKey({ key: Buffer.from(known.publicKey, "base64url"), format: "der", type: "spki" });
   if (!createVerify("SHA256").update(Buffer.concat([authData, digest(clientData)])).verify(key, decode(p.signature)))
-    return fail("unauthorized", "本人の確認ができませんでした");
+    return failTo("unproven", "unauthorized", "The person could not be verified");
   return known.actor;
 }
 
 function register(shop: Shop, url: URL, secret: string, member: Actor, passkey: Data) {
-  const { authData } = inspect(shop, url, `join:${member.id}`, "webauthn.create", passkey);
+  const { authData } = inspect(shop, url, [url.origin], `join:${member.id}`, "webauthn.create", passkey);
   const id = String(passkey.id);
   const length = authData.length > 55 ? authData.readUInt16BE(53) : 0;
-  if (!length || authData.subarray(55, 55 + length).toString("base64url") !== id) fail("invalid", "端末からの返事が読めません");
+  if (!length || authData.subarray(55, 55 + length).toString("base64url") !== id) failTo("device", "invalid", "The reply from the device could not be read");
   try {
     const key = createPublicKey({ key: decode(passkey.publicKey), format: "der", type: "spki" });
     if (!["ec", "rsa"].includes(key.asymmetricKeyType ?? "")) throw new Error("type");
   } catch {
-    fail("invalid", "この端末の種類には、まだ対応していません");
+    failTo("device", "invalid", "This kind of key is not supported");
   }
-  return shop.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: "端末" }, secret);
+  return shop.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: "device" }, secret);
 }
 
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers } });
+const script = (body: string) =>
+  new Response(body, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } });
 
-export async function handlePerson(shop: Shop, request: Request, url: URL, read: () => Promise<unknown>): Promise<Response | null> {
+/** What a page needs to show one request. docs/pages.md describes it; keep the two in step. */
+function shown(shop: Shop, url: URL, id: string, person: Actor | null, speak: Voice) {
+  const slip = shop.slip(id, person);
+  const waiting = slip.state === "waiting";
+  return {
+    id: slip.id,
+    state: slip.state,
+    lang: speak.lang,
+    shop: slip.shop.name,
+    from: speak.t(slip.by.kind === "agent" ? "fromAi" : "from", { name: slip.by.name, time: moment(slip.at, slip.shop.timezone, speak) }),
+    reason: slip.reason,
+    ...view(slip, speak),
+    hidden: slip.hidden,
+    session: slip.session ? lasting(slip.session, speak) : null,
+    registered: shop.hasPasskeys(url.hostname),
+    ...(waiting ? { changes: slip.changes } : {}),
+    ...(slip.problem ? { problem: slip.problem } : {}),
+  };
+}
+
+export async function handlePerson(shop: Shop, request: Request, url: URL, read: () => Promise<unknown>, pages: Pages): Promise<Response | null> {
   const path = url.pathname;
-  if (path === "/person.js" && request.method === "GET")
-    return new Response(PERSON, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" } });
+  const get = request.method === "GET";
+  if (path === "/person.js" && get) return script(PERSON);
+  if (path === "/confirm.js" && get) return script(CONFIRM);
+  // Lets a passkey made here be used on the other sites the installer named.
+  if (path === "/.well-known/webauthn" && get && pages.origins?.length) return json({ origins: [url.origin, ...pages.origins] });
 
-  if (path === "/join") {
-    if (request.method === "GET") return page("端末の登録", "<p>読み込んでいます…</p>", { name: "join" });
-    if (request.method !== "POST") return null;
+  const id = /^\/ask\/([\w-]+)$/.exec(path)?.[1];
+  if (!id && path !== "/join") return null;
+  const accept = request.headers.get("Accept-Language");
+  const speak = voice(accept, pages.languages);
+  const from = request.headers.get("Origin") ?? "";
+  const origins = [url.origin, ...(pages.origins ?? [])];
+  const cors: Record<string, string> = id && pages.origins?.includes(from) ? { "Access-Control-Allow-Origin": from, Vary: "Origin" } : {};
+  if (get) {
+    if (id && pages.ask) return pages.ask(request, id);
+    return page(speak.t(id ? "confirmTitle" : "joinTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: id ? "ask" : "join", speak, pages });
+  }
+  if (request.method !== "POST") return null;
+  try {
+    return json(id ? await decide(id) : await join(), 200, cors);
+  } catch (e) {
+    if (!(e instanceof BantoError)) throw e;
+    const { error } = e.toJSON();
+    const own = e.say ? speak.all[`error_${e.say}` as keyof Messages] : undefined;
+    return json({ error: { ...error, message: own ? speak.t(`error_${e.say}` as keyof Messages, { reason: error.message }) : error.message } }, e.status, cors);
+  }
+
+  async function join() {
     const input = (await read()) as Data;
     const secret = String(input.key ?? "");
     const { actor, scope } = shop.authenticate(secret);
-    if (actor.kind !== "person" || !["all", "join"].includes(scope)) return fail("forbidden", "端末を登録できるのは、人の鍵か招待だけです");
-    if (input.passkey) return json(register(shop, url, secret, actor, input.passkey as Data));
-    return json({ name: actor.name, shop: shop.blueprint.name, user: digest(`${url.hostname}:${actor.id}`).toString("base64url"), challenge: challenge(shop, `join:${actor.id}`) });
+    if (actor.kind !== "person" || !["all", "join"].includes(scope)) return failTo("joinPerson", "forbidden", "Only a person's key or an invitation can register a device");
+    shop.speaks(actor.id, accept);
+    if (input.passkey) return register(shop, url, secret, actor, input.passkey as Data);
+    return { name: actor.name, shop: shop.blueprint.name, user: digest(`${url.hostname}:${actor.id}`).toString("base64url"), challenge: challenge(shop, `join:${actor.id}`) };
   }
 
-  const id = /^\/ask\/([\w-]+)$/.exec(path)?.[1];
-  if (!id) return null;
-  if (request.method === "GET") return page("確認", "<p>読み込んでいます…</p>", { name: "ask" });
-  if (request.method !== "POST") return null;
-  const input = (await read()) as Data;
-  const answer = input.answer;
-  if (answer === undefined)
-    return json({ ...shop.slip(id, null), challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(shop, `${id}:${a}`)])) });
-  if (answer !== "view" && answer !== "approve" && answer !== "decline") return fail("invalid", "answer が正しくありません");
-  const person = proven(shop, url, `${id}:${answer}`, input.passkey);
-  if (answer === "view") return json({ ...shop.slip(id, person), full: true });
-  const note = typeof input.note === "string" && input.note ? { note: input.note.slice(0, 500) } : {};
-  const done = shop.decide(person, { id, approve: answer === "approve", ...note }, "faceId");
-  if (answer === "approve") shop.startAfter(id, person);
-  return json({ state: done.state, ...(done.result ? { result: linked(done.result as Data, url.origin) } : {}) });
+  async function decide(id: string) {
+    const input = (await read()) as Data;
+    const answer = input.answer;
+    if (answer === undefined)
+      return { ...shown(shop, url, id, null, speak), site: url.hostname, challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(shop, `${id}:${a}`)])) };
+    if (answer !== "view" && answer !== "approve" && answer !== "decline") return fail("invalid", "answer must be view, approve or decline");
+    const person = proven(shop, url, `${id}:${answer}`, input.passkey, origins);
+    shop.speaks(person.id, accept);
+    if (answer === "view") return { ...shown(shop, url, id, person, speak), full: true };
+    const note = typeof input.note === "string" && input.note ? { note: input.note.slice(0, 500) } : {};
+    const done = shop.decide(person, { id, approve: answer === "approve", ...note }, "faceId");
+    if (answer === "approve") shop.startAfter(id, person);
+    return { state: done.state, ...(done.result ? { result: linked(done.result as Data, url.origin) } : {}) };
+  }
 }
 
 export const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function page(title: string, body: string, options: { name?: "ask" | "join" | "connect"; status?: number; target?: URL } = {}): Response {
-  const { name, status = 200, target } = options;
+const STYLE = `:root{--paper:#fdfdfb;--back:#e6e9e4;--ink:#1c2126;--dim:#626a72;--line:#d4d8d3;--main:#1c3557;--on-main:#fff;--alert:#bf3a20;--radius:14px;--font:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+@media(prefers-color-scheme:dark){:root{--paper:#1b2026;--back:#101418;--ink:#e8eae7;--dim:#9ba4ad;--line:#343b43;--main:#2f5b91;--alert:#f0826a}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--back);color:var(--ink);font:16px/1.7 var(--font);overflow-wrap:anywhere}
+main{background:var(--paper);width:min(460px,calc(100vw - 24px));margin:12px;padding:26px 24px max(24px,env(safe-area-inset-bottom));border-radius:var(--radius)}
+h1{font-size:23px;line-height:1.4;margin:2px 0 4px;text-wrap:balance}h2{font-size:15px;margin:0 0 6px}p{margin:8px 0;text-wrap:pretty}ul{padding-left:1.2em;font-size:15px}
+.logo{display:block;max-width:160px;max-height:44px;margin:0 0 16px}.shop,.sub{color:var(--dim);font-size:14px;margin:0}a{color:inherit}
+.key{margin:20px 0 4px;display:grid;gap:12px}.key dt{font-size:14px}.key dd{font-size:32px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums}.key del{font-size:18px;font-weight:400}
+.reason{margin:18px 0 4px;padding:2px 0 2px 14px;border-left:3px solid var(--line)}section{border-top:1px solid var(--line);padding:14px 0 6px;margin-top:16px}
+dl{display:grid;grid-template-columns:minmax(76px,max-content) 1fr;gap:4px 16px;margin:0}dl.key{grid-template-columns:1fr;gap:0}dt{color:var(--dim);font-size:15px}dd{margin:0;white-space:pre-wrap}
+del{color:var(--dim);margin-right:8px}ins{text-decoration:none;font-weight:650}.stamps{margin-top:10px;font-size:13px}
+input:not([type=hidden]){display:block;width:100%;padding:11px 12px;margin-top:4px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}label{display:block;font-size:14px}.note{margin-top:20px!important}
+.row{display:flex;gap:10px;margin-top:16px}button,.button{flex:1;font:inherit;min-height:48px;padding:8px 16px;border:1px solid var(--line);background:none;color:inherit;border-radius:10px;cursor:pointer;text-align:center;text-decoration:none}.go{background:var(--main);color:var(--on-main);border-color:var(--main);font-weight:650}button:disabled{opacity:.5}
+.after{margin-top:14px;font-size:13px;line-height:1.6}.after+.after{margin-top:6px}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}.bad{color:var(--alert)}.bad:empty{display:none}.done{font-size:18px}code{display:block;font:14px/1.6 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:8px;padding:10px 12px}summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:16px}`;
+
+/** Words the script on the page needs. JSON inside HTML, so "<" must not close the element. */
+const words = (speak: Voice) => JSON.stringify(speak.all).replace(/</g, "\\u003c");
+
+export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect"; status?: number; target?: URL }): Response {
+  const { name, status = 200, target, speak, pages } = options;
   const action = target ? ` ${target.host ? target.origin : target.protocol}` : "";
+  // Pictures and fonts from elsewhere are allowed only when the installer added their own look.
+  const own = pages.css || pages.logo ? " https: data:" : "";
   return new Response(
-    `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><title>${title}</title>
-<style>:root{--paper:#fdfdfb;--back:#e6e9e4;--ink:#1c2126;--dim:#636b73;--line:#d4d8d3;--ai:#1c3557;--shu:#bf3a20}
-@media(prefers-color-scheme:dark){:root{--paper:#1b2026;--back:#101418;--ink:#e8eae7;--dim:#9ba4ad;--line:#343b43;--ai:#2f5b91;--shu:#f0826a}}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--back);color:var(--ink);font:16px/1.75 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow-wrap:anywhere}
-main{background:var(--paper);width:min(460px,calc(100vw - 24px));margin:12px;padding:26px 24px max(24px,env(safe-area-inset-bottom));border-radius:14px}
-h1{font-size:22px;line-height:1.4;margin:0 0 4px}h2{font-size:15px;margin:0 0 6px}p{margin:8px 0}ul{padding-left:1.2em;font-size:15px}
-.shop,.sub{color:var(--dim);font-size:14px;margin:0}.end{margin-top:18px;text-align:center}a{color:inherit}
-.reason{margin:16px 0;font-size:17px}section{border-top:1px solid var(--line);padding:14px 0 6px;margin-top:14px}
-dl{display:grid;grid-template-columns:minmax(76px,max-content) 1fr;gap:4px 16px;margin:0}dt{color:var(--dim);font-size:15px}dd{margin:0;white-space:pre-wrap}
-del{color:var(--dim);margin-right:8px}ins{text-decoration:none;font-weight:650}
-input:not([type=hidden]){display:block;width:100%;padding:11px 12px;margin-top:4px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}label{display:block;font-size:14px}
-.row{display:flex;gap:10px;margin-top:16px}button{flex:1;font:inherit;min-height:48px;padding:8px 16px;border:1px solid var(--line);background:none;color:inherit;border-radius:10px;cursor:pointer}.go{background:var(--ai);color:#fff;border-color:var(--ai);font-weight:650}button:disabled{opacity:.5}
-:focus-visible{outline:3px solid var(--ai);outline-offset:2px}.bad{color:var(--shu)}.bad:empty{display:none}.done{font-size:18px}code{display:block;font:14px/1.6 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:8px;padding:10px 12px}summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:16px}</style>
-<body data-page="${name ?? ""}"><main>${body}</main>${name ? '<script src="/person.js" defer></script>' : ""}</body></html>`,
+    `<!doctype html><html lang="${escape(speak.lang)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><title>${escape(title)}</title>
+<style>${STYLE}</style>${pages.css ? `<style>${pages.css.replace(/<\//g, "<\\/")}</style>` : ""}
+<body data-page="${name ?? ""}">${`<main>${pages.logo ? `<img class="logo" src="${escape(pages.logo.src)}" alt="${escape(pages.logo.alt)}">` : ""}<div id="page">${body}</div></main>`}${name ? `<script type="application/json" id="words">${words(speak)}</script><script type="module" src="/person.js"></script>` : ""}</body></html>`,
     {
       status,
       headers: {
-        "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
+        "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Vary: "Accept-Language", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'${own ? " https:" : ""};${own ? ` img-src${own}; font-src${own};` : ""} form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
       },
     },
   );

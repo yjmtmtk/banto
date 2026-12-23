@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { newSecret, sha256 } from "./ids.ts";
 import { challenge as prove, escape, page, proven } from "./person.ts";
+import { lasting, voice } from "./messages.ts";
+import type { Pages } from "./pages.ts";
 import type { Shop } from "./shop.ts";
-import { span } from "./time.ts";
 import type { Data } from "./types.ts";
 
 /**
@@ -43,7 +44,7 @@ function read(shop: Shop, kind: string, secret: string): Data | null {
   return row ? (JSON.parse(String(row.body)) as Data) : null;
 }
 
-export async function handleOauth(shop: Shop, request: Request, url: URL): Promise<Response | null> {
+export async function handleOauth(shop: Shop, request: Request, url: URL, pages: Pages): Promise<Response | null> {
   const issuer = url.origin;
   const path = url.pathname;
   if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp")
@@ -76,15 +77,19 @@ export async function handleOauth(shop: Shop, request: Request, url: URL): Promi
 
   if (path === "/oauth/authorize" && (request.method === "GET" || request.method === "POST")) {
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : url.searchParams;
+    const accept = request.headers.get("Accept-Language");
+    const speak = voice(accept, pages.languages);
+    const t = (...args: Parameters<typeof speak.t>) => escape(speak.t(...args));
+    const wrong = (why: "connectUnknown" | "connectMethod") => page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t(why)}</p>`, { status: 400, speak, pages });
     const clientId = form.get("client_id") ?? "";
     const redirect = form.get("redirect_uri") ?? "";
     const client = read(shop, "client", clientId);
     // 宛先が確かめられないうちは、そこへ何も送らない。
     if (!client || !redirectable(redirect) || !(client.uris as string[]).some((u) => matches(u, redirect)))
-      return page("つなげません", `<h1>つなげません</h1><p>このアプリは、まだ登録されていないか、戻り先が登録と違います。アプリの側で、接続をやり直してください。</p>`, { status: 400 });
+      return wrong("connectUnknown");
     const challenge = form.get("code_challenge") ?? "";
     if (form.get("response_type") !== "code" || form.get("code_challenge_method") !== "S256" || !/^[\w-]{43}$/.test(challenge))
-      return page("つなげません", "<h1>つなげません</h1><p>アプリの接続の方式（PKCE S256）が合いません。</p>", { status: 400 });
+      return wrong("connectMethod");
     const back = (values: Record<string, string>) => {
       const to = new URL(redirect);
       for (const [k, v] of Object.entries({ ...values, iss: issuer })) to.searchParams.set(k, v);
@@ -99,25 +104,27 @@ export async function handleOauth(shop: Shop, request: Request, url: URL): Promi
         const passkey = form.get("passkey");
         const { actor, scope } = passkey ? { actor: proven(shop, url, `connect:${challenge}`, JSON.parse(passkey)), scope: "all" } : shop.authenticate((form.get("key") ?? "").trim());
         if (scope !== "all") throw new Error("scope");
+        shop.speaks(actor.id, accept);
         const code = newSecret("code");
         put(shop, "code", code, { member: actor.id, proven: !!passkey, client: clientId, name: client.name, redirect, challenge }, CODE_MS);
         return back({ code });
       } catch {
-        notice = "本人だと確かめられませんでした。もう一度お試しください。";
+        notice = t("connectFailed");
       }
     }
     const keep = ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state"]
       .map((n) => (form.get(n) === null ? "" : `<input type="hidden" name="${n}" value="${escape(form.get(n)!)}">`)).join("");
+    const days = lasting(`${KEY_DAYS}d`, speak);
     return page(
-      "AI をつなぐ",
-      `<h1>AI をつなぐ</h1><p><b>${escape(String(client.name))}</b> が「${escape(shop.blueprint.name)}」につなごうとしています。</p>
-       <p class="sub">戻り先: ${escape(new URL(redirect).host || new URL(redirect).protocol)}</p>
-       <ul><li>できることは、あなたの役割の範囲までです。</li><li>つないだ AI が、伺いを認めることはできません。</li>${device && shop.sessionMs ? `<li>本人の確認をしてつなぐと、${span(shop.sessionMs)}は、確認に会話の中で答えられます。</li>` : ""}<li>接続は ${KEY_DAYS} 日で切れます。いつでも止められます。</li></ul>
+      speak.t("connectTitle"),
+      `<h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: String(client.name), shop: shop.blueprint.name })}</p>
+       <p class="sub">${t("connectBack", { host: new URL(redirect).host || new URL(redirect).protocol })}</p>
+       <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${device && shop.sessionMs ? `<li>${t("connectSession", { time: lasting(shop.sessionText, speak) })}</li>` : ""}<li>${t("connectDays", { days })}</li></ul>
        <p class="bad" role="alert">${notice}</p><form method="post" action="/oauth/authorize">${keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes">
-       ${device ? `<div class="row"><button type="button" class="go" data-prove="${prove(shop, `connect:${challenge}`)}">本人の確認をして、つなぐ</button></div><details><summary>鍵でつなぐ</summary>` : ""}
-       <label>あなたの鍵<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
-       <div class="row"><button${device ? "" : ' class="go"'}>鍵でつなぐ</button></div>${device ? "</details>" : ""}</form>`,
-      { name: "connect", target: new URL(redirect) },
+       ${device ? `<div class="row"><button type="button" class="go" data-prove="${prove(shop, `connect:${challenge}`)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
+       <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
+       <div class="row"><button${device ? "" : ' class="go"'}>${t("connectKey")}</button></div>${device ? "</details>" : ""}</form>`,
+      { name: "connect", target: new URL(redirect), speak, pages },
     );
   }
 

@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS blueprints (
 );
 CREATE TABLE IF NOT EXISTS members (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, kind TEXT NOT NULL,
-  disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+  disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, lang TEXT
 );
 CREATE TABLE IF NOT EXISTS keys (
   id TEXT PRIMARY KEY, member TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, label TEXT, scope TEXT NOT NULL,
@@ -60,7 +60,7 @@ export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys
 export function createSystem(db: Db) {
   db.tx(() => {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
-    for (const [name, column, type] of [["files", "used", "INTEGER"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["asks", "proof", "TEXT"]] as const)
+    for (const [name, column, type] of [["files", "used", "INTEGER"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["asks", "proof", "TEXT"], ["members", "lang", "TEXT"]] as const)
       if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} ${type}`);
   });
 }

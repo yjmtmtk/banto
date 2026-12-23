@@ -3,6 +3,8 @@ export { BantoError, type ErrorCode } from "./errors.ts";
 export { type Backend, type Blobs, handle, work } from "./http.ts";
 export { handleMcp } from "./mcp.ts";
 export { fileBlobs, openDb, openLocal, serve } from "./node.ts";
+export type { Language, Messages } from "./messages.ts";
+export { PAGES, type Pages } from "./pages.ts";
 export { available, call, inputSchema } from "./ops.ts";
 export type { AnyPlugin, Host, Plugin, PluginChange } from "./plugin.ts";
 export { PLUGINS } from "./plugins.ts";

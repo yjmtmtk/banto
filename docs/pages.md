@@ -1,0 +1,109 @@
+# The pages people see
+
+[日本語](ja/pages.md)
+
+Banto opens a page in three cases only: one confirmation (`/ask/<id>`), registering a device (`/join`), and connecting an AI (`/oauth/authorize`). Whoever runs Banto can change them **in code**. They never come from the blueprint, so an AI cannot restyle, by conversation, the page a person trusts.
+
+With nothing set, you get the standard pages, in light and dark, in English or Japanese.
+
+## Change the look
+
+Edit `src/pages.ts`:
+
+```ts
+export const PAGES: Pages = {
+  logo: { src: "https://example.com/logo.svg", alt: "Indigo House" },
+  css: ":root { --main: #0b6e4f; --radius: 4px; --font: Georgia, serif }",
+};
+```
+
+If you start Banto from your own code, pass the same object: `serve(local, { pages })` on Node, or extend `BantoShop` and set `pages` on Cloudflare.
+
+| Variable | What it colours |
+|---|---|
+| `--main` `--on-main` | The main button, and the text on it |
+| `--paper` `--back` | The card, and what is behind it |
+| `--ink` `--dim` `--line` | Text, quiet text, rules |
+| `--alert` | Problems |
+| `--radius` `--font` | Corners, typeface |
+
+Dark colours apply under `prefers-color-scheme: dark`. If you set colours, set both. Pictures, fonts and styles may come from any `https:` address once you set `logo` or `css`. Scripts may not.
+
+## Add a language
+
+The page follows the language of the person's device. A question inside a conversation uses the language that person last used on a page. Anything missing falls back to English.
+
+```ts
+export const PAGES: Pages = {
+  languages: { fr: { approve: "Approuver", decline: "Refuser" } },
+};
+```
+
+The entries are listed in [`src/messages.ts`](../src/messages.ts). Dates and numbers follow the language. Labels in the blueprint are shown as the shop wrote them.
+
+## Replace the confirmation page
+
+`ask` returns your own page for `/ask/<id>`. Load `/confirm.js` in it:
+
+```ts
+export const PAGES: Pages = {
+  ask: () => new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }),
+};
+```
+
+```html
+<h1></h1><dl></dl><button>OK</button>
+<script type="module">
+  import { open } from "/confirm.js";
+  const request = await open(location.href);
+  document.querySelector("h1").textContent = request.view.title;
+  document.querySelector("button").onclick = async () => {
+    await request.approve();           // asks for Face ID, then answers
+    location.reload();
+  };
+</script>
+```
+
+`request.view` holds what to show. Every value is text. Put it in with `textContent`, never as HTML.
+
+| Name | What it is |
+|---|---|
+| `state` | `waiting`, `approved`, `declined` or `failed` |
+| `title` `from` `reason` `shop` | The heading, who asked and when, the reason the AI gave, the shop |
+| `key` | Values the confirmation is about, such as the amount. Show these large |
+| `sections` | `{ title, rows, note }`. Each row is `{ label, before, after }`, where `null` means there is none |
+| `stamps` | Rows that only record the current time |
+| `changes` | The same changes as raw data |
+| `hidden` | `true` when part of it is not shown to the one who asked. Call `request.reveal()` first |
+| `session` | How long this approval lets the person answer in the conversation, or `null` |
+| `registered` | Whether any device is registered here. If not, link to `/join?next=/ask/<id>` |
+| `result` | After approval. A new key or invitation is here, once |
+
+`approve({ note })`, `decline({ note })` and `reveal()` throw when refused. Show `error.message`, or for `NotAllowedError` (the person cancelled, or this device is not registered) a link to `/join`. Set your own security headers on the page, and do not let other sites frame it.
+
+What you cannot change: the shop checks the passkey itself, ties it to this request and this answer, and refuses if the data has changed so that the result would differ. A page you build can show things badly, but it cannot approve on its own. The person decides from what it shows, so show all of `key`, `sections` and `hidden`.
+
+## Answer from your own app
+
+Name the sites in code, then use `/confirm.js` from there:
+
+```ts
+export const PAGES: Pages = { origins: ["https://app.example.com"] };
+```
+
+```js
+import { open } from "https://your-shop.example/confirm.js";
+const request = await open("https://your-shop.example/ask/ask_…");
+```
+
+A passkey belongs to the shop's host name. That decides what works:
+
+| Where your screen is | Works? |
+|---|---|
+| On the shop's own host, by `ask` or a reverse proxy | Yes, in every browser with passkeys |
+| On another site named in `origins`, subdomains included | In browsers with Related Origin Requests: Chrome and Safari. Not in Firefox as of January 2026. Offer the shop's link as well |
+| On a site not named in `origins` | No. The shop refuses the signature |
+| In an iframe | No. Another page could be laid over the button. Open the link instead |
+| In a native app | Open the link in the system browser. Native passkey APIs have not been tried |
+
+Another site also needs the shop on `https` and the standard port, because browsers read `https://<shop>/.well-known/webauthn` (Banto serves it). Chrome uses at most five different site names from that list. Registering a device always happens on the shop's own page.

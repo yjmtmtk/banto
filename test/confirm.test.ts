@@ -24,7 +24,7 @@ async function store(run: (t: {
   const web = await serve(local, { every: 1e8 });
   const clients: Client[] = [];
   const send = async (path: string, body: unknown, key?: string) =>
-    (await (await fetch(path.startsWith("http") ? path : web.url + path, { method: "POST", headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) })).json()) as any;
+    (await (await fetch(path.startsWith("http") ? path : web.url + path, { method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": "ja-JP,ja;q=0.9,en;q=0.8", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) })).json()) as any;
   try {
     call(shop, owner, "apply", { blueprint: preset("booking") });
     const session = (call(shop, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 99, price: 5500 } }) as any).record.id;
@@ -71,14 +71,14 @@ test("はじめの 1 度だけ端末で確かめ、あとは会話の中の答�
   assert.ok(second.confirmed);
   assert.equal(t.seen.length, 2);
   assert.equal(t.seen[1]!.mode, "form");
-  assert.match(t.seen[1]!.message, /予約を取り消す。.*「田中」.*返金額.*11,000/);
+  assert.match(t.seen[1]!.message, /^「田中」の予約を取り消す。返金額: 11,000 円。状態: 「申し込み」から「取り消し」に。/);
   const last = (call(t.shop, owner, "journal", { limit: 10 }) as any).entries;
   assert.deepEqual(last.filter((e: any) => e.op === "run.cancel_booking").map((e: any) => [e.proof, e.approvedBy, e.viaAi]), [["chat", "owner", true], ["faceId", "owner", true]]);
   assert.equal(last.filter((e: any) => e.op === "start_session").length, 1);
 
   // 役割の変更も、開いている間は会話で済む。
   assert.ok((await ai("apply", { patch: { roles: { staff: { undo: true } } } })).confirmed);
-  assert.match(t.seen.at(-1)!.message, /roles\.staff を変える: undo を なし から true に/);
+  assert.match(t.seen.at(-1)!.message, /役割「受付」（staff）を変える: 取り消す: なしから「許す」に/);
   assert.equal(t.seen.at(-1)!.mode, "form");
   // 本人を確かめる決まりを緩めるときと、鍵を作るときは、いつも端末で。
   assert.ok((await ai("apply", { patch: { session: "3d" } })).confirmed);
@@ -166,9 +166,75 @@ test("尋ねる文は店が作り、よその人の書いた値で、文のふ�
   await ai("cancel_booking", { id, refund: 11000 });
   const { message } = t.seen.at(-1)!;
   assert.equal(/[\n\u202e]/.test(message), false);
-  assert.match(message, /「佐藤'。 返金額 0 円。 '」/);
+  assert.match(message, /^「佐藤'。 返金額 0 円。'」の予約を取り消す。返金額: 11,000 円。/);
   // 長くて読みきれないものは、ページで見てもらう。
   await ai("apply", { patch: { roles: { helper: { label: "手伝い" } } } });
   await ai("apply", { patch: { roles: { helper: { can: { bookings: true }, description: "あ".repeat(2000) } } } });
   assert.equal(t.seen.at(-1)!.mode, "url");
 }));
+
+test("the page and the question follow the person's language, and fall back to English", () => store(async (t) => {
+  const { voice, lasting } = await import("../src/messages.ts");
+  assert.equal(voice("fr-CA,fr;q=0.9").lang, "en");
+  assert.equal(voice("fr;q=0.9, ja;q=0.5").lang, "ja");
+  assert.equal(voice("<script>,en-GB").locale, "en-GB");
+  assert.equal(voice("fr", { fr: { approve: "Approuver" } }).t("approve"), "Approuver");
+  assert.equal(voice("fr", { fr: { approve: "Approuver" } }).t("decline"), "Decline");
+  assert.deepEqual([lasting("1h", voice("en")), lasting("8h", voice("ja"))], ["1 hour", "8 時間"]);
+  const ja = voice("ja").all as Record<string, string>;
+  for (const [name, text] of Object.entries(voice("en").all))
+    assert.deepEqual(new Set(ja[name]!.match(/\{\w+\}/g)), new Set(text.match(/\{\w+\}/g)), name);
+
+  const ai = await t.connect(t.key, () => ({ action: "cancel" }));
+  const { asked } = await ai("cancel_booking", { id: t.book(), refund: 11000 });
+  const read = async (lang: string) => (await (await fetch(asked.url, { method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": lang }, body: "{}" })).json()) as any;
+  const [en, jp] = [await read("en-US"), await read("ja")];
+  assert.deepEqual([en.title, jp.title], ["予約を取り消す: “田中”", "「田中」の予約を取り消す"]);
+  assert.deepEqual(jp.key, [{ label: "返金額", before: null, after: "11,000 円" }]);
+  assert.equal(jp.sections[0].rows.some((r: any) => r.label === "返金額"), false, "what is shown large is not repeated");
+  assert.equal(jp.stamps[0].label, "取消日時");
+  const wrong = (await (await fetch(asked.url, { method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": "en" }, body: JSON.stringify({ answer: "approve", passkey: { id: "x" } }) })).json()) as any;
+  assert.deepEqual([wrong.error.code, wrong.error.message], ["unauthorized", "This device isn’t registered yet."]);
+}));
+
+test("whoever runs Banto can change how the pages look, replace them, and answer from their own site", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "banto-pages-"));
+  const local = openLocal(dir, true);
+  const app = "https://app.example.com";
+  const web = await serve(local, { every: 1e8, pages: { logo: { src: "https://example.com/logo.svg", alt: "Shop" }, css: ":root{--main:#0a7}</style><script>", origins: [app] } });
+  try {
+    call(local.shop, owner, "apply", { blueprint: preset("booking") });
+    const page = await fetch(`${web.url}/ask/ask_1`, { headers: { "Accept-Language": "en" } });
+    const html = await page.text();
+    assert.match(html, /<img class="logo" src="https:&#47;|<img class="logo" src="https:\/\/example/);
+    assert.ok(html.includes("--main:#0a7") && !html.includes("</style><script>"));
+    assert.match(page.headers.get("Content-Security-Policy")!, /script-src 'self'; .*img-src https: data:/);
+    assert.deepEqual(await (await fetch(`${web.url}/.well-known/webauthn`)).json(), { origins: [web.url, app] });
+
+    const secret = localKeys(dir).owner;
+    const send = async (path: string, body: unknown, origin = web.url) => {
+      const res = await fetch(web.url + path, { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify(body) });
+      return { allow: res.headers.get("Access-Control-Allow-Origin"), body: (await res.json()) as any };
+    };
+    const phone = device(web.url);
+    await send("/join", { key: secret, passkey: phone.create((await send("/join", { key: secret })).body.challenge) });
+    const session = (call(local.shop, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 99, price: 5500 } }) as any).record.id;
+    const id = (call(local.shop, owner, "book", { session, name: "田中", seats: 2 }) as any).made.booking.id;
+    const banto = { id: "banto", name: "番頭", role: "banto", kind: "agent" } as const;
+    const { asked } = call(local.shop, banto, "cancel_booking", { id, refund: 11000 }) as any;
+    const from = async (site: string) => {
+      const read = await send(`/ask/${asked.id}`, {}, site);
+      return { read, done: await send(`/ask/${asked.id}`, { answer: "approve", passkey: phone.get(read.body.challenges.approve, undefined, site) }, site) };
+    };
+    const evil = await from("https://evil.example");
+    assert.equal(evil.read.allow, null);
+    assert.equal(evil.done.body.error.code, "unauthorized", "a signature made on a site that was not named is refused");
+    const mine = await from(app);
+    assert.equal(mine.read.allow, app);
+    assert.equal(mine.done.body.state, "approved");
+  } finally {
+    await web.stop();
+    local.close();
+    rmSync(dir, { recursive: true });
+  }
+});

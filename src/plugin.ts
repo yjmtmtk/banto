@@ -47,7 +47,7 @@ export interface Host<C = Data> {
 }
 
 /** 芯の使っている場所。部品は受け持てない。 */
-export const CORE_PATH = /^\/(api|mcp|ask|join|oauth|files|health|person\.js|\.well-known)(\/|$)/;
+export const CORE_PATH = /^\/(api|mcp|ask|join|oauth|files|health|person\.js|confirm\.js|\.well-known)(\/|$)/;
 
 /** この店が使っている部品と、その設定。 */
 export const active = (plugins: readonly AnyPlugin[], bp: Blueprint) =>

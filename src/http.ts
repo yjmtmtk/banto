@@ -4,6 +4,7 @@ import { type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
 import { available, call, callAndWait, linked } from "./ops.ts";
 import { handlePerson } from "./person.ts";
+import { PAGES, type Pages } from "./pages.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
 import { PUBLIC, type Shop } from "./shop.ts";
 import type { Actor, Data } from "./types.ts";
@@ -21,6 +22,8 @@ export interface Backend {
   origin?: string;
   /** まだ開いていない店を、離れた場所から 1 度だけ開くための合言葉。 */
   setup?: string;
+  /** How the pages people see look. The default is src/pages.ts. */
+  pages?: Pages;
 }
 
 const JSON_MAX = 2 * 1024 * 1024;
@@ -121,7 +124,7 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
   }
 }
 
-async function route(request: Request, url: URL, { shop, blobs, origin, setup }: Backend): Promise<Response> {
+async function route(request: Request, url: URL, { shop, blobs, origin, setup, pages = PAGES }: Backend): Promise<Response> {
   const path = url.pathname;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (!CORE_PATH.test(path))
@@ -133,9 +136,9 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup }:
     return new Response(`${shop.blueprint.name}\n\nここは Banto（番頭）の店です。管理画面はありません。AI からつないで、会話で使います。\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   if (path === "/health") return json({ ok: true });
 
-  const person = await handlePerson(shop, request, url, () => readJson(request, 64 * 1024));
+  const person = await handlePerson(shop, request, url, () => readJson(request, 64 * 1024), pages);
   if (person) return person;
-  const oauth = await handleOauth(shop, request, url);
+  const oauth = await handleOauth(shop, request, url, pages);
   if (oauth) return oauth;
 
   const header = request.headers.get("Authorization");
@@ -168,6 +171,7 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup }:
     if (!known) return fail("unauthorized", "鍵が必要です");
     const extras: Extras = {
       base: url.origin,
+      languages: pages.languages,
       ...(blobs ? {
         upload: (actor: Actor, input: Data) => {
           const { name, type, text, base64 } = input as Record<string, unknown>;

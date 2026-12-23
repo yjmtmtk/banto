@@ -8,5 +8,5 @@ const write = (path: string, values: Record<string, string>) =>
     `// scripts/assets.ts が作るファイル。直接は直さない。\n${Object.entries(values).map(([name, from]) => `export const ${name} = ${JSON.stringify(read(from))};\n`).join("")}`,
   );
 
-write("src/assets.gen.ts", { PERSON: "web/person.js", GUIDE: "docs/blueprint.md" });
+write("src/assets.gen.ts", { PERSON: "web/person.js", CONFIRM: "web/confirm.js", GUIDE: "docs/blueprint.md" });
 write("src/plugins/site/assets.gen.ts", { EMBED: "web/banto.js", GUIDE: "docs/plugins/site.md" });

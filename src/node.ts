@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { type Blobs, handle, work } from "./http.ts";
 import type { AnyPlugin } from "./plugin.ts";
+import type { Pages } from "./pages.ts";
 import { PLUGINS } from "./plugins.ts";
 import { Shop } from "./shop.ts";
 import type { Db, SqlRow, SqlValue } from "./sql.ts";
@@ -106,7 +107,7 @@ export function localKeys(folder: string): { owner: string; banto: string; invit
 
 export async function serve(
   local: Pick<LocalShop, "shop" | "blobs">,
-  options: { port?: number; host?: string; publicUrl?: string; trustProxy?: boolean; every?: number } = {},
+  options: { port?: number; host?: string; publicUrl?: string; trustProxy?: boolean; every?: number; pages?: Pages } = {},
 ): Promise<{ url: string; server: Server; stop: () => Promise<void> }> {
   const host = options.host ?? "127.0.0.1";
   const server = createServer(async (req, res) => {
@@ -118,7 +119,7 @@ export async function serve(
       const body = req.method === "GET" || req.method === "HEAD" ? null : (Readable.toWeb(req) as unknown as ReadableStream);
       const request = new Request(new URL(req.url ?? "/", base), { method: req.method ?? "GET", headers, ...(body ? { body, duplex: "half" } : {}) } as RequestInit);
       const forwarded = options.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1)!.trim() : "";
-      const response = await handle(request, { ...local, origin: forwarded || (req.socket.remoteAddress ?? "") });
+      const response = await handle(request, { ...local, origin: forwarded || (req.socket.remoteAddress ?? ""), ...(options.pages ? { pages: options.pages } : {}) });
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body && req.method !== "HEAD") Readable.fromWeb(response.body as unknown as NodeStream).pipe(res);
       else res.end();
