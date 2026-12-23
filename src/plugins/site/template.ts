@@ -20,6 +20,8 @@ const VOID = new Set("area base br col embed hr img input link meta source track
 const RAW = new Set(["script", "style", "textarea", "title"]);
 /** Shapes of an SVG end like this: <path d="…"/>. In <a href=/news/> the slash belongs to the value. */
 const ENDED = /(?:^|["'\s]|\s[^\s=]+)\/\s*$/;
+/** Deeper elements stand side by side here. They come out as they were written all the same. */
+const DEEP = 300;
 const ATTR = /([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
 
 export const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -78,7 +80,7 @@ export function parseHtml(source: string): Node[] {
         if (stop > at) element.children.push({ t: name === "title" || name === "textarea" ? "text" : "raw", s: source.slice(at, stop) });
         element.closed = true;
         at = close < 0 ? stop : source.indexOf(">", stop) + 1;
-      } else if (!VOID.has(name) && !ENDED.test(inside)) open.push(element);
+      } else if (!VOID.has(name) && !ENDED.test(inside) && open.length < DEEP) open.push(element);
     }
   }
   return root;
@@ -100,6 +102,8 @@ export const STYLES = ["date", "datetime", "time", "number", "file", "excerpt", 
 
 /** Within data-each="photos", {item.size} is the size of one of the photos. */
 const within = (path: string, each: string | undefined) => (each !== undefined && /^item(\.|$)/.test(path) ? each + path.slice(4) : path);
+/** photos.0 is the first of the photos. */
+const ONE_OF = /^(\w+)\.\d+(?=\.|$)/;
 
 export interface Hole {
   /** From the record on. Within data-each="photos", {item} is found as photos, with one. */
@@ -115,7 +119,7 @@ export function holes(nodes: Node[], around?: string): Hole[] {
   const found: Hole[] = [];
   let each = around;
   const add = (path: string, more: Partial<Hole> = {}) => {
-    const full = within(path, each);
+    const full = within(path, each).replace(ONE_OF, "$1");
     found.push({ path: full, ...(full === path ? {} : { as: "one" as const }), ...more });
   };
   const scan = (s: string) => {
@@ -159,7 +163,8 @@ export interface Context {
   base: string;
   /** How much what repeats may still add to the page. */
   room: { left: number };
-  list(collection: string, options: { id?: string; where?: string; sort?: string; limit?: number; expand: string[] }): { records: Data[]; html: string[]; labels: Labels };
+  /** null when the question was refused. That is not the same as nothing there. */
+  list(collection: string, options: { id?: string; where?: string; sort?: string; limit?: number; expand: string[] }): { records: Data[]; html: string[]; labels: Labels } | null;
   query(name: string): string;
 }
 
@@ -196,7 +201,7 @@ export function show(value: unknown, style: string | undefined, c: Pick<Context,
 }
 
 export const fill = (text: string, c: Context, encode: (value: string, style?: string) => string = (v) => v) =>
-  text.replace(HOLE, (_, path: string, style?: string) => encode(show(read(c.record, path), style, c, within(path, c.each)), style));
+  text.replace(HOLE, (_, path: string, style?: string) => encode(show(read(c.record, path), style, c, within(path, c.each).replace(ONE_OF, "$1")), style));
 
 /** Addresses of the workspace inside HTML made from Markdown, for a page that is somewhere else. */
 export const absolute = (html: string, base: string) => (base ? html.replace(/(\s(?:src|href)=")\/(?!\/)/g, `$1${base}/`) : html);
@@ -262,12 +267,13 @@ function element(e: Element, c: Context, single = false): string {
     const id = option("id");
     const limit = Number(option("limit"));
     const sort = option("sort");
-    const { records, html, labels } = c.list(attr(e, "data-banto")!, {
+    const found = c.list(attr(e, "data-banto")!, {
       ...(id === undefined ? {} : { id: id.startsWith("?") ? c.query(id.slice(1)) : id }),
       ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit > 0 ? { limit } : {}),
       expand: [...new Set([...(option("expand")?.split(",").map((x) => x.trim()) ?? []), ...expands(inner.children)])],
     });
-    const rest = e.children.filter((x) => x !== inner && (x.t !== "el" || !records.length || attr(x, "data-empty") === undefined));
+    const { records, html, labels } = found ?? { records: [], html: [], labels: {} };
+    const rest = e.children.filter((x) => x !== inner && (x.t !== "el" || (found && !records.length) || attr(x, "data-empty") === undefined));
     const { each: _, ...own } = c;
     const body = render(rest, c) + repeat(records, c, (record) => render(inner.children, { ...own, record, safe: html, labels }));
     return tag(e, filled(e, c, /^data-(banto|id|where|sort|limit|expand|if|each)$/i), body);

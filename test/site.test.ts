@@ -207,8 +207,8 @@ test("mistakes in what repeats show before publishing", () => {
   const plan = (html: string) => t.do(owner, "plan", { patch: { plugins: { site: { pages: { "/": { html: `<ul data-banto="tools"><template>${html}</template></ul>` } } } } } }) as { notes?: string[] };
   const bad = (html: string) => (refuses("invalid", () => plan(html)).details as { message: string }[]).map((d) => d.message).join();
   assert.match(bad(`<li data-each="name">{item}</li>`), /holds several/);
-  assert.match(bad(`<li data-each="sizes">{item.weight}</li>`), /there is no \{item\.weight\}/);
-  assert.match(bad(`<li data-each="tags">{item.nome}</li>`), /item\.nome/);
+  assert.match(bad(`<li data-each="sizes">{item.weight}</li>`), /there is no weight in one of sizes/);
+  assert.match(bad(`<li data-each="tags">{item.nome}</li>`), /there is no nome/);
   assert.match(bad(`<li>{sizes.size}</li>`), /data-each="sizes"/);
   assert.match(bad(`<li data-if="!prise">x</li>`), /no field prise/);
   assert.match(bad(`<li>{item}</li>`), /no field item/);
@@ -237,6 +237,10 @@ test("a site with a server of its own gets its HTML back with the data in, and n
   assert.equal((await draw(t, "{phone}", "/makers/phone/1")).status, 404);
   assert.equal((await draw(t, "x", `/tools/code/${encodeURIComponent("' or 1 == 1 or '")}`)).status, 404);
   assert.equal((await draw(t, "x", "/nothing/id/1")).status, 404);
+  // Whatever stands in the page, it is drawn or refused, never broken.
+  const nest = "<div>".repeat(60_000) + "{name}" + "</div>".repeat(60_000);
+  assert.equal((await draw(t, nest, "/tools/code/s1")).text, nest.replace("{name}", "Saw"));
+  assert.equal((await draw(t, '<b data-banto="tools"><template>{tags.0.name} {sizes.0.kind|label}</template></b>', "")).text, "<b>new Small </b>");
   assert.equal((await draw(t, "x".repeat(2_000_001))).status, 413);
 });
 
@@ -266,4 +270,37 @@ test("the guide's server for a site made with other tools works as written", asy
   assert.match(await get("/news/none"), /^404/);
   up = false;
   assert.equal(await get("/"), `200 ${files["/"]}`);
+});
+
+test("a list without an answer never says that nothing is there", async () => {
+  const t = open({ name: "x", collections: { posts: { fields: { no: { type: "number" }, text: { type: "text" } } }, hidden: { fields: { a: { type: "text" } } } }, plugins: { site: { pages: {
+    "/": { html: '<ul data-banto="posts" data-where="text == \'none\'"><template>{text}</template><li data-empty>Nothing</li></ul>' }, "/n/{no}": { of: "posts", html: "<b>{text}</b>" },
+  } } }, roles: { public: { can: { posts: "read" } } } });
+  t.do(owner, "create", { collection: "posts", data: { no: 12, text: "a" } });
+  assert.match((await visit(t, "/n/12")).text, /<b>a<\/b>/);
+  for (const other of ["/n/012", "/n/13", "/n/x"]) assert.equal((await visit(t, other)).status, 404);
+  assert.match((await visit(t, "/")).text, /Nothing/);
+  const list = '<ul data-banto="posts" data-where="text == \'none\'"><template>{text}</template><li data-empty>Nothing</li></ul>';
+  // Grown to 100,000 records, where every such list reads them all.
+  t.db.all("WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM k WHERE i<100000) INSERT INTO c_posts SELECT 'p'||i, version, created_at, created_by, updated_at, updated_by, deleted_at, data FROM c_posts, k");
+  t.advance(61_000);
+  const started = performance.now();
+  const many = await draw(t, list.repeat(60));
+  assert.equal(many.status, 413);
+  assert.match(many.text, /One page asks for more/);
+  assert.ok(performance.now() - started < 6000);
+  assert.equal((await draw(t, '<i data-banto="posts" data-limit="1"><template>{text}</template></i>'.repeat(40))).status, 200, "what stops after a page is quick, however many there are");
+  assert.equal((await draw(t, '<i data-banto="hidden"><template>{a}</template></i>')).status, 422);
+  assert.equal((await draw(t, '<i data-banto="posts" data-where="nope == 1"><template>{text}</template></i>')).status, 422);
+  // When all visitors together have asked for too much.
+  let busy = await draw(t, list);
+  for (let i = 0; i < 400 && busy.status === 200; i++) busy = await draw(t, list);
+  assert.equal(busy.status, 429);
+  assert.equal(busy.headers.get("Retry-After"), "60");
+  const page = await visit(t, "/");
+  assert.equal(page.status, 503);
+  assert.equal(page.headers.get("Cache-Control"), "no-store");
+  assert.ok(!page.text.includes("Nothing"));
+  t.advance(61_000);
+  assert.equal((await visit(t, "/")).status, 200);
 });

@@ -574,13 +574,28 @@ export function compile(source: string, s: Scope, within = false): string {
     if (!frame) return apart(() => beside(n, type, ordered, sure));
     if (n.t === "lit") return emit(stored(n, type === "either" ? writtenAs(String(n.v)) : type, ordered, sure));
     if (n.t === "call" && CHOICES.has(n.name)) return sized(n, call(n.name, n.args, type === "either" ? timed(n) ?? spoken(n) : type));
-    const own = type === "datetime" ? timed(n) : null;
-    if (own !== "date" && own !== "either") return emit(n);
+    const own = timed(n);
+    if (!own && type !== "date" && saysText(n)) {
+      // Only its value shows what it says: a day, a moment, a time by the clock of the workspace, or another word.
+      return once(emit(n), (value) => once(`strftime('%Y-%m-%dT%H:%M:%f',${value})`, (clock) =>
+        `CASE WHEN ${clock} IS NULL OR ${value} NOT GLOB '????-??-??*'${type === "datetime" ? "" : ` OR length(${value}) = 10`} THEN ${value} WHEN ${value} GLOB '*Z' OR ${value} GLOB '*[+-]??:??' THEN ${clock} || 'Z' ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${clock},${shift(s, clock, true)}) END`));
+    }
+    if (type !== "datetime" || (own !== "date" && own !== "either")) return emit(n);
     return once(emit(n), (value) => {
       const begins = `strftime('%Y-%m-%dT%H:%M:%fZ',${value},${shift(s, value, true)})`;
       return own === "date" ? begins : `CASE WHEN length(${value}) = 10 THEN ${begins} ELSE ${value} END`;
     });
   }
+
+  /** Whether it gives text that may say a time, such as a day and an hour joined, or what another service sent. */
+  const saysText = (n: Node, collection = s.row?.collection, vars = s.vars, depth = 0): boolean => {
+    if (n.t === "binary") return n.op === "&";
+    if (n.t === "call") return ["trim", "replace", "upper"].includes(n.name);
+    if (n.t !== "path") return false;
+    const { field, at } = fieldAt(n.path, s.blueprint, collection, vars);
+    if (field?.type === "formula") return depth <= COMPUTED_DEPTH && saysText(parse(field.expr), at, {}, depth + 1);
+    return field ? field.type === "text" : !isSystemField(n.path.at(-1)!);
+  };
 
   /** What a function takes as a time. */
   const time = (n: Node) => beside(n, "either", false);

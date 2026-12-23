@@ -35,7 +35,7 @@ import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./er
 import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
-import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
+import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
 import { BATCH, assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
@@ -303,6 +303,10 @@ const VISITOR_S = 1;
 const MEMBER_S = 10;
 /** All visitors together, in a minute. Simple questions go on. */
 const VISITORS_S = 15;
+/** One page, with all its lists. */
+const PAGE_S = 3;
+/** With fewer records, it does not matter whether a question reads them all. */
+const FEW_ROWS = 5000;
 /** Only the owner decides these, whatever else a role may approve. */
 const ASK_STATES = ["waiting", "approved", "declined", "withdrawn", "failed", "all"];
 const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
@@ -587,13 +591,35 @@ export class Workspace {
     const seconds = (records * (steps * 0.1 + walks * (0.7 + long * 0.0016))) / 1e6;
     if (!simple && seconds > (visitor ? VISITOR_S : MEMBER_S))
       fail("too_large", `This would take about ${Math.ceil(seconds)} seconds with the records in ${collection}, and everyone else would wait`, "Ask for less at once: fewer functions, or one part after the other. To find words, use search.");
-    if (visitor) {
-      const now = this.clock().getTime();
-      if (now - this.visitors.since >= 60_000) this.visitors = { since: now, seconds: 0 };
-      if ((this.visitors.seconds += seconds - counted) > VISITORS_S) fail("too_many", "Visitors have asked for a lot at once", "Try again in a minute, or ask for less.");
-    }
+    if (visitor) this.charge(actor, seconds - counted);
     return seconds;
   }
+
+  private charge(visitor: Actor, seconds: number) {
+    const now = this.clock().getTime();
+    if (now - this.visitors.since >= 60_000) this.visitors = { since: now, seconds: 0 };
+    if ((this.visitors.seconds += seconds) > VISITORS_S) fail("too_many", "Visitors have asked for a lot at once", "Try again in 60 seconds, or ask for less.");
+    if (visitor.visit && (visitor.visit.seconds += seconds) > PAGE_S)
+      fail("too_large", "One page asks for more than can be answered without keeping everyone else waiting", "Show fewer lists on it, or give the collection an index for what they filter and sort by.");
+  }
+
+  /** Counts what a visitor's question read when it found no index and went through all records. full says that it could stop before the end. */
+  private readAll(visitor: Actor, collection: string, sql: string, params: Params, full: boolean) {
+    const { records, length } = this.sizeOf(collection);
+    if (records < FEW_ROWS) return;
+    const key = `${this.rev}:${sql}`;
+    let plan = this.plans.get(key);
+    if (!plan) {
+      const steps = this.db.all(`EXPLAIN QUERY PLAN ${sql}`, ...(sql.includes("?1") ? [params.json] : [])).map((r) => String(r.detail));
+      const sorts = steps.some((s) => s.includes("TEMP B-TREE"));
+      plan = steps.some((s) => /^SCAN r\b/.test(s)) ? (sorts ? "all" : "until full") : sorts ? "many" : "few";
+      if (this.plans.size > 300) this.plans.clear();
+      this.plans.set(key, plan);
+    }
+    const part = plan === "all" || (plan === "until full" && !full) ? 1 : plan === "many" ? 0.3 : 0;
+    if (part) this.charge(visitor, (part * records * (0.7 + length * 0.0016)) / 1e6);
+  }
+  private readonly plans = new Map<string, "all" | "until full" | "many" | "few">();
 
   /** About how many records there are, and how long one is. It need not be exact, so it is looked up once a minute. */
   private sizeOf(collection: string): { records: number; length: number } {
@@ -727,7 +753,7 @@ export class Workspace {
 
   /** The one place that reads with permissions. Lists, single records, expanded references and the answer after a write all come through here. */
   private select(
-    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean; list?: boolean; only?: string[] | undefined; vars?: Record<string, Var> } = {},
+    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean; list?: boolean; limit?: number; only?: string[] | undefined; vars?: Record<string, Var> } = {},
   ): (Record_ & { $sort?: SqlValue[] })[] {
     const fields = this.collection(collection).fields;
     const all = this.readable(actor, collection);
@@ -753,7 +779,9 @@ export class Workspace {
     const chosen = `(SELECT r.*${extra} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order || " LIMIT -1"})`;
     const sorts = [...extra.matchAll(/ AS ("\$s\d+")/g)].map((m) => m[1]!);
     const columns = [...system.map((f) => `${column("r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), 'r.data AS "$data"', ...sorts];
-    const rows = this.query(`SELECT ${columns.join(", ")} FROM ${from(chosen)} r`, params);
+    const sql = `SELECT ${columns.join(", ")} FROM ${from(chosen)} r`;
+    const rows = this.query(sql, params);
+    if (options.limit !== undefined && actor.kind === "public") this.readAll(actor, collection, `SELECT 1 FROM ${chosen} r`, params, rows.length >= options.limit);
     return rows.map((row) => {
       const data = JSON.parse(String(row.$data)) as Data;
       const out: Record_ & { $sort?: SqlValue[] } = { id: String(row.id) };
@@ -848,7 +876,7 @@ export class Workspace {
         const order = keys.map((k, i) => `${k} ${sort[i]!.desc ? "DESC" : "ASC"}`).join(", ");
         return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}` };
       },
-      { html: html === true, list: true, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined, vars },
+      { html: html === true, list: true, limit: limit + 1, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined, vars },
     );
     const more = rows.length > limit;
     const records = rows.slice(0, limit);
@@ -874,7 +902,7 @@ export class Workspace {
 
   /**
    * What a page needs to show the answer, when html was asked for: which fields are HTML now, while the rest is to be treated as plain text,
-   * and the words people chose for the options of a field, by its path such as state, product.kind or sizes.colour.
+   * the words people chose for the options of a field, by its path such as state, product.kind or sizes.colour, and the zone its times are meant in.
    */
   private showing(actor: Actor, collection: string, expand: string[] = []) {
     const seen = (name: string) => {
@@ -891,7 +919,7 @@ export class Workspace {
     const own = seen(collection);
     collect(own);
     for (const [name, field] of own) if (field.type === "ref" && expand.includes(name) && this.grant(actor, field.to, "read")) collect(seen(field.to), `${name}.`);
-    return { html: own.filter(([, f]) => f.type === "markdown").map(([n]) => n), labels };
+    return { html: own.filter(([, f]) => f.type === "markdown").map(([n]) => n), labels, zone: this.zone };
   }
 
   summarize(actor: Actor, input: Data, vars: Record<string, Var> = {}) {
@@ -948,13 +976,13 @@ export class Workspace {
     const quick = where && !policy && !groups.length && columns.every((c) => c.startsWith("count(*)")) ? listed(where, s) : null;
     const chosen = ` WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}`;
     const source = shared.length ? `(SELECT r.*, ${shared.map((sql, i) => `${sql} AS "$m${i}"`).join(", ")} FROM ${table(collection)} r${chosen} LIMIT -1) r` : `${table(collection)} r`;
-    const rows = this.query(
+    const sql =
       `SELECT ${columns.join(", ")} FROM ` + (quick ?? `${source}${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")}${shared.length ? "" : chosen}`) +
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
-        ` LIMIT 1000`,
-      params,
-    );
+        ` LIMIT 1000`;
+    const rows = this.query(sql, params);
+    if (actor.kind === "public" && !quick) this.readAll(actor, collection, sql, params, false);
     return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, yesNo[i] && v !== null ? v === 1 : v]))) };
   }
 
@@ -1422,6 +1450,13 @@ export class Workspace {
    */
   private withDefaults(tx: Tx, fields: Record<string, Field>, data: Data, on: { collection: string; id?: string } | null): Data {
     const out = { ...data };
+    // Defaults look at the others as they will be stored: a time by the clock of the workspace is a moment by then, and "3" from a form a number.
+    const seen: Data = {};
+    const settle = (name: string) => {
+      const problems: Problem[] = [];
+      const value = fields[name] ? fieldValue(fields[name], out[name], { zone: this.zone }, name, problems) : out[name];
+      seen[name] = problems.length ? out[name] : value;
+    };
     const vars = { actor: actorVar(tx.actor), ...(on?.id ? { target: { kind: "row", collection: on.collection, id: on.id } as Var } : {}) };
     const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, vars, ...(on ? { row: { collection: on.collection, alias: "r" } } : {}) });
     const later: [string, Field, string][] = [];
@@ -1448,7 +1483,11 @@ export class Workspace {
       line.push(one);
     };
     needy.forEach(visit);
-    for (const [name, field, source] of line) out[name] = made(field, this.evaluate([source], make, { data: out, at: tx.now.toISOString(), by: tx.actor.id })[0]);
+    if (line.length) Object.keys(out).forEach(settle);
+    for (const [name, field, source] of line) {
+      out[name] = made(field, this.evaluate([source], make, { data: seen, at: tx.now.toISOString(), by: tx.actor.id })[0]);
+      settle(name);
+    }
     return out;
   }
 

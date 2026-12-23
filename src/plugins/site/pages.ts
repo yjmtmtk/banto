@@ -30,12 +30,12 @@ function tree(source: string) {
   return known;
 }
 
-/** A refused query is drawn as nothing found. Visitors do not see the inside of the workspace. */
+/** What visitors may not see is not there for them, and they do not hear why. But a workspace that is busy has not said that nothing is there. */
 function quietly<T>(fn: () => T, otherwise: T): T {
   try {
     return fn();
   } catch (e) {
-    if (!(e instanceof BantoError)) throw e;
+    if (!(e instanceof BantoError) || e.code === "too_many") throw e;
     return otherwise;
   }
 }
@@ -71,6 +71,20 @@ const send = (body: string, type: string, request: Request, status = 200, more: 
 };
 
 export function handlePages(workspace: Host<Site>, request: Request, url: URL): Response | null | Promise<Response> {
+  try {
+    return answer(workspace, request, url);
+  } catch (e) {
+    if (!(e instanceof BantoError) || e.code !== "too_many") throw e;
+    const ja = languageOf(Object.values(workspace.config.pages ?? {}).map((p) => p.html).join("")) === "ja";
+    const busy: Page = ja ? { title: "混み合っています", html: "<h1>混み合っています</h1><p>1 分ほど待ってから、開き直してください。</p>" }
+      : { title: "Busy", html: "<h1>Many people are here right now</h1><p>Please open this page again in a minute.</p>" };
+    return send(draw(workspace, workspace.config.pages ?? {}, "/404", { ...busy, noindex: true }, null, url, () => {}), "text/html", request, 503, LATER);
+  }
+}
+/** What is not complete is not kept, and search engines come back later. */
+const LATER = { "Cache-Control": "no-store", "Retry-After": "60" };
+
+function answer(workspace: Host<Site>, request: Request, url: URL): Response | null | Promise<Response> {
   const pages = workspace.config.pages ?? {};
   const drawn = request.method === "POST" ? /^\/draw(?:\/(\w+)\/(\w+)\/([^/]+))?$/.exec(url.pathname) : null;
   if (drawn) return drawElsewhere(workspace, request, url, drawn);
@@ -97,11 +111,15 @@ export function handlePages(workspace: Host<Site>, request: Request, url: URL): 
   const about = found?.param
     ? one(workspace, found.page.of!, found.param, tree([found.page.html, pages["*"]?.html, found.page.title, found.page.description, found.page.image].filter(Boolean).join("\n")))
     : null;
-  if (found && (about || !found.param)) return send(draw(workspace, pages, found.route, found.page, about, url), "text/html", request);
+  if (found && (about || !found.param)) {
+    let late = false;
+    const html = draw(workspace, pages, found.route, found.page, about, url, (e) => void (late ||= e.code === "too_many"));
+    return late ? send(html, "text/html", request, 503, LATER) : send(html, "text/html", request);
+  }
   const lost: Page = pages["/404"] ?? (languageOf(Object.values(pages).map((p) => p.html).join("")) === "ja"
     ? { title: "見つかりません", html: "<h1>見つかりません</h1><p>このページは、ないか、なくなりました。</p>" }
     : { title: "Not found", html: "<h1>Not found</h1><p>This page does not exist, or it is gone.</p>" });
-  return send(draw(workspace, pages, "/404", { ...lost, noindex: true }, null, url), "text/html", request, 404, { "Cache-Control": "no-store" });
+  return send(draw(workspace, pages, "/404", { ...lost, noindex: true }, null, url, () => {}), "text/html", request, 404, { "Cache-Control": "no-store" });
 }
 
 /** The language of a page that does not say so with <html lang>. */
@@ -121,31 +139,42 @@ function one(workspace: Host<Site>, collection: string, { field, value }: { fiel
   const input = { collection, html: true, expand: references(workspace, collection, expands(nodes)) };
   return quietly(() => {
     if (field === "id") return workspace.visit("get", { ...input, id: value }) as unknown as About;
-    const { records, html, labels } = workspace.visit("find", { ...input, where: `${field} == '${value.replace(/[\\']/g, "\\$&")}'`, limit: 1 }) as unknown as { records: Data[] } & Omit<About, "record">;
+    const text = `'${value.replace(/[\\']/g, "\\$&")}'`;
+    // An address is text. In a field that is a number, or may compute one, 12 is meant as the number too.
+    const number = ["number", "formula", "rollup"].includes(workspace.blueprint.collections[collection]?.fields[field]?.type ?? "") && String(Number(value)) === value && Number.isFinite(Number(value));
+    const { records, html, labels } = workspace.visit("find", { ...input, where: number ? `${field} in [${text}, ${value}]` : `${field} == ${text}`, limit: 1 }) as unknown as { records: Data[] } & Omit<About, "record">;
     return records[0] ? { record: records[0], html, labels } : null;
   }, null);
 }
 
 const languageIn = (source: string, otherwise = "") => /<html[^>]*\slang=["']?([\w-]+)/i.exec(source)?.[1] ?? languageOf(source + otherwise);
 
-/** What the marks in a template need to be drawn. */
-function context(workspace: Host<Site>, about: About | null, url: URL, lang: string, base = ""): Context {
+/**
+ * What the marks in a template need to be drawn. refused hears of a list that got no answer, and decides whether the page goes out without it.
+ */
+function context(workspace: Host<Site>, about: About | null, url: URL, lang: string, refused: (e: BantoError, collection: string) => void, base = ""): Context {
   let left = LISTS_MAX;
-  const none = { records: [], html: [], labels: {} };
   return {
     record: about?.record ?? null, safe: about?.html ?? [], labels: about?.labels ?? {},
     zone: workspace.blueprint.timezone ?? "UTC", lang, base, room: { left: ROOM },
     query: (name) => url.searchParams.get(name) ?? "",
     list(collection, { id, where, sort, limit, expand }) {
-      if (left-- <= 0) return none;
       const input = { collection, html: true, expand: references(workspace, collection, expand) };
-      return quietly(() => {
+      try {
+        if (left-- <= 0) fail("too_large", `One page can have at most ${LISTS_MAX} lists, those inside lists included`);
         if (id !== undefined) {
           const { record, html, labels } = workspace.visit("get", { ...input, id }) as unknown as About;
           return { records: [record], html, labels };
         }
         return workspace.visit("find", { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}) }) as unknown as { records: Data[]; html: string[]; labels: Labels };
-      }, none);
+      } catch (e) {
+        if (!(e instanceof BantoError)) throw e;
+        const none = { records: [], html: [], labels: {} };
+        if (id !== undefined && e.code === "not_found") return none;
+        refused(e, collection);
+        // What visitors may not see is not there for them. Too much is another matter.
+        return e.code === "too_many" || e.code === "too_large" ? null : none;
+      }
     },
   };
 }
@@ -170,16 +199,19 @@ async function drawElsewhere(workspace: Host<Site>, request: Request, url: URL, 
     about = one(workspace, collection, { field, value: wanted }, nodes);
     if (!about) return fail("not_found", "Visitors see no such record");
   }
-  return new Response(render(nodes, context(workspace, about, url, languageIn(source), url.origin)), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+  return new Response(render(nodes, context(workspace, about, url, languageIn(source), (e, from) => {
+    // A 404 is for the record the page is about.
+    throw ["too_many", "too_large"].includes(e.code) ? e : new BantoError("invalid", `data-banto="${from}": ${e.message}`);
+  }, url.origin)), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
-function draw(workspace: Host<Site>, pages: Record<string, Page>, route: string, page: Page, about: About | null, url: URL): string {
+function draw(workspace: Host<Site>, pages: Record<string, Page>, route: string, page: Page, about: About | null, url: URL, late: (e: BantoError) => void): string {
   const layout = pages["*"]?.html;
   const source = layout ? layout.replace("{content}", () => page.html ?? "") : (page.html ?? "");
   const nodes = tree(source);
   const lang = languageIn(source, workspace.blueprint.name);
   const record = about?.record ?? null;
-  const c = context(workspace, about, url, lang);
+  const c = context(workspace, about, url, lang, late);
   const name = workspace.blueprint.name;
   const put = (text: string | undefined) => (text ? fill(text, c) : "").trim();
   const title = put(page.title) || name;

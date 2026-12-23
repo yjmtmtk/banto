@@ -101,9 +101,10 @@ function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | n
       }
       // Within data-each it is one of them. Anywhere else a step only leads along a single reference.
       const steps = field?.type === "ref" && (as === "one" || !field.multiple) ? bp.collections[field.to]?.fields : field?.type === "list" && as === "one" ? field.fields : undefined;
-      if (!field && !isSystemField(name)) bad(at, `{${path}}: ${collection} has no field ${name}`);
+      if (field && as === "one" && !several(field)) bad(at, `${name} holds one value, so {${name}.0} is nothing`);
+      else if (!field && !isSystemField(name)) bad(at, `{${path}}: ${collection} has no field ${name}`);
       else if (next !== undefined && (!steps || more.length || !(steps[next] || (field!.type === "ref" && isSystemField(next)))))
-        bad(at, as === "one" ? `data-each="${name}": there is no {item.${[next, ...more].join(".")}}` : `{${path}}: ${field && several(field) ? `${name} holds several. Repeat an element with data-each="${name}" and use {item.${next}}` : "only one step along a reference works (such as session.title)"}`);
+        bad(at, as === "one" ? `data-each="${name}": there is no ${[next, ...more].join(".")} in one of ${name}` : `{${path}}: ${field && several(field) ? `${name} holds several. Repeat an element with data-each="${name}" and use {item.${next}}` : "only one step along a reference works (such as session.title)"}`);
       if (style && !STYLES.includes(style)) bad(at, `{${path}|${style}}: the forms are ${STYLES.join(", ")}`);
     }
   }
@@ -142,7 +143,7 @@ function visitors(bp: Blueprint, found: Set<string>) {
     for (const { path, style, as, test } of holes(nodes)) {
       const name = path.split(".")[0]!;
       const field = bp.collections[collection]!.fields[name];
-      if (field && !as && !test && path === name && several(field) && (field.type === "list" || field.type === "ref" || (style && style !== "label"))) found.add(`${route}: ${name} of ${collection} holds several, so {${path}${style ? `|${style}` : ""}} shows nothing useful. Repeat an element with data-each="${name}" and use {item}`);
+      if (field && !as && !test && path === name && several(field) && (field.type === "list" || field.type === "ref" || (style && style !== "label"))) found.add(`${route}: ${name} of ${collection} holds several, so {${path}${style ? `|${style}` : ""}} shows nothing useful. Repeat an element with data-each="${name}" and use {item}, or take the first with {${name}.0${style ? `|${style}` : ""}}`);
       if (seen.fields && name !== "id" && !seen.fields.includes(name)) found.add(`${route}: visitors (public) cannot read ${collection}.${name}, so it is empty`);
     }
   };

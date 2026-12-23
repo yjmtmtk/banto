@@ -21,6 +21,7 @@ For: a spreadsheet, a CSV file, another system, or a pile of paper.
 - `columns` says which column goes to which field. Without it, headings that are the name or label of a field are used, and the answer says which. A column without a heading, or with one that appears twice, is `#3`, by its place.
 - `customer.code` finds the customer by its code, so nobody handles ids. A field without `unique: true` also works, such as `customer.name`, in a collection of up to 10,000 records, if only one record has that value.
 - `key` updates the records that exist and creates the others. Without it, every row creates one. A row that says what is already there changes nothing. `create: false` only updates. `key: "id"` takes back in what `export_csv` gave out.
+- Several values in one cell, for a field with `multiple`, are separated by `;` `、` or a line break. Anything else, such as `A・B`, is one name.
 - An empty cell changes nothing. `clear: true` empties the field.
 - `skip: true` brings in the rows that fit and lists the others. Ask the person first.
 

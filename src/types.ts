@@ -223,6 +223,8 @@ export interface Blueprint {
 /** agent is an AI or a program, public a visitor without a key, system a scheduled job. */
 export type Kind = "person" | "agent" | "public" | "system";
 export interface Actor {
+  /** What the questions of one request without a key took so far, as estimated. A page may ask many. */
+  visit?: { seconds: number };
   id: string;
   name: string;
   role: string;

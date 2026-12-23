@@ -33,7 +33,9 @@
 - `of` を付けた `/news/{id}` は、1 件のページ。`{slug}` のように、ほかの項目でも選べる（`unique` を付けておく）。
 - 一覧は `data-banto="コレクション"` と、その直下の `<template>`。`data-where` `data-sort` `data-limit` で絞る。1 件のページの中では、`data-where="session == {id}"` のように、その 1 件の値を条件に使える。`data-id="?id"` は、URL の `?id=` の 1 件。
 - `{項目}` は文字として入る。`|date` `|datetime` `|time` `|number` `|file`（ファイルの URL） `|excerpt`（はじめの 120 文字） `|label`（`select` の `labels` に書いた、選択肢の呼び名）で形を変える。参照は `{session.title}` のように 1 つたどれる。Markdown は `data-html="項目"` で入れる。`data-if="項目"` は、空なら要素ごと消える。`data-if="!項目"` は、空でなければ消える。
-- **1 件の中の、いくつもの値**: `data-each="項目"` を付けた要素が、値の数だけ繰り返される。`{item}` が、その 1 つ。写真なら `<img data-each="photos" src="{item|file}" alt="{name}">`。`list` の価格表なら `<table data-if="sizes"><tr data-each="sizes"><td>{item.size}</td><td>{item.price|number}</td></tr></table>`。タグ（`multiple` の `ref`）なら `<a data-each="tags" href="/tag/{item.id}">{item.name}</a>`。
+- **1 件の中の、いくつもの値**: `data-each="項目"` を付けた要素が、値の数だけ繰り返される。`{item}` が、その 1 つ。写真なら `<img data-each="photos" src="{item|file}" alt="{name}">`。`list` の価格表なら `<table data-if="sizes"><tr data-each="sizes"><td>{item.size}</td><td>{item.price|number}</td></tr></table>`。タグ（`multiple` の `ref`）なら `<a data-each="tags" href="/tag/{item.id}">{item.name}</a>`。はじめの 1 つだけなら `{photos.0|file}`。ページの `image` にも使える。
+- 時刻は、見る人がどこにいても、ワークスペースの時計で出る。
+- 命令 `banto draw /news/opening` で、訪問者が受け取るものを確かめられる。
 - フォームは `data-banto-run="操作"` か `data-banto-create="コレクション"`。結果は `data-message` の要素に出る。うまくいけば `data-done` の言葉、断られたらその理由。操作が人の確認（`ask`）を待つときは、まだ何も保存していないので、`data-asked` の言葉を代わりに出す（「確認してメールでお知らせします」など）。
 - 共有用の情報（OGP）、canonical、`/sitemap.xml`、`/robots.txt` は自動で付く。載せたくないページは `"noindex": true`。見つからないときのページは `/404`。
 - 写真は `upload` で送り（`public` に `upload` があれば、フォームの `<input type="file" name="photo">` でも受け取れる）、`/files/<id>` で使う。ページや公開中の本文に書いたものだけが、訪問者に見える。
@@ -69,6 +71,8 @@
 - 一覧のあるページは、HTML を本文にして `POST /draw`。`/draw?id=…` とすると、`data-id="?id"` に使われる。
 - 1 件の記録のページは `POST /draw/news/slug/opening`。`news` のうち、`slug` が `opening` のもの。項目の代わりに `id` でもよい。`{title}` がページのどこでも使える。`<title>` や `<meta>` の中でもよい。訪問者に見える記録がなければ 404。
 - 印のないところは、送ったまま返る。出るのは `public` に読ませたものだけなので、鍵は要らない。ファイルへのリンクには、ワークスペースの住所が付く。2 MB まで。
+- 作っている間は、`banto draw @page.html` や `banto draw @page.html news/slug/opening` で、返ってくるものを確かめられる。何も動かしておかなくてよい。
+- 答えの得られない一覧が 1 つでもあれば、全体を断り、理由を言う。間違って「まだありません」と出さないため。訪問者の頼みが一度に多すぎるときは 429、ページの書き方が間違っているときや、訪問者に見えないものを頼んだときは 422。
 
 Astro などで作ったページを、Worker のファイルとして出すとき:
 

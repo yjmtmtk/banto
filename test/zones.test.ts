@@ -116,3 +116,25 @@ test("a time means the same wherever it is written: made-up conditions, against 
     }
   }
 });
+
+test("a time by the clock of the workspace means the same wherever it is written: sent, joined from parts, or read by a default", () => {
+  for (const [zone, first, second] of [["Asia/Tokyo", "2028-04-13T03:30:00.000Z", "2028-04-13T05:00:00.000Z"], ["America/New_York", "2028-04-13T16:30:00.000Z", "2028-04-13T18:00:00.000Z"]] as const) {
+    const s = open({ name: "x", timezone: zone, collections: {
+      t: { fields: { day: { type: "date" }, hour: { type: "text" }, s: { type: "datetime" }, e: { type: "datetime", default: "=add(s, 90, 'minutes')" }, on: { type: "date", default: "=date(e)" },
+        joined: { type: "formula", expr: "day & ' ' & hour" }, ends: { type: "formula", expr: "add(joined, 90, 'minutes')" }, at: { type: "formula", expr: "time(day & ' ' & hour)" }, before: { type: "formula", expr: "day & ' ' & hour < e" } } },
+    }, actions: { put: {
+      input: { date: { type: "date" }, time: { type: "text" } }, require: [{ check: "input.date & ' ' & input.time > now()", message: "past" }],
+      steps: [{ create: "t", as: "made", set: { day: "=input.date", hour: "=input.time", s: "=input.date & ' ' & input.time" } }, { find: "t", as: "same", where: "s == input.date & ' ' & input.time", message: "not found" }],
+      answer: { end: "=add(input.date & ' ' & input.time, 90, 'minutes')", day: "=date(input.date & ' ' & input.time)", word: "=coalesce(made.e, 'none' & '')" } } } });
+    for (const sent of ["2028-04-13 12:30", "2028-04-13T12:30:00", first, zone === "Asia/Tokyo" ? "2028-04-13T12:30:00+09:00" : "2028-04-13T12:30-0400"]) {
+      const { record } = s.do(owner, "create", { collection: "t", data: { s: sent } });
+      assert.deepEqual([record.s, record.e, record.on], [first, second, "2028-04-13"], `${zone} ${sent}`);
+    }
+    const { answer } = s.do(owner, "put", { date: "2028-04-13", time: "12:30" });
+    assert.deepEqual(answer, { end: second, day: "2028-04-13", word: second });
+    const made = s.do(owner, "find", { collection: "t", where: "hour == '12:30'" }).records[0];
+    assert.deepEqual([made.s, made.e, made.ends, made.at, made.before], [first, second, second, "12:30", true]);
+    // The clock decides, not the letters: 23:50 today is after now in one zone and before it in another.
+    refuses("refused", () => s.do(owner, "put", { date: "2020-01-01", time: "09:00" }));
+  }
+});

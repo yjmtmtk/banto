@@ -146,7 +146,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const path = url.pathname;
   workspace.places = [blobs, ...(backend.others ?? [])].filter((b) => b !== null);
   const lang = request.headers.get("Accept-Language");
-  const visitor: Actor = { ...PUBLIC, ...(origin ? { origin } : {}), ...(lang ? { lang } : {}) };
+  const visitor: Actor = { ...PUBLIC, visit: { seconds: 0 }, ...(origin ? { origin } : {}), ...(lang ? { lang } : {}) };
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   // A page of a site may have this address too. Only what is sent goes to the inbox.
   if (request.method === "POST" && path.startsWith("/inbox/")) return receive(request, path.slice(7), backend);

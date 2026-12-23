@@ -18,28 +18,30 @@
   const base = document.currentScript.src.replace(/\/banto\.js([?#].*)?$/, "");
   const at = (record, path) => path.split(".").reduce((v, k) => (v === null || typeof v !== "object" || !Object.hasOwn(v, k) ? undefined : v[k]), record);
   // Within data-each="photos", {item.size} is the size of one of the photos.
-  const within = (path, each) => (each !== undefined && /^item(\.|$)/.test(path) ? each + path.slice(4) : path);
+  const within = (path, each) => (each !== undefined && /^item(\.|$)/.test(path) ? each + path.slice(4) : path).replace(/^(\w+)\.\d+(?=\.|$)/, "$1");
 
-  function show(value, style, words = {}) {
+  function show(value, style, words = {}, zone = undefined) {
     if (value === null || value === undefined) return "";
     if (style === "label") return [value].flat().map((v) => (Object.hasOwn(words, v) ? words[v] : show(v))).join(", ");
-    if (style === "date" || style === "datetime") {
-      const date = new Date(/^\d{4}-\d\d-\d\d$/.test(value) ? value + "T00:00:00" : value);
-      return date.toLocaleString(document.documentElement.lang || undefined, style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" });
+    if (style === "date" || style === "datetime" || style === "time") {
+      // A time is meant by the clock of the workspace, wherever the visitor is. A day is the same day everywhere.
+      const date = new Date(value);
+      if (isNaN(date)) return String(value);
+      const form = style === "time" ? { timeStyle: "short" } : style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
+      return date.toLocaleString(document.documentElement.lang || undefined, { ...form, timeZone: /^\d{4}-\d\d-\d\d$/.test(value) ? "UTC" : zone });
     }
-    if (style === "time") return new Date(value).toLocaleTimeString(document.documentElement.lang || undefined, { timeStyle: "short" });
     if (style === "excerpt") {
       const doc = new DOMParser().parseFromString(String(value), "text/html");
       const plain = [...doc.body.textContent.replace(/\s+/g, " ").trim()];
       return plain.length > 120 ? plain.slice(0, 120).join("") + "…" : plain.join("");
     }
     if (style === "file") return base + "/files/" + encodeURIComponent(value);
-    if (style === "number") return Number(value).toLocaleString();
+    if (style === "number") return Number(value).toLocaleString(document.documentElement.lang || undefined);
     return Array.isArray(value) ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value);
   }
   // Values go in only as text or attribute values, never as HTML.
   const fill = (text, c, encode) => text.replace(/\{([A-Za-z]\w*(?:\.\w+)*)(?:\|(\w+))?\}/g, (_, path, style) => {
-    const v = show(at(c.record, path), style, c.labels[within(path, c.each)]);
+    const v = show(at(c.record, path), style, c.labels[within(path, c.each)], c.zone);
     return encode && style !== "file" ? encodeURIComponent(v) : v;
   });
   // c is what the marks inside stand for: the record, which fields are HTML, the words of options, and what {item} is one of.
@@ -94,23 +96,25 @@
     const more = { html: true, ...(expand ? { expand: expand.split(",") } : {}) };
     el.setAttribute("aria-busy", "true");
     try {
-      let records, safe = [], labels = {};
+      let records, safe = [], labels = {}, zone;
       if (id !== undefined) {
         const value = id.startsWith("?") ? new URLSearchParams(location.search).get(id.slice(1)) : id;
         const found = value ? await call("get", { collection, id: value, ...more }) : null;
         records = found ? [found.record] : [];
         safe = found?.html || [];
         labels = found?.labels || {};
+        zone = found?.zone;
       } else {
         const found = await call("find", { collection, ...more, ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit ? { limit: Number(limit) } : {}) });
         records = found.records;
         safe = found.html;
         labels = found.labels || {};
+        zone = found.zone;
       }
       el.querySelectorAll(":scope > [data-empty]").forEach((n) => (n.hidden = records.length > 0));
       for (const record of records) {
         const node = template.content.cloneNode(true);
-        draw(node, { record, safe, labels });
+        draw(node, { record, safe, labels, zone });
         el.append(node);
       }
       el.dispatchEvent(new CustomEvent("banto:ready", { bubbles: true, detail: { records } }));

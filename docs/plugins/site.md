@@ -31,7 +31,9 @@ Written in `plugins.site.pages` of the blueprint.
 - `/news/{id}` with `of` is the page of one record. Another field works too, such as `{slug}` (make it `unique`).
 - A list is `data-banto="collection"` with a `<template>` directly inside. Narrow it with `data-where` `data-sort` `data-limit`. On the page of one record, a condition can use its values, like `data-where="session == {id}"`. `data-id="?id"` is the record in `?id=` of the URL.
 - `{field}` goes in as text. `|date` `|datetime` `|time` `|number` `|file` (URL of the file) `|excerpt` (the first 120 characters) `|label` (what people call an option, from `labels` of a `select`) change its form. One step along a reference works, like `{session.title}`. Markdown goes in with `data-html="field"`. `data-if="field"` removes the element when it is empty, `data-if="!field"` when it is not.
-- **Several values in one record**: `data-each="field"` repeats its element for each of them, and `{item}` is the one. Pictures: `<img data-each="photos" src="{item|file}" alt="{name}">`. A price table from a `list`: `<table data-if="sizes"><tr data-each="sizes"><td>{item.size}</td><td>{item.price|number}</td></tr></table>`. Tags, a `ref` with `multiple`: `<a data-each="tags" href="/tag/{item.id}">{item.name}</a>`.
+- **Several values in one record**: `data-each="field"` repeats its element for each of them, and `{item}` is the one. Pictures: `<img data-each="photos" src="{item|file}" alt="{name}">`. A price table from a `list`: `<table data-if="sizes"><tr data-each="sizes"><td>{item.size}</td><td>{item.price|number}</td></tr></table>`. Tags, a `ref` with `multiple`: `<a data-each="tags" href="/tag/{item.id}">{item.name}</a>`. Only the first: `{photos.0|file}`, also in `image` of a page.
+- Times are shown by the clock of the workspace, wherever the visitor is.
+- `banto draw /news/opening` on the command line shows what a visitor gets.
 - A form is `data-banto-run="action"` or `data-banto-create="collection"`. The outcome appears in the element with `data-message`: the text in `data-done`, or the reason it was refused. When the action waits for a person (`ask`), nothing is saved yet, and `data-asked` is shown instead, such as "We will confirm by email".
 - Link previews (OGP), canonical, `/sitemap.xml` and `/robots.txt` come by themselves. Keep a page out with `"noindex": true`. `/404` is the page for what is not found.
 - Send pictures with `upload` (a form takes files too: `<input type="file" name="photo">`, if `public` has `upload`) and use `/files/<id>`. Visitors only see files used in pages or in published text.
@@ -67,6 +69,8 @@ The server sends its finished HTML to the workspace and gets it back with the da
 - `POST /draw` with the HTML as the body, for a page with lists. An address like `/draw?id=…` serves `data-id="?id"`.
 - `POST /draw/news/slug/opening` for a page about one record: the one of `news` whose `slug` is `opening`. `id` works in place of a field. Now `{title}` works anywhere in the page, in `<title>` and `<meta>` too. Visitors see no such record: 404.
 - Everything without a mark comes back as it was sent. It shows only what `public` may read, so it needs no key. Links to files get the workspace's address in front. Up to 2 MB.
+- To see what comes back while you build: `banto draw @page.html`, or `banto draw @page.html news/slug/opening`. Nothing has to be running.
+- When a list gets no answer, the whole request is refused and says why, so that a page never says "nothing here" by mistake: 429 when visitors have asked for a lot at once, 422 when the page asks for something wrong or for what visitors may not see.
 
 With pages built by Astro or the like, as files of a Worker:
 

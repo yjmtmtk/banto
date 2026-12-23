@@ -20,6 +20,7 @@ const FINE = [
   /^(DELETE FROM (asks|requests|notes|outbox)|UPDATE notices SET .*) WHERE .*instr\(/, // erasing for good, which a person approves each time
   /^UPDATE outbox SET body = '' WHERE state = 'sent'/, // the same
   /^DELETE FROM (requests|outbox|notes) WHERE /, // cleaning up, every ten minutes
+  /^SELECT \(SELECT max\(rowid\) FROM/, // how large a collection is, from its last 20 records, once a minute
   /^SELECT count\(\*\) n, coalesce\(sum\(size\)/, // how much space files take
 ];
 
@@ -75,7 +76,8 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   const limits: [string, number, () => unknown][] = [
     ["describe", 3, () => s.do(ai, "describe")],
     ["find", 2, () => s.do(ai, "find", { collection: "bookings" })],
-    ["find in the usual order, with seats left", 2, () => s.do(visitor, "find", { collection: "sessions" })],
+    // The size of the collection is looked up once a minute for visitors.
+    ["find in the usual order, with seats left", 3, () => s.do(visitor, "find", { collection: "sessions" })],
     ["find by a reference", 2, () => s.do(ai, "find", { collection: "bookings", where: `session == '${sessions[3]}'` })],
     ["find by a state", 2, () => s.do(ai, "find", { collection: "bookings", where: "state == 'cancelled'" })],
     ["find with what it refers to", 3, () => s.do(ai, "find", { collection: "bookings", expand: ["session"] })],

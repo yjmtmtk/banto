@@ -67,6 +67,8 @@ History
 
 Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|asks|decide|blueprint|plan|apply|journal|undo|load|dump)$/.test(n)).join(", ")}
 Move: banto export workspace.json --owner / banto import workspace.json --owner
+Website: banto draw /news/opening            what a visitor gets, as HTML (--out page.html writes it to a file)
+      banto draw @page.html [news/slug/opening]    the same for a page of your own site, through /draw
 CSV:  banto read-csv customers.csv customers        headings, first rows, which column could go where
       banto import-csv customers.csv customers --key code --columns '{"No.":"code","Name":"name"}' --preview
       banto export-csv customers --out customers.csv
@@ -102,7 +104,8 @@ function parseArgs(argv: string[]): Parsed {
       const name = arg === "-m" ? "reason" : arg === "-h" ? "help" : long![1]!;
       if (long?.[2] !== undefined) out.flags[name] = long[2];
       // asks takes a number of seconds here, login takes nothing.
-      else if (SWITCHES.has(name) || (name === "wait" && !/^\d+$/.test(argv[i + 1] ?? ""))) {
+      // For save_shortcut, html is what it shows.
+      else if ((SWITCHES.has(name) && STANDARD.find((o) => o.name === (out.words[0] ?? "").replace(/-/g, "_"))?.input[name]?.type !== "string") || (name === "wait" && !/^\d+$/.test(argv[i + 1] ?? ""))) {
         // --hooks true is how some write it. false is as if it were not there.
         const said = /^(true|false)$/.test(argv[i + 1] ?? "") ? argv[++i] : "true";
         if (said === "true") out.flags[name] = true;
@@ -564,6 +567,15 @@ Ctrl+C stops it`);
     }
     if (command === "import") return print(await importFrom(workspace.request, rest[0] ?? fail("invalid", "A file name is needed")));
 
+    if (command === "draw") {
+      const [page = "/", about = ""] = rest;
+      const response = page.startsWith("/") ? await workspace.request(page) : await workspace.request(`/draw${about && `/${about.replace(/^\//, "")}`}`, { method: "POST", body: page.startsWith("@") ? readFileSync(page.slice(1), "utf8") : page });
+      const text = await response.text();
+      if (!response.ok) process.exitCode = 1;
+      if (response.status === 404 && !page.startsWith("/")) return print(text);
+      return typeof flags.out === "string" ? (writeFileSync(flags.out, text), print(`${response.status} ${flags.out}`)) : print(text);
+    }
+
     if (command === "read-csv" || command === "import-csv") {
       const path = rest[0];
       // A file on this computer goes in first. The rows never pass through the AI.
@@ -585,6 +597,7 @@ Ctrl+C stops it`);
     args.forEach((key, i) => {
       if (rest[i] !== undefined) input[key] = ["integer", "number"].includes(String(op?.input[key]?.type)) ? Number(rest[i]) : content(rest[i]!);
     });
+    if (name === "update" && !Object.hasOwn(flags, "version") && pairs.some(([k]) => k === "version")) fail("invalid", "version is not a field", "Write --version 3 to change only what you read as version 3.");
     if (rest.length > args.length) fail("invalid", `"${rest.at(-1)}" is left over`, "Write fields as name=value.");
     for (const [key, value] of Object.entries(flags)) {
       if (["owner", "dir", "workspace", "here"].includes(key)) continue;

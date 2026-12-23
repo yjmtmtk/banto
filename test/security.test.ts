@@ -465,7 +465,11 @@ test("a question that would keep everyone waiting is turned away before it begin
   t.advance(61_000);
   t.do(PUBLIC, "find", some);
   refuses("too_many", () => { for (let i = 0; i < 1000; i++) t.do(PUBLIC, "find", { collection: "posts", where: "contains(text, 'zz')" }); });
+  for (let i = 0; i < 100; i++) t.do(PUBLIC, "find", { collection: "posts", limit: 5, where: "n < 5" });
+  t.advance(61_000);
   for (let i = 0; i < 100; i++) t.do(PUBLIC, "find", { collection: "posts", where: "n > 5 and n < len(today())" });
+  // What finds no index reads everything, and counts when it is repeated without end.
+  refuses("too_many", () => { for (let i = 0; i < 1000; i++) t.do(PUBLIC, "find", { collection: "posts", where: "n > 5 and n < len(today())" }); });
   t.advance(61_000);
   for (const q of heavy) refuses("too_large", () => t.do(PUBLIC, "find", { collection: "posts", ...q }), /seconds/);
   refuses("too_large", () => t.do(PUBLIC, "summarize", { collection: "posts", measures: spread }), /seconds/);
