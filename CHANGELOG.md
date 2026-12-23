@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.20
+
+2026-12-24
+
+- **People can write a record whose default points to something they may not see.** With running numbers as the guide teaches them, members without a right to read the series could not create anything. What a person sends is still checked with their own rights; what the workspace fills in is not.
+- `banto wait` for an approved import ends when all rows are in, and the workspace no longer closes while an import is still running.
+- Making the condition of a role stricter does not ask, also when a part of an `or` is taken out or a condition is added. The same comparison judges `ask`.
+
 ## 0.8.19
 
 2026-12-24
