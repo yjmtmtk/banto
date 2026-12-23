@@ -4,6 +4,19 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.11.0
+
+2026-12-24
+
+- **The passkey once, on the dashboard too.** Whoever opened the dashboard with their device decides requests in that browser with a press, for as long as an answer in the conversation would do: 8 hours after the last one, at most 24 after the device check. Whoever is signed in from before opens it once more.
+- What nobody can take back asks for the device every time: erasing for good, as making keys and invitations did already. So does what has `faceId: true`.
+- What a person reads when something is refused is in their language, or in the words the workspace wrote for it, on every page, in every card and on the forms of a site. Until now some of it was English, meant for programs. Programs find it as `text` beside `message`.
+- The approver is read from the record as it was before the change. Until now an action that takes a record over could make the one who asks its approver, and then only the owner could decide.
+- Sharing a shortcut is refused where it does not work for a role, and says why.
+- A request to share one keeps the version it is about, however often the maker goes on.
+- The page of such a request says when the card takes the place of one people have. The copy it was changed in is gone afterwards.
+- `shortcuts` with an id and `as` shows the owner's AI what a card reads for another member.
+
 ## 0.10.3
 
 2026-12-24
