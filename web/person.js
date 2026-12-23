@@ -16,6 +16,9 @@ const h = (tag, props, ...children) => {
   return el;
 };
 const show = (...children) => main.replaceChildren(...children.flat(4).filter(Boolean));
+/** Opened from the home screen there is no button of the browser to go back with. So every page here has one, whatever it shows. */
+const fromDashboard = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches || new URLSearchParams(location.search).get("next") === "/dashboard";
+if (fromDashboard) main.before(h("a.back", { href: "/dashboard" }, t("dashboardTitle")));
 const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const base64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const able = () => !!(window.PublicKeyCredential && navigator.credentials);
@@ -31,7 +34,7 @@ const copier = (text, label) => {
 /* ---- One confirmation ---- */
 async function ask() {
   const request = await openRequest(location.href);
-  const back = () => new URLSearchParams(location.search).get("next") === "/dashboard" && h("div.row", {}, h("a.button.go", { href: "/dashboard" }, t("toDashboard")));
+  const back = () => fromDashboard && h("div.row", {}, h("a.button.go", { href: "/dashboard" }, t("toDashboard")));
   const join = () => h("a.button", { href: `/join?next=${encodeURIComponent(location.pathname)}` }, t("register"));
   draw();
 

@@ -10,6 +10,8 @@ export interface Desk {
   readonly blueprint: Blueprint;
   time(): Date;
   role(actor: Actor): Role | null;
+  /** The id of the person someone works for: their own, and for the AI of the workspace itself the owner. */
+  personOf(actor: Actor): string;
   grant(actor: Actor, collection: string, verb: Verb): Grant | null;
   runGrant(actor: Actor, action: string): Grant | null;
   find(actor: Actor, input: Data, vars: Record<string, Var>): { records: Data[]; next: unknown };
@@ -117,14 +119,14 @@ export class Shortcuts {
     const role = actor.role === "banto" ? "owner" : actor.role;
     const shared = this.rows("owner IS NULL ORDER BY title, id").filter((s) => s.roles!.includes(role));
     // While their own is the same as the shared one made from it, one is enough.
-    const own = this.rows("owner = ? ORDER BY title, id", actor.id).filter((s) => !shared.some((x) => x.source === s.id && x.sourceVersion === s.version));
+    const own = this.rows("owner = ? ORDER BY title, id", this.on.personOf(actor)).filter((s) => !shared.some((x) => x.source === s.id && x.sourceVersion === s.version));
     return [...shared, ...own];
   }
 
   /** Somebody else's own is nobody's business, so it is not there. */
   private reached(actor: Actor, id: unknown): Shortcut {
     const found = this.one(String(id));
-    if (found && (found.owner === actor.id || (!found.owner && (this.keeps(actor) || found.roles!.includes(actor.role) || this.mayPlace(actor, found.roles!))))) return found;
+    if (found && (found.owner === this.on.personOf(actor) || (!found.owner && (this.keeps(actor) || found.roles!.includes(actor.role) || this.mayPlace(actor, found.roles!))))) return found;
     return fail("not_found", `There is no shortcut "${String(id)}"`, "shortcuts lists the ones you can use.");
   }
 
@@ -142,7 +144,7 @@ export class Shortcuts {
   list(actor: Actor, input: Data): Data {
     if (input.id === undefined) {
       const mine = new Set(this.of(actor).map((s) => s.id));
-      const all = this.rows("owner = ?1 OR owner IS NULL ORDER BY title, id", actor.id).filter((s) => s.owner || mine.has(s.id) || this.keeps(actor) || this.mayPlace(actor, s.roles!));
+      const all = this.rows("owner = ?1 OR owner IS NULL ORDER BY title, id", this.on.personOf(actor)).filter((s) => s.owner || mine.has(s.id) || this.keeps(actor) || this.mayPlace(actor, s.roles!));
       return { shortcuts: all.map((s) => ({ ...this.brief(s), ...this.trouble(s, actor) })) };
     }
     const found = this.reached(actor, input.id);
@@ -161,15 +163,16 @@ export class Shortcuts {
 
   /** Makes or changes one's own. One that is shared is left as it is, and a copy of one's own is changed. */
   save(actor: Actor, input: Data): Data {
+    const person = this.on.personOf(actor);
     const from = input.id === undefined ? null : this.reached(actor, input.id);
-    const own = from && !from.owner ? this.rows("owner = ? AND source = ?", actor.id, from.id)[0] ?? null : from;
+    const own = from && !from.owner ? this.rows("owner = ? AND source = ?", person, from.id)[0] ?? null : from;
     const base = from ? this.card(from.id, Number(input.version ?? from.version)) : null;
     const card = this.shaped({ ...base, ...Object.fromEntries(["title", "html", "data", "does", "wide"].filter((k) => input[k] !== undefined).map((k) => [k, input[k]])) });
     const wrong = this.wrongWith(card, [actor]);
     if (wrong.length) return fail("invalid", `The shortcut does not work yet: ${wrong.join(" / ")}`, "Nothing was saved.");
-    if (!own && this.rows("owner = ?", actor.id).length >= OWN_MAX) return fail("refused", `One person can have at most ${OWN_MAX} shortcuts`, "Remove one with remove_shortcut first.");
+    if (!own && this.rows("owner = ?", person).length >= OWN_MAX) return fail("refused", `One person can have at most ${OWN_MAX} shortcuts`, "Remove one with remove_shortcut first.");
     const id = own?.id ?? newId("sc", this.on.time().getTime());
-    const version = this.keep(actor, id, card, { owner: actor.id, roles: null, source: from && !from.owner ? from.id : (own?.source ?? null), sourceVersion: null });
+    const version = this.keep(actor, id, card, { owner: person, roles: null, source: from && !from.owner ? from.id : (own?.source ?? null), sourceVersion: null });
     const notes = remarks(card);
     return { shortcut: { id, title: card.title, version, own: true, ...(from && !from.owner ? { changes: from.id } : {}) }, ...(notes.length ? { notes } : {}), path: "/dashboard" };
   }

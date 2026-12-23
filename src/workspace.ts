@@ -671,6 +671,7 @@ export class Workspace {
     get blueprint() { return on.blueprint; },
     time: () => on.time(),
     role: (actor) => on.role(actor),
+    personOf: (actor) => (actor.role === "banto" && on.member(actor.id)?.kind === "agent" ? on.head().id : actor.id),
     grant: (...given) => on.grant(...given),
     runGrant: (...given) => on.runGrant(...given),
     find: (actor, input, vars) => on.find(actor, input, undefined, vars),
@@ -2152,8 +2153,8 @@ export class Workspace {
       ...(ask.op.startsWith("run.") && !hidden ? { given: { input: (ask.input.input as Data | undefined) ?? {}, fields: bp.actions?.[ask.op.slice(4)]?.input ?? {} } } : {}),
       ...(ask.state === "waiting" ? { changes: seen.map((c) => this.withFile(c)), names: this.namesIn(seen, full ? undefined : { ...by, role: ask.actor.role }), words } : {}),
       ...(ask.state === "waiting" && ask.op === "apply" ? { designs: this.designs(ask.input) } : {}),
-      // Only who works with this AI goes on in its conversation, not another who decides.
-      ...(ask.state === "waiting" && (person?.id ?? ask.actor.id) === ask.actor.id && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) && !this.keptInFile(ask.actor.connection) ? { session: this.sessionText } : {}),
+      // Only who works with this AI goes on in its conversation, not another who decides. The page does not know yet who looks at it.
+      ...(ask.state === "waiting" && (person ? person.id === ask.actor.id : this.forPerson(ask.actor, ask)) && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) && !this.keptInFile(ask.actor.connection) ? { session: this.sessionText } : {}),
       hidden,
       ...(ask.state === "failed" ? { problem: ((ask.result as Data).error as Data).message } : {}),
     };
@@ -3792,10 +3793,15 @@ export class Workspace {
     return Number(this.db.all("SELECT count(*) n FROM passkeys WHERE member = ? AND site = ?", member, site)[0]!.n);
   }
 
+  /** The first owner, whom the AI of the workspace itself works for. */
+  private head(): Actor {
+    return this.member(String(this.db.all("SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1")[0]?.id)) ?? fail("refused", "This workspace is not open yet");
+  }
+
   /** Whoever runs the server can let the owner back in, by setting a secret there. Each secret works once. */
   recovering(secret: string): Actor {
     if (this.db.all("SELECT 1 FROM meta WHERE key = 'recovered' AND value = ?", sha256(secret)).length) failTo("recovered", "unauthorized", "This recovery secret was already used");
-    return this.member(String(this.db.all("SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1")[0]?.id)) ?? fail("refused", "This workspace is not open yet");
+    return this.head();
   }
   recovered(secret: string) {
     this.db.all("INSERT INTO meta(key,value) VALUES('recovered',?1) ON CONFLICT(key) DO UPDATE SET value = ?1", sha256(secret));

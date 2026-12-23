@@ -175,7 +175,7 @@ test("the AI of whoever decides knows what waits for its person", () => {
   assert.deepEqual((workspace.catchUp(ai(sato)).waiting as Data[]).map((w: Data) => [w.id, w.by, w.url]), [[asked.id, "ann", seen.url]]);
   assert.deepEqual(run(ai(ito), "asks").asks, [], "not the other head");
   assert.equal(workspace.slip(asked.id, sato).session, undefined, "it is the conversation of somebody else");
-  assert.ok(workspace.slip(asked.id, null).session);
+  assert.equal(workspace.slip(asked.id, null).session, undefined, "nor before anyone showed who they are");
   assert.equal(workspace.catchUp(ai(ito)).waiting, undefined);
   assert.equal(workspace.catchUp(ai(ann)).waiting, undefined, "nor the one who asked");
   assert.equal((workspace.catchUp({ ...ai(owner), role: "banto" }).waiting as Data[]).length, 1);

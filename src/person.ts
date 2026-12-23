@@ -237,7 +237,7 @@ const STYLE = `:root{--paper:#fdfdfb;--back:#e6e9e4;--ink:#1c2126;--dim:#626a72;
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--back);color:var(--ink);font:16px/1.7 var(--font);overflow-wrap:anywhere}
 main{background:var(--paper);width:min(460px,calc(100vw - 24px));margin:12px;padding:26px 24px max(24px,env(safe-area-inset-bottom));border-radius:var(--radius)}
 h1{font-size:23px;line-height:1.4;margin:2px 0 4px;text-wrap:balance}h2{font-size:15px;margin:0 0 6px}p{margin:8px 0;text-wrap:pretty}ul{padding-left:1.2em;font-size:15px}
-.logo{display:block;max-width:160px;max-height:44px;margin:0 0 16px}.workspace,.sub{color:var(--dim);font-size:14px;margin:0}dl+.sub{margin-top:10px}a{color:inherit}
+.logo{display:block;max-width:160px;max-height:44px;margin:0 0 16px}.workspace,.sub{color:var(--dim);font-size:14px;margin:0}dl+.sub{margin-top:10px}.back{display:inline-block;padding:10px 12px 10px 0;margin:-14px 0 6px;text-decoration:none;color:var(--dim)}.back::before{content:"‹ "}a{color:inherit}
 .key{margin:20px 0 4px;display:grid;gap:12px}.key dt{font-size:14px}.key dd{font-size:32px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums}.key del{font-size:18px;font-weight:400}
 .text{white-space:pre-wrap}ol{padding-left:1.4em}.reason{margin:18px 0 4px;padding:2px 0 2px 14px;border-left:3px solid var(--line)}section{border-top:1px solid var(--line);padding:14px 0 6px;margin-top:16px}
 dl{display:grid;grid-template-columns:minmax(76px,max-content) 1fr;gap:4px 16px;margin:0}dl.key{grid-template-columns:1fr;gap:0}dt{color:var(--dim);font-size:15px}dd{margin:0;white-space:pre-wrap}

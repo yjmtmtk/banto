@@ -140,6 +140,8 @@ export function createSystem(db: Db) {
       "files_due ON files(due_at) WHERE gone = 0 AND due_at IS NOT NULL",
       "files_gone ON files(id) WHERE gone = 1",
     ]) db.all(`CREATE INDEX IF NOT EXISTS ${index}`);
+    // Until 0.10.1 what the AI of the workspace made was its own, where nobody could open it.
+    db.all("UPDATE shortcuts SET owner = (SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1) WHERE owner = 'banto'");
   });
 }
 

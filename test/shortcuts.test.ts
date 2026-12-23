@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { handle } from "../src/http.ts";
+import { asAgent } from "../src/mcp.ts";
+import { localKeys, openLocal } from "../src/node.ts";
+import { call } from "../src/ops.ts";
 import type { Data } from "../src/types.ts";
 import { as, device, open, owner, refuses } from "./helpers.ts";
 
@@ -53,6 +59,25 @@ test("one's own is seen by nobody else, keeps its versions and can go back", () 
   t.do(t.ken, "remove_shortcut", { id });
   assert.deepEqual(t.do(t.ken, "shortcuts").shortcuts, []);
   refuses("unauthorized", () => t.do({ ...as("public"), kind: "public" }, "shortcuts"));
+});
+
+test("what the AI of the workspace makes is the owner's", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "banto-cards-"));
+  const local = openLocal(dir, true);
+  try {
+    call(local.workspace, owner, "apply", { blueprint: cafe as unknown as Data });
+    const keys = localKeys(dir);
+    const who = (key: string) => local.workspace.authenticate(key).actor;
+    const made = call(local.workspace, who(keys.banto), "save_shortcut", card) as { shortcut: { id: string } };
+    assert.deepEqual(local.workspace.shortcuts.of(who(keys.owner)).map((s) => s.id), [made.shortcut.id]);
+    // It goes on with it as well, whichever of the two keys the owner's AI has.
+    call(local.workspace, asAgent(who(keys.owner)), "save_shortcut", { id: made.shortcut.id, title: "New" });
+    call(local.workspace, who(keys.banto), "save_shortcut", { id: made.shortcut.id, title: "Newer" });
+    assert.deepEqual(local.workspace.shortcuts.of(who(keys.owner)).map((s) => s.title), ["Newer"]);
+  } finally {
+    local.close();
+    rmSync(dir, { recursive: true });
+  }
 });
 
 test("a card says beforehand what it reads and does, and that has to work for the person", () => {

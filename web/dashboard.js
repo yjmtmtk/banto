@@ -111,7 +111,7 @@ function draw(v) {
   if (v.challenge) return enter(v);
   document.body.classList.add("board");
   waits = h("nav", {}, waiting(v.waits));
-  const notices = !trying && !localStorage.getItem("banto-device") && h("a.button", { href: "/notify" }, t("dashboardNotices"));
+  const notices = !trying && !localStorage.getItem("banto-device") && h("a.button", { href: "/notify?next=/dashboard" }, t("dashboardNotices"));
   main.replaceChildren(...[
     h("header", {}, h("div", {}, h("h1", {}, v.workspace), h("p.sub", {}, v.name)),
       trying ? h("a.button", { href: `/ask/${encodeURIComponent(trying)}?next=/dashboard` }, t("dashboardBack")) : notices),
