@@ -842,16 +842,28 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
     }
     if (reach.hidden.size) found.get(to)!.set(name, reach);
   };
-  /** Whether they choose what is compared there: what they hand in, or a field they write. */
-  const chooses = (place: string, role: Role) => uses.given.has(place) || !!at.get(place)?.some((u) => writes(bp, role, u.collection, u.field));
   const actions = Object.entries(bp.actions ?? {});
+  const runs = (role: Role, action: string) => !!role.run && !!(Object.hasOwn(role.run, action) ? role.run[action] : role.run["*"]);
+  /** The fields that an action fills with something handed in, and which actions do. */
+  const filled = new Map<string, string[]>();
+  for (const [a, action] of actions)
+    action.steps.forEach((step, i) => {
+      for (const f of Object.keys(step.set ?? {}))
+        if (uses.given.has(`actions.${a}.steps[${i}].set.${f}`)) {
+          const field = `${step.create ?? step.update ?? action.on}.${f}`;
+          filled.set(field, [...(filled.get(field) ?? []), a]);
+        }
+    });
+  /** Whether they choose what is compared there: what they hand in, or a field they write, themselves or through an action. */
+  const chooses = (place: string, role: Role) => uses.given.has(place)
+    || !!at.get(place)?.some((u) => writes(bp, role, u.collection, u.field) || filled.get(`${u.collection}.${u.field}`)?.some((a) => runs(role, a)));
   for (const [name, role] of Object.entries(roles)) {
     const to = `role ${name}`;
     found.set(to, new Map());
     for (const [c, { fields }] of Object.entries(bp.collections))
       for (const f of Object.keys(fields)) if (isComputed(fields[f]!) && readable(role, c, f)) comes(to, `collections.${c}.fields.${f}`, [role]);
     for (const [a, action] of actions) {
-      if (!role.run || !(Object.hasOwn(role.run, a) ? role.run[a] : role.run["*"])) continue;
+      if (!runs(role, a)) continue;
       for (const key of Object.keys(action.answer ?? {})) comes(to, `actions.${a}.answer.${key}`, [role]);
       const refuses = (place: string) => { if (action.answer || chooses(place, role)) comes(to, place, [role]); };
       action.require?.forEach((_, i) => refuses(`actions.${a}.require[${i}].check`));

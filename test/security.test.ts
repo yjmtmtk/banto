@@ -351,11 +351,11 @@ test("whatever comes out to someone and however a field gets into it, one they m
     rooms: { fields: { secret: { type: "number" } } },
     emp: { fields: { name: { type: "text" }, n: { type: "number" }, half: formula("n * 1"), salary: { type: "number" }, room: { type: "ref", to: "rooms" }, from: { type: "date" }, to: { type: "date" }, hired: { type: "date" }, left: { type: "date" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", message: "No" }] },
     stays: { fields: { room: { type: "ref", to: "rooms" }, from: { type: "date" }, to: { type: "date" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", message: "No" }] } },
-    actions: { look: { on: "emp", steps: [{ find: "emp", as: "x", where: "name == 'A'", message: "No" }] } },
-    roles: { staff: { can: { emp: { read: { fields: ["name", "n", "from", "to"] }, free: true, update: { fields: ["n"] } }, stays: "read" }, run: { look: true } } } });
+    actions: { put: { on: "emp", input: { q: { type: "date" } }, steps: [{ set: { left: "=input.q", hired: "=today()" } }] }, look: { on: "emp", steps: [{ find: "emp", as: "x", where: "name == 'A'", message: "No" }] } },
+    roles: { staff: { can: { emp: { read: { fields: ["name", "n", "from", "to"] }, free: true, update: { fields: ["n"] } }, stays: "read" }, run: { look: true, put: true } } } });
   const says = (patch: Data) => !!member.do(banto, "plan", { patch }).needsApproval;
   assert.deepEqual([{ require: [{ check: "n < salary", message: "No" }] }, { steps: [{ find: "emp", as: "x", where: "salary > n", message: "No" }] }, { require: [{ check: "salary > 0", message: "No" }] }].map((look) => says({ actions: { look } })), [true, true, false]);
-  assert.deepEqual(["coalesce(half, 0) < salary", "from <= to", "salary > 0"].map((check) => says({ collections: { emp: { rules: [{ check, message: "No" }] } } })), [true, false, false]);
+  assert.deepEqual(["coalesce(half, 0) < salary", "salary > 0 or empty(left)", "from <= to", "salary > 0 or empty(hired)"].map((check) => says({ collections: { emp: { rules: [{ check, message: "No" }] } } })), [true, true, false, false]);
   assert.deepEqual([{ from: "hired", to: "left" }, { from: "from", to: "to", max: 2 }].map((o) => says({ collections: { emp: { noOverlap: [{ by: ["room"], message: "No", ...o }] } } })), [true, false]);
   assert.ok(says({ collections: { stays: { noOverlap: [{ by: ["room"], from: "from", to: "to", max: "room.secret", message: "No" }] } } }));
 
