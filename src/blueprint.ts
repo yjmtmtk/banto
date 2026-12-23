@@ -174,9 +174,11 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", sort: "string",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", sort: "string", ask: "object",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
+    if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
+      for (const [verb, ask] of Object.entries(c.ask)) if (ask !== true && typeof ask !== "string") bad(`${at}.ask.${verb}`, "true か式が必要です");
     fieldsShape(`${at}.fields`, c.fields, "collection");
     checksShape(`${at}.rules`, c.rules);
     c.unique?.forEach((set, i) => {
@@ -343,6 +345,8 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (isComputed(field)) attempt(`${at}.fields.${f}`, f, row(name));
     }
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
+    for (const [verb, ask] of Object.entries(c.ask ?? {}))
+      if (typeof ask === "string") attempt(`${at}.ask.${verb}`, ask, { vars: { actor: someone, before: beforeVar(c, null) }, ...row(name) });
   }
   for (const [name, a] of Object.entries(bp.actions ?? {})) {
     const at = `actions.${name}`;
@@ -474,6 +478,48 @@ export const ASK: Var = {
   fields: { id: { type: "text" }, url: { type: "text" }, title: { type: "text" }, reason: { type: "text" } },
 };
 
+/** 変える前の値。before.price のように使う。 */
+export const beforeVar = (c: Collection, data: Data | null): Var => ({
+  kind: "value", value: data ?? {}, fields: Object.fromEntries(Object.entries(c.fields).filter(([, f]) => !isComputed(f))),
+});
+
+/** 役割にだけ付いた確認の条件。番頭には役割の条件が効かないので、店の人の思い込みとずれやすい。 */
+export function askNotes(bp: Blueprint): string[] {
+  const notes: string[] = [];
+  for (const [name, role] of Object.entries(bp.roles ?? {})) {
+    const who = role.label ?? name;
+    for (const [action, p] of Object.entries(role.run ?? {}))
+      if (typeof p === "object" && typeof p.ask === "string" && !bp.actions?.[action]?.ask)
+        notes.push(`「${bp.actions?.[action]?.label ?? action}」の確認（${p.ask}）は「${who}」にだけ効き、番頭には効かない。番頭にも確かめさせるなら、actions.${action}.ask に書く。`);
+    for (const [collection, can] of Object.entries(role.can ?? {}))
+      if (typeof can === "object")
+        for (const verb of ["create", "update", "delete"] as const) {
+          const p = can[verb];
+          if (typeof p === "object" && typeof p.ask === "string" && !bp.collections[collection]?.ask?.[verb])
+            notes.push(`${collection} の ${verb} の確認（${p.ask}）は「${who}」にだけ効き、番頭には効かない。番頭にも確かめさせるなら、collections.${collection}.ask.${verb} に書く。`);
+        }
+  }
+  return notes;
+}
+
+/**
+ * 役割に付いた条件つきの確認を、操作そのものへ移す。
+ * はじめの版では役割にしか書けなかったので、そのままだと、店の人が決めた確認が番頭には効かない。
+ */
+export function liftAsks(bp: Blueprint): Blueprint | null {
+  const next = structuredClone(bp);
+  const found = new Map<string, string[]>();
+  for (const role of Object.values(next.roles ?? {}))
+    for (const [name, p] of Object.entries(role.run ?? {})) {
+      if (typeof p !== "object" || typeof p.ask !== "string" || !bp.actions?.[name] || bp.actions[name]!.ask) continue;
+      found.set(name, [...new Set([...(found.get(name) ?? []), p.ask])]);
+      const { ask: _, ...rest } = p;
+      role.run![name] = Object.keys(rest).length ? rest : true;
+    }
+  for (const [name, asks] of found) next.actions![name]!.ask = asks.length === 1 ? asks[0]! : asks.map((a) => `(${a})`).join(" or ");
+  return found.size ? next : null;
+}
+
 /** 承認の条件が付いた操作と、それが書く項目。ここを変えられると、承認が抜け道だらけになる。 */
 function guarded(bp: Blueprint) {
   const actions = new Set(
@@ -486,7 +532,10 @@ function guarded(bp: Blueprint) {
   );
   const written = (action: Action) =>
     action.steps.flatMap((s) => Object.keys(s.set ?? {}).map((f) => `${s.create ?? s.update ?? action.on}.${f}`));
-  return { actions, written, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
+  const asked = new Set(Object.entries(bp.collections).filter(([, c]) => c.ask).map(([name]) => name));
+  const touches = (action: Action | undefined) =>
+    !!action?.steps.some((s) => asked.has(String(s.create ?? s.update ?? (typeof s.delete === "string" ? s.delete : action.on))));
+  return { actions, written, touches, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
 }
 
 /**
@@ -496,6 +545,7 @@ function guarded(bp: Blueprint) {
 export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyPlugin[] = []): Change[] {
   const changes: Change[] = [];
   const guard = guarded(before);
+  const plain = (field: unknown) => ({ ...(field as Data | undefined), label: null, description: null });
   const words = (value: Data) => {
     if (!value || typeof value !== "object") return value;
     const { label: _, description: __, labels: ___, ...rest } = value;
@@ -522,19 +572,22 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     changes.push({ path: "agentLimit", kind: !before.agentLimit ? "add" : !after.agentLimit ? "remove" : "change", careful: looser(before.agentLimit, after.agentLimit) });
 
   const holds = (collection: string) => [...guard.fields].some((f) => f.startsWith(`${collection}.`));
-  section("collections", before.collections, after.collections, (kind, name) => kind === "remove" && holds(name), (collection, path, a, b) => {
+  section("collections", before.collections, after.collections, (kind, name) => kind === "remove" && (holds(name) || !!before.collections[name]!.ask), (collection, path, a, b) => {
     section(`${path}.fields`, a.fields as Data, b.fields as Data, (kind, field, old, now) =>
+      kind !== "add" && !same(plain(old), plain(now)) && Object.values((a.ask as Collection["ask"]) ?? {}).some((ask) => typeof ask === "string" && new RegExp(`\\b${field}\\b`).test(ask)) ||
       kind !== "add" && guard.fields.has(`${collection}.${field}`) && !!(old as Field).locked && !(now as Field | undefined)?.locked);
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!same(a[key], b[key]))
-        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: false });
+        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: key === "ask" && a.ask !== undefined });
   });
+  // 定期実行は人に尋ねずに動くので、確認の付いた台帳に届く道を、黙って作らせない。
+  const scheduled = new Set([before, after].flatMap((bp) => Object.values(bp.jobs ?? {}).map((j) => j.run)));
   section("actions", before.actions as Data, after.actions as Data, (_, name, __, now) =>
-    guard.actions.has(name) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f))));
+    guard.actions.has(name) || (scheduled.has(name) && guard.touches(now as Action | undefined)) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f))));
   section("roles", before.roles as Data, after.roles as Data, (kind, name) => kind === "change" || (kind === "add" && name === "public"));
   section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");
-  section("jobs", before.jobs as Data, after.jobs as Data, (kind, _, __, now) => kind !== "remove" && guard.actions.has((now as Job).run));
+  section("jobs", before.jobs as Data, after.jobs as Data, (kind, _, __, now) => kind !== "remove" && (guard.actions.has((now as Job).run) || guard.touches(after.actions?.[(now as Job).run])));
   const at = (bp: Blueprint, path: string) => path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);
   const parts: Change[] = [...new Set([...Object.keys(before.plugins ?? {}), ...Object.keys(after.plugins ?? {})])].flatMap((name) => {
     const [old, now] = [before.plugins?.[name] ?? null, after.plugins?.[name] ?? null];

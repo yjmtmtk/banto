@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS passkeys (
 CREATE TABLE IF NOT EXISTS journal (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, tx TEXT NOT NULL, at TEXT NOT NULL, actor TEXT NOT NULL,
   approver TEXT, op TEXT NOT NULL, collection TEXT, record TEXT, version INTEGER,
-  before TEXT, after TEXT, reason TEXT
+  before TEXT, after TEXT, reason TEXT, agent INTEGER
 );
 CREATE INDEX IF NOT EXISTS journal_tx ON journal(tx);
 CREATE INDEX IF NOT EXISTS journal_record ON journal(collection, record, seq);
@@ -59,7 +59,8 @@ export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys
 export function createSystem(db: Db) {
   db.tx(() => {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
-    if (!db.all("SELECT 1 FROM pragma_table_info('files') WHERE name = 'used'").length) db.all("ALTER TABLE files ADD COLUMN used INTEGER");
+    for (const [name, column] of [["files", "used"], ["journal", "agent"]] as const)
+      if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} INTEGER`);
   });
 }
 

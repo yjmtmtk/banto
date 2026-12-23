@@ -1,3 +1,4 @@
+import { askNotes } from "./blueprint.ts";
 import { fail } from "./errors.ts";
 import { FUNCTIONS } from "./expr.ts";
 import { active } from "./plugin.ts";
@@ -24,6 +25,7 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
       ...(c.description ? { description: c.description } : {}),
       fields,
       can: Object.fromEntries(verbs.map(([v, g]) => [v, allowance(g!)])),
+      ...(c.ask ? { ask: c.ask } : {}),
       ...(writes && c.rules?.length ? { rules: c.rules.map((r) => r.message) } : {}),
     };
   }
@@ -47,6 +49,7 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
     you: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind },
     collections,
     actions,
+    ...(!only && ["owner", "banto"].includes(actor.role) && askNotes(bp).length ? { attention: askNotes(bp) } : {}),
     ...(!only && shop.plugins.length && ["owner", "banto"].includes(actor.role) ? { plugins: plugins(shop) } : {}),
     ...(only ? {} : {
       notes: [

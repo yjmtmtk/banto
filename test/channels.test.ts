@@ -310,3 +310,54 @@ test("引っ越し: 書き出しにファイルの中身も入り、別の店で
     rmSync(next, { recursive: true });
   }
 });
+
+test("前の版の店に、持ち主が Face ID でつないだ AI: 上限を超える返金は、必ず持ち主に確かめる", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "banto-old-"));
+  // 前の版では、確認の条件を役割にしか書けなかった。
+  const bp = preset("booking");
+  delete bp.actions!.cancel_booking!.ask;
+  bp.roles!.staff!.run!.cancel_booking = { ask: "input.refund > 5000" };
+  const old = openLocal(dir, true);
+  call(old.shop, owner, "apply", { blueprint: bp });
+  const s = (call(old.shop, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 9, price: 5500 } }) as any).record.id;
+  const [big, small] = [0, 1].map(() => (call(old.shop, owner, "book", { session: s, name: "田中", seats: 2 }) as any).made.booking.id);
+  old.shop.db.all("DELETE FROM meta WHERE key = 'format'");
+  old.close();
+
+  const shop = openLocal(dir);
+  const web = await serve(shop, { every: 1e8 });
+  try {
+    const send = async (path: string, body: unknown, key?: string) =>
+      (await (await fetch(web.url + path, { method: "POST", headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) })).json()) as any;
+    const secret = localKeys(dir).owner;
+    const phone = device(web.url);
+    await send("/join", { key: secret, passkey: phone.create((await send("/join", { key: secret })).challenge) });
+
+    // claude.ai と同じ手順でつなぐ。
+    const redirect = "http://127.0.0.1:9999/cb";
+    const client = (await send("/oauth/register", { client_name: "Claude", redirect_uris: [redirect] })).client_id;
+    const verifier = "v".repeat(50);
+    const query = new URLSearchParams({ client_id: client, redirect_uri: redirect, response_type: "code", state: "s", code_challenge_method: "S256", code_challenge: createHash("sha256").update(verifier).digest("base64url") });
+    const challenge = /data-prove="([^"]+)"/.exec(await (await fetch(`${web.url}/oauth/authorize?${query}`)).text())![1]!.replace(/&#(\d+);/g, (_, c) => String.fromCharCode(Number(c)));
+    const allowed = await fetch(`${web.url}/oauth/authorize`, { method: "POST", redirect: "manual", body: new URLSearchParams([...query, ["passkey", JSON.stringify(phone.get(challenge))], ["decision", "yes"]]) });
+    const code = new URL(allowed.headers.get("Location")!).searchParams.get("code")!;
+    const { access_token } = (await (await fetch(`${web.url}/oauth/token`, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: client, redirect_uri: redirect, code_verifier: verifier }) })).json()) as any;
+    const tool = async (name: string, args: Data) => (await send("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, access_token)).result.structuredContent;
+
+    assert.ok((await tool("cancel_booking", { id: small, refund: 5000 })).tx, "上限までは、尋ねずに済ませる");
+    const { asked } = await tool("cancel_booking", { id: big, refund: 11000, reason: "旦那の依頼" });
+    assert.ok(asked.url.startsWith(`${web.url}/ask/`));
+    assert.equal((await tool("get", { collection: "bookings", id: big })).record.state, "requested", "まだ何も変わっていない");
+    assert.ok((await tool("apply", { patch: { actions: { cancel_booking: { ask: null } } } })).asked, "確認を外すのも、持ち主に確かめる");
+    const slip = await send(`/ask/${asked.id}`, {});
+    assert.equal((await send(`/ask/${asked.id}`, { answer: "approve", passkey: phone.get(slip.challenges.approve) })).state, "approved");
+    assert.equal((await tool("get", { collection: "bookings", id: big })).record.refund, 11000);
+    const entry = (await tool("journal", { collection: "bookings", id: big })).entries[0];
+    assert.deepEqual([entry.by, entry.viaAi, entry.approvedBy], ["owner", true, "owner"], "AI がしたことと、認めた人が分かる");
+    assert.equal(shop.shop.rev, 2, "引き継ぎは 1 度だけ");
+  } finally {
+    await web.stop();
+    shop.close();
+    rmSync(dir, { recursive: true });
+  }
+});

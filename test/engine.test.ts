@@ -580,3 +580,32 @@ test("上限: 番頭にも暴走の歯止めがあり、緩めるには人が要
   t.advance(3_600_001);
   add();
 });
+
+test("台帳の確認: どの操作を通っても効き、定期実行や設計図の変更ですり抜けられない", () => {
+  const t = open(preset("booking"));
+  const set = (ask: Data | null) => t.do(banto, "apply", { patch: { collections: { sessions: { ask } } } });
+  const make = (title: string) => t.do(owner, "create", { collection: "sessions", data: { title, startsAt: "2099-01-01", capacity: 5, price: 1000 } }).record.id;
+  const [a, b] = [make("a"), make("b")];
+  assert.ok(!set({ delete: true, update: "before.price != price" }).asked, "付けるのは、尋ねずにできる");
+  assert.ok(t.do(banto, "update", { collection: "sessions", id: a, data: { title: "A" } }).tx);
+  const price = t.do(banto, "update", { collection: "sessions", id: a, data: { price: 1 } }).asked;
+  assert.ok(price);
+  assert.equal(t.do(owner, "decide", { id: price.id, approve: true }).state, "approved");
+  assert.equal(t.do(owner, "get", { collection: "sessions", id: a }).record.price, 1);
+  assert.ok(t.do(banto, "delete", { collection: "sessions", id: b }).asked);
+  t.do(banto, "apply", { patch: { actions: { wipe: { on: "sessions", steps: [{ delete: true }] } } } });
+  assert.ok(t.do(banto, "wipe", { id: b }).asked, "操作を足して消そうとしても、止まる");
+  assert.ok(t.do(banto, "apply", { patch: { jobs: { wipe: { every: "1h", run: "wipe", where: "true" } } } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { min: null } } } } } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { label: "料金" } } } } } }).revision, "見出しを直すだけなら聞かない");
+  assert.ok(set(null).asked);
+  assert.ok(t.do(owner, "delete", { collection: "sessions", id: b }).tx, "自分で認められる人には聞かない");
+});
+
+test("役割にだけ付いた確認は、番頭には効かないと知らせる", () => {
+  const t = open(preset("booking"));
+  assert.equal(t.do(banto, "describe").attention, undefined);
+  const { notes } = t.do(owner, "apply", { patch: { roles: { staff: { run: { confirm_booking: { ask: "seats > 5" } } } } } });
+  assert.match(notes[0], /番頭には効かない/);
+  assert.equal(t.do(banto, "describe").attention.length, 1);
+});

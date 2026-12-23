@@ -9,6 +9,9 @@ import {
   mergePatch,
   normalizePermission,
   AGENT_LIMIT,
+  askNotes,
+  beforeVar,
+  liftAsks,
   parseLimit,
   validate,
 } from "./blueprint.ts";
@@ -123,6 +126,19 @@ export class Shop {
     createSystem(db);
     // 索引の作り方は版で変わる。新しい版で開いたときに、足りない索引を足す。
     if (this.rev) db.tx(() => createCollections(db, this.blueprint));
+    this.upgrade();
+  }
+
+  /** 前の版で開いた店を、1 度だけ、いまの決まりに合わせる。店の人が決めた確認を、黙って効かなくしない。 */
+  private upgrade() {
+    if (this.db.all("SELECT 1 FROM meta WHERE key = 'format'").length) return;
+    this.db.tx(() => {
+      const next = this.rev ? liftAsks(this.blueprint) : null;
+      if (next)
+        this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", this.rev + 1, this.clock().toISOString(), "system", "役割に付いていた確認の条件を、番頭にも効くように操作へ移した", JSON.stringify(next));
+      this.db.all("INSERT INTO meta(key,value) VALUES('format','2')");
+    });
+    this.loaded = null;
   }
 
   // ---- 設計図 ----
@@ -927,6 +943,7 @@ export class Shop {
       parents(e.collection, e.before);
       parents(e.collection, e.after);
     }
+    this.askForRows(tx);
     for (let i = 0; i < queue.length; i++) {
       const { collection, id } = queue[i]!;
       const row = this.raw(collection, id);
@@ -975,13 +992,35 @@ export class Shop {
       }
   }
 
+  /** 台帳に付いた確認。どの操作を通っても、最後に変わった 1 件ずつに当てるので、抜け道がない。 */
+  private askForRows(tx: Tx) {
+    if (tx.approver || tx.actor.kind === "system") return;
+    const net = new Map<string, Entry>();
+    for (const e of tx.entries) {
+      const key = `${e.collection}/${e.record}`;
+      net.set(key, { ...e, before: net.has(key) ? net.get(key)!.before : e.before });
+    }
+    const asked = new Set<string>();
+    for (const { collection, record, before, after } of net.values()) {
+      const def = this.blueprint.collections[collection];
+      if (!def?.ask || (!before && !after)) continue;
+      const verb = !before ? "create" : !after ? "delete" : "update";
+      const ask = def.ask[verb];
+      if (!ask || asked.has(`${collection}.${verb}`) || this.approves(tx.actor, [collection])) continue;
+      const count = tx.asks.length;
+      this.maybeAsk(tx, { ask }, `${def.label ?? collection}の${this.opName(verb)}`, (params) =>
+        scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" }, vars: { actor: actorVar(tx.actor), before: beforeVar(def, before) } }), { collection, id: record });
+      if (tx.asks.length > count) asked.add(`${collection}.${verb}`);
+    }
+  }
+
   private commit(tx: Tx) {
     const at = tx.now.toISOString();
     const log = (e: Partial<Entry> & { after?: unknown }) =>
       this.db.all(
-        "INSERT INTO journal(tx,at,actor,approver,op,collection,record,version,before,after,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO journal(tx,at,actor,approver,op,collection,record,version,before,after,reason,agent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         tx.id, at, tx.actor.id, tx.approver, tx.op, e.collection ?? null, e.record ?? null, e.version ?? null,
-        e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null, tx.reason,
+        e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null, tx.reason, tx.actor.kind === "agent" ? 1 : null,
       );
     for (const note of tx.notes) log({ after: note });
     for (const entry of tx.entries) log(entry);
@@ -1209,7 +1248,7 @@ export class Shop {
       const changed = r.collection ? [...new Set([...Object.keys(b ?? {}), ...Object.keys(a ?? {})])].filter((n) => canonical(b?.[n] ?? null) !== canonical(a?.[n] ?? null)) : [];
       const pick = (d: Data | null) => (d ? Object.fromEntries(changed.map((n) => [n, d[n] ?? null])) : null);
       return {
-        seq: Number(r.seq), tx: r.tx, at: r.at, by: r.actor,
+        seq: Number(r.seq), tx: r.tx, at: r.at, by: r.actor, ...(r.agent ? { viaAi: true } : {}),
         ...(r.approver ? { approvedBy: r.approver } : {}),
         op: r.op,
         ...(r.reason ? { reason: r.reason } : {}),
@@ -1343,7 +1382,7 @@ export class Shop {
     if (!this.runsShop(actor)) fail("forbidden", "設計図を変える権限がありません");
     const next = this.next(input);
     const { changes, misfits } = this.survey(next, (input.rename as Record<string, string>) ?? {});
-    const notes = this.pluginNotes(next);
+    const notes = this.notesOn(next);
     return {
       revision: this.rev, changes, misfits, ...(notes.length ? { notes } : {}),
       needsApproval: !this.isOwner(actor) && this.needsOwner(changes),
@@ -1391,7 +1430,7 @@ export class Shop {
     for (const [name, job] of Object.entries(next.jobs ?? {}))
       this.db.all("INSERT OR IGNORE INTO jobs(name,next_at) VALUES(?,?)", name, new Date(tx.now.getTime() + duration(job.every)!).toISOString());
     tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
-    const notes = this.pluginNotes(next);
+    const notes = this.notesOn(next);
     return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
   }
 
@@ -1631,8 +1670,8 @@ export class Shop {
     return active(this.plugins, this.blueprint).some(({ plugin, config }) => plugin.shows?.(config, id));
   }
 
-  private pluginNotes(bp: Blueprint) {
-    return active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? []);
+  private notesOn(bp: Blueprint) {
+    return [...askNotes(bp), ...active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
   }
 
   file(actor: Actor, id: string) {
@@ -1818,7 +1857,7 @@ export class Shop {
   load(actor: Actor, input: Data) {
     this.onlyOwner(actor);
     const tables = input.tables as Record<string, SqlRow[]>;
-    return this.db.tx(() => {
+    const done = this.db.tx(() => {
       const busy = this.rev > 0;
       if (busy) return fail("refused", "すでに設計図のある店には読み込めません", "新しい店を用意してください。");
       const insert = (name: string, rows: SqlRow[]) => {
@@ -1832,6 +1871,7 @@ export class Shop {
       for (const row of tables.blueprints ?? []) validate(JSON.parse(String(row.body)), this.plugins);
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
       this.loaded = null;
+      if (!(tables.meta ?? []).some((r) => r.key === "format")) this.db.all("DELETE FROM meta WHERE key = 'format'");
       createCollections(this.db, this.blueprint);
       let records = 0;
       for (const c of Object.keys(this.blueprint.collections)) {
@@ -1841,8 +1881,10 @@ export class Shop {
       }
       for (const [name, job] of Object.entries(this.blueprint.jobs ?? {}))
         this.db.all("INSERT OR IGNORE INTO jobs(name,next_at) VALUES(?,?)", name, new Date(this.clock().getTime() + duration(job.every)!).toISOString());
-      return { loaded: records, revision: this.rev };
+      return { loaded: records };
     });
+    this.upgrade();
+    return { ...done, revision: this.rev };
   }
 }
 

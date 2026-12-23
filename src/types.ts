@@ -42,6 +42,8 @@ export interface Collection {
   rules?: Check[];
   unique?: string[][];
   sort?: string;
+  /** 人の承認が要る条件。どの操作を通って書いても、自分で承認できる人のほかは、番頭も含めた全員に効く。 */
+  ask?: Partial<Record<"create" | "update" | "delete", true | string>>;
 }
 export interface Step {
   if?: string;
