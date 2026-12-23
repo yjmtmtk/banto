@@ -20,7 +20,7 @@ const folder = mkdtempSync(join(tmpdir(), "banto-files-"));
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 /** Stands in for an S3-compatible store with versions, such as Backblaze B2. */
-const bucket = new Map<string, { version: string; body: Buffer }[]>();
+const bucket = new Map<string, { version: string; body: Buffer; gone?: boolean }[]>();
 const pending = new Map<string, Map<number, Buffer>>();
 let store: Server;
 let broken = false;
@@ -62,12 +62,18 @@ before(async () => {
     if (req.method === "DELETE") {
       const version = url.searchParams.get("versionId");
       if (version) bucket.set(name, versions.filter((v) => v.version !== version));
+      // By name alone it is only hidden.
+      else bucket.set(name, [...versions, { version: randomBytes(6).toString("hex"), body: Buffer.alloc(0), gone: true }]);
       if (version && !bucket.get(name)!.length) bucket.delete(name);
       return send(204);
     }
-    if (!last) return send(404);
+    if (url.searchParams.has("versions")) {
+      const all = [...bucket].map(([key, list]) => [key.replace("/shop files/", ""), list] as const).filter(([key]) => key.startsWith(url.searchParams.get("prefix") ?? ""));
+      return send(200, `<ListVersionsResult>${all.flatMap(([key, list]) => list.map((v) => `<${v.gone ? "DeleteMarker" : "Version"}><Key>${key}</Key><VersionId>${v.version}</VersionId></${v.gone ? "DeleteMarker" : "Version"}>`)).join("")}</ListVersionsResult>`);
+    }
+    if (!last || last.gone) return send(404);
     const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "") ?? [];
-    return send(from ? 206 : 200, from ? last.body.subarray(Number(from), Number(to) + 1) : last.body, { "x-amz-version-id": last.version });
+    return send(from ? 206 : 200, from ? last.body.subarray(Number(from), Number(to) + 1) : last.body);
   });
   await new Promise<void>((r) => store.listen(0, "127.0.0.1", r));
   settings.endpoint = `http://127.0.0.1:${(store.address() as { port: number }).port}`;

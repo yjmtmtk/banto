@@ -153,6 +153,26 @@ export function s3(settings: S3Settings, sized: Sized = counted): Blobs {
   }
   const tag = (response: Response) => response.headers.get("ETag") ?? "";
 
+  /**
+   * Stores with versions, such as Backblaze B2, only hide what is deleted by name. Naming each version removes it for good.
+   * Answers false where versions cannot be listed.
+   */
+  async function wipe(id: string, all = false): Promise<boolean> {
+    const key = `${folder}${id}`;
+    for (let round = 0; round < 10; round++) {
+      const response = await send("GET", "", { query: { versions: "", prefix: key } });
+      const text = await response.text();
+      if (response.status === 403) throw new Error(`The file store answered 403 ${/<Code>([\w.]+)<\/Code>/.exec(text)?.[1] ?? ""}. The key must be allowed to list files, to delete them for good`);
+      if (!response.ok || !text.includes("<ListVersionsResult")) return false;
+      const found = [...text.matchAll(/<(Version|DeleteMarker)>([\s\S]*?)<\/\1>/g)]
+        .map(([, , part]) => ({ key: /<Key>([^<]*)<\/Key>/.exec(part!)?.[1] ?? "", version: /<VersionId>([^<]*)<\/VersionId>/.exec(part!)?.[1] ?? "null" }))
+        .filter((v) => all ? v.key.startsWith(key) : v.key === key);
+      if (!found.length) return true;
+      for (const v of found) await done(await send("DELETE", v.key.slice(folder.length), { query: { versionId: v.version } }));
+    }
+    throw new Error("an earlier version is still there");
+  }
+
   const store: Blobs = {
     name: `${base.host}/${settings.bucket}${folder ? `/${folder.slice(0, -1)}` : ""}`,
     async put(id, body, type, size) {
@@ -172,12 +192,9 @@ export function s3(settings: S3Settings, sized: Sized = counted): Blobs {
       return response.body;
     },
     async delete(id) {
-      // Stores with versions, such as Backblaze B2, only hide what is deleted by name. Naming the version removes it for good.
-      for (let i = 0; i < 5; i++) {
-        const version = (await send("HEAD", id)).headers.get("x-amz-version-id");
-        await done(await send("DELETE", id, version ? { query: { versionId: version } } : {}));
-        if (!version) return;
-      }
+      if (await wipe(id)) return;
+      // Without a list of versions, as in R2, a file has only one.
+      await done(await send("DELETE", id));
     },
     async begin(id, type) {
       const text = await done(await send("POST", id, { query: { uploads: "" }, headers: { "Content-Type": type } }));
@@ -226,10 +243,8 @@ export function s3(settings: S3Settings, sized: Sized = counted): Blobs {
         await step("Deleting", async () => {
           await store.delete(id);
           if (await store.get(id)) throw new Error("the file is still there");
-          // Not every store can list versions. Where it can, nothing may be left behind.
-          const left = await send("GET", "", { query: { versions: "", prefix: `${folder}${id}` } });
-          const text = await left.text();
-          if (left.ok && /<Version>|<DeleteMarker>/.test(text)) throw new Error("an earlier version is still there");
+          // Also takes away what an earlier check could not.
+          await wipe("check_", true);
         });
       }
     },
