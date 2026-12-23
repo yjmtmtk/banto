@@ -4,6 +4,19 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.3
+
+2026-12-23
+
+- **Messages of hooks no longer keep the words of a purged record.** One without the id in its text stayed for up to 90 days, or was still sent if it was waiting. Now a message is emptied once it has arrived, and a purge removes those about the record that wait or failed. The next purge also empties what earlier versions sent.
+- **A step left out by its `if` no longer breaks the ones after it.** What it would have named with `as` is empty.
+- **`-` and the like between dates are refused when the blueprint changes**, with the right way to write it. Until now they gave a wrong number. A blueprint that has one keeps working, but has to be corrected with its next change.
+- **After 30 notices in an hour, the rest come as one**, with their titles. They used to stay silent.
+- **`preview` shows whom an action would tell what**, in `notices`.
+- A job that did not run because it was later than `missed` allows leaves a note.
+- **One approval for things that belong together**: `purge` takes `records`, `invite` takes `people`.
+- A form on a website empties the last answer when it is sent again.
+
 ## 0.8.2
 
 2026-12-23
