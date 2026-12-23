@@ -65,6 +65,11 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     for (const day of ["01", "02"]) await post("create", { collection: "stays", data: { kind: "a", from: `2027-05-${day}`, to: "2027-05-04" } }, keys.banto);
     assert.equal((await post("create", { collection: "stays", data: { kind: "a", from: "2027-05-03", to: "2027-05-04" } }, keys.banto)).body.error.code, "refused");
     assert.deepEqual((await post("free_time", { collection: "stays", by: { kind: "a" }, from: "2027-05-01", to: "2027-05-05" }, keys.banto)).body.free.map((f: any) => [f.from, f.left]), [["2027-05-01", 1], ["2027-05-04", 2]]);
+    // Values of a field with several are kept by triggers.
+    await post("apply", { patch: { collections: { articles: { fields: { marks: { type: "select", options: ["new", "hot"], multiple: true } } } } } }, keys.owner);
+    await post("update", { collection: "articles", id: art, data: { marks: ["new", "hot"] } }, keys.banto);
+    assert.equal((await post("update", { collection: "articles", id: art, data: { marks: ["hot"] } }, keys.banto)).status, 200);
+    for (const [mark, count] of [["hot", 1], ["new", 0]]) assert.equal((await post("find", { collection: "articles", where: `has(marks, '${mark}')` }, keys.banto)).body.records.length, count);
     // Large files go to R2 in parts and play from the middle.
     const film = new Uint8Array(16 * 1024 * 1024 + 5).map((_, i) => i % 251);
     const files = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>

@@ -1,6 +1,6 @@
 import { prepareSearch } from "./search.ts";
 import { type Db, Params } from "./sql.ts";
-import { compile, scope, table } from "./expr.ts";
+import { compile, holdsSeveral, scope, table, valuesOf } from "./expr.ts";
 import type { Blueprint } from "./types.ts";
 
 const SYSTEM = `
@@ -109,7 +109,7 @@ function summaries(bp: Blueprint) {
   const found = new Map<string, { from: string; via: string; columns: string[] }>();
   for (const [name, collection] of Object.entries(bp.collections))
     for (const [field, def] of Object.entries(collection.fields)) {
-      if (def.type !== "rollup") continue;
+      if (def.type !== "rollup" || holdsSeveral(bp.collections[def.from]!.fields[def.via])) continue;
       const sql = compile(field, scope({ blueprint: bp, params: new Params(), now: new Date(0), row: { collection: name, alias: "r" } }));
       const child = "t1";
       const used = [...sql.matchAll(new RegExp(`json_extract\\(${child}\\.data,'\\$\\.(\\w+)'\\)|\\b${child}\\.(\\w+)`, "g"))];
@@ -119,6 +119,38 @@ function summaries(bp: Blueprint) {
       found.set([def.from, def.via, ...columns].join(), { from: def.from, via: def.via, columns });
     }
   return [...found.values()];
+}
+
+/**
+ * A field with several values cannot have an index, so its values get a table of their own. Triggers keep it in step whatever writes the record.
+ * Deleted records are not in it.
+ */
+function createValues(db: Db, bp: Blueprint) {
+  const wanted = new Set<string>();
+  const known = new Set(db.all("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'm:%'").map((r) => String(r.name)));
+  for (const [name, { fields }] of Object.entries(bp.collections))
+    for (const [field, def] of Object.entries(fields)) {
+      if (!holdsSeveral(def)) continue;
+      const target = valuesOf(name, field);
+      const plain = target.slice(1, -1);
+      wanted.add(plain);
+      if (known.has(plain)) continue;
+      const at = (row: string) => `json_each(${row}.data,'$.${field}')`;
+      const add = `INSERT INTO ${target}(value,id) SELECT DISTINCT j.value, new.id FROM ${at("new")} j WHERE new.deleted_at IS NULL AND j.value IS NOT NULL;`;
+      const drop = `DELETE FROM ${target} WHERE id = old.id AND value IN (SELECT j.value FROM ${at("old")} j);`;
+      db.all(`CREATE TABLE ${target} (value, id TEXT NOT NULL, PRIMARY KEY (value, id)) WITHOUT ROWID`);
+      db.all(`INSERT INTO ${target}(value,id) SELECT DISTINCT j.value, r.id FROM ${table(name)} r, ${at("r")} j WHERE r.deleted_at IS NULL AND j.value IS NOT NULL ORDER BY 1, 2`);
+      const trigger = (suffix: string, when: string, body: string) => db.all(`CREATE TRIGGER "${plain}:${suffix}" AFTER ${when} BEGIN ${body} END`);
+      trigger("new", `INSERT ON ${table(name)}`, add);
+      // One trigger, because SQLite does not say in which order several would run.
+      trigger("changed", `UPDATE ON ${table(name)} WHEN (old.deleted_at IS NULL) != (new.deleted_at IS NULL) OR json_extract(old.data,'$.${field}') IS NOT json_extract(new.data,'$.${field}')`, `${drop} ${add}`);
+      trigger("gone", `DELETE ON ${table(name)}`, drop);
+    }
+  for (const name of known) {
+    if (wanted.has(name)) continue;
+    for (const suffix of ["new", "changed", "gone"]) db.all(`DROP TRIGGER IF EXISTS "${name}:${suffix}"`);
+    db.all(`DROP TABLE "${name}"`);
+  }
 }
 
 /**
@@ -161,5 +193,6 @@ export function createCollections(db: Db, bp: Blueprint) {
   }
   for (const row of db.all(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'i!_%' ESCAPE '!'`))
     if (!wanted.has(String(row.name))) db.all(`DROP INDEX IF EXISTS "${row.name}"`);
+  createValues(db, bp);
   prepareSearch(db, bp);
 }

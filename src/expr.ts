@@ -196,6 +196,11 @@ export interface Scope {
   policy?: (collection: string, alias: string) => string | null;
   /** Hears of every field an expression reads, those behind computed fields and references included. */
   reads?: (collection: string, field: string) => void;
+  /**
+   * Set when many stored records are looked through. Says whether few enough have a value in a field with several values, so that it is quicker
+   * to begin with those than to go along the order of the list. Left out for a single record, and for one that is not stored yet.
+   */
+  few?: (collection: string, field: string, value: string | number) => boolean;
   /** How many references and sums the caller may ask for. Each is looked up again for every record. */
   lookups?: number;
   state: { aliases: number; depth: number; size: number };
@@ -216,6 +221,9 @@ export function actorVar(actor: Actor): Var {
 }
 
 export const table = (collection: string) => `"c_${collection}"`;
+/** The values of a field that holds several, each with the records that have it. SQLite keeps it in step, see schema.ts. */
+export const valuesOf = (collection: string, field: string) => `"m:${collection}:${field}"`;
+export const holdsSeveral = (field: Field | undefined) => (field?.type === "ref" || field?.type === "select") && field.multiple === true;
 export const column = (alias: string, field: string) =>
   isSystemField(field)
     ? `${alias}.${SYSTEM_FIELDS[field]}`
@@ -246,7 +254,7 @@ export function compile(source: string, s: Scope): string {
   /** Computed fields and the expressions in them. They run with the blueprint's rights, not the caller's. */
   function computed(collection: string, alias: string, name: string, field: Field): string {
     if (++s.state.depth > 12) broken(source, `the computed field ${collection}.${name} refers to itself`);
-    const { guard: _, policy: __, ...trusted } = s;
+    const { guard: _, policy: __, few: ___, ...trusted } = s;
     const inner = (row: Scope["row"]): Scope => ({ ...trusted, vars: {}, ...(row ? { row } : {}) });
     let sql: string;
     if (field.type === "formula") sql = `(${compile(field.expr, inner({ collection, alias }))})`;
@@ -258,7 +266,12 @@ export function compile(source: string, s: Scope): string {
       const total =
         field.op === "count" ? "count(*)" : field.op === "sum" ? `coalesce(sum(${value}),0)` : `${field.op}(${value})`;
       const where = field.where ? ` AND (${compile(field.where, childScope)})` : "";
-      sql =
+      const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
+      // Deleted records are not in there, so counting needs nothing else.
+      if (several && field.op === "count" && !where) sql = `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
+      else if (several)
+        sql = `(SELECT ${total} FROM ${valuesOf(field.from, field.via)} l${child} CROSS JOIN ${table(field.from)} ${child} ON ${child}.id = l${child}.id WHERE l${child}.value = +${alias}.id${where})`;
+      else sql =
         `(SELECT ${total} FROM ${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id` +
         ` AND ${child}.deleted_at IS NULL${where})`;
     } else return fail("internal", "Not a computed field");
@@ -311,6 +324,23 @@ export function compile(source: string, s: Scope): string {
     }
     if (s.row) return fromRow(s.row.collection, s.row.alias, path);
     return unknown(`there is no name ${path.join(".")}`, Object.keys(s.vars).map((n) => `${n}.…`));
+  }
+
+  /** Whether a list holds a value. */
+  function holds(list: Node, item: Node): string {
+    const value = emit(item);
+    const rows = rowsOf(list);
+    const name = list.t === "path" && list.path.length === 1 ? list.path[0]! : "";
+    const known = item.t === "lit" ? item.v : item.t === "path" ? given(item.path) : undefined;
+    if (s.few && s.row && (typeof known === "string" || typeof known === "number") && holdsSeveral(s.blueprint.collections[s.row.collection]?.fields[name]) && s.few(s.row.collection, name, known))
+      return `(${s.row.alias}.id IN (SELECT id FROM ${valuesOf(s.row.collection, name)} WHERE value = ${value}))`;
+    return `EXISTS(SELECT 1 FROM ${rows} j WHERE j.value IS ${value})`;
+  }
+
+  /** A value known before the query runs, such as actor.id or input.tag. */
+  function given([head, name, ...deeper]: string[]): unknown {
+    const variable = Object.hasOwn(s.vars, head!) ? s.vars[head!] : undefined;
+    return variable?.kind === "value" && name && !deeper.length && Object.hasOwn(variable.value, name) ? variable.value[name] : undefined;
   }
 
   /** Turns a list into rows. */
@@ -416,7 +446,7 @@ export function compile(source: string, s: Scope): string {
         return `(instr(${arg(0)},${arg(1)}) = 1)`;
       case "has":
         arity(2);
-        return `EXISTS(SELECT 1 FROM ${rowsOf(args[0]!)} j WHERE j.value IS ${arg(1)})`;
+        return holds(args[0]!, args[1]!);
       default:
         return unknown(`there is no function ${name}()`, FUNCTIONS.map((f) => f.split(" ")[0]!));
     }
@@ -444,12 +474,12 @@ export function compile(source: string, s: Scope): string {
         return n.op === "not" ? `(NOT (${emit(n.arg)}))` : `(-(${emit(n.arg)}))`;
       case "binary": {
         if (n.op === "in") {
-          const left = emit(n.left);
           if (n.right.t === "list") {
+            const left = emit(n.left);
             if (!n.right.items.length) return "0";
             return `(${left} IN (${n.right.items.map(emit).join(",")}))`;
           }
-          return `EXISTS(SELECT 1 FROM ${rowsOf(n.right)} j WHERE j.value IS ${left})`;
+          return holds(n.right, n.left);
         }
         const a = emit(n.left);
         const b = emit(n.right);

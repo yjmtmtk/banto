@@ -362,7 +362,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (isExpression(field.default)) attempt(`${at}.fields.${f}.default`, field.default.slice(1), { vars: { actor: someone }, ...row(name) });
       if (field.type === "rollup") {
         const via = bp.collections[field.from]!.fields[field.via];
-        if (via?.type !== "ref" || via.to !== name || via.multiple)
+        if (via?.type !== "ref" || via.to !== name)
           bad(`${at}.fields.${f}.via`, `must be a ref field in ${field.from} that points to ${name}`);
         if (!["count", "sum", "min", "max"].includes(field.op)) bad(`${at}.fields.${f}.op`, "must be count, sum, min or max");
         else if ((field.op !== "count") !== (field.field !== undefined))

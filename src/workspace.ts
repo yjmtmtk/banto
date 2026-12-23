@@ -25,7 +25,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, daysOf, isCondition, type Scope, scope, table, type Var } from "./expr.ts";
+import { actorVar, column, compile, daysOf, isCondition, type Scope, scope, table, valuesOf, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -210,6 +210,8 @@ const LOOK_DAYS = 7;
 const LOOK_DAYS_MAX = 30;
 const PAGE = 50;
 const PAGE_MAX = 500;
+/** From this many records on that have the value looked for, a page is found sooner along the order of the list. */
+const FEW = 5000;
 /** Each more makes the query longer for every row, and anyone may ask. */
 const SORT_MAX = 9;
 const GROUP_MAX = 5;
@@ -427,8 +429,12 @@ export class Workspace {
     return s;
   }
 
+  /** Whether few enough records have a value to begin with them. Popular ones are found soon along the order of the list. */
+  private few = (collection: string, field: string, value: string | number) =>
+    Number(this.db.all(`SELECT count(*) n FROM (SELECT 1 FROM ${valuesOf(collection, field)} WHERE value = ? LIMIT ${FEW + 1})`, value)[0]!.n) <= FEW;
+
   private policy(
-    actor: Actor, collection: string, verb: Verb, alias: string, params: Params, now: Date, state?: Scope["state"],
+    actor: Actor, collection: string, verb: Verb, alias: string, params: Params, now: Date, state?: Scope["state"], few?: Scope["few"],
   ): string | null {
     const grant = this.grant(actor, collection, verb);
     if (!grant) return "0";
@@ -442,6 +448,7 @@ export class Workspace {
         row: { collection, alias },
         vars: { actor: actorVar(actor) },
         ...(state ? { state } : {}),
+        ...(few ? { few } : {}),
       }),
     );
   }
@@ -473,20 +480,21 @@ export class Workspace {
 
   /** The one place that reads with permissions. Lists, single records, expanded references and the answer after a write all come through here. */
   private select(
-    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean } = {},
+    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean; list?: boolean } = {},
   ): (Record_ & { $sort?: SqlValue[] })[] {
     const fields = this.collection(collection).fields;
     const readable = this.readable(actor, collection);
     const params = new Params();
     const now = this.clock();
     const s = this.userScope(actor, collection, "r", params, now);
+    if (options.list) s.few = this.few;
     const system = Object.keys(SYSTEM_FIELDS).filter((f) => readable.has(f));
     const visible = Object.entries(fields).filter(([name]) => readable.has(name));
     const columns = [
       ...system.map((f) => `${column("r", f)} AS "${f}"`),
       ...visible.filter(([, f]) => isComputed(f)).map(([name]) => `${compile(name, s)} AS "x_${name}"`),
     ];
-    const policy = this.policy(actor, collection, "read", "r", params, now, s.state);
+    const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
     const { where, extra = "", order = "" } = clause(params, s);
     const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr)).map(([name]) => name));
     const rows = this.query(
@@ -586,7 +594,7 @@ export class Workspace {
         const extra = keys.map((k, i) => `, ${k} AS "$s${i}"`).join("");
         return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}` };
       },
-      { html: html === true },
+      { html: html === true, list: true },
     );
     const more = rows.length > limit;
     const records = rows.slice(0, limit);
@@ -620,6 +628,7 @@ export class Workspace {
     const params = new Params();
     const now = this.clock();
     const s = this.userScope(actor, collection, "r", params, now);
+    s.few = this.few;
     const names = [...groups, ...Object.keys(measures)];
     const fields = this.collection(collection).fields;
     // A field with several values counts once in the group of each value.
@@ -638,7 +647,7 @@ export class Workspace {
         return `${call[1]}(${inner ? compile(inner, s) : "*"}) AS m${i}`;
       }),
     ];
-    const policy = this.policy(actor, collection, "read", "r", params, now, s.state);
+    const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
     const filter = where ? ` AND (${compile(where, s)})` : "";
     const sort = String(input.sort ?? "");
     const wanted = names.indexOf(sort.replace(/^-/, ""));
@@ -1268,7 +1277,7 @@ export class Workspace {
     let targets = target ? [target] : [];
     if (other) {
       const params = new Params();
-      const where = compile(step.where!, make(extra, other)(params));
+      const where = compile(step.where!, { ...make(extra, other)(params), few: this.few });
       const ids = this.query(
         `SELECT r.id FROM ${table(other)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY r.created_at, r.id LIMIT ${STEP_MAX + 1}`,
         params,
@@ -1305,7 +1314,7 @@ export class Workspace {
       if (!data) return;
       for (const [name, c] of Object.entries(all))
         for (const field of Object.values(c.fields))
-          if (field.type === "rollup" && field.from === collection) visit(name, data[field.via]);
+          if (field.type === "rollup" && field.from === collection) for (const id of [data[field.via]].flat()) visit(name, id);
     };
     for (const e of tx.entries) {
       if (!all[e.collection]) continue;
@@ -1549,10 +1558,8 @@ export class Workspace {
     for (const [name, c] of Object.entries(this.blueprint.collections))
       for (const [field, def] of Object.entries(c.fields)) {
         if (def.type !== "ref" || def.to !== collection) continue;
-        const match = def.multiple
-          ? `EXISTS(SELECT 1 FROM json_each(coalesce(${column("r", field)},'[]')) j WHERE j.value = ?)`
-          : `${column("r", field)} = ?`;
-        const count = Number(this.db.all(`SELECT count(*) n FROM ${table(name)} r WHERE r.deleted_at IS NULL AND ${match}`, id)[0]!.n);
+        const using = def.multiple ? `${valuesOf(name, field)} WHERE value = ?` : `${table(name)} r WHERE r.deleted_at IS NULL AND ${column("r", field)} = ?`;
+        const count = Number(this.db.all(`SELECT count(*) n FROM ${using}`, id)[0]!.n);
         if (count) fail("refused", `Cannot delete: ${count} in ${name} refer to it`, `Change ${field} in ${name} or delete those first.`);
       }
   }

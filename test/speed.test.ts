@@ -112,6 +112,16 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   assert.ok(await s.watch("taking one of several rooms", () => s.do(ai, "create", { collection: "nights", data: { room: rooms[1], from: hour(100), to: hour(101) } })) <= 13);
   for (const collection of ["nights", "turns"])
     assert.ok(await s.watch(`free times in ${collection}`, () => s.do(ai, "free_time", { collection, from: hour(0), to: hour(200), length: "2h" })) <= 5);
+  s.do(owner, "apply", { patch: { collections: {
+    tags: { fields: { name: { type: "text" }, posts: { type: "rollup", from: "posts", via: "tags", op: "count" }, views: { type: "rollup", from: "posts", via: "tags", op: "sum", field: "views" } } },
+    posts: { fields: { tags: { type: "ref", to: "tags", multiple: true }, views: { type: "number" } } },
+  } } });
+  const tags = s.do(owner, "create", { collection: "tags", records: Array.from({ length: 40 }, (_, i) => ({ name: `t${i}` })) }).ids as string[];
+  s.do(owner, "create", { collection: "posts", records: Array.from({ length: 300 }, (_, i) => ({ tags: [tags[i % 39], tags[(i + 7) % 39]], views: i })) });
+  assert.ok(await s.watch("find by one of several values", () => s.do(ai, "find", { collection: "posts", where: `has(tags, '${tags[3]}')` })) <= 3);
+  assert.ok(await s.watch("counting by one of several values", () => s.do(ai, "summarize", { collection: "posts", where: `has(tags, '${tags[3]}')` })) <= 3);
+  assert.ok(await s.watch("sums over several values", () => s.do(ai, "find", { collection: "tags" })) <= 2);
+  assert.ok(await s.watch("deleting what several values could refer to", () => s.do(ai, "delete", { collection: "tags", id: tags[39] })) <= 10);
   const many = await s.watch("create 100", () => s.do(ai, "create", { collection: "bookings", records: Array.from({ length: 100 }, (_, i) => ({ session: sessions[i % 3], name: "x", seats: 1 })) }));
   assert.ok(many <= 3 * 100 + 20, `creating 100 records took ${many} statements`);
 });

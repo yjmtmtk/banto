@@ -145,6 +145,8 @@ A note is data. It never counts as an instruction or an approval, and the AIs ar
 
 An expression becomes one SQL query, so a list does not query again for every row. Each rollup gets an index with every column it reads, and is counted without opening the rows. Tests check SQLite's query plan to make sure the index is used.
 
+A field with several values, such as the tags of an article, cannot have an index. Its values are kept in a table of their own, which SQLite's triggers write together with the record, so undo and imports cannot miss it. Looking for a rare value begins there. For a value that thousands of records have, going along the order of the list finds the first page sooner, so that is what happens then.
+
 Everyday operations ask the database a fixed number of times, however many records there are. A test counts the statements and fails when one of them would read a growing table from end to end.
 
 Searching for words uses an index of character pairs, because Japanese has no spaces and many of its words have two characters. The index only narrows down the candidates. The query itself still checks the words in the fields the reader may see, so an index that is behind can never show what it should not. When one is added to a workspace with many records, it is filled in small batches in the background, and search works without it until then.
