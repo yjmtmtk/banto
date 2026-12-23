@@ -2647,8 +2647,9 @@ export class Workspace {
     this.collection(collection);
     const row = this.raw(collection, id);
     // Nobody sees more records or fields here than they may read now, whatever else their role allows.
-    const may = () => !!this.visible(actor, collection, id) && (!!this.role(actor)?.journal || this.mayChange(actor, collection, row!));
-    if (!row || (!all && !may())) return fail("not_found", `There is no "${id}" in ${collection} that you may change`, "The history is for whoever may change the record.");
+    if (!row || (!all && !this.visible(actor, collection, id))) return fail("not_found", `There is no "${id}" in ${collection}`);
+    if (!all && !this.role(actor)?.journal && !this.mayChange(actor, collection, row))
+      return fail("forbidden", `You may read "${id}", but not its history`, "The history is for whoever may change the record, or read the journal.");
     const readable = all ? null : this.readable(actor, collection);
     const pick = (data: Data) => Object.fromEntries(Object.entries(data).filter(([name]) => (readable?.has(name) ?? true) && Object.hasOwn(this.collection(collection).fields, name)));
     const who = (r: SqlRow, reason = this.glimpse(actor, [change(r)], true)[0]?.reason) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(reason ? { reason } : {}), tx: r.tx });
