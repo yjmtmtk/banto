@@ -196,8 +196,8 @@ export function inspect(_: Site, bp: Blueprint, html: string): string[] {
     if (e.name === "script" && /\/banto\.js(\?|$)/.test(attr(e, "src") ?? "")) script = true;
     if (attr(e, "data-banto") !== undefined && !lists(e)) found.add(`data-banto="${attr(e, "data-banto")}": needs a <template> directly inside`);
   });
-  if (!parts) return ["Nothing here uses Banto. A list is data-banto=\"collection\" with a <template> inside, a form is data-banto-run or data-banto-create"];
-  if (!script) found.add("The page does not load banto.js from the workspace, so nothing shows. Add <script src=\"https://your-workspace.example/banto.js\" defer></script>");
+  if (!parts) return ["Nothing here uses Banto. This checks the HTML of another website; plan and apply check the workspace itself. A list is data-banto=\"collection\" with a <template> inside, a form is data-banto-run or data-banto-create"];
+  if (!script) found.add("The page does not load banto.js from the workspace, so nothing shows. Add <script src=\"https://your-workspace.example/banto.js\" defer></script>. A page in plugins.site.pages needs neither that nor this check: plan and apply check it");
   blanks(bp, "page", nodes, null, (_at, message) => void found.add(message));
   visitors(bp, found).nested("page", nodes);
   return [...found].map((line) => line.replace(/^page: /, ""));

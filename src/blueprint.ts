@@ -1,5 +1,5 @@
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, compile, daysOf, sentVar, type Scope, scope, type Var } from "./expr.ts";
+import { actorVar, compile, daysOf, pathsOf, sentVar, type Scope, scope, type Var } from "./expr.ts";
 import { SIGNATURES } from "./inbox.ts";
 import { scheduleProblems } from "./schedule.ts";
 import { type Problem, record } from "./fields.ts";
@@ -727,6 +727,35 @@ function guarded(bp: Blueprint) {
   return { actions, written, asks, shows, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
 }
 
+/** The stored fields that visitors can read through computed ones, though not themselves. Counts and sums tell nothing about one record. */
+function shownThrough(bp: Blueprint, may: (collection: string, field: string) => boolean): Map<string, Set<string>> {
+  const known = new Map<string, Set<string>>();
+  const through = (collection: string, name: string): Set<string> => {
+    const key = `${collection}.${name}`;
+    if (known.has(key)) return known.get(key)!;
+    const found = new Set<string>();
+    known.set(key, found);
+    const field = bp.collections[collection]?.fields[name];
+    if (field?.type === "rollup" && field.field && ["min", "max"].includes(field.op)) for (const f of through(field.from, field.field)) found.add(f);
+    if (field?.type === "formula")
+      for (const path of pathsOf(field.expr)) {
+        let at: string | undefined = collection;
+        for (const step of path.slice(0, -1)) {
+          const ref: Field | undefined = at === undefined ? undefined : bp.collections[at]?.fields[step];
+          at = ref?.type === "ref" ? ref.to : undefined;
+        }
+        if (at !== undefined && bp.collections[at]?.fields[path.at(-1)!]) for (const f of through(at, path.at(-1)!)) found.add(f);
+      }
+    if (field && !isComputed(field)) found.add(key);
+    return found;
+  };
+  const all = new Map<string, Set<string>>();
+  for (const [name, c] of Object.entries(bp.collections))
+    for (const [f, field] of Object.entries(c.fields))
+      if (isComputed(field) && may(name, f)) all.set(`${name}.${f}`, new Set([...through(name, f)].filter((k) => !may(...(k.split(".") as [string, string])))));
+  return all;
+}
+
 /** Whether renaming this field could free its name for one that no longer stops anyone. */
 export function holdsBack(bp: Blueprint, path: string): boolean {
   const { asks, shows, fields } = guarded(bp);
@@ -854,9 +883,20 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     if (before[key] !== after[key])
       changes.push({ path: key, kind: !before[key] ? "add" : !after[key] ? "remove" : "change", careful: duration(after[key] ?? usual)! > duration(before[key] ?? usual)! });
 
+  // A formula is computed with the rights of the blueprint, so a public one can show what visitors may not read.
+  const visitor = before.roles?.public;
+  const open = (collection: string, field: string) => {
+    const all = visitor?.can?.[collection] ?? visitor?.can?.["*"];
+    const read = all === "read" ? {} : normalizePermission(typeof all === "object" ? all.read : all);
+    return !!read && (!read.fields || read.fields.includes(field));
+  };
+  const seen = visitor ? new Set([...shownThrough(before, open).values()].flatMap((s) => [...s])) : new Set<string>();
+  const exposes = new Set(visitor ? [...shownThrough(after, open)].filter(([, s]) => [...s].some((f) => !seen.has(f))).map(([path]) => path) : []);
+  const bared = [...exposes].filter((path) => { const [c, f] = path.split(".") as [string, string]; return same(before.collections[c]?.fields[f] ?? null, after.collections[c]!.fields[f]); });
   const holds = (collection: string) => [...guard.fields, ...guard.asks].some((f) => f.startsWith(`${collection}.`));
   section("collections", before.collections, after.collections, (kind, name) => kind === "remove" && (holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId), (collection, path, a, b) => {
     section(`${path}.fields`, a.fields as Data, b.fields as Data, (kind, field, old, now) =>
+      exposes.has(`${collection}.${field}`) || (bared.length > 0 && !!now && (now as Field).type === "formula") ||
       kind !== "add" && !same(plain(old), plain(now)) && guard.asks.has(`${collection}.${field}`) ||
       // A choice more in a stored field shows nothing by itself. A new formula does.
       kind !== "add" && !same(plain(old), plain(now)) && guard.shows.has(`${collection}.${field}`) && (isComputed(old as Field) || !now || (old as Field).type !== (now as Field).type) ||

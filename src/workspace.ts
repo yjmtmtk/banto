@@ -99,6 +99,8 @@ interface Tx {
   created: Set<string>;
   events: { event: string; collection?: string; record?: string }[];
   /** What the changes set off (when), by name, and for which records it already ran. */
+  /** What else a preview should say. */
+  more?: Data;
   /** Whom it tells what, for a preview. */
   told?: Data[];
   ran?: { names: Set<string>; done: Set<string>; from: number };
@@ -798,6 +800,7 @@ export class Workspace {
           changes: this.runsWorkspace(actor) ? changes : this.previewFor(actor, changes),
           ...this.moved(actor, tx),
           ...(tx.answer ? { answer: tx.answer } : {}),
+          ...tx.more,
           ...(tx.told && this.runsWorkspace(actor) ? { notices: tx.told } : {}),
         };
       return this.db.tx(() => {
@@ -2746,11 +2749,11 @@ export class Workspace {
       this.store(tx, collection, row, changes, this.lookup(tx.actor));
       this.enforce(tx, collection, id, "update", grant);
     }
-    return {
-      record: this.after(tx.actor, collection, id), restored: version, changed: Object.keys(changes),
+    tx.more = {
       ...(kept.length ? { kept, note: "The fields in kept stay as they are now, because only an action or someone else may change them." } : {}),
       ...(lost.length ? { lost } : {}),
     };
+    return { record: this.after(tx.actor, collection, id), restored: version, changed: Object.keys(changes), ...tx.more };
   }
 
   // ---- Prepared changes ----
@@ -3036,28 +3039,26 @@ export class Workspace {
   }
 
   /** Releases what was planned for now. If it cannot, it stays prepared and a note tells the next one who works here. */
-  private releaseDue(now: Date) {
-    for (const r of this.db.all("SELECT * FROM prepared WHERE done_at IS NULL AND release_at <= ?", now.toISOString())) {
-      const p = this.readPrepared(r);
-      let error = "";
-      try {
-        const who = this.asNow(p.releaser!.who) ?? fail("refused", "Whoever planned it is no longer a member");
-        const result = this.write(who, "release", { id: p.id }, p.releaser!.reason ? { reason: p.releaser!.reason } : {}, (tx) => {
-          tx.due = true;
-          const done = this.carryOut(tx, p.id);
-          this.settle(tx);
-          if (p.releaser!.approved) this.assertAsApproved(p.releaser!.approved, tx);
-          return done;
-        }, p.releaser!.approver);
-        if (!result.asked) continue;
-        error = "A person must approve it first.";
-      } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
-        error = e.message;
-      }
-      this.db.all("UPDATE prepared SET release_at = NULL, releaser = NULL, error = ? WHERE id = ?", error, p.id);
-      this.db.all("INSERT INTO notes(id,at,actor,role,text) VALUES(?,?,?,?,?)", newId("note", now.getTime()), now.toISOString(), "system", p.role, `The prepared changes ${p.name ?? ""} (${p.id}) were planned for ${p.releaseAt}, but could not be released: ${error}`.slice(0, NOTE_MAX));
+  private releaseDue(r: SqlRow, now: Date) {
+    const p = this.readPrepared(r);
+    let error = "";
+    try {
+      const who = this.asNow(p.releaser!.who) ?? fail("refused", "Whoever planned it is no longer a member");
+      const result = this.write(who, "release", { id: p.id }, p.releaser!.reason ? { reason: p.releaser!.reason } : {}, (tx) => {
+        tx.due = true;
+        const done = this.carryOut(tx, p.id);
+        this.settle(tx);
+        if (p.releaser!.approved) this.assertAsApproved(p.releaser!.approved, tx);
+        return done;
+      }, p.releaser!.approver);
+      if (!result.asked) return;
+      error = "A person must approve it first.";
+    } catch (e) {
+      if (!(e instanceof BantoError)) throw e;
+      error = e.message;
     }
+    this.db.all("UPDATE prepared SET release_at = NULL, releaser = NULL, error = ? WHERE id = ?", error, p.id);
+    this.db.all("INSERT INTO notes(id,at,actor,role,text) VALUES(?,?,?,?,?)", newId("note", now.getTime()), now.toISOString(), "system", p.role, `The prepared changes ${p.name ?? ""} (${p.id}) were planned for ${p.releaseAt}, but could not be released: ${error}`.slice(0, NOTE_MAX));
   }
 
   // ---- Looking before the release ----
@@ -4231,7 +4232,7 @@ export class Workspace {
   }
 
   /** One round of a job: up to 200 records. Where it stopped is kept, so the next round goes on from there. */
-  private work(name: string, job: Job, row: SqlRow, now: Date) {
+  private work(name: string, job: Job, row: SqlRow, now: Date): number {
     const zone = this.zone;
     let due = new Date(String(row.due ?? row.own_at ?? row.next_at));
     // tries is how often this time was tried before. The rest adds up over the rounds of one try.
@@ -4241,7 +4242,8 @@ export class Workspace {
       const { last, before } = passed(job, due, now, zone);
       if (now.getTime() - last.getTime() > late) {
         if (noticed(job)) this.tell(`missed_${name}`, `The job ${name} did not run for ${localTime(last, zone)}${before ? `, nor ${before} times before that since ${localTime(due, zone)}` : ""}: Banto was not running then, and after that it was later than missed allows (${job.missed}). If it is still needed, run ${job.run} by hand. If this comes often, choose a time when Banto runs, or a longer missed.`);
-        return this.wait(name, job, nextRun(job, last, zone));
+        this.wait(name, job, nextRun(job, last, zone));
+        return 1;
       }
       if (before && noticed(job) && late === Infinity)
         this.tell(`missed_${name}`, `The job ${name} should have run ${before + 1} times since ${localTime(due, zone)}, while Banto was not running. It ran once, for ${localTime(last, zone)}. If each time counts, such as a monthly fee, do what is missing by hand and set missed to "each".`);
@@ -4284,9 +4286,9 @@ export class Workspace {
     }
     const error = errors.join(" / ") || null;
     if (on && found.length === JOB_BATCH) {
-      this.busy = true;
       this.db.all("UPDATE jobs SET due = ?, after = ?, error = ?, tally = ? WHERE name = ?", at, found.at(-1)!.id!, error, JSON.stringify(tally), name);
-      return this.wait(name, job, now);
+      this.wait(name, job, now);
+      return JOB_BATCH;
     }
     // When nothing worked or something is broken, this time is not given up. What did work is not done again.
     if (noticed(job) && error && (tally.broken || !tally.done)) {
@@ -4294,27 +4296,53 @@ export class Workspace {
       if (wait && now.getTime() + wait - due.getTime() <= late) {
         this.db.all("UPDATE jobs SET due = ?, after = NULL, error = ?, tally = ? WHERE name = ?", at, error, JSON.stringify({ tries: tally.tries + 1, done: 0, failed: 0, broken: false }), name);
         this.tell(`job_${name}`, `The job ${name} for ${localTime(due, zone)} did not work and is tried again at ${localTime(new Date(now.getTime() + wait), zone)}. Once the cause is gone, retry with the id ${name} runs it at once. ${error}`);
-        return this.wait(name, job, new Date(now.getTime() + wait));
+        this.wait(name, job, new Date(now.getTime() + wait));
+        return found.length + 1;
       }
     }
     const next = nextRun(job, due, zone);
-    if (next <= now) this.busy = true;
     this.db.all("UPDATE jobs SET last_at = ?, due = NULL, after = NULL, tally = NULL, error = ? WHERE name = ?", now.toISOString(), error, name);
     this.wait(name, job, next);
     if (error) this.tell(`job_${name}`, `The job ${name} for ${localTime(due, zone)} ran, but ${tally.failed} of ${tally.done + tally.failed} did not go through${noticed(job) && !tally.done ? ", and it is not tried again" : ""}: ${error}`);
     else if (row.error || row.last_at === null) this.settled(`job_${name}`);
+    return found.length + 1;
   }
 
-  /** Runs the jobs that are due. Each record is its own transaction, so one refusal does not stop the rest. */
+  /**
+   * What is due first, of planned releases, jobs and the inbox, and how to do it. After a computer was off, a price planned for midnight
+   * has to be there before the bill of 9:00, as if it had been on. At the same time, a release goes first.
+   */
+  private firstDue(now: Date): (() => number) | null {
+    const at = now.toISOString();
+    let first: { at: number; run: () => number } | null = null;
+    const offer = (when: number, run: () => number) => { if (!first || when < first.at) first = { at: when, run }; };
+    const release = this.db.all("SELECT * FROM prepared WHERE done_at IS NULL AND release_at <= ? ORDER BY release_at, at, id LIMIT 1", at)[0];
+    if (release) offer(Date.parse(String(release.release_at)), () => (this.releaseDue(release, now), 1));
+    const rows = new Map(this.db.all("SELECT * FROM jobs WHERE coalesce(own_at, next_at) <= ?", at).map((r) => [String(r.name), r]));
+    for (const [name, job] of rows.size ? Object.entries(this.blueprint.jobs ?? {}) : []) {
+      const row = rows.get(name);
+      if (!row) continue;
+      const due = new Date(String(row.own_at ?? row.next_at));
+      // One that stopped halfway goes on first. One run for several times stands at the last of them.
+      const when = row.after ? new Date(String(row.due)) : row.due || job.missed === "each" ? due : passed(job, due, now, this.zone).last;
+      offer(when.getTime(), () => this.work(name, job, row, now));
+    }
+    const inbox = this.db.all("SELECT id, next_at FROM inbox WHERE next_at <= ? ORDER BY next_at LIMIT 1", at)[0];
+    if (inbox) offer(Date.parse(String(inbox.next_at)), () => (this.take(String(inbox.id)), 1));
+    return (first as { run: () => number } | null)?.run ?? null;
+  }
+
+  /** Does what is due, in the order it was due. Each record is its own transaction, so one refusal does not stop the rest. */
   tick() {
     const now = this.clock();
     this.busy = false;
-    for (const row of this.db.all("SELECT * FROM jobs WHERE coalesce(own_at, next_at) <= ?", now.toISOString())) {
-      const job = this.blueprint.jobs?.[String(row.name)];
-      if (job) this.work(String(row.name), job, row, now);
+    for (let done = 0; ; ) {
+      const next = this.firstDue(now);
+      if (!next) break;
+      // The rest comes in the next round, soon, so that people in between do not wait.
+      if (done >= JOB_BATCH) { this.busy = true; break; }
+      done += next();
     }
-    for (const { id } of this.db.all("SELECT id FROM inbox WHERE next_at <= ? ORDER BY next_at LIMIT 50", now.toISOString())) this.take(String(id));
-    this.releaseDue(now);
     this.busy = buildSearch(this.db, 200) || this.busy;
     // Nothing here is urgent, so it does not run every few seconds.
     if (now.getTime() < this.tidied + TIDY_MS && now.getTime() >= this.tidied) return;

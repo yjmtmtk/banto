@@ -378,3 +378,25 @@ test("inbox: opening one takes a person, and mistakes in it are found before it 
     { verify: { header: "X-S", signed: "{timestamp}" } }, { verify: { header: "X-S", timestamp: "X-T" } }, { verify: { header: "X S" } },
   ]) refuses("invalid", () => set({ ...inbox.stripe, ...bad }));
 });
+
+test("what was due while nothing ran is done in the order it was due", () => {
+  const at = (time: string) => new Date(`2027-01-${time}:00+09:00`);
+  const run = (stops: string[]) => {
+    const t = open({ name: "a", timezone: "Asia/Tokyo",
+      collections: { prices: { fields: { price: { type: "number" }, state: { type: "text" } } }, bills: { fields: { sum: { type: "number" }, kind: { type: "text" } } } },
+      actions: { bill: { on: "prices", steps: [{ create: "bills", set: { sum: "=target.price", kind: "bill" } }] }, count: { on: "prices", steps: [{ create: "bills", set: { kind: "count" } }] }, close: { on: "prices", steps: [{ set: { state: "closed" } }] } },
+      jobs: { a_close: { at: "10:00", run: "close", where: "state == 'open'" }, bill: { at: "09:00", run: "bill", where: "price > 0", missed: "each" }, z_count: { at: "08:00", run: "count", where: "state == 'open'" } } }, at("10T12:00").toISOString());
+    const id = t.do(owner, "create", { collection: "prices", data: { price: 1000, state: "open" } }).record.id;
+    const plan = (price: number, when: string) => t.do(owner, "release", { id: t.do(owner, "prepare", { name: String(price), changes: [{ op: "update", collection: "prices", id, data: { price } }] }).prepared, at: at(when).toISOString() });
+    plan(1200, "12T00:00");
+    for (const stop of stops) {
+      t.clock.now = at(stop);
+      do t.workspace.tick(); while (t.workspace.busy);
+    }
+    return t.do(owner, "find", { collection: "bills", limit: 50 }).records.map((r: Data) => `${r.kind} ${r.sum}`).sort();
+  };
+  const on = run(["11T08:00", "11T09:00", "11T10:00", "12T00:00", "12T09:00", "12T10:00", "13T09:30"]);
+  assert.deepEqual(on, ["bill 1000", "bill 1200", "bill 1200", "count null"]);
+  assert.deepEqual(run(["11T09:30", "13T09:30"]), on);
+  assert.deepEqual(run(["13T09:30"]), ["bill 1000", "bill 1200", "bill 1200"].concat(run(["13T09:30"]).filter((b: string) => b.startsWith("count"))));
+});

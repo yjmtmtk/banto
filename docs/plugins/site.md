@@ -45,4 +45,4 @@ Any HTML, anywhere, can load `banto.js` and use the same lists and forms. `"plug
 
 When an action has an `answer`, `<output data-answer="state"></output>` inside the form shows that part of it. Boxes that share a `name`, or a `<select multiple>`, send one field with several values.
 
-Before it goes live, pass the HTML to `check` (or `banto check @page.html`). It names collections, fields and conditions that do not exist, what visitors may not see, and forms that would be refused.
+Before such a page goes live, pass its HTML to `check` (or `banto check @page.html`). It names collections, fields and conditions that do not exist, what visitors may not see, and forms that would be refused. `check` is only for other sites: the workspace and its own pages are checked by `plan` and `apply`.

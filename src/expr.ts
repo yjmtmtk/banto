@@ -610,6 +610,13 @@ export function listed(source: string, s: Scope): string | null {
   return holdsSeveral(s.blueprint.collections[collection]?.fields[name]) ? `${valuesOf(collection, name)} WHERE value = ${s.params.add(item.v)}` : null;
 }
 
+/** The names an expression reads, as paths. */
+export function pathsOf(source: string): string[][] {
+  const walk = (n: Node): string[][] =>
+    n.t === "path" ? [n.path] : n.t === "call" ? n.args.flatMap(walk) : n.t === "list" ? n.items.flatMap(walk) : n.t === "unary" ? walk(n.arg) : n.t === "binary" ? [...walk(n.left), ...walk(n.right)] : [];
+  return walk(parse(source));
+}
+
 /** The two dates of "days(a, b)", as they are written, for a step that repeats over the days between them. null when it is anything else. */
 export function daysOf(source: string): [string, string] | null {
   const node = parse(source);

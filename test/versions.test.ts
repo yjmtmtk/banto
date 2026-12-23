@@ -5,7 +5,7 @@ import { lines } from "../src/lines.ts";
 import { work } from "../src/http.ts";
 import type { Blobs } from "../src/store.ts";
 import type { Data } from "../src/types.ts";
-import { as, banto, open, owner, preset, refuses } from "./helpers.ts";
+import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 const news = () => {
   const s = open(preset("news"));
@@ -318,4 +318,24 @@ test("several purged or invited with one approval, and no message keeps the word
   const later = s.do(banto, "invite", { people: [{ member: "cat", name: "Cat", role: "nurse" }] }).asked.id;
   s.do(owner, "apply", { patch: { roles: { nurse: { can: { people: "read" } } } } });
   refuses("conflict", () => s.do(owner, "decide", { id: later, approve: true }));
+});
+
+test("a formula that shows visitors what they may not read asks a person", () => {
+  const fields = (extra: Data) => ({ patch: { collections: { c: { fields: extra } } } });
+  const s = open({ name: "a", collections: { c: { fields: { name: { type: "text" }, phone: { type: "text", locked: true }, shown: { type: "formula", expr: "inner" }, inner: { type: "formula", expr: "name" }, seats: { type: "rollup", from: "d", via: "c", op: "count" } } },
+    d: { fields: { c: { type: "ref", to: "c" }, n: { type: "number" } } } }, roles: { public: { can: { c: { read: { fields: ["name", "shown", "seats"] } } } } } } as Data);
+  inUse(s.workspace);
+  const asks = (extra: Data) => s.do(banto, "plan", fields(extra)).needsApproval;
+  assert.equal(asks({ shown: { expr: "phone" } }), true);
+  assert.equal(asks({ inner: { expr: "name & phone" } }), true, "also through another formula");
+  assert.equal(asks({ shown: { expr: "upper(name)" } }), false);
+  assert.equal(asks({ own: { type: "formula", expr: "phone" } }), false, "visitors do not see this one");
+  assert.equal(asks({ seats: { type: "rollup", from: "d", via: "c", op: "sum", field: "n" } }), false);
+  assert.equal(asks({ seats: { type: "rollup", from: "d", via: "c", op: "max", field: "n" } }), true);
+
+  // The preview of going back says what stays.
+  const id = s.do(owner, "create", { collection: "c", data: { name: "x" } }).record.id;
+  s.db.all("UPDATE c_c SET data = json_set(data, '$.phone', '1') WHERE id = ?", id);
+  s.do(owner, "update", { collection: "c", id, data: { name: "y" } });
+  assert.deepEqual(s.do(owner, "restore", { collection: "c", id, version: 1, preview: true }).kept, ["phone"]);
 });

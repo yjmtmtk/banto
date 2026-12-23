@@ -298,7 +298,7 @@ export const STANDARD: Op[] = [
     baseRevision: number("The revision you read. If it has changed since, you get conflict"),
   }, [], keeper, (workspace, actor, input, options) => workspace.apply(actor, input, options)),
 
-  op("check", "Check what was made outside", "Checks something made outside the workspace that uses a plugin, such as the HTML of another website that shows records with banto.js. Says what does not fit this workspace. Changes nothing.", "read", {
+  op("check", "Check a page of another website", "Only for something made outside the workspace, such as the HTML of another website that shows records with banto.js: says what does not fit this workspace. It does not check the workspace itself. plan and apply do that, pages in plugins.site.pages included.", "read", {
     text: text("The content, such as the HTML of a page"), plugin: text("Name of the plugin. Only needed when several can check"),
   }, ["text"], keeper, (workspace, _, input) => {
     const all = checkers(workspace).filter(({ plugin }) => input.plugin === undefined || plugin.name === input.plugin);
