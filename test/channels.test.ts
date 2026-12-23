@@ -160,7 +160,7 @@ for (const mode of ["legacy", "auto"] as const)
     }
     const me = (await client.callTool({ name: "describe", arguments: {} })).structuredContent as any;
     assert.deepEqual([me.you.role, me.you.kind], ["banto", "agent"]);
-    const booked = (await client.callTool({ name: "book", arguments: { session, name: `客${mode}`, seats: 1, reason: "電話" } })).structuredContent as any;
+    (await client.callTool({ name: "book", arguments: { session, name: `客${mode}`, seats: 1, reason: "電話" } })).structuredContent as any;
     const asked = (await client.callTool({ name: "issue_key", arguments: { member: "banto" } })).structuredContent as any;
     assert.match(asked.asked.url, /\/ask\/ask_/);
     const full = await client.callTool({ name: "book", arguments: { session, name: "x", seats: 20 } });

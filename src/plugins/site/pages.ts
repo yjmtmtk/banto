@@ -4,7 +4,7 @@ import type { Host } from "../../plugin.ts";
 import type { Data } from "../../types.ts";
 import { EMBED } from "./assets.gen.ts";
 import type { Page, Site } from "./check.ts";
-import { attr, type Context, escape, excerpt, expands, fill, lists, type Node, parseHtml, render, show, walk } from "./template.ts";
+import { attr, type Context, escape, excerpt, expands, fill, type Node, parseHtml, render, show, walk } from "./template.ts";
 
 /**
  * Serves the pages in the blueprint as a website.

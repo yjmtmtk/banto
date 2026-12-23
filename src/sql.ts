@@ -35,3 +35,6 @@ export class Params {
     return JSON.stringify(this.values);
   }
 }
+
+/** A value as it stands in a column. */
+export const sqlScalar = (value: unknown) => (typeof value === "boolean" ? Number(value) : typeof value === "object" ? JSON.stringify(value) : value);

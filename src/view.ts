@@ -1,7 +1,7 @@
 import { canonical } from "./blueprint.ts";
 import type { Messages, Voice } from "./messages.ts";
 import type { Workspace } from "./workspace.ts";
-import type { Blueprint, Data } from "./types.ts";
+import type { Data } from "./types.ts";
 import { inWords, type Named, namesAt } from "./words.ts";
 
 /**

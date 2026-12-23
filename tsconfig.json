@@ -6,6 +6,7 @@
     "moduleResolution": "NodeNext",
     "types": ["node", "@cloudflare/workers-types"],
     "strict": true,
+    "noUnusedLocals": true,
     "noUncheckedIndexedAccess": true,
     "noFallthroughCasesInSwitch": true,
     "erasableSyntaxOnly": true,

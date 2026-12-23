@@ -13,7 +13,7 @@ import { fileBlobs, localKeys, openLocal } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import { type Blobs, places, s3 } from "../src/store.ts";
 import type { Actor, Data } from "../src/types.ts";
-import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
+import { as, banto, inUse, open, owner, refuses } from "./helpers.ts";
 
 const DAY = 86_400_000;
 const folder = mkdtempSync(join(tmpdir(), "banto-files-"));

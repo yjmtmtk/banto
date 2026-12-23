@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clockChanges, localTime, normalizeDateTime } from "../src/time.ts";
 import type { Data } from "../src/types.ts";
-import { open, owner } from "./helpers.ts";
+import { open, owner, refuses } from "./helpers.ts";
 
 /** Days and hours as SQLite computes them for a workspace, against the clocks of the world as Intl knows them. ZONES=all takes every zone there is. */
 const ALL = Intl.supportedValuesOf("timeZone");
@@ -47,4 +47,21 @@ test("dates, times and steps go by the clock on the wall, in every zone and arou
       assert.ok(back === minute || (back < minute && wall(back) === wall(ms)), `${zone} ${wall(ms)}`);
     });
   }
+});
+
+test("a time written in a condition is read like one written to a field, and a day beside a moment is its beginning there", () => {
+  const blueprint = { name: "x", timezone: "Asia/Tokyo", collections: {
+    p: { fields: { at: { type: "datetime" }, d: { type: "date" }, late: { type: "formula", expr: "add(at, 30, 'minutes')" } } }, q: { fields: { p: { type: "ref", to: "p" }, last: { type: "text" } } },
+  } };
+  const s = open(blueprint, "2027-06-03T12:00:00Z");
+  const p = s.do(owner, "create", { collection: "p", data: { at: "2027-06-03 20:00", d: "2027-06-03" } }).record.id;
+  s.do(owner, "create", { collection: "q", data: { p } });
+  const count = (collection: string, where: string) => s.do(owner, "find", { collection, where }).records.length;
+  for (const where of ["at == '2027-06-03 20:00'", "at == '2027-06-03T20:00:00+09:00'", "at == '2027-06-03T11:00:00Z'", "'2027-06-03 20:00' == at", "at <= '2027-06-03 20:00'", "at < '2027-06-03 20:01'", "at in ['2027-06-03 20:00', '2027-06-04 20:00']",
+    "at >= '2027-06-03'", "at < '2027-06-04'", "at >= '2027-06'", "at < '2027-07'", "at > today()", "d >= '2027'", "d == '2027-06-03'", "d < at", "late == '2027-06-03 20:30'", "max(at, d) == at", "days('2027-06-03 08:00', at) == 0.5", "add('2027-06-03 19:00', 1, 'hours') == at",
+    "date('2027-06-03 20:00') == d", "d != null", "coalesce(at, now()) == '2027-06-03 20:00'"]) assert.equal(count("p", where), 1, where);
+  for (const where of ["p.at == '2027-06-03 20:00'", "p.late > '2027-06-03 20:00'"]) assert.equal(count("q", where), 1, where);
+  for (const where of ["at != '2027-06-03 20:00'", "at < '2027-06-03'", "at > '2027-06-03 20:00'"]) assert.equal(count("p", where), 0, where);
+  for (const where of ["at == 'soon'", "d == '2027/06/03'", "d == '2027-6-3'", "d == '2027-06'", "at < '2027-06-03 25:00'", "days(d, 'x') > 1"]) refuses("invalid", () => count("p", where), /is not a (date|time)/);
+  refuses("invalid", () => s.do(owner, "plan", { patch: { collections: { p: { rules: [{ check: "d > 'x'", message: "m" }] } } } }));
 });

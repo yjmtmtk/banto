@@ -1,6 +1,6 @@
 import { fail } from "./errors.ts";
 import type { Params } from "./sql.ts";
-import { duration, localDate, neverChanges, offsetMinutes } from "./time.ts";
+import { duration, localDate, neverChanges, offsetMinutes, isDate, normalizeDateTime } from "./time.ts";
 import {
   type Actor,
   type Blueprint,
@@ -400,31 +400,30 @@ export function compile(source: string, s: Scope, within = false): string {
     return `json_each(coalesce(${emit(arg)},'[]'))`;
   }
 
-  /** Whether something is known to be a day or a moment, before looking at any value. */
-  function kindOf(n: Node): "date" | "datetime" | null {
-    if (n.t === "call") return ["today", "date"].includes(n.name) ? "date" : n.name === "now" ? "datetime" : null;
-    if (n.t !== "path" || n.path.length !== 1 || !s.row) return null;
-    const type = s.blueprint.collections[s.row.collection]?.fields[n.path[0]!]?.type ?? (/^(created|updated)At$/.test(n.path[0]!) ? "datetime" : null);
-    return type === "date" || type === "datetime" ? type : null;
+  /** Whether something is a day or a moment, as far as the blueprint tells before looking at any value. */
+  const timed = (n: Node) => timeType(n, s.blueprint, s.row?.collection, s.vars);
+
+  /** Text that stands for a time, in the form it is stored in, so that it can be compared letter by letter. The same function reads what is written to a field. */
+  function stored(n: Node & { t: "lit" }, type: Timed, ordered = false): Node {
+    // What a condition from before means nothing by stays as it is, so that records under it remain readable.
+    if (typeof n.v !== "string" || !n.v) return n;
+    // '2027-06' and '2027' begin with their first day.
+    const text = ordered && /^\d{4}(-\d{2})?$/.test(n.v) ? `${n.v}-01-01`.slice(0, 10) : n.v;
+    const v = type === "date" ? (isDate(text) ? text : null) : normalizeDateTime(text, zoneOf(s));
+    if (v !== null) return { t: "lit", v };
+    return s.strict || s.guard ? broken(source, `'${n.v}' is not a ${type === "date" ? "date" : "time"}`, `Write it like '2027-05-01'${type === "date" ? "" : " or '2027-05-01 10:00', by the clock of the workspace"}. For empty, use == null.`) : n;
   }
 
-  /** The same through references and names such as input, to tell a mistake in time. */
-  function dated(n: Node): boolean {
-    if (n.t === "call") return ["today", "date", "now", "add"].includes(n.name) || (["min", "max", "coalesce", "if"].includes(n.name) && n.args.slice(n.name === "if" ? 1 : 0).some(dated));
-    if (n.t !== "path") return false;
-    const path = [...n.path];
-    const variable = Object.hasOwn(s.vars, path[0]!) && path.length > 1 ? s.vars[path.shift()!] : undefined;
-    let collection = variable?.kind === "row" ? variable.collection : variable ? undefined : s.row?.collection;
-    let fields = variable?.kind === "value" ? variable.fields : s.blueprint.collections[collection ?? ""]?.fields;
-    for (const [i, name] of path.entries()) {
-      const field = fields && Object.hasOwn(fields, name) ? fields[name] : undefined;
-      if (!field) return !!collection && /^(created|updated)At$/.test(name);
-      if (i === path.length - 1) return field.type === "date" || field.type === "datetime";
-      collection = field.type === "ref" ? field.to : undefined;
-      fields = s.blueprint.collections[collection ?? ""]?.fields;
-    }
-    return false;
+  /** One side of a comparison with a time. Beside a moment, a day is its beginning where the workspace is. */
+  function beside(n: Node, type: Timed | null, ordered: boolean): string {
+    if (!type) return emit(n);
+    if (n.t === "lit") return emit(stored(n, type, ordered));
+    if (type === "date" || timed(n) !== "date") return emit(n);
+    return once(emit(n), (value) => `strftime('%Y-%m-%dT%H:%M:%fZ',${value},${shift(s, value, true)})`);
   }
+
+  /** What a function takes as a time. */
+  const time = (n: Node) => emit(n.t === "lit" && typeof n.v === "string" ? stored(n, isDate(n.v) ? "date" : "datetime") : n);
 
   /** A value as it is joined to text: 6, not 6.0. */
   function written(n: Node, sql: string): string {
@@ -462,11 +461,11 @@ export function compile(source: string, s: Scope, within = false): string {
         return s.params.add(localDate(shifted(), zoneOf(s)));
       case "date": {
         arity(1);
-        return once(arg(0), (value) => `CASE WHEN length(${value}) = 10 THEN ${value} ELSE date(${value},${shift(s, value)}) END`);
+        return once(time(args[0]!), (value) => `CASE WHEN length(${value}) = 10 THEN ${value} ELSE date(${value},${shift(s, value)}) END`);
       }
       case "time": {
         arity(1);
-        return once(arg(0), (value) => `CASE WHEN length(${value}) = 10 THEN '00:00' ELSE strftime('%H:%M',${value},${shift(s, value)}) END`);
+        return once(time(args[0]!), (value) => `CASE WHEN length(${value}) = 10 THEN '00:00' ELSE strftime('%H:%M',${value},${shift(s, value)}) END`);
       }
       case "month":
         arity(1);
@@ -492,7 +491,7 @@ export function compile(source: string, s: Scope, within = false): string {
           if (fixed) return `strftime(${iso},${value},${shift(s, value)},${step},${shift(s, value, true)})`;
           return once(`strftime('%Y-%m-%dT%H:%M:%f',${value},${shift(s, value)},${step})`, (local) => `strftime(${iso},${local},${shift(s, local, true)})`);
         };
-        return once(arg(1), (amount) => once(arg(0), (value) => {
+        return once(arg(1), (amount) => once(time(args[0]!), (value) => {
           // A month after January 31 is the last day of February, as people count it.
           const step = `(${amount}) || ' ${(unit as { v: string }).v}'${unit.t === "lit" && unit.v === "months" ? ",'floor'" : ""}`;
           return `CASE WHEN length(${value}) = 10 THEN ${timed ? `strftime('%Y-%m-%dT%H:%M:%fZ',${value},${shift(s, value, true)},${step})` : `date(${value},${step})`} ELSE ${moment(value, step)} END`;
@@ -500,9 +499,9 @@ export function compile(source: string, s: Scope, within = false): string {
       }
       case "days":
         arity(2);
-        if (kindOf(args[0]!) && kindOf(args[0]!) === kindOf(args[1]!)) return `(julianday(${arg(1)}) - julianday(${arg(0)}))`;
+        if (timed(args[0]!) && timed(args[0]!) === timed(args[1]!)) return `(julianday(${time(args[1]!)}) - julianday(${time(args[0]!)}))`;
         // Between a day and a moment, the day begins at midnight where the workspace is.
-        return once(arg(0), (a) => once(arg(1), (b) => {
+        return once(time(args[0]!), (a) => once(time(args[1]!), (b) => {
           const from = (value: string) => `CASE WHEN length(${value}) = 10 THEN julianday(${value},${shift(s, value, true)}) ELSE julianday(${value}) END`;
           return `CASE WHEN (length(${a}) = 10) = (length(${b}) = 10) THEN julianday(${b}) - julianday(${a}) ELSE ${from(b)} - ${from(a)} END`;
         }));
@@ -515,7 +514,7 @@ export function compile(source: string, s: Scope, within = false): string {
       case "min":
       case "max":
         arity(2, 8);
-        return `${name}(${args.map((a) => emit(a)).join(",")})`;
+        return `${name}(${args.map((a) => beside(a, together(args.map(timed)), true)).join(",")})`;
       case "empty":
         arity(1);
         return `(coalesce(${arg(0)},'') IN ('','[]'))`;
@@ -587,21 +586,24 @@ export function compile(source: string, s: Scope, within = false): string {
       case "binary": {
         if (n.op === "in") {
           if (n.right.t === "list") {
+            const type = timed(n.left);
             const left = emit(n.left);
             if (!n.right.items.length) return "0";
-            return `(${left} IN (${n.right.items.map((a) => emit(a)).join(",")}))`;
+            return `(${left} IN (${n.right.items.map((a) => beside(a, type, false)).join(",")}))`;
           }
           return holds(n.right, n.left);
         }
-        if (s.strict && ["+", "-", "*", "/"].includes(n.op) && (dated(n.left) || dated(n.right)))
-          return n.op === "-" && dated(n.left) && dated(n.right)
+        if (s.strict && ["+", "-", "*", "/"].includes(n.op) && (timed(n.left) || timed(n.right)))
+          return n.op === "-" && timed(n.left) && timed(n.right)
             ? broken(source, "one date cannot be taken from another with -", "days(from, to) counts the days between them. Between two moments it has fractions, so days(from, to) * 24 are the hours.")
             : broken(source, `a date cannot be used with ${n.op}`, "To move a date, use add(date, 3, 'days'). To count between two, use days(from, to).");
         // Sums within a product are tidied on their own, because only there the remainders of taking away can be told. So are computed fields.
         const part = (side: Node) => computes(n) && side.t !== "path" && (adds(n) || !adds(side));
-        const a = emit(n.left, part(n.left));
-        const b = emit(n.right, part(n.right));
         const compares = /^[=!<>]/.test(n.op);
+        const type = compares ? together([timed(n.left), timed(n.right)]) : null;
+        const ordered = /^[<>]/.test(n.op);
+        const a = compares ? beside(n.left, type, ordered) : emit(n.left, part(n.left));
+        const b = compares ? beside(n.right, type, ordered) : emit(n.right, part(n.right));
         const left = compares ? plain(a, b) : a;
         const right = compares ? plain(b, a) : b;
         if (n.op === "==") return `(${left} IS ${right})`;
@@ -613,6 +615,42 @@ export function compile(source: string, s: Scope, within = false): string {
     }
   }
   return emit(node, within);
+}
+
+type Timed = "date" | "datetime";
+/** What values of these kinds are compared as. A day beside a moment is a moment too. */
+const together = (types: (Timed | null)[]): Timed | null => (types.includes("datetime") ? "datetime" : types.includes("date") ? "date" : null);
+
+function timeType(n: Node, bp: Blueprint, collection: string | undefined, vars: Record<string, Var>, depth = 0): Timed | null {
+  if (depth > 12) return null;
+  const of = (node: Node) => timeType(node, bp, collection, vars, depth + 1);
+  if (n.t === "call") {
+    if (n.name === "today" || n.name === "date") return "date";
+    if (n.name === "now") return "datetime";
+    if (n.name === "add") { const unit = n.args[2]; return n.args[0] && unit?.t === "lit" && ["hours", "minutes"].includes(String(unit.v)) ? "datetime" : n.args[0] ? of(n.args[0]) : null; }
+    if (n.name === "min" || n.name === "max") return together(n.args.map(of));
+    if (n.name !== "coalesce" && n.name !== "if") return null;
+    // Of two kinds, nothing is known before the value is.
+    const types = new Set(n.args.slice(n.name === "if" ? 1 : 0).filter((a) => a.t !== "lit").map(of));
+    return types.size === 1 ? [...types][0]! : null;
+  }
+  if (n.t !== "path") return null;
+  const path = [...n.path];
+  const variable = Object.hasOwn(vars, path[0]!) && path.length > 1 ? vars[path.shift()!] : undefined;
+  let at = variable ? (variable.kind === "row" ? variable.collection : undefined) : collection;
+  let fields = variable?.kind === "value" ? variable.fields : bp.collections[at ?? ""]?.fields;
+  for (const [i, name] of path.entries()) {
+    const field = fields && Object.hasOwn(fields, name) ? fields[name] : undefined;
+    if (!field) return at && i === path.length - 1 && /^(created|updated)At$/.test(name) ? "datetime" : null;
+    if (i === path.length - 1) {
+      if (field.type === "date" || field.type === "datetime") return field.type;
+      if (field.type === "formula") return timeType(parse(field.expr), bp, at, {}, depth + 1);
+      return field.type === "rollup" && field.field && field.op !== "sum" ? timeType({ t: "path", path: [field.field] }, bp, field.from, {}, depth + 1) : null;
+    }
+    at = field.type === "ref" ? field.to : undefined;
+    fields = bp.collections[at ?? ""]?.fields;
+  }
+  return null;
 }
 
 const computes = (n: Node): boolean => n.t === "binary" && ["+", "-", "*", "/"].includes(n.op);
