@@ -27,7 +27,8 @@ export function question(slip: ReturnType<Shop["slip"]>, speak: Voice): string |
   const stop = speak.lang === "ja" ? "。" : ". ";
   /** Everything but a plain number is quoted. */
   const say = (v: string | null) => (v === null || v === t("none") ? t("none") : /^-?[\d.,\s]+( [^\s\d]{1,4})?$/.test(v) ? v : t("quote", { v: clean(v) }));
-  const phrase = (r: Row) => r.before === null || r.after === null
+  const phrase = (r: Row) => said(r) + (r.code ? ` (${t("asWritten", { code: clean(r.code) })})` : "");
+  const said = (r: Row) => r.before === null || r.after === null
     ? t("is", { label: clean(r.label), value: say(r.after ?? r.before) })
     : t("fromTo", { label: clean(r.label), before: say(r.before), after: say(r.after) });
   const v = view(slip, speak);

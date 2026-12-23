@@ -71,7 +71,7 @@ export const PAGES: Pages = {
 | `state` | `waiting` `approved` `declined` `failed` のどれか |
 | `title` `from` `reason` `shop` | 題名、誰がいつ頼んだか、AI の書いた理由、店の名前 |
 | `key` | 金額など、確認の決め手になる値。大きく見せる |
-| `sections` | `{ title, rows, note }`。行は `{ label, before, after }` で、`null` は「ない」 |
+| `sections` | `{ title, rows, note }`。行は `{ label, before, after }` で、`null` は「ない」。`code` のある行は、条件を言葉に直したもので、`code` が設計図での書き方。両方を見せる |
 | `stamps` | いまの時刻を記録するだけの行 |
 | `changes` | 同じ変化を、元のデータのまま |
 | `hidden` | 頼んだ側に見せていない部分があれば `true`。先に `request.reveal()` を呼ぶ |

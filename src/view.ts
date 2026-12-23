@@ -1,7 +1,8 @@
 import { canonical } from "./blueprint.ts";
 import type { Messages, Voice } from "./messages.ts";
 import type { Shop } from "./shop.ts";
-import type { Data } from "./types.ts";
+import type { Blueprint, Data } from "./types.ts";
+import { inWords, type Named, namesAt } from "./words.ts";
 
 /**
  * One request, in words a person can read. The page, the confirmation inside a conversation,
@@ -14,6 +15,8 @@ export interface Row {
   before: string | null;
   /** null when the value goes away. */
   after: string | null;
+  /** The same thing as it is written in the blueprint, when before and after put a condition into words. Show it too. */
+  code?: string;
 }
 export interface View {
   title: string;
@@ -24,7 +27,7 @@ export interface View {
   /** Fields that only record the current time. Not hidden, but kept out of the way. */
   stamps: Row[];
 }
-type Slip = ReturnType<Shop["slip"]>;
+export type Slip = ReturnType<Shop["slip"]>;
 type Def = { label?: string; type?: string; labels?: Record<string, string>; fields?: Record<string, Def> };
 
 /** Characters that change the reading direction could make one value look like another. */
@@ -69,26 +72,62 @@ function row(name: string, def: Def | undefined, before: Data | null, after: Dat
 /** The places where two JSON values differ, at the finest grain. */
 function leaves(a: unknown, b: unknown, path = ""): [string, unknown, unknown][] {
   if (canonical(a ?? null) === canonical(b ?? null)) return [];
-  const map = (v: unknown): v is Data => !!v && typeof v === "object" && !Array.isArray(v);
-  if (!map(a) || !map(b)) return [[path, a, b]];
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => leaves(a[k], b[k], path ? `${path}.${k}` : k));
+  const [x, y] = [a ?? (map(b) ? {} : a), b ?? (map(a) ? {} : b)];
+  const open = (v: unknown): v is Data => !!v && typeof v === "object" && !Array.isArray(v);
+  if (!open(x) || !open(y)) return [[path, a, b]];
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].flatMap((k) => leaves(x[k], y[k], path ? `${path}.${k}` : k));
 }
 
+const map = (v: unknown): v is Data => !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0;
+const tidy = (v: unknown) => safe(v).replace(/[\p{C}\s]+/gu, " ").replace(/[「」“”]/g, "'").trim().slice(0, 40);
+
 /** Always shows the original name too, because a label alone can be misleading. */
-function blueprint(changes: { path: string; kind: string; careful: boolean; before?: unknown; after?: unknown }[], speak: Voice): View["sections"] {
+function blueprint(changes: { path: string; kind: string; careful: boolean; before?: unknown; after?: unknown }[], slip: Slip, speak: Voice): View["sections"] {
   const { t } = speak;
-  const raw = (v: unknown) =>
-    v === null || v === undefined ? t("none") : v === true ? t("allow") : v === false ? t("deny") : v === "ask" ? t("askPerson") : safe(typeof v === "string" ? v : JSON.stringify(v));
+  const [old, next] = slip.designs ?? [];
+  const show = {
+    label: (def: Named) => tidy(named("", def).label),
+    value: (def: Named, v: unknown) => (typeof v === "number" ? `${v.toLocaleString(speak.locale, { maximumFractionDigits: 20 })}${named("", def).unit}` : tidy(v)),
+  };
+  const words = (path: string[], source: string) => {
+    const [a, b] = [old, next].map((bp) => (bp && namesAt(path, bp)) || null);
+    if (!a && !b) return null;
+    return inWords(source, (p) => {
+      const [x, y] = [a?.(p) ?? null, b?.(p) ?? null];
+      // A field renamed or relabelled in the same change would make the two sides read differently.
+      return x && y && canonical(x) !== canonical(y) ? null : (y ?? x);
+    }, speak, show);
+  };
+  const raw = (path: string[], v: unknown) => {
+    if (v === null || v === undefined) return t("none");
+    if (typeof v !== "boolean") return v === "ask" ? t("askPerson") : safe(typeof v === "string" ? v : JSON.stringify(v));
+    if (path[0] !== "roles" && path.includes("ask")) return t(v ? "always" : "none");
+    return path.at(-1) === "ask" ? t(v ? "always" : "none") : path.at(-1) === "faceId" ? t(v ? "yes" : "no") : t(v ? "allow" : "deny");
+  };
+  const line = (at: string[], path: string, a: unknown, b: unknown): Row => {
+    const full = [...at, ...(path ? path.split(".") : [])];
+    const last = full.at(-1)!;
+    const label = word(speak, "term", path) ?? (at.at(-1) === "ask" ? word(speak, "op", path) : undefined) ?? (path && word(speak, "term", last) ? t("part", { kind: word(speak, "term", last)!, label: "", name: safe(path) }) : path ? safe(path) : (word(speak, "term", last) ?? t("whole")));
+    const plain = { label, before: raw(full, a), after: raw(full, b) };
+    const [x, y] = [a, b].map((v) => (typeof v === "string" ? words(full, v) : null));
+    // Both sides in words, or neither: a sentence next to an expression is harder to compare than two expressions.
+    if ((typeof a === "string" && !x) || (typeof b === "string" && !y) || (!x && !y) || x === y) return plain;
+    const code = [a, b].filter((v) => typeof v === "string").map(safe).join(" → ");
+    return { label, before: x ?? plain.before, after: y ?? plain.after, code };
+  };
   const rest = changes.filter((c) => !c.careful).length;
   const list = changes.filter((c) => c.careful).map((c) => {
-    const [part = "", ...name] = c.path.split(".");
+    const at = c.path.split(".");
+    const [part = "", ...name] = at;
     const kind = word(speak, "part", part) ?? part;
     const label = (c.before as Def | null)?.label ?? (c.after as Def | null)?.label;
     const what = name.length ? t("part", { kind, label: label ? quote(label, speak) : "", name: safe(name.join(".")) }).replace(/ {2,}/g, " ") : kind;
-    return {
-      title: t(c.kind as Verb, { what }),
-      rows: leaves(c.before, c.after).map(([path, a, b]) => ({ label: word(speak, "term", path) ?? (path ? safe(path) : t("whole")), before: raw(a), after: raw(b) })),
-    };
+    // Something new or removed is listed item by item too, not as one block of JSON.
+    const [before, after] = [c.before ?? (map(c.after) ? {} : null), c.after ?? (map(c.before) ? {} : null)];
+    return { title: t(c.kind as Verb, { what }), rows: leaves(before, after).map(([path, a, b]) => {
+      const row = line(at, path, a, b);
+      return map(c.after) && c.before == null ? { ...row, before: null } : map(c.before) && c.after == null ? { ...row, after: null } : row;
+    }) };
   });
   return rest ? [...list, { title: t("others", { n: rest }), rows: [] }] : list;
 }
@@ -96,7 +135,7 @@ function blueprint(changes: { path: string; kind: string; careful: boolean; befo
 function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sections"] {
   const { t } = speak;
   const only = (label: keyof Messages, after: unknown): Row => ({ label: t(label), before: null, after: safe(after) });
-  if (c.changes) return blueprint(c.changes as Parameters<typeof blueprint>[0], speak);
+  if (c.changes) return blueprint(c.changes as Parameters<typeof blueprint>[0], slip, speak);
   if (c.collection) {
     const def = slip.words?.[String(c.collection)];
     const [before, after] = [c.before, c.after] as (Data | null)[];
@@ -123,7 +162,7 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
 }
 
 /** Whether a condition that asked for this names the field. Text inside quotes does not count. */
-const mentions = (why: string[], name: string) => why.some((w) => new RegExp(`(^|[^\\w.])(before\\.)?${name}\\b`).test(w.replace(/'[^']*'|"[^"]*"/g, "")));
+const mentions = (why: string[], name: string) => why.some((w) => new RegExp(`(^|[^\\w.])(before\\.|input\\.)?${name}\\b`).test(w.replace(/'[^']*'|"[^"]*"/g, "")));
 
 export function view(slip: Slip, speak: Voice): View {
   const { t } = speak;

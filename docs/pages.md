@@ -71,7 +71,7 @@ export const PAGES: Pages = {
 | `state` | `waiting`, `approved`, `declined` or `failed` |
 | `title` `from` `reason` `shop` | The heading, who asked and when, the reason the AI gave, the shop |
 | `key` | Values the confirmation is about, such as the amount. Show these large |
-| `sections` | `{ title, rows, note }`. Each row is `{ label, before, after }`, where `null` means there is none |
+| `sections` | `{ title, rows, note }`. Each row is `{ label, before, after }`, where `null` means there is none. When a row has `code`, `before` and `after` put a condition into words and `code` is how the blueprint writes it. Show both |
 | `stamps` | Rows that only record the current time |
 | `changes` | The same changes as raw data |
 | `hidden` | `true` when part of it is not shown to the one who asked. Call `request.reveal()` first |

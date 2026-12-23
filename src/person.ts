@@ -178,7 +178,7 @@ h1{font-size:23px;line-height:1.4;margin:2px 0 4px;text-wrap:balance}h2{font-siz
 .key{margin:20px 0 4px;display:grid;gap:12px}.key dt{font-size:14px}.key dd{font-size:32px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums}.key del{font-size:18px;font-weight:400}
 .reason{margin:18px 0 4px;padding:2px 0 2px 14px;border-left:3px solid var(--line)}section{border-top:1px solid var(--line);padding:14px 0 6px;margin-top:16px}
 dl{display:grid;grid-template-columns:minmax(76px,max-content) 1fr;gap:4px 16px;margin:0}dl.key{grid-template-columns:1fr;gap:0}dt{color:var(--dim);font-size:15px}dd{margin:0;white-space:pre-wrap}
-del{color:var(--dim);margin-right:8px}ins{text-decoration:none;font-weight:650}.stamps{margin-top:10px;font-size:13px}
+.wide{grid-column:1/-1}dd.wide>*{display:block}dd small{margin-top:4px;color:var(--dim);font-size:12px;overflow-wrap:anywhere}del{color:var(--dim);margin-right:8px}ins{text-decoration:none;font-weight:650}.stamps{margin-top:10px;font-size:13px}
 input:not([type=hidden]){display:block;width:100%;padding:11px 12px;margin-top:4px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}label{display:block;font-size:14px}.note{margin-top:20px!important}
 .row{display:flex;gap:10px;margin-top:16px}button,.button{flex:1;font:inherit;min-height:48px;padding:8px 16px;border:1px solid var(--line);background:none;color:inherit;border-radius:10px;cursor:pointer;text-align:center;text-decoration:none}.go{background:var(--main);color:var(--on-main);border-color:var(--main);font-weight:650}button:disabled{opacity:.5}
 .after{margin-top:14px;font-size:13px;line-height:1.6}.after+.after{margin-top:6px}

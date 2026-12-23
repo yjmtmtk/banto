@@ -1087,10 +1087,20 @@ export class Shop {
       op: ask.op, why: ask.why, now: ask.basis.now, target: ask.input.id as string | undefined,
       ...(ask.op.startsWith("run.") && !hidden ? { given: { input: (ask.input.input as Data | undefined) ?? {}, fields: bp.actions?.[ask.op.slice(4)]?.input ?? {} } } : {}),
       ...(ask.state === "waiting" ? { changes: seen, names: this.namesIn(seen), words } : {}),
+      ...(ask.state === "waiting" && ask.op === "apply" ? { designs: this.designs(ask.input) } : {}),
       ...(ask.state === "waiting" && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) ? { session: this.sessionText } : {}),
       hidden,
       ...(ask.state === "failed" ? { problem: ((ask.result as Data).error as Data).message } : {}),
     };
+  }
+
+  /** The blueprint now and after the change, so that conditions can be put into words with the labels of their fields. */
+  private designs(input: Data): Blueprint[] {
+    try {
+      return [this.blueprint, this.next(input)];
+    } catch {
+      return [this.blueprint]; // It can no longer be applied as it is. Approving will say why.
+    }
   }
 
   private opName(op: string): string {

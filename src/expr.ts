@@ -17,7 +17,7 @@ import {
  * null や型の扱いの差から「一覧では見えないのに操作はできる」ような穴が生まれるため。
  */
 
-type Node =
+export type Node =
   | { t: "lit"; v: string | number | boolean | null }
   | { t: "list"; items: Node[] }
   | { t: "path"; path: string[] }

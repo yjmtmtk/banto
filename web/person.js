@@ -62,7 +62,10 @@ async function ask() {
       ]);
   }
 }
-const pair = (r) => [h("dt", {}, r.label), h("dd", {}, r.before !== null && h("del", {}, r.before), r.after !== null && h("ins", {}, r.after))];
+const pair = (r) => [
+  h(r.code ? "dt.wide" : "dt", {}, r.label),
+  h(r.code ? "dd.wide" : "dd", {}, r.before !== null && h("del", {}, r.before), r.after !== null && h("ins", {}, r.after), r.code && h("small", {}, t("asWritten", { code: r.code }))),
+];
 
 /** A key or an invitation, shown only to the person who approved it. */
 function secret(result) {
