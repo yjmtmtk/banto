@@ -9,7 +9,6 @@ import type { ReadableStream as NodeStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
 import { deploy, onlineAt } from "./deploy.ts";
 import { BantoError, fail } from "./errors.ts";
-import { moveFemtocms } from "./femtocms.ts";
 import { PART, partSize } from "./files.ts";
 import { handle } from "./http.ts";
 import { newId } from "./ids.ts";
@@ -68,7 +67,6 @@ History
 
 Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|asks|decide|blueprint|plan|apply|journal|undo|load|dump)$/.test(n)).join(", ")}
 Move: banto export workspace.json --owner / banto import workspace.json --owner
-      banto import <folder> --owner   a site from femtocms export
 CSV:  banto read-csv customers.csv customers        headings, first rows, which column could go where
       banto import-csv customers.csv customers --key code --columns '{"No.":"code","Name":"name"}' --preview
       banto export-csv customers --out customers.csv
@@ -564,12 +562,6 @@ Ctrl+C stops it`);
       const { files, lost } = await exportTo(workspace.request, path);
       return print(`Exported to ${path}.${files ? ` It has the content of ${files} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
     }
-    if (command === "import" && rest[0] && existsSync(join(rest[0], "data.json")))
-      return print(await moveFemtocms(rest[0], {
-        api: (op, input) => api(workspace.request, op, input),
-        send: async (path, name, type) => ((await sendFile(workspace.request, path, name, type)).file as { id: string }).id,
-        say: (text) => console.error(`· ${text}`),
-      }));
     if (command === "import") return print(await importFrom(workspace.request, rest[0] ?? fail("invalid", "A file name is needed")));
 
     if (command === "read-csv" || command === "import-csv") {
