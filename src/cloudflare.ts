@@ -9,6 +9,7 @@ import type { Db, SqlRow } from "./sql.ts";
 import { type Blobs, type Content, OWN, type Places, places, type Sized } from "./store.ts";
 
 useMarkdown(md2html);
+const FEW_ROWS = 1000;
 
 interface Env {
   SHOP: DurableObjectNamespace<BantoShop>;
@@ -50,8 +51,19 @@ export class BantoShop extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const { storage } = ctx;
+    let read = 0;
     const db: Db = {
-      all: (sql, ...params) => storage.sql.exec(sql, ...params).toArray() as SqlRow[],
+      all: (sql, ...params) => {
+        const cursor = storage.sql.exec(sql, ...params);
+        const rows = cursor.toArray() as SqlRow[];
+        read = cursor.rowsRead;
+        return rows;
+      },
+      // A few rows take no time worth looking up how long they are.
+      cost: (length) => {
+        const rows = read;
+        return (rows * (rows < FEW_ROWS ? 1 : 0.7 + length() * 0.0016)) / 1e6;
+      },
       tx: (fn) => storage.transactionSync(fn),
     };
     this.workspace = new Workspace(db, undefined, PLUGINS);

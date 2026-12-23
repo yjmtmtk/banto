@@ -85,7 +85,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
         bad(at ? `${at}.${key}` : key, `there is no such setting (you can use: ${Object.keys(allowed).join(", ")})`);
         ok = false;
       } else if (want !== "any" && kindOf(v) !== want) {
-        bad(at ? `${at}.${key}` : key, `must be ${want}`);
+        bad(at ? `${at}.${key}` : key, `must be ${want}${want === "array" && typeof v === "string" ? `, such as ${JSON.stringify([v])}` : ""}`);
         ok = false;
       }
     }

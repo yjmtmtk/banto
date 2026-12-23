@@ -228,7 +228,7 @@ test("a filter and an order together are found by one index, without sorting", (
   const run = (op: string, input: Data) => call(made, owner, op, input) as any;
   const kind = { type: "select", options: ["a", "b"] };
   run("apply", { blueprint: { name: "x", collections: {
-    parts: { sort: "-top,code", index: [["group", "code"], ["kind", "-price", "code"], ["-createdAt", "code"]], fields: { code: { type: "text" }, group: { type: "text" }, kind, top: { type: "boolean" }, price: { type: "number" } } },
+    parts: { sort: "-top,code", index: [["group", "code"], ["kind", "-price", "code"], ["-createdAt", "code"], ["top", "price"]], fields: { code: { type: "text" }, group: { type: "text" }, kind, top: { type: "boolean" }, price: { type: "number" } } },
     plain: { fields: { kind } },
   } } });
   run("create", { collection: "parts", records: Array.from({ length: 200 }, (_, i) => ({ code: `c${i}`, group: `g${i % 9}`, kind: "ab"[i % 2], price: i % 7 })) });
@@ -241,6 +241,8 @@ test("a filter and an order together are found by one index, without sorting", (
     { collection: "parts", where: "group == 'g1' and code != 'c1'", sort: "code" }, { collection: "parts", where: "group == 'g1'", sort: "-code" },
     { collection: "parts", where: "kind == 'a' and group != 'g1'", sort: "-price,code" }, { collection: "parts", sort: "-createdAt,code" },
   ]) assert.doesNotMatch(plan(input), /TEMP B-TREE/, JSON.stringify(input));
+  // A yes/no field alone, as people write it.
+  for (const where of ["top", "top and price > 3", "top == true"]) assert.match(plan({ collection: "parts", where, sort: "price" }), /SEARCH r USING INDEX i_parts_x_top_price/, where);
   // Taken out of the blueprint, it is gone, and a mistake in one is said.
   run("apply", { patch: { collections: { parts: { index: null } } } });
   assert.match(plan({ collection: "parts", where: "group == 'g1'", sort: "code" }), /TEMP B-TREE/);

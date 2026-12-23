@@ -43,7 +43,7 @@ Use `description` for what the values cannot tell: what the sign of a number mea
 | `select` | One of the options | `options` `labels` (display names, like `{"draft": "Draft"}`) `multiple` |
 | `ref` | Id of another record | `to` `multiple` |
 | `member` | Id of a member | |
-| `file` | Id of a file | `accept` (`image/*`, `.pdf`…) `multiple` |
+| `file` | Id of a file | `accept` (a list: `["image/*", ".pdf"]`) `multiple` |
 | `list` | A few small rows, such as the lines of an order | `fields` |
 | `json` | Any JSON | |
 | `formula` | Computed from other fields | `expr` |

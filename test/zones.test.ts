@@ -136,5 +136,9 @@ test("a time by the clock of the workspace means the same wherever it is written
     assert.deepEqual([made.s, made.e, made.ends, made.at, made.before], [first, second, second, "12:30", true]);
     // The clock decides, not the letters: 23:50 today is after now in one zone and before it in another.
     refuses("refused", () => s.do(owner, "put", { date: "2020-01-01", time: "09:00" }));
+    // A day that does not exist is no time, not the day after.
+    s.db.all("UPDATE c_t SET data = json_set(data, '$.day', '2027-02-29')");
+    const none = s.do(owner, "find", { collection: "t", where: "hour == '12:30'" }).records[0];
+    assert.deepEqual([none.joined, none.ends, none.at], ["2027-02-29 12:30", null, null]);
   }
 });

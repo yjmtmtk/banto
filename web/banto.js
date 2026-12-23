@@ -16,18 +16,21 @@
     : ["Sending…", "Received. Thank you.", "It could not be sent. Please try again.", "Received. It is settled once someone here has confirmed it."];
   // In a preview the script comes from under the link, and so does the data.
   const base = document.currentScript.src.replace(/\/banto\.js([?#].*)?$/, "");
-  const at = (record, path) => path.split(".").reduce((v, k) => (v === null || typeof v !== "object" || !Object.hasOwn(v, k) ? undefined : v[k]), record);
+  // Of several, a step leads to that of each.
+  const step = (v, k) => v === null || typeof v !== "object" ? undefined : Object.hasOwn(v, k) ? v[k]
+    : Array.isArray(v) && !/^\d+$/.test(k) ? v.map((one) => step(one, k)).filter((one) => one !== null && one !== undefined) : undefined;
+  const at = (record, path) => path.split(".").reduce(step, record);
   // Within data-each="photos", {item.size} is the size of one of the photos.
   const within = (path, each) => (each !== undefined && /^item(\.|$)/.test(path) ? each + path.slice(4) : path).replace(/^(\w+)\.\d+(?=\.|$)/, "$1");
 
   function show(value, style, words = {}, zone = undefined) {
     if (value === null || value === undefined) return "";
     if (style === "label") return [value].flat().map((v) => (Object.hasOwn(words, v) ? words[v] : show(v))).join(", ");
-    if (style === "date" || style === "datetime" || style === "time") {
+    if (style === "date" || style === "day" || style === "datetime" || style === "time") {
       // A time is meant by the clock of the workspace, wherever the visitor is. A day is the same day everywhere.
       const date = new Date(value);
       if (isNaN(date)) return String(value);
-      const form = style === "time" ? { timeStyle: "short" } : style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
+      const form = style === "time" ? { timeStyle: "short" } : style === "day" ? { day: "numeric", month: "short" } : style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
       return date.toLocaleString(document.documentElement.lang || undefined, { ...form, timeZone: /^\d{4}-\d\d-\d\d$/.test(value) ? "UTC" : zone });
     }
     if (style === "excerpt") {

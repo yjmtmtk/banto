@@ -209,7 +209,7 @@ test("mistakes in what repeats show before publishing", () => {
   assert.match(bad(`<li data-each="name">{item}</li>`), /holds several/);
   assert.match(bad(`<li data-each="sizes">{item.weight}</li>`), /there is no weight in one of sizes/);
   assert.match(bad(`<li data-each="tags">{item.nome}</li>`), /there is no nome/);
-  assert.match(bad(`<li>{sizes.size}</li>`), /data-each="sizes"/);
+  assert.match(bad(`<li>{sizes.weight}</li>`), /no weight in sizes/);
   assert.match(bad(`<li data-if="!prise">x</li>`), /no field prise/);
   assert.match(bad(`<li>{item}</li>`), /no field item/);
   assert.match(plan(`<img src="{photos|file}">`).notes!.join(), /photos of tools holds several.*data-each="photos"/);
@@ -242,6 +242,16 @@ test("a site with a server of its own gets its HTML back with the data in, and n
   assert.equal((await draw(t, nest, "/tools/code/s1")).text, nest.replace("{name}", "Saw"));
   assert.equal((await draw(t, '<b data-banto="tools"><template>{tags.0.name} {sizes.0.kind|label}</template></b>', "")).text, "<b>new Small </b>");
   assert.equal((await draw(t, "x".repeat(2_000_001))).status, 413);
+});
+
+test("a short day, and what several have, with commas between", async () => {
+  const { t } = shop();
+  const list = (inner: string) => `<ul data-banto="tools" data-where="code == 's1'"><template>${inner}</template></ul>`;
+  t.do(owner, "check", { text: list("{tags.name}") });
+  const names = (await draw(t, list(`<b data-each="tags">{item.name}|</b>`))).text.replace(/<[^>]+>/g, "").split("|").filter(Boolean);
+  assert.ok(names.length > 1);
+  assert.equal((await draw(t, list("{tags.name}"))).text.replace(/<[^>]+>/g, ""), names.join(", "));
+  assert.match((await draw(t, list("{createdAt|day}"))).text, /<ul>(Dec 23|23 Dec|12月23日)/);
 });
 
 test("loops in loops do not make a page without end", async () => {
@@ -284,15 +294,19 @@ test("a list without an answer never says that nothing is there", async () => {
   // Grown to 100,000 records, where every such list reads them all.
   t.db.all("WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM k WHERE i<100000) INSERT INTO c_posts SELECT 'p'||i, version, created_at, created_by, updated_at, updated_by, deleted_at, data FROM c_posts, k");
   t.advance(61_000);
+  // As if this computer were slower.
+  t.workspace.db.cost = () => 0.1;
   const started = performance.now();
   const many = await draw(t, list.repeat(60));
   assert.equal(many.status, 413);
   assert.match(many.text, /One page asks for more/);
   assert.ok(performance.now() - started < 6000);
+  t.workspace.db.cost = () => 0.0001;
   assert.equal((await draw(t, '<i data-banto="posts" data-limit="1"><template>{text}</template></i>'.repeat(40))).status, 200, "what stops after a page is quick, however many there are");
   assert.equal((await draw(t, '<i data-banto="hidden"><template>{a}</template></i>')).status, 422);
   assert.equal((await draw(t, '<i data-banto="posts" data-where="nope == 1"><template>{text}</template></i>')).status, 422);
   // When all visitors together have asked for too much.
+  t.workspace.db.cost = () => 0.1;
   let busy = await draw(t, list);
   for (let i = 0; i < 400 && busy.status === 200; i++) busy = await draw(t, list);
   assert.equal(busy.status, 429);

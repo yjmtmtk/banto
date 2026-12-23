@@ -33,7 +33,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
+import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -305,8 +305,8 @@ const MEMBER_S = 10;
 const VISITORS_S = 15;
 /** One page, with all its lists. */
 const PAGE_S = 3;
-/** With fewer records, it does not matter whether a question reads them all. */
-const FEW_ROWS = 5000;
+/** What takes no longer is not turned away, however much visitors asked for. */
+const QUICK_S = 0.002;
 /** Only the owner decides these, whatever else a role may approve. */
 const ASK_STATES = ["waiting", "approved", "declined", "withdrawn", "failed", "all"];
 const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
@@ -559,14 +559,14 @@ export class Workspace {
   /** The scope for expressions a caller wrote. Fields they cannot read do not work, and permissions apply to references too. */
   private userScope(actor: Actor, collection: string, alias: string, params: Params, now: Date): Scope {
     const others = new Set<string>();
-    let counted = 0;
+    this.expected = 0;
     const s: Scope = scope({
       blueprint: this.blueprint,
       params,
       now,
       row: { collection, alias },
       vars: { actor: actorVar(actor) },
-      ...(this.runsWorkspace(actor) ? {} : { reads: (c, _, how) => { if (how === "other" || c !== collection) others.add(c); }, weighs: (work) => { counted = this.limitWork(actor, collection, others, work, counted); } }),
+      ...(this.runsWorkspace(actor) ? {} : { reads: (c, _, how) => { if (how === "other" || c !== collection) others.add(c); }, weighs: (work) => this.limitWork(actor, collection, others, work) }),
       guard: (c, field) => {
         if (!this.readable(actor, c).has(field))
           fail("invalid", `${c}.${field} cannot be used`, "Call describe to see the fields you can read.");
@@ -580,46 +580,46 @@ export class Workspace {
   /**
    * One database answers one question after the other, so nobody may hold it for long. How long a question takes is estimated from what it does for
    * each record, how much is in one, and how many there are. A simple one is answered at any size, but what walks through every record counts for
-   * visitors all the same. Gives the seconds, with those counted so far left out next time.
+   * visitors all the same.
    */
-  private limitWork(actor: Actor, collection: string, others: ReadonlySet<string>, { steps, walks }: Work, counted: number): number {
+  private limitWork(actor: Actor, collection: string, others: ReadonlySet<string>, { steps, walks }: Work) {
     const visitor = actor.kind === "public";
     const simple = steps <= SIMPLE.steps && walks <= SIMPLE.walks;
-    if (simple && !(visitor && walks)) return counted;
+    if (simple && !(visitor && walks)) return;
     const { records } = this.sizeOf(collection);
     const long = [collection, ...others].reduce((sum, c) => sum + this.sizeOf(c).length, 0);
     const seconds = (records * (steps * 0.1 + walks * (0.7 + long * 0.0016))) / 1e6;
     if (!simple && seconds > (visitor ? VISITOR_S : MEMBER_S))
       fail("too_large", `This would take about ${Math.ceil(seconds)} seconds with the records in ${collection}, and everyone else would wait`, "Ask for less at once: fewer functions, or one part after the other. To find words, use search.");
-    if (visitor) this.charge(actor, seconds - counted);
-    return seconds;
+    this.expected = seconds;
   }
 
-  private charge(visitor: Actor, seconds: number) {
+  /**
+   * Every question of a visitor for records. What it took is counted, by the page and by the minute, and once that is too much, only what is known
+   * to be quick is still answered.
+   */
+  private asked(actor: Actor, collection: string, sql: string, params: Params): SqlRow[] {
+    if (actor.kind !== "public") return this.query(sql, params);
+    const { visitors, quick, expected } = this;
     const now = this.clock().getTime();
-    if (now - this.visitors.since >= 60_000) this.visitors = { since: now, seconds: 0 };
-    if ((this.visitors.seconds += seconds) > VISITORS_S) fail("too_many", "Visitors have asked for a lot at once", "Try again in 60 seconds, or ask for less.");
-    if (visitor.visit && (visitor.visit.seconds += seconds) > PAGE_S)
-      fail("too_large", "One page asks for more than can be answered without keeping everyone else waiting", "Show fewer lists on it, or give the collection an index for what they filter and sort by.");
-  }
-
-  /** Counts what a visitor's question read when it found no index and went through all records. full says that it could stop before the end. */
-  private readAll(visitor: Actor, collection: string, sql: string, params: Params, full: boolean) {
-    const { records, length } = this.sizeOf(collection);
-    if (records < FEW_ROWS) return;
-    const key = `${this.rev}:${sql}`;
-    let plan = this.plans.get(key);
-    if (!plan) {
-      const steps = this.db.all(`EXPLAIN QUERY PLAN ${sql}`, ...(sql.includes("?1") ? [params.json] : [])).map((r) => String(r.detail));
-      const sorts = steps.some((s) => s.includes("TEMP B-TREE"));
-      plan = steps.some((s) => /^SCAN r\b/.test(s)) ? (sorts ? "all" : "until full") : sorts ? "many" : "few";
-      if (this.plans.size > 300) this.plans.clear();
-      this.plans.set(key, plan);
+    if (now - visitors.since >= 60_000) Object.assign(visitors, { since: now, seconds: 0 });
+    // What is known to be quick goes on.
+    if (!quick.has(sql)) {
+      if (visitors.seconds > VISITORS_S) fail("too_many", "Visitors have asked for a lot at once", "Try again in 60 seconds, or ask for less.");
+      if ((actor.visit?.seconds ?? 0) > PAGE_S)
+        fail("too_large", "One page asks for more than can be answered without keeping everyone else waiting", "Show fewer lists on it, or give the collection an index for what they filter and sort by.");
     }
-    const part = plan === "all" || (plan === "until full" && !full) ? 1 : plan === "many" ? 0.3 : 0;
-    if (part) this.charge(visitor, (part * records * (0.7 + length * 0.0016)) / 1e6);
+    const rows = this.query(sql, params);
+    const seconds = Math.max(expected, this.db.cost?.(() => this.sizeOf(collection).length) ?? 0);
+    visitors.seconds += seconds;
+    if (actor.visit) actor.visit.seconds += seconds;
+    if (seconds > QUICK_S) quick.delete(sql);
+    else if (quick.size < 500) quick.add(sql);
+    return rows;
   }
-  private readonly plans = new Map<string, "all" | "until full" | "many" | "few">();
+  private readonly quick = new Set<string>();
+  /** What limitWork() expects of the question that is being put together. */
+  private expected = 0;
 
   /** About how many records there are, and how long one is. It need not be exact, so it is looked up once a minute. */
   private sizeOf(collection: string): { records: number; length: number } {
@@ -646,7 +646,7 @@ export class Workspace {
     const grant = this.grant(actor, collection, verb);
     if (!grant) return "0";
     if (!grant.where) return null;
-    return compile(
+    return condition(
       grant.where,
       scope({
         blueprint: this.blueprint,
@@ -780,8 +780,7 @@ export class Workspace {
     const sorts = [...extra.matchAll(/ AS ("\$s\d+")/g)].map((m) => m[1]!);
     const columns = [...system.map((f) => `${column("r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), 'r.data AS "$data"', ...sorts];
     const sql = `SELECT ${columns.join(", ")} FROM ${from(chosen)} r`;
-    const rows = this.query(sql, params);
-    if (options.limit !== undefined && actor.kind === "public") this.readAll(actor, collection, `SELECT 1 FROM ${chosen} r`, params, rows.length >= options.limit);
+    const rows = this.asked(actor, collection, sql, params);
     return rows.map((row) => {
       const data = JSON.parse(String(row.$data)) as Data;
       const out: Record_ & { $sort?: SqlValue[] } = { id: String(row.id) };
@@ -846,7 +845,7 @@ export class Workspace {
         const extra = sort.map((k, i) => `, ${compile(k.name, input.sort === undefined ? trusted : s)} AS "$s${i}"`).join("");
         const keys = sort.map((_, i) => `"$s${i}"`);
         const conditions = ["1"];
-        if (where) conditions.push(`(${compile(where, s)})`);
+        if (where) conditions.push(`(${condition(where, s)})`);
         if (search) {
           const texts = Object.entries(def.fields).filter(
             ([name, f]) => readable.has(name) && ["text", "markdown", "select"].includes(f.type),
@@ -968,7 +967,7 @@ export class Workspace {
       }),
     ];
     const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
-    const filter = where ? ` AND (${compile(where, s)})` : "";
+    const filter = where ? ` AND (${condition(where, s)})` : "";
     const sort = String(input.sort ?? "");
     const wanted = names.indexOf(sort.replace(/^-/, ""));
     if (sort && wanted < 0) fail("invalid", `You can sort by ${names.join(", ")}`);
@@ -981,8 +980,7 @@ export class Workspace {
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
         ` LIMIT 1000`;
-    const rows = this.query(sql, params);
-    if (actor.kind === "public" && !quick) this.readAll(actor, collection, sql, params, false);
+    const rows = this.asked(actor, collection, sql, params);
     return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, yesNo[i] && v !== null ? v === 1 : v]))) };
   }
 
@@ -1690,7 +1688,7 @@ export class Workspace {
   private matching(collection: string, where: string | undefined, make: (params: Params) => Scope, sort?: string): string[] {
     const params = new Params();
     const s = make(params);
-    const chosen = where ? ` AND (${compile(where, { ...s, few: this.few })})` : "";
+    const chosen = where ? ` AND (${condition(where, { ...s, few: this.few })})` : "";
     const ids = this.query(`SELECT r.id FROM ${table(collection)} r WHERE r.deleted_at IS NULL${chosen} ORDER BY ${this.orderBy(collection, s, sort)} LIMIT ${STEP_MAX + 1}`, params);
     if (ids.length > STEP_MAX) fail("too_large", `One step can work on at most ${STEP_MAX} records of ${collection}`, "Do a part at a time, with a narrower where. What is already done should no longer match.");
     return ids.map((r) => String(r.id));
@@ -1821,7 +1819,7 @@ export class Workspace {
       if (step.unless) {
         const params = new Params();
         const s = make(extra, step.create)(params);
-        const where = compile(step.unless, s);
+        const where = condition(step.unless, s);
         const there = this.query(`SELECT r.id FROM ${table(step.create)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${this.orderBy(step.create, s)} LIMIT 1`, params)[0];
         if (there) return void (step.as && name(step.as, step.create, String(there.id)));
       }
@@ -1835,7 +1833,7 @@ export class Workspace {
     if (step.find) {
       const params = new Params();
       const s = make(extra, step.find)(params);
-      const where = compile(step.where!, { ...s, few: this.few });
+      const where = condition(step.where!, { ...s, few: this.few });
       const order = this.orderBy(step.find, s, step.sort);
       const there = this.query(`SELECT r.id FROM ${table(step.find)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${order} LIMIT 1`, params)[0];
       if (!there && step.message) refuse(step.message, `No record in ${step.find} where ${step.where}`);
@@ -1866,7 +1864,7 @@ export class Workspace {
       const s = make(extra, from)(params);
       const shown = isExpression(line) ? compile(line.slice(1), s) : params.add(line);
       const order = this.orderBy(from, s, sort);
-      const rows = this.query(`SELECT r.id AS id, ${shown} AS line, count(*) OVER () AS n FROM ${table(from)} r WHERE r.deleted_at IS NULL AND (${compile(where, { ...s, few: this.few })}) ORDER BY ${order} LIMIT ${LINES_MAX}`, params);
+      const rows = this.query(`SELECT r.id AS id, ${shown} AS line, count(*) OVER () AS n FROM ${table(from)} r WHERE r.deleted_at IS NULL AND (${condition(where, { ...s, few: this.few })}) ORDER BY ${order} LIMIT ${LINES_MAX}`, params);
       // Nothing on the list is nothing to tell.
       if (!rows.length) return;
       lines.push(...rows.map((r) => String(r.line ?? "")));
@@ -2014,7 +2012,7 @@ export class Workspace {
       const params = new Params();
       const where = set.map((name, n) => `${column("r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
       const clash = this.query(
-        `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where || "1"} AND r.id != ${params.add(id)}${only ? ` AND (${compile(only, make(params))})` : ""} LIMIT 1`, params);
+        `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where || "1"} AND r.id != ${params.add(id)}${only ? ` AND (${condition(only, make(params))})` : ""} LIMIT 1`, params);
       if (clash.length) {
         const speak = voiceOf(tx.actor);
         if (!set.length) return fail("refused", speak.t("single", { what: def.label ?? collection }), `${collection} is single: change the one there is with update, without id.`, undefined, { entry: "single", values: { what: def.label ?? collection } });
@@ -4495,7 +4493,7 @@ export class Workspace {
     let found: SqlRow[] = [{ id: null }];
     if (on) {
       const params = new Params();
-      const where = compile(job.where!, { ...make(params), few: this.few });
+      const where = condition(job.where!, { ...make(params), few: this.few });
       // The + keeps SQLite from walking along the ids where an index on the condition finds the few it needs.
       found = this.query(`SELECT r.id, r.updated_at FROM ${table(on)} r WHERE r.deleted_at IS NULL AND +r.id > ${params.add(row.after ?? "")} AND (${where}) ORDER BY +r.id LIMIT ${JOB_BATCH}`, params);
     }

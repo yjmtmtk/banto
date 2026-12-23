@@ -40,6 +40,7 @@ export function openDb(path: string): Db & { close(): void } {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;");
   const statements = new Map<string, StatementSync>();
   let depth = 0;
+  let took = 0;
   let erased = false;
   const clean = () => {
     // A database from before 0.4.3 has old text in its free places. Rewriting it once is enough.
@@ -65,7 +66,12 @@ export function openDb(path: string): Db & { close(): void } {
         // Remembering statements that change tables would mix up columns afterwards.
         if (/^\s*(SELECT|INSERT|UPDATE|DELETE)/i.test(sql)) statements.set(sql, statement);
       }
-      return statement.all(...params) as SqlRow[];
+      const began = performance.now();
+      try {
+        return statement.all(...params) as SqlRow[];
+      } finally {
+        took = performance.now() - began;
+      }
     },
     tx(fn) {
       const name = `t${depth}`;
@@ -84,6 +90,7 @@ export function openDb(path: string): Db & { close(): void } {
       if (erased && !depth) tryClean();
       return result;
     },
+    cost: () => took / 1000,
     scrub: () => void (erased = true),
     close: () => db.close(),
   };

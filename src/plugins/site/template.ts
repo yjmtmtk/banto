@@ -98,7 +98,7 @@ export function walk(nodes: Node[], visit: (e: Element) => boolean | void) {
 export const HOLE = /\{([A-Za-z]\w*(?:\.\w+)*)(?:\|(\w+))?\}/g;
 /** {name} in a condition. Quotes around it are replaced along with it. */
 export const QUOTED = /(?<q>['"]?)\{([A-Za-z]\w*(?:\.\w+)*)(?:\|\w+)?\}\k<q>/g;
-export const STYLES = ["date", "datetime", "time", "number", "file", "excerpt", "label"];
+export const STYLES = ["date", "day", "datetime", "time", "number", "file", "excerpt", "label"];
 
 /** Within data-each="photos", {item.size} is the size of one of the photos. */
 const within = (path: string, each: string | undefined) => (each !== undefined && /^item(\.|$)/.test(path) ? each + path.slice(4) : path);
@@ -169,7 +169,10 @@ export interface Context {
 }
 
 const read = (record: Data | null, path: string): unknown =>
-  path.split(".").reduce<unknown>((v, k) => (v !== null && typeof v === "object" && Object.hasOwn(v, k) ? (v as Data)[k] : undefined), record);
+  path.split(".").reduce<unknown>(step, record);
+/** Of several, the step leads to that of each. */
+const step = (v: unknown, k: string): unknown =>
+  v === null || typeof v !== "object" ? undefined : Object.hasOwn(v, k) ? (v as Data)[k] : Array.isArray(v) && !/^\d+$/.test(k) ? v.map((one) => step(one, k)).filter((one) => one !== null && one !== undefined) : undefined;
 
 /** The first 120 characters, without Markdown marks. */
 export function excerpt(value: unknown, length = 120) {
@@ -187,11 +190,11 @@ export function show(value: unknown, style: string | undefined, c: Pick<Context,
     const words = c.labels[path] ?? {};
     return [value].flat().map((v) => (Object.hasOwn(words, String(v)) ? words[String(v)]! : show(v, undefined, c))).join(", ");
   }
-  if (style === "date" || style === "datetime" || style === "time") {
+  if (style === "date" || style === "day" || style === "datetime" || style === "time") {
     const day = /^\d{4}-\d\d-\d\d$/.test(String(value));
     const date = new Date(String(value));
     if (Number.isNaN(date.getTime())) return String(value);
-    const form: Intl.DateTimeFormatOptions = style === "time" ? { timeStyle: "short" } : style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
+    const form: Intl.DateTimeFormatOptions = style === "time" ? { timeStyle: "short" } : style === "day" ? { day: "numeric", month: "short" } : style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
     return date.toLocaleString(c.lang, { ...form, timeZone: day ? "UTC" : c.zone });
   }
   if (style === "file") return `${c.base}/files/${encodeURIComponent(String(value))}`;

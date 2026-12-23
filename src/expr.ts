@@ -387,7 +387,10 @@ const shift = (s: Scope, value: string, back = false) => {
   return `(SELECT ${back ? "-" : ""}z.minutes FROM offsets z WHERE z.zone = '${zone.replace(/'/g, "''")}' AND z.${by} <= ${value} ORDER BY z.${by} DESC LIMIT 1) || ' minutes'`;
 };
 
-export function compile(source: string, s: Scope, within = false): string {
+/** An expression that chooses records: a yes/no field alone is written so that SQLite finds its index. */
+export const condition = (source: string, s: Scope) => compile(source, s, false, true);
+
+export function compile(source: string, s: Scope, within = false, chooses = false): string {
   const node = parse(source);
   const unknown = (what: string, names: string[]) =>
     broken(source, what, names.length ? `Names you can use: ${names.join(", ")}` : undefined);
@@ -443,7 +446,7 @@ export function compile(source: string, s: Scope, within = false): string {
       const childScope = inner({ collection: field.from, alias: child });
       const value = field.field ? compile(field.field, childScope, field.op === "sum") : "1";
       const total = field.op === "count" ? "count(*)" : `${field.op}(${value})`;
-      const where = field.where ? ` AND (${compile(field.where, { ...childScope, asked: true })})` : "";
+      const where = field.where ? ` AND (${condition(field.where, { ...childScope, asked: true })})` : "";
       const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
       // Deleted records are not in there, so counting needs nothing else.
       if (several && field.op === "count" && !where) sql = `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
@@ -577,7 +580,7 @@ export function compile(source: string, s: Scope, within = false): string {
     const own = timed(n);
     if (!own && type !== "date" && saysText(n)) {
       // Only its value shows what it says: a day, a moment, a time by the clock of the workspace, or another word.
-      return once(emit(n), (value) => once(`strftime('%Y-%m-%dT%H:%M:%f',${value})`, (clock) =>
+      return once(emit(n), (value) => once(`CASE WHEN ${isDay(value)} THEN strftime('%Y-%m-%dT%H:%M:%f',${value}) END`, (clock) =>
         `CASE WHEN ${clock} IS NULL OR ${value} NOT GLOB '????-??-??*'${type === "datetime" ? "" : ` OR length(${value}) = 10`} THEN ${value} WHEN ${value} GLOB '*Z' OR ${value} GLOB '*[+-]??:??' THEN ${clock} || 'Z' ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${clock},${shift(s, clock, true)}) END`));
     }
     if (type !== "datetime" || (own !== "date" && own !== "either")) return emit(n);
@@ -586,6 +589,9 @@ export function compile(source: string, s: Scope, within = false): string {
       return own === "date" ? begins : `CASE WHEN length(${value}) = 10 THEN ${begins} ELSE ${value} END`;
     });
   }
+
+  /** SQLite takes 2027-02-29 for the first of March. */
+  const isDay = (value: string) => `date(substr(${value},1,10)) IS substr(${value},1,10)`;
 
   /** Whether it gives text that may say a time, such as a day and an hour joined, or what another service sent. */
   const saysText = (n: Node, collection = s.row?.collection, vars = s.vars, depth = 0): boolean => {
@@ -598,7 +604,10 @@ export function compile(source: string, s: Scope, within = false): string {
   };
 
   /** What a function takes as a time. */
-  const time = (n: Node) => beside(n, "either", false);
+  const time = (n: Node) => {
+    const sql = beside(n, "either", false);
+    return timed(n) || !saysText(n) ? sql : once(sql, (value) => `CASE WHEN ${value} NOT GLOB '????-??-??*' OR ${isDay(value)} THEN ${value} END`);
+  };
 
   /** A value as it is joined to text: 6, not 6.0. */
   function written(n: Node, sql: string): string {
@@ -742,10 +751,16 @@ export function compile(source: string, s: Scope, within = false): string {
     return !frame || isLow(sql) ? sql : below(sql);
   }
 
+  /** A condition. A yes/no field alone is compared with yes, because SQLite takes an index only for a comparison. */
+  const holding = (n: Node): string => {
+    const sql = emit(n);
+    return n.t === "path" && isField(sql) && kindOf(n, s.blueprint, s.row?.collection, s.vars) === "boolean" ? `(${sql} = 1)` : sql;
+  };
+
   /** a and b and c and d, as (a and b) and (c and d). */
   function joined(op: "and" | "or", n: Node): string {
     const parts: string[] = [];
-    const walk = (node: Node): unknown => (node.t === "binary" && node.op === op ? (walk(node.left), walk(node.right)) : parts.push(emit(node)));
+    const walk = (node: Node): unknown => (node.t === "binary" && node.op === op ? (walk(node.left), walk(node.right)) : parts.push(holding(node)));
     walk(n);
     const join = (from: number, to: number): string => {
       if (to - from === 1) return parts[from]!;
@@ -808,7 +823,7 @@ export function compile(source: string, s: Scope, within = false): string {
       }
     }
   }
-  const sql = emit(node, within);
+  const sql = chooses ? holding(node) : emit(node, within);
   if (s.inside || s.frame) return sql;
   if (s.weighs) {
     addWork(node, s.state);

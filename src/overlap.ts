@@ -1,5 +1,5 @@
 import { canonical } from "./blueprint.ts";
-import { closedUntil, column, compile, pathsOf, type Scope, table, type Var } from "./expr.ts";
+import { closedUntil, column, compile, condition, pathsOf, type Scope, table, type Var } from "./expr.ts";
 import { refuse } from "./errors.ts";
 import { busiest, DAY, type Gap, gaps, type Span, timeOf } from "./spans.ts";
 import { Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
@@ -67,7 +67,7 @@ export class Overlaps {
       "r.deleted_at IS NULL",
       ...by.map((name) => `${column("r", name)} IS ${params.add(sqlScalar(data[name]))}`),
       ...(end === null ? [] : [`${column("r", from)} < ${params.add(sqlScalar(end))}`]),
-      ...(where ? [`(${compile(where, make(params))})`] : []),
+      ...(where ? [`(${condition(where, make(params))})`] : []),
       `r.id != ${params.add(id)}`,
     ];
     const near = this.on.query(
@@ -139,7 +139,7 @@ export class Overlaps {
     const shared = [
       "r.deleted_at IS NULL", ...by(add), `${column("r", rule.from)} IS NOT NULL`,
       ...(to === null ? [] : [`${column("r", rule.from)} < ${add(to)}`]),
-      ...(rule.where ? [`(${compile(rule.where, this.on.over(collection, now)(params))})`] : []),
+      ...(rule.where ? [`(${condition(rule.where, this.on.over(collection, now)(params))})`] : []),
       ...(not ? [`r.id != ${add(not)}`] : []),
     ].join(" AND ");
     const until = column("r", rule.to);
@@ -197,7 +197,7 @@ export class Overlaps {
     const make = (alias: string) => this.on.over(collection, now, {}, alias)(params);
     const own = (alias: string) => [
       `${alias}.deleted_at IS NULL`, ...Object.entries(fixed).map(([n, v]) => `${column(alias, n)} IS ${params.add(sqlScalar(v))}`),
-      ...(open === undefined ? [] : [`${column(alias, open)} = c.value`]), ...(rule.where ? [`(${compile(rule.where, make(alias))})`] : []),
+      ...(open === undefined ? [] : [`${column(alias, open)} = c.value`]), ...(rule.where ? [`(${condition(rule.where, make(alias))})`] : []),
     ].join(" AND ");
     const start = (alias: string) => column(alias, rule.from);
     const pick = (where: string) => `SELECT c.value AS choice, ${start("r")} AS start, ${compile(rule.to, make("r"))} AS until, 1 AS amount FROM ${params.each(choices)} c CROSS JOIN ${table(collection)} r WHERE ${where}`;

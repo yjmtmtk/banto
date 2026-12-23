@@ -99,12 +99,11 @@ function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | n
         if (!field || next !== undefined || !several(field)) bad(at, `data-each="${path}": must be a field of ${collection} that holds several, a list or one with multiple`);
         continue;
       }
-      // Within data-each it is one of them. Anywhere else a step only leads along a single reference.
-      const steps = field?.type === "ref" && (as === "one" || !field.multiple) ? bp.collections[field.to]?.fields : field?.type === "list" && as === "one" ? field.fields : undefined;
+      const steps = field?.type === "ref" ? bp.collections[field.to]?.fields : field?.type === "list" ? field.fields : undefined;
       if (field && as === "one" && !several(field)) bad(at, `${name} holds one value, so {${name}.0} is nothing`);
       else if (!field && !isSystemField(name)) bad(at, `{${path}}: ${collection} has no field ${name}`);
       else if (next !== undefined && (!steps || more.length || !(steps[next] || (field!.type === "ref" && isSystemField(next)))))
-        bad(at, as === "one" ? `data-each="${name}": there is no ${[next, ...more].join(".")} in one of ${name}` : `{${path}}: ${field && several(field) ? `${name} holds several. Repeat an element with data-each="${name}" and use {item.${next}}` : "only one step along a reference works (such as session.title)"}`);
+        bad(at, as === "one" ? `data-each="${name}": there is no ${[next, ...more].join(".")} in one of ${name}` : `{${path}}: ${steps && !more.length ? `there is no ${next} in ${name}` : "only one step along a reference works (such as session.title)"}`);
       if (style && !STYLES.includes(style)) bad(at, `{${path}|${style}}: the forms are ${STYLES.join(", ")}`);
     }
   }

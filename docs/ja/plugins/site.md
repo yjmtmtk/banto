@@ -32,7 +32,7 @@
 - 枠に `<html lang="…">` を書くと、日付とお知らせの言語が決まる。書かなければ、かなのあるページは日本語、ほかは英語とみなす。
 - `of` を付けた `/news/{id}` は、1 件のページ。`{slug}` のように、ほかの項目でも選べる（`unique` を付けておく）。
 - 一覧は `data-banto="コレクション"` と、その直下の `<template>`。`data-where` `data-sort` `data-limit` で絞る。1 件のページの中では、`data-where="session == {id}"` のように、その 1 件の値を条件に使える。`data-id="?id"` は、URL の `?id=` の 1 件。
-- `{項目}` は文字として入る。`|date` `|datetime` `|time` `|number` `|file`（ファイルの URL） `|excerpt`（はじめの 120 文字） `|label`（`select` の `labels` に書いた、選択肢の呼び名）で形を変える。参照は `{session.title}` のように 1 つたどれる。Markdown は `data-html="項目"` で入れる。`data-if="項目"` は、空なら要素ごと消える。`data-if="!項目"` は、空でなければ消える。
+- `{項目}` は文字として入る。`|date` `|day`（1月12日） `|datetime` `|time` `|number` `|file`（ファイルの URL） `|excerpt`（はじめの 120 文字） `|label`（`select` の `labels` に書いた、選択肢の呼び名）で形を変える。参照は `{session.title}` のように 1 つたどれる。`{makers.name}` のように相手が複数なら、全部をカンマで区切って出す。Markdown は `data-html="項目"` で入れる。`data-if="項目"` は、空なら要素ごと消える。`data-if="!項目"` は、空でなければ消える。
 - **1 件の中の、いくつもの値**: `data-each="項目"` を付けた要素が、値の数だけ繰り返される。`{item}` が、その 1 つ。写真なら `<img data-each="photos" src="{item|file}" alt="{name}">`。`list` の価格表なら `<table data-if="sizes"><tr data-each="sizes"><td>{item.size}</td><td>{item.price|number}</td></tr></table>`。タグ（`multiple` の `ref`）なら `<a data-each="tags" href="/tag/{item.id}">{item.name}</a>`。はじめの 1 つだけなら `{photos.0|file}`。ページの `image` にも使える。
 - 時刻は、見る人がどこにいても、ワークスペースの時計で出る。
 - 命令 `banto draw /news/opening` で、訪問者が受け取るものを確かめられる。

@@ -45,7 +45,7 @@
 | `select` | 選択肢の 1 つ | `options` `labels`（`{"draft": "下書き"}` のような表示名） `multiple` |
 | `ref` | 他のレコードの id | `to` `multiple` |
 | `member` | メンバーの id | |
-| `file` | ファイルの id | `accept`（`image/*` `.pdf` など） `multiple` |
+| `file` | ファイルの id | `accept`（一覧で書く。`["image/*", ".pdf"]`） `multiple` |
 | `list` | 小さな行の並び（注文の明細など） | `fields` |
 | `json` | 自由な JSON | |
 | `formula` | 他の項目から計算する | `expr` |

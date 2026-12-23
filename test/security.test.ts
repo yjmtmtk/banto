@@ -459,15 +459,23 @@ test("a question that would keep everyone waiting is turned away before it begin
   const columns = t.db.all("SELECT name FROM pragma_table_info('c_posts')").map((c) => (c.name === "id" ? "'p'||i" : `"${String(c.name)}"`));
   t.db.all(`WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM k WHERE i<20000) INSERT INTO c_posts SELECT ${columns.join()} FROM c_posts, k`);
   t.advance(61_000);
+  // What a question took is measured. Here, all that come back with nothing took long.
+  const { all } = t.workspace.db;
+  let found = 0;
+  Object.assign(t.workspace.db, { cost: () => (found ? 0 : 0.5), all: (...a: Parameters<typeof all>) => { const rows = all(...a); found = rows.length; return rows; } });
+  const first = { collection: "posts", limit: 1 };
+  const early = { collection: "posts", limit: 5, where: "n < 5" };
+  for (let i = 0; i < 5; i++) [first, early].forEach((q) => t.do(PUBLIC, "find", q));
   const some = { collection: "posts", where: several(10, (i) => `contains(text, '#${i}')`) };
   refuses("too_many", () => { for (let i = 0; i < 40; i++) t.do(PUBLIC, "find", some); });
-  assert.equal(t.do(PUBLIC, "find", { collection: "posts", limit: 1 }).records.length, 1, "what is quick goes on");
+  assert.equal(t.do(PUBLIC, "find", first).records.length, 1, "what is known to be quick goes on");
+  refuses("too_many", () => t.do(PUBLIC, "find", { collection: "posts", limit: 2, where: "n < 7" }));
   t.advance(61_000);
   t.do(PUBLIC, "find", some);
   refuses("too_many", () => { for (let i = 0; i < 1000; i++) t.do(PUBLIC, "find", { collection: "posts", where: "contains(text, 'zz')" }); });
-  for (let i = 0; i < 100; i++) t.do(PUBLIC, "find", { collection: "posts", limit: 5, where: "n < 5" });
+  for (let i = 0; i < 100; i++) t.do(PUBLIC, "find", early);
   t.advance(61_000);
-  for (let i = 0; i < 100; i++) t.do(PUBLIC, "find", { collection: "posts", where: "n > 5 and n < len(today())" });
+  t.do(PUBLIC, "find", { collection: "posts", where: "n > 5 and n < len(today())" });
   // What finds no index reads everything, and counts when it is repeated without end.
   refuses("too_many", () => { for (let i = 0; i < 1000; i++) t.do(PUBLIC, "find", { collection: "posts", where: "n > 5 and n < len(today())" }); });
   t.advance(61_000);
