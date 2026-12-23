@@ -661,7 +661,7 @@ export function mergePatch(target: unknown, patch: unknown): unknown {
   const base: Data =
     target !== null && typeof target === "object" && !Array.isArray(target) ? { ...(target as Data) } : {};
   for (const [key, value] of Object.entries(patch as Data)) {
-    if (["__propeople_", "constructor", "prototype"].includes(key)) continue;
+    if (["__proto__", "constructor", "prototype"].includes(key)) continue;
     if (value === null) delete base[key];
     else base[key] = mergePatch(base[key], value);
   }
@@ -783,25 +783,40 @@ function readable(role: Role, collection: string, field: string): "all" | "some"
 
 /**
  * The stored fields that reach people who may not read them. Expressions of a blueprint are computed with its own rights, so what comes out of them
- * can hold more than the one it comes out to may see. Everyone something comes out to is listed here, and nowhere else: each role, with the computed
- * fields it reads and the answers of the actions it runs, those a notice goes to, and the receiver of a hook.
+ * can hold more than the one it comes out to may see. A condition tells of a value too: enough of them give all of it. Everyone something comes out to is listed here, and nowhere else: each role, with the computed
+ * fields it reads and the answers of the actions it runs, those a notice goes to, and the receiver of a hook. What rules of a collection refuse is not:
+ * they say one sentence of the workspace to someone who writes, and an ask at each new rule would only be in the way.
+ *
+ * to gives the fields for each of them, by the computed fields and other expressions they come through.
  */
-function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<string, Set<string>> {
+function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): { to: Map<string, Set<string>>; through: Set<string> } {
   const at = new Map<string, Use[]>();
   for (const use of uses.fields) {
     const field = bp.collections[use.collection]?.fields[use.field];
-    if (use.how === "used" || !field || isComputed(field)) continue;
+    if (use.how === "used" || !field) continue;
     at.set(use.at, [...(at.get(use.at) ?? []), use]);
   }
   const found = new Map<string, Set<string>>();
+  const through = new Set<string>();
   const comes = (to: string, place: string, people: readonly Role[]) => {
     const all = found.get(to) ?? new Set<string>();
     found.set(to, all);
+    const hidden = new Set<string>();
+    const between: string[] = [];
     for (const { collection, field, how } of at.get(place) ?? []) {
+      if (isComputed(bp.collections[collection]!.fields[field]!)) {
+        between.push(`collections.${collection}.fields.${field}`);
+        continue;
+      }
+      const name = `${collection}.${field}`;
       const may = people.map((role) => readable(role, collection, field));
-      if (!may.length || may.includes(null)) all.add(`${collection}.${field}`);
-      else if (how === "other" && may.includes("some")) all.add(`${collection}.${field} of others`);
+      if (!may.length || may.includes(null)) all.add(name);
+      else if (how === "other" && may.includes("some")) all.add(`${name} of others`);
+      else continue;
+      hidden.add(name);
     }
+    if (hidden.size) through.add(place);
+    for (const p of between) if (at.get(p)?.some((u) => hidden.has(`${u.collection}.${u.field}`))) through.add(p);
   };
   const actions = Object.entries(bp.actions ?? {});
   for (const [name, role] of Object.entries(roles)) {
@@ -813,28 +828,31 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
       if (!role.run || !(Object.hasOwn(role.run, a) ? role.run[a] : role.run["*"])) continue;
       for (const key of Object.keys(action.answer ?? {})) comes(to, `actions.${a}.answer.${key}`, [role]);
       action.require?.forEach((_, i) => comes(to, `actions.${a}.require[${i}].check`, [role]));
+      if (action.answer) action.steps.forEach((_, i) => { for (const key of ["if", "where"]) comes(to, `actions.${a}.steps[${i}].${key}`, [role]); });
     }
   }
   for (const [a, action] of actions)
     action.steps.forEach((step, i) => {
       if (!step.tell || step.tell === "owner") return;
       const to = Object.hasOwn(roles, step.tell) ? [roles[step.tell]!] : Object.values(roles);
-      for (const key of ["title", "text", "list.line"]) comes(`notice to ${step.tell}`, `actions.${a}.steps[${i}].${key}`, to);
+      for (const key of ["if", "title", "text", "list.where", "list.line"]) comes(`notice to ${step.tell}`, `actions.${a}.steps[${i}].${key}`, to);
     });
   for (const name of Object.keys(bp.hooks ?? {})) comes(`hook ${name}`, `hooks.${name}.body`, []);
-  return found;
+  return { to: found, through };
 }
 
-/** Which stored fields newly reach someone, and whether a field of the blueprint after the change has to do with it. */
+/**
+ * Which stored fields newly reach someone, and which fields of the blueprint they come through. Where one already reaches someone, every other way
+ * to compute it can tell more of it.
+ */
 function newlyReached(before: Blueprint, was: Uses, after: Blueprint) {
   const roles = before.roles ?? {};
   // With the same roles on both sides, because more rights for a role ask by themselves. So do a new hook and a new notice.
-  const [old, uses] = [reaches(before, was, roles), usesOf(after)];
+  const [{ to: old }, next] = [reaches(before, was, roles), reaches(after, usesOf(after), roles)];
   const fields = new Set<string>();
-  for (const [to, now] of reaches(after, uses, roles)) for (const f of now) if (old.has(to) && !old.get(to)!.has(f)) fields.add(f.replace(" of others", ""));
-  const ways = new Set(uses.fields.filter((u) => u.how !== "used" && fields.has(`${u.collection}.${u.field}`)).map((u) => u.at));
+  for (const [to, now] of next.to) for (const f of now) if (old.has(to) && !old.get(to)!.has(f)) fields.add(f.replace(" of others", ""));
   return {
-    through: (collection: string, field: string) => fields.has(`${collection}.${field}`) || ways.has(`collections.${collection}.fields.${field}`),
+    through: (collection: string, field: string) => fields.has(`${collection}.${field}`) || next.through.has(`collections.${collection}.fields.${field}`),
     any: fields.size > 0,
   };
 }
@@ -975,7 +993,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   const reached = newlyReached(before, uses, after);
   /** A field that shows someone what they may not read, or that now leads to other records which do. */
   const exposes = (collection: string, name: string, old: Field | undefined, now: Field | undefined) =>
-    reached.any && !!now && !same(plain(old), plain(now)) && (reached.through(collection, name) || (now.type === "ref" && old?.type === "ref" && old.to !== now.to));
+    !!now && !same(plain(old), plain(now)) && (reached.through(collection, name) || (reached.any && now.type === "ref" && old?.type === "ref" && old.to !== now.to));
   const holds = (collection: string) => [...guard.fields, ...guard.asks].some((f) => f.startsWith(`${collection}.`));
   section("collections", before.collections, after.collections, (kind, name) => kind === "remove"
     ? holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId

@@ -533,23 +533,37 @@ export class Workspace {
 
   /**
    * One database answers one question after the other, so nobody may hold it for long. How long a question takes is estimated from what it does for
-   * each record, how much is in one, and how many there are. A simple question is not weighed: an index finds its records, or they are gone through quickly.
+   * each record, how much is in one, and how many there are. A simple one is answered at any size, but what walks through every record counts for
+   * visitors all the same. Gives the seconds, with those counted so far left out next time.
    */
   private limitWork(actor: Actor, collection: string, others: ReadonlySet<string>, { steps, walks }: Work, counted: number): number {
-    if (steps <= SIMPLE.steps && walks <= SIMPLE.walks) return 0;
-    const lengthOf = (c: string) => Number(this.db.all(`SELECT avg(length(data)) n FROM (SELECT data FROM ${table(c)} ORDER BY rowid DESC LIMIT 20)`)[0]!.n);
-    const records = Number(this.db.all(`SELECT max(rowid) n FROM ${table(collection)}`)[0]!.n);
-    const long = [collection, ...others].reduce((sum, c) => sum + lengthOf(c), 0);
+    const visitor = actor.kind === "public";
+    const simple = steps <= SIMPLE.steps && walks <= SIMPLE.walks;
+    if (simple && !(visitor && walks)) return counted;
+    const { records } = this.sizeOf(collection);
+    const long = [collection, ...others].reduce((sum, c) => sum + this.sizeOf(c).length, 0);
     const seconds = (records * (steps * 0.1 + walks * (0.7 + long * 0.0016))) / 1e6;
-    if (seconds > (actor.kind === "public" ? VISITOR_S : MEMBER_S))
+    if (!simple && seconds > (visitor ? VISITOR_S : MEMBER_S))
       fail("too_large", `This would take about ${Math.ceil(seconds)} seconds with the records in ${collection}, and everyone else would wait`, "Ask for less at once: fewer functions, or one part after the other. To find words, use search.");
-    if (actor.kind === "public") {
+    if (visitor) {
       const now = this.clock().getTime();
       if (now - this.visitors.since >= 60_000) this.visitors = { since: now, seconds: 0 };
       if ((this.visitors.seconds += seconds - counted) > VISITORS_S) fail("too_many", "Visitors have asked for a lot at once", "Try again in a minute, or ask for less.");
     }
     return seconds;
   }
+
+  /** About how many records there are, and how long one is. It need not be exact, so it is looked up once a minute. */
+  private sizeOf(collection: string): { records: number; length: number } {
+    const now = this.clock().getTime();
+    const known = this.sizes.get(collection);
+    if (known && now - known.at < 60_000) return known;
+    const row = this.db.all(`SELECT (SELECT max(rowid) FROM ${table(collection)}) records, (SELECT avg(length(data)) FROM (SELECT data FROM ${table(collection)} ORDER BY rowid DESC LIMIT 20)) length`)[0]!;
+    const size = { at: now, records: Number(row.records), length: Number(row.length) };
+    this.sizes.set(collection, size);
+    return size;
+  }
+  private sizes = new Map<string, { at: number; records: number; length: number }>();
 
   /** What questions of all visitors together took within the minute, as estimated. It is not worth a write. */
   private visitors = { since: 0, seconds: 0 };
@@ -755,6 +769,11 @@ export class Workspace {
           );
           const near = candidates(this.db, def, collection, search);
           if (near) conditions.push(`r.id IN (SELECT value FROM json_each(${p.add(JSON.stringify(near))}))`);
+          else {
+            // Common words are found soon. Now and then all records are gone through.
+            s.state.walks++;
+            s.weighs?.(s.state);
+          }
           const needle = `lower(${p.add(search)})`;
           conditions.push(`(${texts.map(([name]) => `instr(lower(${column("r", name)}),${needle}) > 0`).join(" OR ") || "0"})`);
         }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mergePatch } from "../src/blueprint.ts";
 import { handle, work } from "../src/http.ts";
 import type { Data } from "../src/types.ts";
 import { PUBLIC } from "../src/workspace.ts";
@@ -294,6 +295,7 @@ test("whatever comes out to someone and however a field gets into it, one they m
     titles: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { on: "staff", steps: [{ tell: "clerk", title: "=info" }] } } },
     texts: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { on: "staff", steps: [{ tell: "=boss", title: "A", text: "=target.info" }] } } },
     lists: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { steps: [{ tell: "clerk", title: "A", list: { from: "staff", where: "true", line: "=info" } }] } } },
+    chosen: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { steps: [{ tell: "clerk", title: "A", list: { from: "staff", where: "info == 'x'", line: "=name" } }] } } },
     hooks: { hooks: { out: { on: "staff.update", url: "https://out.example/x", body: { deep: [{ i: "=info" }] } } } },
   };
   const formula = (expr: string) => ({ type: "formula", expr });
@@ -307,6 +309,8 @@ test("whatever comes out to someone and however a field gets into it, one they m
     max: { info: { type: "rollup", from: "staff", via: "boss", op: "max", field: "inner", expr: null }, inner: formula("salary") },
     fresh: { more: formula("salary"), info: formula("more") },
     swapped: { extra: formula("salary") },
+    counted: { info: { type: "rollup", from: "staff", via: "boss", op: "count", where: "salary > 10", expr: null } },
+    countedBetween: { inner: { type: "rollup", from: "staff", via: "boss", op: "count", where: "extra == 'x'", expr: null }, extra: formula("salary") },
   };
   const harmless: Data[] = [{ info: formula("lower(name)") }, { inner: formula("upper(name) & name") }, { info: { type: "rollup", from: "staff", via: "boss", op: "count", expr: null } }, { apart: formula("salary") }, { salary: { label: "Pay" } }];
   for (const [place, more] of Object.entries(places)) {
@@ -315,7 +319,13 @@ test("whatever comes out to someone and however a field gets into it, one they m
     } } }, ...more });
     const plan = (fields: Data) => t.do(banto, "plan", { patch: { collections: { staff: { fields } } } });
     for (const [way, fields] of Object.entries(ways)) assert.equal(plan(fields).needsApproval, true, `${way} to ${place}`);
-    for (const fields of harmless) assert.ok(!plan(fields).needsApproval, `${JSON.stringify(fields)} to ${place}`);
+    // What goes out of the workspace is hidden from the one who gets it, so there every other way to say it asks.
+    for (const fields of place === "hooks" ? harmless.slice(2) : harmless) assert.ok(!plan(fields).needsApproval, `${JSON.stringify(fields)} to ${place}`);
+    // Once a person agreed to one way of showing it, any other way can tell more.
+    t.do(owner, "apply", { patch: { collections: { staff: { fields: { inner: formula("if(salary > 5000, 'high', 'low')") } } } } });
+    assert.equal(plan({ inner: formula("'' & salary") }).needsApproval, true, `more to ${place}`);
+    assert.equal(plan({ info: formula("inner & name") }).needsApproval, true, `around it to ${place}`);
+    assert.ok(!plan({ inner: { label: "Range" }, extra: formula("name & name") }).needsApproval, `beside it to ${place}`);
   }
 
   // Someone who reads only their own records does not get those of others.
@@ -331,6 +341,13 @@ test("whatever comes out to someone and however a field gets into it, one they m
   const sees = made({ name: "x", collections: { posts: { fields: { state: { type: "select", options: ["draft", "out"], default: "draft" }, text: { type: "text" } } } }, roles: { public: { can: { posts: { read: { where: "state == 'out'" } } } } } });
   assert.ok(sees.do(banto, "plan", { patch: { collections: { posts: { fields: { state: { default: "out" } } } } } }).needsApproval);
   assert.ok(!sees.do(banto, "plan", { patch: { collections: { posts: { fields: { text: { default: "out" } } } } } }).needsApproval);
+});
+
+test("a patch cannot reach behind the blueprint", () => {
+  for (const name of ["__proto__", "constructor", "prototype"]) {
+    const made = mergePatch({ roles: {} }, JSON.parse(`{ "${name}": { "ask": 1 }, "roles": { "${name}": { "ask": 1 } } }`)) as { roles: object };
+    assert.deepEqual([made, Object.getPrototypeOf(made) === Object.prototype, Object.getPrototypeOf(made.roles) === Object.prototype], [{ roles: {} }, true, true]);
+  }
 });
 
 test("the time zone does not change by itself when any confirmation goes by the clock, however it says so", () => {
@@ -364,11 +381,15 @@ test("a question that would keep everyone waiting is turned away before it begin
   t.do(PUBLIC, "summarize", { collection: "posts", measures: spread });
   const columns = t.db.all("SELECT name FROM pragma_table_info('c_posts')").map((c) => (c.name === "id" ? "'p'||i" : `"${String(c.name)}"`));
   t.db.all(`WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM k WHERE i<20000) INSERT INTO c_posts SELECT ${columns.join()} FROM c_posts, k`);
+  t.advance(61_000);
   const some = { collection: "posts", where: several(10, (i) => `contains(text, '#${i}')`) };
   refuses("too_many", () => { for (let i = 0; i < 40; i++) t.do(PUBLIC, "find", some); });
   assert.equal(t.do(PUBLIC, "find", { collection: "posts", limit: 1 }).records.length, 1, "what is quick goes on");
   t.advance(61_000);
   t.do(PUBLIC, "find", some);
+  refuses("too_many", () => { for (let i = 0; i < 1000; i++) t.do(PUBLIC, "find", { collection: "posts", where: "contains(text, 'zz')" }); });
+  for (let i = 0; i < 100; i++) t.do(PUBLIC, "find", { collection: "posts", where: "n > 5 and n < len(today())" });
+  t.advance(61_000);
   for (const q of heavy) refuses("too_large", () => t.do(PUBLIC, "find", { collection: "posts", ...q }), /seconds/);
   refuses("too_large", () => t.do(PUBLIC, "summarize", { collection: "posts", measures: spread }), /seconds/);
   assert.equal(t.do(PUBLIC, "find", { collection: "posts", where: "contains(text, 'zzz') or page.id == 'x'" }).records.length, 0);

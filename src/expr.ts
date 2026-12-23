@@ -269,7 +269,10 @@ export type Var =
   /** What another service sent. Nobody here knows its fields, so what is not there is empty. */
   | { kind: "sent"; at: string };
 
-/** What is done for each record: comparing and calculating in steps, and going through a text or a date, or to another record, in walks. */
+/**
+ * What is done for each record: comparing and calculating in steps, and going through a text or a date, or to another record, in walks. What is the
+ * same for every record, such as today(), is done once.
+ */
 export interface Work { steps: number; walks: number }
 export interface Scope {
   blueprint: Blueprint;
@@ -287,7 +290,7 @@ export interface Scope {
   policy?: (collection: string, alias: string) => string | null;
   /**
    * Hears of every field an expression reads, those behind computed fields and references included. How says whether its value can be told from
-   * what comes out: "own" in the record itself, "other" in another one, "used" when it only finds or chooses records.
+   * what comes out: "own" in the record itself, "other" in another one, "used" when it only leads there.
    */
   reads?: (collection: string, field: string, how: "own" | "other" | "used") => void;
   /** Hears when the outcome depends on the time zone. */
@@ -424,8 +427,7 @@ export function compile(source: string, s: Scope, within = false): string {
       const childScope = inner({ collection: field.from, alias: child });
       const value = field.field ? compile(field.field, childScope, field.op === "sum") : "1";
       const total = field.op === "count" ? "count(*)" : `${field.op}(${value})`;
-      const reads: Scope["reads"] = s.reads && ((c, f) => s.reads!(c, f, "used"));
-      const where = field.where ? ` AND (${compile(field.where, { ...childScope, ...(reads ? { reads } : {}) })})` : "";
+      const where = field.where ? ` AND (${compile(field.where, childScope)})` : "";
       const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
       // Deleted records are not in there, so counting needs nothing else.
       if (several && field.op === "count" && !where) sql = `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
@@ -785,10 +787,13 @@ export function compile(source: string, s: Scope, within = false): string {
   return sql;
 }
 
+const varies = (n: Node): boolean =>
+  n.t === "path" ? n.path[0] !== "actor" : n.t === "call" ? n.args.some(varies) : n.t === "unary" ? varies(n.arg) : n.t === "binary" && (varies(n.left) || varies(n.right));
+
 function addWork(n: Node, work: Work) {
   if (n.t === "path") work.walks += n.path.length > 1 && n.path[0] !== "actor" ? 1 : 0;
   else if (n.t === "call") {
-    work.walks++;
+    if (varies(n)) work.walks++;
     for (const arg of n.args) addWork(arg, work);
   } else if (n.t === "unary") addWork(n.arg, work);
   else if (n.t === "binary") {
