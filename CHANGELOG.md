@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.18
+
+2026-12-24
+
+- A hidden field is compared with something of the person's own also where they wrote it into a field before, through a formula or a reference. Such a condition asks a person now, like one with `input`.
+- `free_time` shows the times of the bookings, so other dates behind it ask too, also for roles that ask because they read every booking.
+
 ## 0.8.17
 
 2026-12-24
