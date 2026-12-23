@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.8
+
+2026-12-23
+
+- **A time written in a condition is read like one written to a field.** `at <= '2027-06-03 20:00'` compared letters with the stored time in UTC, so in Tokyo it was 9 hours off, and `==` found nothing. A day beside a moment is its beginning where the workspace is, also in `startsAt >= today()`. If a condition of yours moved a day by some hours to make up for this, take that out. Text that is no time is refused.
+- `missed` with a length says also what it left out when the latest time still ran.
+- A column of a CSV file that holds names where ids are expected says how to map it.
+
 ## 0.8.7
 
 2026-12-23
