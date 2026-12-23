@@ -4,6 +4,17 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.12.0
+
+2026-12-24
+
+- A page can repeat what one record holds several of: pictures, a price table, tags. `data-each="photos"` on an element, and `{item}` for each one. It works the same on the pages of the workspace, with banto.js and with the new `/draw`.
+- A site with a server of its own, such as one made with Astro on a Worker, can have its HTML filled in before it answers, so that search engines read everything: `POST /draw`. The guide to the plugin site now shows the three ways to put records on a site side by side.
+- `{state|label}` shows what people call an option, and `data-if="!field"` shows something only where the field is empty.
+- Lists that filter and sort at once stay fast in large collections. By a reference, a member or an option this comes by itself; for other fields, name them in `index`.
+- `"single": true` on a collection is for what there is one of, such as opening hours: no second record, and no id to know.
+- On another site, banto.js now shows the pictures inside published text.
+
 ## 0.11.3
 
 2026-12-24
