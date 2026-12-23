@@ -771,3 +771,23 @@ test("unique: a condition, words of its own, and labels", () => {
   assert.ok(t.do(banto, "describe").collections.bookings.rules.includes("もう予約があります"));
   refuses("invalid", () => t.do(owner, "apply", { patch: { collections: { bookings: { unique: [{ fields: ["lesson"], where: "nope == 1" }] } } } }));
 });
+
+test("people: someone new is added and invited with one approval; an existing one is never changed that way", () => {
+  const t = open(preset("booking"));
+  const { asked } = t.do(banto, "invite", { member: "sato", name: "佐藤", role: "staff" });
+  assert.equal(t.do(banto, "members").members.some((m: Data) => m.id === "sato"), false, "nothing before the approval");
+  const [note] = t.do(banto, "asks", { id: asked.id }).asks[0].changes;
+  assert.deepEqual([note.name, note.role, note.added], ["佐藤", preset("booking").roles!.staff!.label, true]);
+  const { result } = t.do(owner, "decide", { id: asked.id, approve: true });
+  assert.equal(t.shop.authenticate(result.key).scope, "join");
+  assert.equal(t.do(banto, "members").members.find((m: Data) => m.id === "sato").role, "staff");
+  refuses("refused", () => t.do(owner, "invite", { member: "sato", name: "佐藤", role: "manager" }), /already a member/);
+  refuses("refused", () => t.do(owner, "invite", { member: "nobody" }), /no member/);
+  refuses("invalid", () => t.do(owner, "invite", { member: "x", name: "x", role: "nope" }));
+  assert.equal(t.do(banto, "members").members.length, 3, "a refused invitation adds nobody");
+  t.do(owner, "save_member", { id: "sato", disabled: true });
+  refuses("refused", () => t.do(owner, "invite", { member: "sato" }));
+  t.advance(3 * DAY + 1);
+  t.do(owner, "save_member", { id: "sato", disabled: false });
+  refuses("unauthorized", () => t.shop.authenticate(result.key));
+});

@@ -154,7 +154,7 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
       title: t("member"),
       rows: [only("memberName", `${String(member.name)} (${String(member.id)})`), only("role", member.role), only("kind", t(member.kind === "agent" ? "agent" : "person")), ...(member.disabled ? [only("state", t("disabled"))] : [])],
     }];
-  if (c.invited) return [{ title: t("invited"), rows: [only("memberName", c.name), only("role", c.role)], note: t("invitedNote") }];
+  if (c.invited) return [{ title: t(c.added ? "invitedNew" : "invited"), rows: [only("memberName", c.name), only("role", c.role)], note: t("invitedNote") }];
   if (c.issuedKey) return [{ title: t("newKey"), rows: [only("keyFor", c.member)], note: t("newKeyNote") }];
   if (c.revokedKey) return [{ title: t("oldKey"), rows: [only("keyFor", c.member), only("key", c.revokedKey)] }];
   if (c.scheduled) return [{ title: t("scheduled"), rows: [...((c.scheduled as Data).name ? [only("memberName", (c.scheduled as Data).name)] : []), { label: t("scheduledAt"), before: null, after: moment(String((c.scheduled as Data).at), slip.shop.timezone, speak) }] }];

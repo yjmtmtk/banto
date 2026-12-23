@@ -265,8 +265,8 @@ export const STANDARD: Op[] = [
     kind: { type: "string", enum: ["person", "agent"], description: "A person, or an AI or a program" }, disabled: flag("true stops all their keys"),
   }, ["id"], keeper, (shop, actor, input, options) => shop.saveMember(actor, input, options)),
 
-  op("invite", "Invite a person", "Makes a link with which a member registers their device. Only the owner who approves sees the link.", "write",
-    { member: text("id of the member") }, ["member"], keeper, (shop, actor, input, options) => shop.invite(actor, input, options)),
+  op("invite", "Invite a person", "Makes a link with which a person registers their device: once, within 3 days. For someone new, give name and role too, and one approval adds and invites them. Only the owner who approves sees the link, and passes it on.", "write",
+    { member: text("id of the member. For someone new, make one from their name: lowercase letters, digits, - and _"), name: text("Someone new: display name"), role: text("Someone new: name of the role") }, ["member"], keeper, (shop, actor, input, options) => shop.invite(actor, input, options), { args: ["member"] }),
 
   op("issue_key", "Make a key", "Makes a key for a program. Only the owner who approves sees it, once. For people, use invite.", "write",
     { member: text("id of the member"), label: text("What it is for"), days: number("Days until it expires") }, ["member"], keeper,

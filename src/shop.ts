@@ -2603,10 +2603,15 @@ export class Shop {
   }
 
   private keepInvite(tx: Tx, input: Data): Data {
-    const member = this.member(String(input.member));
-    if (member?.kind !== "person") return fail("refused", "Only a person who is a member can be invited", "Add them first with save_member, with kind set to person.");
+    const id = String(input.member);
+    const there = this.db.all("SELECT 1 FROM members WHERE id = ?", id).length > 0;
+    if (there && (input.name !== undefined || input.role !== undefined)) return fail("refused", `"${id}" is already a member`, "For another person choose another id. To invite this one again, send only member. To change them, use save_member.");
+    if (!there && input.role === undefined) return fail("refused", `There is no member "${id}"`, "For someone new, send name and role too.");
+    if (!there) this.putMember({ id, name: input.name, role: input.role, kind: "person" });
+    const member = this.member(id);
+    if (member?.kind !== "person") return fail("refused", "Only a person who has not been stopped can be invited", "An AI or a program gets a key with issue_key.");
     const key = this.newKey(member.id, "invitation", "join", 3);
-    tx.notes.push({ invited: key.id, member: member.id, name: member.name, role: member.role });
+    tx.notes.push({ invited: key.id, member: member.id, name: member.name, role: this.blueprint.roles?.[member.role]?.label ?? member.role, ...(there ? {} : { added: true }) });
     return { ...key, member: member.id, invite: true };
   }
 
