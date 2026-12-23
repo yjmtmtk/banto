@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.10.2
+
+2026-12-24
+
+- What the AI in the folder of a workspace makes as a shortcut is the owner's, and stands on their dashboard. Until now it was the AI's own, where nobody saw it. Those made before are there now too.
+- Every page opened from the dashboard or the icon on the home screen has a way back to the dashboard: a request, before and after the answer, and the notices.
+- The page of a request no longer promises answers in the conversation when somebody other than the one whose AI asked decides. 0.10.0 repaired that only after the device had shown who it is.
+
 ## 0.10.1
 
 2026-12-24
