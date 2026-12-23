@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.1
+
+2026-12-23
+
+- **Dates are right all year where the clocks change.** `date`, `time`, `month`, `weekday`, `add` and `days` used today's offset for every date, so opening hours in July were an hour off when asked in January. Places without summer time, such as Japan, were never affected.
+- A job at midnight on a day whose midnight is skipped runs that day, not at 23:00 the day before.
+- **A booking that lies in a closure added later can be changed again**, made shorter, marked as done, or brought back with undo. Moving it to another closed time is still refused.
+
 ## 0.8.0
 
 2026-12-23
