@@ -25,7 +25,7 @@ const blueprint = {
     sales: { label: "売上", fields: { customer: { type: "ref", to: "customers", label: "顧客", required: true }, amount: { type: "number", label: "金額", required: true }, on: { type: "date", label: "日付" } }, rules: [{ check: "amount < 1000000", message: "百万円以上は入れられません" }] },
   },
   roles: {
-    clerk: { can: { customers: { read: { fields: ["code", "name"], where: "state == 'on'" }, create: true, update: { where: "state == 'on'" } }, sales: true } },
+    clerk: { can: { customers: { read: { fields: ["code", "name"], where: "state == 'on'" }, create: true, update: { where: "state == 'on'" } }, sales: true }, upload: true },
     reader: { can: { customers: "read" } },
   },
 };
@@ -316,7 +316,7 @@ test("numbers the workspace gives go on over a whole file", async () => {
 });
 
 test("older records come with their locked states, when a person agrees", async () => {
-  const s = setup({ collections: { orders: { fields: { no: { type: "text", unique: true }, state: { type: "select", options: ["new", "paid"], default: "new", locked: true } } } }, roles: { staff: { can: { orders: true } } } });
+  const s = setup({ collections: { orders: { fields: { no: { type: "text", unique: true }, state: { type: "select", options: ["new", "paid"], default: "new", locked: true } } } }, roles: { staff: { can: { orders: true }, upload: true } } });
   const text = "no,state\n1,paid\n2,new\n";
   const input = { collection: "orders", columns: { no: "no", state: "state" } };
   const left = await s.go(banto, "import_csv", { collection: "orders", file: s.file(text), preview: true });

@@ -283,3 +283,51 @@ test("what ends as it was is no change: nobody is asked, nothing is set off, and
   assert.equal(t.do(owner, "history", { collection: "a", id: record.id }).versions.length, 1);
   assert.ok(t.do(banto, "update", { collection: "a", id: record.id, data: { n: 2 } }).asked);
 });
+
+test("a record is called the same everywhere: by its own text, or by what it refers to, as far as the reader may read", () => {
+  const t = open({ name: "x", collections: {
+    people: { fields: { name: { type: "text" }, hidden: { type: "boolean", default: false } } }, bookings: { fields: { who: { type: "ref", to: "people" }, n: { type: "number" } } },
+  }, roles: {
+    all: { can: { bookings: "read", people: "read" }, journal: true }, some: { can: { bookings: true, people: { read: { where: "not hidden" } } }, journal: true },
+    none: { can: { bookings: "read" }, journal: true }, blind: { can: { bookings: { read: { fields: ["n"] } }, people: "read" }, journal: true },
+  } });
+  const [ann, bob] = t.do(owner, "create", { collection: "people", records: [{ name: "Ann" }, { name: "Bob", hidden: true }] }).ids;
+  t.do(owner, "create", { collection: "bookings", data: { who: ann, n: 1 } });
+  t.do(owner, "create", { collection: "bookings", data: { who: bob, n: 2 } });
+  const called = (actor: Actor) => t.do(actor, "journal", { collection: "bookings" }).entries.map((e: Data) => e.title || "");
+  assert.deepEqual(called(owner), ["Bob", "Ann"]);
+  assert.deepEqual(called(as("all")), ["Bob", "Ann"]);
+  assert.deepEqual(called(as("some")), ["", "Ann"], "not the name of someone the role may not see");
+  for (const role of ["none", "blind"]) assert.deepEqual(called(as(role)), ["", ""]);
+  assert.equal(t.do(as("some"), "create", { collection: "bookings", data: { who: ann }, preview: true }).changes[0].title, "Ann");
+});
+
+test("a role hears of importing only when it may send the file", () => {
+  const t = open({ name: "x", collections: { a: { fields: { n: { type: "number" } } } }, roles: { no: { can: { a: true } }, yes: { can: { a: true }, upload: true } } });
+  const refused = (role: string) => { try { t.do(as(role), "import_csv", { file: "file_x", collection: "a" }); return ""; } catch (e) { return (e as Error).message; } };
+  assert.match(refused("no"), /cannot use import_csv/);
+  assert.doesNotMatch(refused("yes"), /cannot use/);
+});
+
+test("fewer rooms than before leave what is booked alone, as long as it takes no more", () => {
+  const t = open({ name: "x", collections: {
+    kinds: { fields: { count: { type: "number" } } },
+    stays: { fields: { kind: { type: "ref", to: "kinds" }, from: { type: "date" }, to: { type: "date" }, n: { type: "number", default: 1 }, state: { type: "text", default: "on" }, note: { type: "text" } },
+      noOverlap: [{ by: ["kind"], from: "from", to: "to", where: "state == 'on'", max: "kind.count", amount: "n", message: "Full" }] },
+  } });
+  const kind = t.do(owner, "create", { collection: "kinds", data: { count: 4 } }).record.id;
+  const data = { kind, from: "2027-01-01", to: "2027-01-05", n: 2 };
+  const [a, b] = t.do(owner, "create", { collection: "stays", records: [data, data] }).ids;
+  const off = t.do(owner, "create", { collection: "stays", data: { ...data, state: "off" } }).record.id;
+  t.do(owner, "update", { collection: "kinds", id: kind, data: { count: 2 } });
+  const set = (id: string, data: Data) => () => t.do(owner, "update", { collection: "stays", id, data });
+  for (const change of [{ note: "late" }, { to: "2027-01-04" }, { n: 1 }]) set(a, change)();
+  for (const change of [{ to: "2027-01-06" }, { n: 2 }, { n: 0 }, { from: "2026-12-31" }]) refuses("refused", set(a, change), /Full/);
+  refuses("refused", set(off, { state: "on" }), /Full/);
+  const { tx } = set(b, { state: "off" })();
+  set(a, { n: 2 })();
+  refuses("refused", () => t.do(owner, "undo", { tx }), /Full/);
+  refuses("refused", () => t.do(owner, "create", { collection: "stays", data }), /Full/);
+  const { misfits } = t.do(owner, "plan", { patch: { collections: { stays: { noOverlap: [{ by: ["kind"], from: "from", to: "to", max: 1, amount: "n", message: "Full" }] } } } });
+  assert.equal(misfits[0].count, 3, "whoever changes the rule hears of those over it");
+});

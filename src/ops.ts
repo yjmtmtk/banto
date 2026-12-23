@@ -82,7 +82,7 @@ function op(
 /** Undoing an import takes a while. Any other undo is done at once. */
 const finishedIfImport = (workspace: Workspace, actor: Actor, result: Data) => (result.import && !result.preview ? finished(workspace, actor, result, PATIENCE) : result);
 /** Whoever may send files and create or change records may bring them in as a file. */
-const imports = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && verb("create", "update")(workspace, actor);
+const imports = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && workspace.canUpload(actor) && verb("create", "update")(workspace, actor);
 /** Looking into a file comes first, before there is a collection for it. */
 const looks = (workspace: Workspace, actor: Actor) => imports(workspace, actor) || keeper(workspace, actor);
 const FORMAT = {

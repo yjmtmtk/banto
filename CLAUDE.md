@@ -18,6 +18,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - What counts as a change: `isChange()`. What came and went, or ends as it was, is none, so nobody is asked and no version is made.
   - That nothing is saved over an open confirmation: `commit()`. Work that goes on in batches has to ask before it begins.
   - What a visitor hears of a refusal: `call()` in src/ops.ts.
+  - What a record is called: `titlesOf()`.
   - What a reader sees of a change: `glimpse()`.
   - What waits until a change is complete, such as notices and the confirmations of a role: `tx.last`. Answers are functions, called at the very end.
   - Where copies of a record's words are: `COPIES` in src/schema.ts. `purge` goes through it, and a new table must be put there or in `NO_COPIES`.

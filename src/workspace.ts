@@ -966,7 +966,7 @@ export class Workspace {
   /** The changes shown in a request: only what changed, before and after. */
   private previewOf(tx: Tx): Data[] {
     const entries = changesOf(tx);
-    const titles = this.titlesOf(entries.map((e) => ({ collection: e.collection, data: e.after ?? e.before ?? {} })));
+    const titles = this.titlesOf(null, entries.map((e) => ({ collection: e.collection, data: e.after ?? e.before ?? {} })));
     return [
       ...tx.notes,
       ...tx.shown,
@@ -1003,6 +1003,7 @@ export class Workspace {
   private glimpse(actor: Actor, changes: Data[], stored = false): (Glimpse | null)[] {
     const all = this.runsWorkspace(actor);
     const seen = all ? null : this.seenIn(actor, changes, stored);
+    const titles = this.titlesOf(actor, changes.map((c, i) => ({ collection: seen && !seen.has(i) ? "" : String(c.collection), data: (c.after ?? c.before ?? {}) as Data })));
     return changes.map((c, i) => {
       if (seen && !seen.has(i)) return null;
       const may = all ? null : this.readable(actor, String(c.collection));
@@ -1012,7 +1013,7 @@ export class Workspace {
       // What was written about a change can tell what the hidden part of it was.
       const partly = !!may && differing(c.before as Data | null, c.after as Data | null).some((n) => !may.has(n));
       if (stored && partly && before && after && !changed.length) return null;
-      return { before, after, changed, partly, title: this.blueprint.collections[String(c.collection)] ? this.titleOf(String(c.collection), after ?? before ?? {}) : "", reason: partly ? null : ((c.reason as string | null | undefined) ?? null) };
+      return { before, after, changed, partly, title: titles[i]!, reason: partly ? null : ((c.reason as string | null | undefined) ?? null) };
     });
   }
 
@@ -1063,45 +1064,52 @@ export class Workspace {
     for (const [to, ids] of wanted) {
       const limited = reader && !this.runsWorkspace(reader) ? reader : null;
       if (limited && !this.grant(limited, to, "read")) continue;
-      const params = new Params();
-      const where = `r.id IN (SELECT value FROM ${params.each([...ids])})`;
-      const policy = limited && this.policy(limited, to, "read", "r", params, this.clock());
-      const rows = this.query(`SELECT r.id AS id, r.data AS data FROM ${table(to)} r WHERE ${where}${policy ? ` AND r.deleted_at IS NULL AND (${policy})` : ""}`, params);
-      const data = rows.map((row) => ({ collection: to, data: JSON.parse(String(row.data)) as Data }));
-      const titles = limited ? data.map((d) => this.titleFor(limited, to, d.data)) : this.titlesOf(data);
-      rows.forEach((row, i) => { if (titles[i] || !limited) names[String(row.id)] = titles[i] || String(row.id); });
+      const rows = this.rowsFor(limited, to, [...ids]);
+      const titles = this.titlesOf(limited, rows.map(({ data }) => ({ collection: to, data })));
+      rows.forEach((row, i) => { if (titles[i] || !limited) names[row.id] = titles[i] || row.id; });
     }
     return names;
   }
 
-  /** The same for several records. One without a text of its own goes by the first record it refers to, such as the customer of a quote. */
-  private titlesOf(list: { collection: string; data: Data }[]): string[] {
-    const titles = list.map(({ collection, data }) => this.titleOf(collection, data));
+  /**
+   * What records are called, wherever they are named. One without a text of its own goes by the first record it refers to, such as the
+   * customer of a quote. For a reader, only from what they may read, there too. null is for the workspace itself.
+   */
+  private titlesOf(reader: Actor | null, list: { collection: string; data: Data }[]): string[] {
+    const limited = reader && !this.runsWorkspace(reader) ? reader : null;
+    const may = new Map<string, Set<string>>();
+    const own = (collection: string, data: Data): string => {
+      if (!limited) return this.titleOf(collection, data);
+      if (!may.has(collection)) may.set(collection, this.blueprint.collections[collection] ? this.readable(limited, collection) : new Set());
+      return this.titleOf(collection, data, may.get(collection));
+    };
+    const titles = list.map(({ collection, data }) => own(collection, data));
     const wanted = new Map<string, Map<string, number[]>>();
     list.forEach(({ collection, data }, i) => {
       if (titles[i]) return;
-      const [name, field] = Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([n, f]) => f.type === "ref" && !f.multiple && data[n]) ?? [];
-      if (field?.type !== "ref" || !this.blueprint.collections[field.to]) return;
+      const [name, field] = Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([n, f]) => f.type === "ref" && !f.multiple && data[n] && (may.get(collection)?.has(n) ?? true)) ?? [];
+      if (field?.type !== "ref" || !this.blueprint.collections[field.to] || (limited && !this.grant(limited, field.to, "read"))) return;
       const of = wanted.get(field.to) ?? new Map<string, number[]>();
       of.set(String(data[name!]), [...(of.get(String(data[name!])) ?? []), i]);
       wanted.set(field.to, of);
     });
     for (const [to, of] of wanted)
-      for (const row of this.db.all(`SELECT id, data FROM ${table(to)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify([...of.keys()])))
-        for (const i of of.get(String(row.id))!) titles[i] = this.titleOf(to, JSON.parse(String(row.data)) as Data);
+      for (const row of this.rowsFor(limited, to, [...of.keys()])) for (const i of of.get(row.id)!) titles[i] = own(to, row.data);
     return titles;
   }
 
-  /** The title made only from what this reader may read. */
-  private titleFor(actor: Actor, collection: string, data: Data): string {
-    if (this.runsWorkspace(actor)) return this.titleOf(collection, data);
-    const readable = this.readable(actor, collection);
-    return this.titleOf(collection, Object.fromEntries(Object.entries(data).filter(([name]) => readable.has(name))));
+  /** Records by their ids, deleted ones too. For a reader, only those they may see. */
+  private rowsFor(limited: Actor | null, collection: string, ids: string[]): { id: string; data: Data }[] {
+    const params = new Params();
+    const where = `r.id IN (SELECT value FROM ${params.each(ids)})`;
+    const policy = limited && this.policy(limited, collection, "read", "r", params, this.clock());
+    return this.query(`SELECT r.id AS id, r.data AS data FROM ${table(collection)} r WHERE ${where}${limited ? ` AND r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}` : ""}`, params)
+      .map((row) => ({ id: String(row.id), data: JSON.parse(String(row.data)) as Data }));
   }
 
-  titleOf(collection: string, data: Data): string {
+  private titleOf(collection: string, data: Data, may?: Set<string>): string {
     const fields = this.blueprint.collections[collection]?.fields ?? {};
-    const name = Object.keys(fields).find((n) => fields[n]!.type === "text" && typeof data[n] === "string" && data[n]);
+    const name = Object.keys(fields).find((n) => fields[n]!.type === "text" && typeof data[n] === "string" && data[n] && (may?.has(n) ?? true));
     return name ? String(data[name]).slice(0, 80) : "";
   }
 
@@ -1844,7 +1852,7 @@ export class Workspace {
       const found = this.find(actor, { collection: left.to, limit: FREE_CHOICES, ...(input.where === undefined ? {} : { where: input.where }) });
       more = found.next !== null;
       choices = found.records.map((r) => r.id);
-      for (const r of found.records) names.set(r.id, this.titleOf(left.to, r));
+      this.titlesOf(actor, found.records.map((data) => ({ collection: left.to, data }))).forEach((title, i) => names.set(found.records[i]!.id, title));
     } else if (left?.type === "select") choices = left.options;
     else if (left) return fail("invalid", `by needs ${open[0]}`);
     if (input.where !== undefined && left?.type !== "ref") fail("invalid", "where chooses among the records that by leaves open, and here is nothing to choose");
@@ -1989,7 +1997,7 @@ export class Workspace {
   private withLost(change: Data, full: boolean): Data {
     const [collection = "", record = ""] = typeof change.purged === "string" ? change.purged.split("/") : [];
     const row = this.blueprint.collections[collection] ? this.raw(collection, record) : null;
-    return row ? { ...change, collection, record, title: this.titlesOf([{ collection, data: row.data }])[0], ...(full ? { before: row.data, after: null } : {}) } : change;
+    return row ? { ...change, collection, record, title: this.titlesOf(null, [{ collection, data: row.data }])[0], ...(full ? { before: row.data, after: null } : {}) } : change;
   }
 
   /** The blueprint now and after the change, so that conditions can be put into words with the labels of their fields. */
@@ -2400,7 +2408,7 @@ export class Workspace {
     return rows.filter((r) => this.seesNote(actor, r)).map((r) => {
       const collection = r.collection as string | null;
       const row = collection && this.blueprint.collections[collection] ? this.raw(collection, r.record) : null;
-      const title = row ? this.titleFor(actor, collection!, row.data) : "";
+      const [title] = row ? this.titlesOf(actor, [{ collection: collection!, data: row.data }]) : [];
       const held = r.held_until && String(r.held_until) > now;
       return {
         note: r.id, at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.text ? { text: r.text } : {}),
@@ -3208,8 +3216,9 @@ export class Workspace {
           if (!problems.some((p) => p.field === name) && canonical(held[name] ?? null) !== canonical(kept[name] ?? null)) problems.push({ field: name, message: `is kept in another form than ${stored[name]!.type} is, so conditions and sums miss it. Writing the same value again with update puts it right` });
         for (const p of problems) note(`${p.field}: ${p.message}`, id);
         try {
-          const as = { collection, record: id, version: Number(row.version), before: data, after: data };
-          this.judge({ ...tx, entries: new Map([[`${collection}/${id}`, as]]) }, collection, id, data, true);
+          const as = { collection, record: id, version: Number(row.version), before: null, after: data };
+          // Closed days are not counted: what was booked before them may stay.
+          this.judge({ ...tx, op: "undo", entries: new Map([[`${collection}/${id}`, as]]) }, collection, id, data, true);
         } catch (e) {
           if (!(e instanceof BantoError)) throw e;
           note(e.message, id);
@@ -3605,9 +3614,11 @@ export class Workspace {
     return may === true ? (actor.kind === "public" ? PUBLIC_FILE : null) : fileSize(may);
   }
 
+  private mayNotUpload = (): never => fail("forbidden", "You may not upload files", "The role needs upload: true in the blueprint, or the largest file, such as \"50mb\".");
+
   assertUpload(actor: Actor, size: number) {
     const max = this.uploadMax(actor);
-    if (max === 0) fail("forbidden", "You may not upload files");
+    if (max === 0) this.mayNotUpload();
     if (max !== null && size > max) fail("too_large", voice(actor.kind === "public" ? actor.lang : "en").t("fileTooLarge", { size: showSize(max) }));
     if (actor.kind === "public") {
       const waiting = this.db.all("SELECT (SELECT coalesce(sum(size), 0) FROM files WHERE by = 'public' AND used IS NULL AND gone = 0) + (SELECT coalesce(sum(size), 0) FROM uploads WHERE by = 'public') n")[0]!.n;
@@ -3676,7 +3687,7 @@ export class Workspace {
 
   /** A link with which someone sends files from any browser, for a day. What arrives belongs to the one who made the link. */
   uploadLink(actor: Actor) {
-    if (!this.canUpload(actor)) fail("forbidden", "You may not upload files");
+    if (!this.canUpload(actor)) this.mayNotUpload();
     const until = this.clock().getTime() + 86_400_000;
     return {
       path: `/upload#up_${actor.id}.${until}.${this.uploadSign(actor.id, until)}`, hours: 24,
@@ -3696,7 +3707,7 @@ export class Workspace {
   /** What is stored: everything for those who run the workspace, their own uploads for others. */
   files(actor: Actor, input: Data): Data {
     const all = this.runsWorkspace(actor);
-    if (!all && !this.canUpload(actor)) fail("forbidden", "You may not upload files");
+    if (!all && !this.canUpload(actor)) this.mayNotUpload();
     const limit = Math.min(Number(input.limit ?? 20), PAGE_MAX);
     const mine = all ? "" : " AND by = ?1";
     const who = all ? [] : [sender(actor)];

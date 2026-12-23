@@ -1,5 +1,5 @@
 import { canonical } from "./blueprint.ts";
-import { closedUntil, column, compile, type Scope, table, type Var } from "./expr.ts";
+import { closedUntil, column, compile, pathsOf, type Scope, table, type Var } from "./expr.ts";
 import { fail } from "./errors.ts";
 import { busiest, DAY, type Gap, gaps, type Span, timeOf } from "./spans.ts";
 import { Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
@@ -53,11 +53,13 @@ export class Overlaps {
     }
     if (where && !this.on.holds(where, make, { collection, id })) return;
     if (end !== null && String(end) <= String(start)) fail("refused", message, `${to} must be after ${from}. Nothing was saved.`);
-    if (rule.closed && !this.heldBefore(change, collection, data, rule, start, end)) {
+    const held = this.heldBefore(change, collection, data, rule, start, end);
+    if (rule.closed && !held && !change.undo) {
       const until = end === null ? Infinity : timeOf(end);
       const shut = this.closures(collection, rule, timeOf(start), until).find((c) => c.holds(data));
       if (shut) fail("refused", rule.closed.message ?? message, `Closed${shut.to === Infinity ? "" : ` until ${this.clockOf(String(start).length === 10 ? new Date(shut.to).toISOString().slice(0, 10) : new Date(shut.to).toISOString())}`} by "${shut.id}" in ${rule.closed.in}. Nothing was saved.`);
     }
+    if (held && this.byItself(collection, rule)) return;
     if (rule.max !== undefined) return this.assertRoom(change.now, collection, id, data, rule);
     const params = new Params();
     const conditions = [
@@ -73,9 +75,11 @@ export class Overlaps {
     if (hit) fail("refused", message, `Taken${change.inTheWay(String(hit.id))} from ${this.clockOf(hit.start)} to ${this.clockOf(hit.until)}. Nothing was saved.`);
   }
 
-  /** A day that is closed later leaves the bookings that are there alone: whatever keeps to the time it already had is not looked at again. */
+  /**
+   * What is there already stays when a day is closed later, or there are fewer rooms than before. Whatever keeps to the time and the amount
+   * it had takes nothing from anyone, so it is not looked at again, and its note or its guest can still be changed.
+   */
   private heldBefore(change: Moving, collection: string, data: Data, rule: NoOverlap, start: unknown, end: unknown): boolean {
-    if (change.undo) return true;
     const old = change.before;
     if (!old || (old[rule.from] ?? null) === null) return false;
     const fields = this.collection(collection).fields;
@@ -83,8 +87,16 @@ export class Overlaps {
     const then = { data: old, at: change.now.toISOString(), by: "" };
     if (rule.where && !this.on.holds(rule.where, make, then)) return false;
     const last = isComputed(fields[rule.to]!) ? (this.on.evaluate([rule.to], make, then)[0] ?? null) : (old[rule.to] ?? null);
+    const amount = (d: Data) => (rule.amount ? Number(d[rule.amount] ?? 1) : 1);
+    if (!(amount(data) > 0 && amount(data) <= amount(old))) return false;
     return (rule.by ?? []).every((name) => canonical(old[name] ?? null) === canonical(data[name] ?? null))
       && String(start) >= String(old[rule.from]) && (last === null || (end !== null && String(end) <= String(last)));
+  }
+
+  /** Whether only the fields of the record itself say when it takes time. What it reads elsewhere may have changed along with it. */
+  private byItself(collection: string, { to, where }: NoOverlap): boolean {
+    const { fields } = this.collection(collection);
+    return !isComputed(fields[to]!) && (!where || pathsOf(where).every(([name, ...rest]) => !rest.length && !(Object.hasOwn(fields, name!) && isComputed(fields[name!]!))));
   }
 
   /** When nothing is open between two moments. Days are closed from the first to the last, both included. */
