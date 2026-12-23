@@ -4,6 +4,18 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.2
+
+2026-12-23
+
+- **Security: the journal keeps to what a member may read.** A role with `journal` could see that records outside its reach had changed, and the reasons given for changes to hidden fields and settings.
+- **Purging a record also erases the requests it came from**, such as the approval of the file it was imported with. A record purged earlier stays in an old request; purge has nothing to go by any more, so check `asks` if that matters to you.
+- **The first device a person registers ends their other unused links.** Until now each stayed good for 3 days. A link that led to a request still leads there.
+- **A long CSV file is no longer refused for what comes earlier in it**, such as shipping stock that arrived further up. A trial lists rows it cannot judge in `unsure`.
+- **Adding days or months goes by the clock on the wall.** 9:00 stays 9:00 across a change of the clocks, and a month from the 31st is right in every time zone.
+- `find` and `get` take `fields`, to read only some of them.
+- The owner and banto can look `as` another member, or as a visitor, to check what a role shows.
+
 ## 0.8.1
 
 2026-12-23
