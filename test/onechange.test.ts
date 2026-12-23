@@ -139,3 +139,45 @@ test("another order of names is a change, and plan says who sees a new field", (
   const { notes } = s.do(owner, "plan", { patch: { collections: { notes: { fields: { secret: { type: "text" } } }, log: { fields: { more: { type: "text" } } } } } });
   assert.equal((notes as string[]).filter((n) => /will see/.test(n)).join(), "Staff will see the new field notes.secret, because can.notes.read names no fields. To keep it from them, list there the fields they may see.");
 });
+
+test("records written together stay in the order they were written", () => {
+  const s = open(shop);
+  const records = Array.from({ length: 60 }, (_, i) => ({ text: `${i}` }));
+  s.do(owner, "create", { collection: "notes", records });
+  assert.deepEqual((s.do(owner, "find", { collection: "notes", sort: "createdAt", limit: 100 }).records as Data[]).map((r) => r.text), records.map((r) => r.text));
+});
+
+test("a moved workspace finds words as before", () => {
+  const from = open({ name: "x", collections: { p: { search: true, fields: { t: { type: "text" } } } } });
+  from.do(owner, "create", { collection: "p", data: { t: "番頭さん" } });
+  const tables = Object.fromEntries((from.do(owner, "dump").tables as string[]).map((table) => [table, from.do(owner, "dump", { table }).rows]));
+  const to = open();
+  to.do(owner, "load", { tables });
+  const found = () => to.do(owner, "find", { collection: "p", search: "番頭" }).records.length;
+  assert.equal(found(), 1);
+  to.workspace.tick();
+  assert.equal(found(), 1);
+});
+
+test("plan counts the records whose next change would be refused, as well as values of another kind", () => {
+  const s = open({ name: "x", collections: { p: { fields: { t: { type: "text" }, a: { type: "date" }, b: { type: "date" }, z: { type: "number" } } } } });
+  for (const _ of [1, 2]) s.do(owner, "create", { collection: "p", data: { t: "x", a: "2027-01-01", b: "2027-01-05", z: -1 } });
+  const misfits = (p: Data) => {
+    const planned = s.do(owner, "plan", { patch: { collections: { p } } }).misfits as Data[];
+    assert.deepEqual(s.do(owner, "apply", { patch: { collections: { p } }, preview: true }).misfits ?? planned, planned);
+    return planned.map((m) => [m.problem, m.count]);
+  };
+  assert.deepEqual(misfits({ rules: [{ check: "z >= 0", message: "Below zero" }] }), [["Below zero", 2]]);
+  assert.deepEqual(misfits({ noOverlap: [{ from: "a", to: "b", message: "Taken" }] }), [["Taken", 2]]);
+  assert.deepEqual(misfits({ noOverlap: [{ from: "a", to: "b", max: 2, message: "Taken" }] }), []);
+  assert.equal(misfits({ fields: { t: { type: "text", unique: true } } })[0]![1], 2);
+  assert.deepEqual(misfits({ fields: { t: { type: "number" } } }).map(([, count]) => count), [2]);
+  assert.deepEqual(misfits({ label: "Things" }), []);
+  assert.equal(s.do(owner, "blueprint").revision, 1, "nothing of it stays");
+});
+
+test("every argument is held against its whole shape", () => {
+  const s = open(shop);
+  for (const [op, input] of [["files", { limit: 0 }], ["files", { limit: -1 }], ["summarize", { collection: "notes", measures: {} }], ["summarize", { collection: "notes", measures: { a: 1 } }], ["find", { collection: "notes", as: {} }],
+    ["plan", { patch: {}, rename: { "notes.text": {} } }], ["plan", { patch: { collections: { notes: 1.5 } } }], ["plan", { patch: { collections: { notes: { fields: "x" } } } }]] as [string, Data][]) refuses("invalid", () => s.do(owner, op, input));
+});

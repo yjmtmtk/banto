@@ -36,7 +36,7 @@ export function openDb(path: string): Db & { close(): void } {
   const { DatabaseSync: Database } = loadSqlite();
   const db: DatabaseSync = new Database(path);
   // secure_delete writes zeros over what is deleted. Without it, the text stays in the file until something else takes the place.
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;");
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;");
   const statements = new Map<string, StatementSync>();
   let depth = 0;
   let erased = false;

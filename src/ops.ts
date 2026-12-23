@@ -27,8 +27,10 @@ export interface Op {
 
 const text = (description: string): Schema => ({ type: "string", description });
 const flag = (description: string): Schema => ({ type: "boolean", description });
-const number = (description: string): Schema => ({ type: "integer", description });
+const number = (description: string, minimum = 0): Schema => ({ type: "integer", minimum, description });
 const object = (description: string): Schema => ({ type: "object", description });
+/** Names that each have a text. */
+const texts = (description: string): Schema => ({ type: "object", additionalProperties: { type: "string" }, minProperties: 1, description });
 const strings = (description: string): Schema => ({ type: "array", items: { type: "string" }, description });
 
 /** Many AI clients give up after 60 seconds without an answer. Return before that. */
@@ -153,7 +155,7 @@ export const STANDARD: Op[] = [
 
   op("find", "Find", "Returns the records that match. For more, pass next as cursor.", "read", {
     collection, where: text(WHERE), search: text("Words to look for in text fields"),
-    sort: text("Order. - means descending, such as -createdAt,name"), limit: number("How many. 50 unless set, 500 at most"),
+    sort: text("Order. - means descending, such as -createdAt,name"), limit: number("How many. 50 unless set, 500 at most", 1),
     cursor: text("next from the last answer"), fields: strings("Only these fields. Everything you may read unless set"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML"),
   }, ["collection"], verb("read"), (workspace, actor, input) => workspace.find(actor, input)),
 
@@ -163,15 +165,15 @@ export const STANDARD: Op[] = [
 
   op("summarize", "Summarize", "Returns counts, sums, averages and the like, by group. Use this instead of reading records and adding them up.", "read", {
     collection, where: text(WHERE), group: strings("What to group by, such as [\"category\", \"month(soldAt)\", \"product.name\"]"),
-    measures: object('Names and measures, such as {"sales": "sum(price * qty)", "orders": "count()"}'), sort: text("Order, by a group or a measure. - means descending"),
+    measures: texts('Names and measures, such as {"sales": "sum(price * qty)", "orders": "count()"}'), sort: text("Order, by a group or a measure. - means descending"),
   }, ["collection"], verb("read"), (workspace, actor, input) => workspace.summarize(actor, input)),
 
   op("free_time", "Find free times", "Returns when something can still be booked: a room, a person, a machine. It goes by the noOverlap of the collection that holds the bookings, the same rule that refuses one. Each answer is a stretch in which a booking of that length fits anywhere; left says how many are free all the way through.", "read", {
     collection: text("The collection that holds the bookings"), from: text("From this date or time. Now unless set"), to: text("Up to this time, or through this day"),
     length: text("How long it has to be free, such as 90m, 2h or 3d"), by: object('Whose time: values for the fields the rule goes by, such as {"room": "room_…"}. Leave one out to look at every choice'),
     where: text("Which records to look at for the field left out, such as seats >= 4"), amount: { type: "number", description: "How many are needed at the same time. 1 unless set" },
-    hours: object('Only within these hours, by the clock of the workspace: {"open": "10:00", "close": "18:00", "days": [1, 2, 3, 4, 5]}. 1 is Monday'), limit: number("How many stretches. 20 unless set, 200 at most"),
-    rule: number("Which rule, when noOverlap has several. 1 unless set"),
+    hours: object('Only within these hours, by the clock of the workspace: {"open": "10:00", "close": "18:00", "days": [1, 2, 3, 4, 5]}. 1 is Monday'), limit: number("How many stretches. 20 unless set, 200 at most", 1),
+    rule: number("Which rule, when noOverlap has several. 1 unless set", 1),
   }, ["collection", "to"], (workspace, actor) => workspace.bookable(actor).length > 0, (workspace, actor, input) => workspace.freeTime(actor, input)),
 
   op("create", "Create", "Creates records: one with data, up to 500 with records (all of them or none).", "write",
@@ -209,7 +211,7 @@ export const STANDARD: Op[] = [
     (workspace, actor) => actor.kind !== "public" && workspace.canUpload(actor), (workspace, actor) => workspace.uploadLink(actor)),
 
   op("files", "See files", "Returns stored files, newest first, where each is used, when an unused one will be deleted, and how much space all take. Those who do not run the workspace see what they sent.", "read",
-    { unused: flag("true returns only files that nothing uses"), largest: flag("true puts the largest first"), limit: number("How many. 20 if left out"), before: text("next from the last answer") }, [],
+    { unused: flag("true returns only files that nothing uses"), largest: flag("true puts the largest first"), limit: number("How many. 20 if left out", 1), before: text("next from the last answer") }, [],
     (workspace, actor) => actor.kind !== "public" && workspace.canUpload(actor), (workspace, actor, input) => workspace.files(actor, input)),
 
   op("delete_file", "Delete a file for good", "Deletes the content of a file at once, also from earlier versions of records. Cannot be undone. A record that uses it goes on without it. For files sent by mistake. An unused file needs no deleting, because it goes by itself.", "danger",
@@ -220,7 +222,7 @@ export const STANDARD: Op[] = [
 
   op("import_csv", "Import a CSV file", "Creates or updates records from the rows of a CSV file that was uploaded. Tries every row first. If one does not fit, saves nothing and lists what is wrong by line. All of it is one transaction, and one undo takes it back. Try it with preview: true first. A large file goes on by itself after the answer: see import_status.", "write", {
     file: text("id of the file"), collection,
-    columns: object('Which column goes to which field: {"Heading": "field"}. A reference is found through one of its fields, such as {"Customer no.": "customer.code"}. Without it, headings that are the name or label of a field are used'),
+    columns: texts('Which column goes to which field: {"Heading": "field"}. A reference is found through one of its fields, such as {"Customer no.": "customer.code"}. Without it, headings that are the name or label of a field are used'),
     key: text("A field with unique: true, or id. Rows whose value exists already update that record, the others create one"),
     data: object("Fields with the same value in every row"),
     skip: flag("true brings in the rows that fit and leaves out the others. They are listed"),
@@ -238,16 +240,16 @@ export const STANDARD: Op[] = [
 
   op("export_csv", "Export a CSV file", "Makes a link to a CSV file with all records that match, for a person to open in Excel. Good for 15 minutes. It has what you may read. Pass the link on instead of reading the records.", "read", {
     collection, where: text(WHERE), search: text("Words to look for in text fields"), sort: text("Order. - means descending, such as -createdAt,name"),
-    columns: object('Headings and fields, in order: {"Name": "name", "Customer": "customer.name"}. All fields unless set, with their labels, and the id so that the file can be imported again with key: id'),
+    columns: texts('Headings and fields, in order: {"Name": "name", "Customer": "customer.name"}. All fields unless set, with their labels, and the id so that the file can be imported again with key: id'),
     encoding: text("utf-8 (Excel opens it) or shift_jis for older programs. utf-8 unless set"),
   }, ["collection"], (workspace, actor) => actor.kind !== "public" && verb("read")(workspace, actor), (workspace, actor, input) => workspace.exportCsv(actor, input)),
 
   op("journal", "Read the journal", "Returns who changed what, when and why, newest first.", "read", {
-    collection, id, tx: text("id of the transaction"), by: text("id of the member"), before: number("next from the last answer"), limit: number("How many. 50 unless set"),
+    collection, id, tx: text("id of the transaction"), by: text("id of the member"), before: number("next from the last answer"), limit: number("How many. 50 unless set", 1),
   }, [], has("journal"), (workspace, actor, input) => workspace.journal(actor, input), { args: ["collection", "id"] }),
 
   op("history", "See the versions of a record", "Returns who changed one record, when and what, newest first. With version, returns the record as it was then. With version and compare, returns only what differs between the two.", "read", {
-    collection, id, version: number("Return this version"), compare: number("Compare version with this one. 0 is the current one"), before: number("next from the last answer"), limit: number("How many. 20 unless set"),
+    collection, id, version: number("Return this version"), compare: number("Compare version with this one. 0 is the current one"), before: number("next from the last answer"), limit: number("How many. 20 unless set", 1),
   }, ["collection", "id"], verb("update"), (workspace, actor, input) => workspace.history(actor, input)),
 
   op("restore", "Go back to an earlier version", "Puts one record back to an earlier version, even when it changed several times since. It becomes a new version, so nothing is lost and undo works. States and other locked fields stay as they are now.", "write",
@@ -264,7 +266,7 @@ export const STANDARD: Op[] = [
 
   op("preview_link", "Show how it will look", "Makes a link where a person sees the workspace as a visitor will after prepared changes, at a time, or both. Only whoever has the link sees it. Forms work there, but nothing is kept. Without a page to show, or with changes: true, the link compares before and after.", "read", {
     id: text("id of the prepared changes"), at: text("The time to look at. Left out, the planned time, or now"), path: text("The page to open. Left out, the page of the first change"),
-    changes: flag("true shows a comparison of every change instead of the page"), days: number("How long the link works. 7 unless set, 30 at most"),
+    changes: flag("true shows a comparison of every change instead of the page"), days: number("How long the link works. 7 unless set, 30 at most", 1),
   }, [], writes, previewLink, { args: ["id"] }),
 
   op("release", "Release prepared changes", "Does all prepared changes in one go, now or at a time. The usual rules, permissions and approvals apply. If someone changed the same field meanwhile, you get conflict. undo takes the release back and the changes are prepared again.", "write", {
@@ -289,12 +291,12 @@ export const STANDARD: Op[] = [
 
   op("plan", "Try a change to the blueprint", "Returns what would change, what it does to existing records, and whether a person must approve. Changes nothing.", "read", {
     blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
-    rename: object('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
+    rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
   }, [], keeper, (workspace, actor, input) => workspace.plan(actor, input)),
 
   op("apply", "Change the blueprint", "Changes the blueprint. Usually send only what changes, in patch. Values of a removed field are kept and come back with it.", "write", {
     blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
-    rename: object('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
+    rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
     baseRevision: number("The revision you read. If it has changed since, you get conflict"),
   }, [], keeper, (workspace, actor, input, options) => workspace.apply(actor, input, options)),
 
@@ -335,7 +337,7 @@ export const STANDARD: Op[] = [
     { member: text("id of the member. For someone new, make one from their name: lowercase letters, digits, - and _"), name: text("Someone new: display name"), role: text("Someone new: name of the role"), people: { type: "array", items: { type: "object" }, description: 'Up to 20 at once, with one approval. Each is { "member": "…", "name": "…", "role": "…" } and gets their own link' } }, [], keeper, (workspace, actor, input, options) => workspace.invite(actor, input, options), { args: ["member"] }),
 
   op("issue_key", "Make a key", "Makes a key for a program. Only the owner who approves sees it, once. For people, use invite.", "write",
-    { member: text("id of the member"), label: text("What it is for"), days: number("Days until it expires") }, ["member"], keeper,
+    { member: text("id of the member"), label: text("What it is for"), days: number("Days until it expires", 1) }, ["member"], keeper,
     (workspace, actor, input, options) => workspace.issueKey(actor, input, options)),
 
   op("revoke_key", "Stop a key", "Stops a key or a registered device at once.", "danger", { id: text("id of the key or device, from members") }, ["id"], keeper,
@@ -443,6 +445,16 @@ export async function callAndWait(workspace: Workspace, actor: Actor, name: stri
 const deeper = (value: unknown, levels: number): boolean =>
   value !== null && typeof value === "object" && (levels === 0 || Object.values(value).some((v) => deeper(v, levels - 1)));
 
+/** How a value differs from its schema, or null. These are the only words of JSON Schema the table uses. */
+function unlike(schema: Schema, value: unknown): string | null {
+  if (!TYPES[String(schema.type)]?.(value)) return `must be ${String(schema.type)}`;
+  if (typeof schema.minimum === "number" && (value as number) < schema.minimum) return `must be ${schema.minimum} or more`;
+  if (typeof schema.minProperties === "number" && Object.keys(value as Data).length < schema.minProperties) return "is empty";
+  const each = (schema.items ?? schema.additionalProperties) as Schema | undefined;
+  const wrong = each && Object.values(value as Data).map((v) => unlike(each, v)).find(Boolean);
+  return wrong ? `every value ${wrong}` : null;
+}
+
 function assertInput(found: Op, input: Data) {
   const problems: { field: string; message: string }[] = [];
   const standard = STANDARD.includes(found);
@@ -450,10 +462,10 @@ function assertInput(found: Op, input: Data) {
     const schema = Object.hasOwn(found.input, key) ? found.input[key]! : undefined;
     if (!schema) problems.push({ field: key, message: `there is no such argument (you can use: ${Object.keys(found.input).join(", ")})` });
     // The workspace checks the input of blueprint actions by field type. Only the common arguments are checked here.
-    else if ((standard || key in WRITE || key === "id" || key === "version") && !TYPES[String(schema.type)]?.(value))
-      problems.push({ field: key, message: `must be ${String(schema.type)}` });
-    else if (schema.items && standard && (value as unknown[]).some((v) => !TYPES[(schema.items as Schema).type as string]!(v)))
-      problems.push({ field: key, message: `must be an array of ${(schema.items as Schema).type as string}` });
+    else if (standard || key in WRITE || key === "id" || key === "version") {
+      const wrong = unlike(schema, value);
+      if (wrong) problems.push({ field: key, message: wrong });
+    }
   }
   for (const key of found.required) if (input[key] === undefined && (standard || key === "id")) problems.push({ field: key, message: "is required" });
   if (problems.length)
@@ -477,6 +489,7 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
   }
   if (!TYPES.object!(input)) return fail("invalid", "The input must be an object");
   if (deeper(input, DEEP)) return fail("invalid", `The input is nested more than ${DEEP} levels deep`);
+  assertInput(found, input as Data);
   if ((input as Data).as !== undefined && AS_OTHERS.has(name)) {
     // Only for those who can read everything anyway, so nobody sees more than before.
     const { as, ...own } = input as Data;
@@ -484,7 +497,6 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
     const other = as === "public" ? PUBLIC : workspace.member(String(as)) ?? fail("not_found", `There is no member "${String(as)}"`, "members lists them. For visitors, use public.");
     return { ...(call(workspace, other, name, own) as Data), seenAs: { id: other.id, role: other.role } };
   }
-  assertInput(found, input as Data);
   const { reason, requestId, preview, ...rest } = input as Data;
   if (found.effect === "read") {
     const late = FIGURES.has(name) && actor.kind !== "public" ? workspace.overdue() : [];

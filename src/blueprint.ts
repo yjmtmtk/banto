@@ -177,6 +177,10 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     list.forEach((c, i) => shape(`${at}[${i}]`, c, { check: "string", message: "string" }, ["check", "message"]));
   };
 
+  // Everything below looks into them.
+  const before = problems.length;
+  for (const [name, c] of Object.entries(bp.collections)) for (const [what, part] of [["", c], [".fields", c?.fields]] as const) if (kindOf(part) !== "object") { bad(`collections.${name}${what}`, "must be an object"); break; }
+  if (problems.length > before) throwProblems(problems);
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {

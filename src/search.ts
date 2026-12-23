@@ -75,6 +75,9 @@ export function prepareSearch(db: Db, bp: Blueprint) {
   }
 }
 
+/** For records that came in past indexRecord, as from an export: build reads them in. */
+export const rereadSearch = (db: Db) => db.all("UPDATE meta SET value = json_set(value, '$.after', '') WHERE key LIKE 'search:%'");
+
 function put(db: Db, name: string, id: string, text: string) {
   const [row] = db.all(`INSERT INTO ${rows(name)}(id) VALUES(?) RETURNING n`, id);
   db.all(`INSERT INTO ${words(name)}(rowid, t) VALUES(?,?)`, row!.n!, pairs(text));

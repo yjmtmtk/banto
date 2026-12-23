@@ -38,7 +38,7 @@ import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
 import type { Device } from "./push.ts";
 import { type Blobs, type Content, OWN } from "./store.ts";
-import { buildSearch, candidates, indexRecord, searchWaits } from "./search.ts";
+import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { COPIES, createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { busiest, DAY, gaps, lengthOf, openHours, type Span, timeOf } from "./spans.ts";
@@ -242,6 +242,8 @@ const PREPARED_MAX = 200;
 const LOOK_DAYS = 7;
 const LOOK_DAYS_MAX = 30;
 const PAGE = 50;
+/** How many records of a collection a new blueprint is held against. */
+const SURVEY_MAX = 5000;
 const PAGE_MAX = 500;
 /** From this many records on that have the value looked for, a page is found sooner along the order of the list. */
 const FEW = 5000;
@@ -1751,42 +1753,47 @@ export class Workspace {
         continue;
       }
       parents(collection, row.data);
-      const def = all[collection]!;
-      const rules = def.rules ?? [];
-      const answers = this.evaluate(
-        rules.map((r) => r.check),
-        (params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" } }),
-        { collection, id },
-      );
-      answers.forEach((answer, n) => {
-        if (answer === 1) return;
-        const broken = new BantoError("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`);
-        broken.tables = compile(rules[n]!.check, scope({ blueprint: this.blueprint, params: new Params(), now: tx.now, row: { collection, alias: "r" } }));
-        throw broken;
-      });
-      const uniques: Unique[] = [
-        ...Object.entries(def.fields).filter(([, f]) => f.unique).map(([name]) => ({ fields: [name] })),
-        ...(def.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)),
-      ];
-      for (const { fields: set, where: only, message } of uniques) {
-        const values = set.map((name) => row.data[name] ?? null);
-        if (values.some((v) => v === null || v === "")) continue;
-        const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" } });
-        if (only && this.evaluate([only], make, { collection, id })[0] !== 1) continue;
-        const params = new Params();
-        const where = set.map((name, n) => `${column("r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
-        const clash = this.query(
-          `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where} AND r.id != ${params.add(id)}${only ? ` AND (${compile(only, make(params))})` : ""} LIMIT 1`, params);
-        if (clash.length) {
-          const speak = voice(tx.actor.kind === "public" ? tx.actor.lang : "en");
-          const same = set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma"));
-          fail("refused", message ?? speak.t("taken", { what: def.label ?? collection, fields: same }), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`);
-        }
-      }
-      // A record nobody wrote still moves when its length is summed up from others.
-      for (const rule of def.noOverlap ?? []) if (written.has(key) || rule.where || isComputed(def.fields[rule.to]!)) this.assertApart(tx, collection, id, row.data, rule);
+      this.judge(tx, collection, id, row.data, written.has(key));
     }
     return queue;
+  }
+
+  /** Whether a record as it is stored now keeps the rules of its collection. written tells whether this change wrote it. */
+  private judge(tx: Tx, collection: string, id: string, data: Data, written: boolean) {
+    const def = this.blueprint.collections[collection]!;
+    const rules = def.rules ?? [];
+    const answers = this.evaluate(
+      rules.map((r) => r.check),
+      (params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" } }),
+      { collection, id },
+    );
+    answers.forEach((answer, n) => {
+      if (answer === 1) return;
+      const broken = new BantoError("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`);
+      broken.tables = compile(rules[n]!.check, scope({ blueprint: this.blueprint, params: new Params(), now: tx.now, row: { collection, alias: "r" } }));
+      throw broken;
+    });
+    const uniques: Unique[] = [
+      ...Object.entries(def.fields).filter(([, f]) => f.unique).map(([name]) => ({ fields: [name] })),
+      ...(def.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)),
+    ];
+    for (const { fields: set, where: only, message } of uniques) {
+      const values = set.map((name) => data[name] ?? null);
+      if (values.some((v) => v === null || v === "")) continue;
+      const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" } });
+      if (only && this.evaluate([only], make, { collection, id })[0] !== 1) continue;
+      const params = new Params();
+      const where = set.map((name, n) => `${column("r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
+      const clash = this.query(
+        `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where} AND r.id != ${params.add(id)}${only ? ` AND (${compile(only, make(params))})` : ""} LIMIT 1`, params);
+      if (clash.length) {
+        const speak = voice(tx.actor.kind === "public" ? tx.actor.lang : "en");
+        const same = set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma"));
+        fail("refused", message ?? speak.t("taken", { what: def.label ?? collection, fields: same }), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`);
+      }
+    }
+    // A record nobody wrote still moves when its length is summed up from others.
+    for (const rule of def.noOverlap ?? []) if (written || rule.where || isComputed(def.fields[rule.to]!)) this.assertApart(tx, collection, id, data, rule);
   }
 
   /**
@@ -3351,33 +3358,38 @@ export class Workspace {
     return out;
   }
 
-  private survey(next: Blueprint, rename: Record<string, string>) {
-    const changes: Change[] = [
+  private changesTo(next: Blueprint, rename: Record<string, string>): Change[] {
+    return [
       ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: holdsBack(this.blueprint, from) })),
       ...diff(this.renamed(this.blueprint, rename), next, this.plugins, new Set(this.db.all("SELECT DISTINCT role FROM members").map((r) => String(r.role)))),
     ];
-    // How many records do not fit the new shape. This stops nothing, but each must be fixed the next time it is written.
-    const misfits: Data[] = [];
-    for (const [name, c] of Object.entries(next.collections)) {
-      const old = this.blueprint.collections[name];
-      if (!old || canonical(old) === canonical(c)) continue;
-      const back = Object.fromEntries(Object.entries(rename).filter(([f]) => f.startsWith(`${name}.`)).map(([f, to]) => [f.split(".")[1]!, to]));
+  }
+
+  /** How many records do not fit the blueprint that was just installed: values of another kind, and rules that refuse their next change. Neither stops the new blueprint. */
+  private misfits(tx: Tx, old: Blueprint): Data[] {
+    return Object.entries(this.blueprint.collections).flatMap(([collection, c]) => {
+      if (!old.collections[collection] || canonical(old.collections[collection]) === canonical(c)) return [];
+      const stored = Object.fromEntries(Object.entries(c.fields).filter(([, f]) => !isComputed(f)));
       const found = new Map<string, { count: number; example: string }>();
-      for (const row of this.db.all(`SELECT id, data FROM ${table(name)} WHERE deleted_at IS NULL LIMIT 5000`)) {
-        const data = Object.fromEntries(Object.entries(JSON.parse(String(row.data)) as Data)
-          .map(([n, v]) => [back[n] ?? n, v] as const).filter(([n]) => c.fields[n] && !isComputed(c.fields[n]!)));
+      const note = (problem: string, example: string) => found.set(problem, { example, ...found.get(problem), count: (found.get(problem)?.count ?? 0) + 1 });
+      // The newest are the ones people still work with.
+      const rows = this.db.all(`SELECT id, version, data FROM ${table(collection)} WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ${SURVEY_MAX + 1}`);
+      for (const row of rows.slice(0, SURVEY_MAX)) {
+        const [id, data] = [String(row.id), JSON.parse(String(row.data)) as Data];
         const problems: Problem[] = [];
-        checkRecord(c.fields, data, { zone: next.timezone ?? "UTC" }, problems);
-        for (const p of problems) {
-          const key = `${p.field}: ${p.message}`;
-          const hit = found.get(key);
-          if (hit) hit.count++;
-          else found.set(key, { count: 1, example: String(row.id) });
+        checkRecord(stored, Object.fromEntries(Object.entries(data).filter(([name]) => Object.hasOwn(stored, name))), { zone: this.zone }, problems);
+        for (const p of problems) note(`${p.field}: ${p.message}`, id);
+        try {
+          const as = { collection, record: id, version: Number(row.version), before: data, after: data };
+          this.judge({ ...tx, entries: new Map([[`${collection}/${id}`, as]]) }, collection, id, data, true);
+        } catch (e) {
+          if (!(e instanceof BantoError)) throw e;
+          note(e.message, id);
         }
       }
-      for (const [problem, hit] of found) misfits.push({ collection: name, problem, ...hit });
-    }
-    return { changes, misfits };
+      const only = rows.length > SURVEY_MAX ? { lookedAt: `the newest ${SURVEY_MAX} records` } : {};
+      return [...found].map(([problem, hit]) => ({ collection, problem, ...hit, ...only }));
+    });
   }
 
   /** A default is for new records. Those that exist stay empty, and sums and conditions would quietly leave them out. */
@@ -3397,13 +3409,13 @@ export class Workspace {
 
   plan(actor: Actor, input: Data) {
     if (!this.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");
-    const next = this.next(input);
-    const { changes, misfits } = this.survey(next, (input.rename as Record<string, string>) ?? {});
-    const notes = [...newlySeen(changes, next), ...this.unfilled(changes, next), ...this.notesOn(next)];
-    return {
-      revision: this.rev, changes, misfits, ...(notes.length ? { notes } : {}),
-      needsApproval: !this.isOwner(actor) && this.needsOwner(changes),
-    };
+    // The same code as apply, taken back, so that it cannot promise anything else.
+    return this.peek(() => {
+      const { rev } = this;
+      const tx = this.begin(actor, "apply", null, null);
+      const { revision: _, ...found } = this.install(tx, input);
+      return { revision: rev, ...found, needsApproval: tx.asks.length > 0 };
+    });
   }
 
   /**
@@ -3430,8 +3442,10 @@ export class Workspace {
   private install(tx: Tx, input: Data): Data {
     const next = this.next(input);
     const rename = (input.rename as Record<string, string> | undefined) ?? {};
-    const { changes, misfits } = this.survey(next, rename);
-    if (!changes.length) return { revision: this.rev, changes, misfits };
+    const changes = this.changesTo(next, rename);
+    const notes = [...newlySeen(changes, next), ...this.unfilled(changes, next), ...this.notesOn(next)];
+    if (!changes.length) return { revision: this.rev, changes, misfits: [], ...(notes.length ? { notes } : {}) };
+    const old = this.renamed(this.blueprint, rename);
     if (!this.isOwner(tx.actor) && !tx.approver && this.needsOwner(changes))
       tx.asks.push(...changes.filter((c) => c.careful).map((c) => `blueprint: ${c.kind} ${c.path}`));
     for (const [from, to] of Object.entries(rename)) {
@@ -3456,8 +3470,8 @@ export class Workspace {
     this.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles")))
       for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0 AND free_at IS NOT NULL")) this.weigh(String(id), tx.now.toISOString());
+    const misfits = this.misfits(tx, old);
     tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
-    const notes = [...newlySeen(changes, next), ...this.unfilled(changes, next), ...this.notesOn(next)];
     return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
   }
 
@@ -5053,6 +5067,7 @@ export class Workspace {
         insert(`c_${c}`, rows);
         records += rows.length;
       }
+      rereadSearch(this.db);
       this.planJobs(this.blueprint, this.clock());
       return { loaded: records };
     });

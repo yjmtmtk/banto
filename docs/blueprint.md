@@ -289,7 +289,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
 ## Changing it
 
 1. Give `plan` a `patch` with only what changes. `null` removes.
-2. `misfits` counts existing records that do not fit the new shape. That does not stop the change, but each must be fixed the next time it is written.
+2. `misfits` counts existing records that do not fit. That does not stop the change. A value of another kind stays as it is, and sums do not count it, until someone corrects it. A record that breaks a new rule, `unique` or `noOverlap` is refused the next time it is written, until it fits. In a collection of more than 5,000 records, the newest are looked at.
 3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
    - giving a role more, or opening `public`. Adding any other new role goes through
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
