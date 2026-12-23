@@ -54,7 +54,7 @@ You need git and Node.js 22.18 or later. There is nothing to install.
 3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `banto guide start`, which says how to talk the workspace into shape.
    If the person asks to bring Banto up to date, run [`banto upgrade`](#upgrade) in that folder. In a copy from before 0.2.1, run `git pull` in `~/banto` first.
 4. **For next time**, Claude Code finds the workspace by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/banto/src/cli.ts mcp --dir ~/my-workspace` as an MCP server over stdio.
-5. **Tell the person** what you made, how to come back to it, and that everyday work asks nothing. The first thing that needs them, such as an invitation, prints the link that registers this computer. A workspace kept on this computer opens only there: to let other people in, it has to go online first. Offer to put it [on Cloudflare](#on-cloudflare) when they need it on their phone or for other people. Ask before you do that.
+5. **Tell the person** what you made, how to come back to it, and that everyday work asks nothing. The first thing that needs them, such as an invitation, prints the link that registers this computer. A workspace kept on this computer opens only there: to let other people in, it has to go online first. That is done [on Cloudflare](#on-cloudflare), when they ask for it. Then stop: no list of what else could be done.
 
 **When a person has to answer**, a command prints a link and the command that waits for it. Show the link, run that command at once, and go on with the original work when it returns. Never ask them to tell you that they approved. If nobody answered within the time it waits, run it again, in the background if you can.
 
@@ -107,7 +107,7 @@ Run it in the folder of a workspace. It signs you in to Cloudflare, makes the Wo
 - `--name` chooses the name of the Worker. A Worker that already has this name is never replaced.
 - `--temporary` tries it without an account. The workspace goes away after an hour unless you keep it.
 - Files live in R2, which needs a payment method in the Cloudflare dashboard, or in [another store](docs/files.md#where-files-are).
-- Registered two devices? If not, do: see [When a device is lost](docs/pages.md#when-a-device-is-lost).
+- What to do [when a device is lost](docs/pages.md#when-a-device-is-lost), and how to register a second one before that.
 - To deploy from GitHub instead, connect your copy of this repository in the settings of the Worker (Settings → Build). Every change on `main` is then deployed. The first time, set a secret `BANTO_SETUP` of 16 or more characters, and open the workspace with `BANTO_URL=https://your-workspace.example BANTO_KEY=the-secret banto open`.
 
 `banto export workspace.json --owner` and `import` move a workspace anywhere else, files included.
@@ -125,7 +125,7 @@ It shows what is new, tries the new version on a copy of the data, and only then
 - `--look` only shows what is new. `--to 0.2.1` chooses a version, also an earlier one.
 - Some versions change how data is kept, and then there is no way back. The command says so first, and on this computer it keeps a copy.
 - If you changed files of Banto yourself, it never overwrites them. It stops and says how to bring the two together.
-- An AI on your computer mentions a new version when there is one, once a week at most, and never upgrades without being asked. To find out, git fetches from this repository once a day. Nothing about you or your workspace is sent. `BANTO_NEWS=off` turns it off.
+- Banto never brings up a new version by itself. Ask your AI "is there a new version?" when you want to know, or run `banto upgrade --look`.
 - A workspace you only use through `banto login` is upgraded by whoever put it online, in the folder they did it from.
 
 What changed: [Changes](CHANGELOG.md).

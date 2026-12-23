@@ -67,6 +67,8 @@ Changes that only make things stricter do not ask. If we cannot be sure a change
 
 An AI that gave someone a link can wait for the answer with `wait` on `asks`, up to 45 seconds at a time. The workspace does the waiting, by looking at one row once a second. The person does not have to type that they approved, and the AI does not keep asking.
 
+The same goes for talking. An AI connected to Banto does what was asked and stops. It brings something up unasked only when staying silent would do real harm: lost data, wrong money, a broken promise, or private things seen by others. New versions, tidying up and better ways to work wait until someone asks.
+
 ### Keys carry no permissions
 
 If every key had its own permissions and limits, reading the blueprint would no longer tell you who can do what. A key in Banto has a holder, an expiry and an off switch. What it may do, and how often, belongs to the role. For an AI with other permissions, add a role and a member.

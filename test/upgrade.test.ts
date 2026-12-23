@@ -54,7 +54,7 @@ const clone = (name: string, version = VERSION) => {
 const banto = (engine: string, args: string[], env: Record<string, string> = {}) =>
   new Promise<{ code: number; out: string; err: string }>((resolve) => {
     const { NODE_TEST_CONTEXT: _, CI: __, ...rest } = process.env;
-    const child = spawn(process.execPath, [join(engine, "src/cli.ts"), ...args], { cwd: all, env: { ...rest, BANTO_NEWS: "off", BANTO_HOME: join(all, "home"), LANG: "C", LC_ALL: "C", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [join(engine, "src/cli.ts"), ...args], { cwd: all, env: { ...rest, BANTO_HOME: join(all, "home"), LANG: "C", LC_ALL: "C", ...env }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
@@ -178,16 +178,4 @@ test("a version that cannot open the workspace changes nothing", async () => {
   assert.equal(tried.code, 1);
   assert.match(tried.err, /nothing has changed[\s\S]*broken on purpose/);
   assert.equal(versionOf(engine), oneWay);
-});
-
-test("an AI hears of a newer version at the start, without waiting and not every time", async () => {
-  const engine = clone("news", next), folder = join(all, "news-ws"), home = join(all, "news-home");
-  await banto(engine, ["init", folder]);
-  const env = { BANTO_NEWS: "", BANTO_HOME: home };
-  assert.doesNotMatch((await banto(engine, ["describe", "--dir", folder], env)).err, /is out/);
-  const known = () => { try { return JSON.parse(readFileSync(join(home, "news.json"), "utf8")).version; } catch { return null; } };
-  for (let n = 0; n < 100 && !known(); n++) await new Promise((r) => setTimeout(r, 50));
-  assert.match((await banto(engine, ["describe", "--dir", folder], env)).err, /is out; this is 90\.0\.0/);
-  assert.doesNotMatch((await banto(engine, ["describe", "--dir", folder], env)).err, /is out/);
-  assert.equal(versionOf(engine), next);
 });

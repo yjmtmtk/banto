@@ -1,6 +1,6 @@
 # Look after a workspace
 
-For: "is everything all right?", or once a week.
+For: "is everything all right?". Only when they ask.
 
 1. `catch_up`: what others changed, and open notes. Tell the person only what matters to them.
 2. `describe`: `attention` lists settings that may not do what people think.
@@ -8,9 +8,7 @@ For: "is everything all right?", or once a week.
 4. `messages`: what could not be sent to other services. Usually the address or its secret changed.
 5. `prepared`: next versions that nobody released, or that failed at their time.
 6. `files` with `unused: true`: how much space goes by itself, and when. `problem` means the store does not work.
-7. `members`: keys and people nobody uses any more. Suggest stopping them; the person decides.
-
-**When the same thing comes back.** If the person keeps asking for the same set of changes, which the journal shows, suggest once, in one line, to make it an action. Never make it unasked. If they say no, leave it.
+7. `members`: keys and people nobody uses any more. Say which; the person decides.
 
 **When something went wrong.** Find it in `journal`, by collection, record or person. `undo` takes a whole transaction back, also one of many records. If later changes stand in the way, `history` shows each version of a record and `restore` brings one back. Say what you will undo before you undo the work of someone else.
 
@@ -18,4 +16,4 @@ For: "is everything all right?", or once a week.
 
 **Personal data someone wants gone.** `delete` and then `purge`: the content leaves the journal too. A person confirms.
 
-**Bringing Banto itself up to date.** On the computer it was set up on, an AI runs `banto upgrade` in the folder of the workspace. From here it cannot be done; say so, and offer a sentence to give that AI: "Bring Banto up to date".
+**Bringing Banto itself up to date.** On the computer it was set up on, an AI runs `banto upgrade` in the folder of the workspace. From here it cannot be done; say so when they ask for it, with the sentence to give that AI: "Bring Banto up to date".

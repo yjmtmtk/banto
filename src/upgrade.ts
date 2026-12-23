@@ -1,11 +1,11 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { onlineAt, versionAt } from "./deploy.ts";
 import { fail } from "./errors.ts";
-import { home, workspacesKnown } from "./login.ts";
+import { workspacesKnown } from "./login.ts";
 import { copyLocal, hasLocal } from "./node.ts";
 import { compareVersions, FORMAT, VERSION } from "./version.ts";
 
@@ -72,7 +72,7 @@ async function tryLocal(cli: string, folder: string, keep: string | null): Promi
   try {
     copyLocal(folder, trial);
     if (keep) copyLocal(folder, keep);
-    const { code, err } = await run(process.execPath, [cli, "describe", "--dir", trial], { BANTO_URL: "", BANTO_FILES: "", BANTO_FILES_FROM: "", BANTO_NEWS: "off" });
+    const { code, err } = await run(process.execPath, [cli, "describe", "--dir", trial], { BANTO_URL: "", BANTO_FILES: "", BANTO_FILES_FROM: "" });
     return code ? err.trim().slice(-600) || "It did not open the workspace" : null;
   } finally {
     rmSync(trial, { recursive: true, force: true });
@@ -165,56 +165,4 @@ async function others(self: string, version: string): Promise<string> {
 
 These workspaces run an earlier version: ${old.map((f) => `${f.url} (${f.at!.version ?? "before 0.2.0"})`).join(", ")}
 They are upgraded on the computer they were put online from: ${self} upgrade, in their folder. Without that, ask whoever set them up. They go on working meanwhile.` : "";
-}
-
-const DAY = 86_400_000;
-interface News {
-  /** When it was last looked for. */
-  at: number;
-  version: string | null;
-  told?: { version: string; at: number };
-}
-const news = () => join(home(), "news.json");
-function readNews(): News | null {
-  try {
-    return JSON.parse(readFileSync(news(), "utf8")) as News;
-  } catch {
-    return null;
-  }
-}
-function writeNews(value: News) {
-  mkdirSync(home(), { recursive: true, mode: 0o700 });
-  const aside = join(home(), `.news.${process.pid}`);
-  writeFileSync(aside, JSON.stringify(value));
-  renameSync(aside, news());
-}
-
-/**
- * What to tell an AI that starts to work, when there is a newer version: once a week at most.
- * It never waits for the network. Another process fetches with git, once a day, and the next start knows.
- */
-export function newer(self: string): string | null {
-  if (process.env.BANTO_NEWS === "off" || process.env.CI || process.env.NODE_TEST_CONTEXT || !existsSync(join(ROOT, ".git"))) return null;
-  try {
-    const known = readNews();
-    const now = Date.now();
-    if (!known || now - known.at > DAY) {
-      writeNews({ version: null, ...known, at: now });
-      spawn(process.execPath, [join(ROOT, "src", "cli.ts"), "look-for-news"], { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref();
-    }
-    if (!known?.version || compareVersions(known.version, VERSION) <= 0) return null;
-    if (known.told?.version === known.version && now - known.told.at < 7 * DAY) return null;
-    writeNews({ ...known, ...readNews(), told: { version: known.version, at: now } });
-    return `Banto ${known.version} is out; this is ${VERSION}. Mention it to the person once, when it suits the conversation, and do not upgrade unless they say so. What is new: ${self} upgrade --look. To upgrade: ${self} upgrade`;
-  } catch {
-    // A folder that cannot be written must not stop the work.
-    return null;
-  }
-}
-
-export async function lookForNews() {
-  if ((await git("fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")).code) return;
-  const version = newest(await released());
-  const known = readNews();
-  writeNews({ ...known, at: known?.at ?? Date.now(), version });
 }

@@ -132,7 +132,7 @@ async function join() {
       } catch (e) { place.append(h("p.bad", { role: "alert" }, excuse(e))); make.disabled = true; }
     } }, t("secondMake"));
     place.append(h("div.row", {}, make));
-    return h("section", {}, h("h2", {}, t("second")), h("p", {}, t("secondNote")), place);
+    return h("details", {}, h("summary", {}, t("second")), h("p", {}, t("secondNote")), place);
   }
   function done(who, kept) {
     const mcp = `${location.origin}/mcp`;

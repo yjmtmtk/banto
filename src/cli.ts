@@ -18,7 +18,7 @@ import { loggedIn, login, WAIT, logout, workspacesKnown, workspaceUrl } from "./
 import { hasLocal, type LocalWorkspace, localKeys, openLocal, serve } from "./node.ts";
 import { STANDARD, WAIT_MAX, waits } from "./ops.ts";
 import type { Data, Field } from "./types.ts";
-import { lookForNews, newer, upgrade } from "./upgrade.ts";
+import { upgrade } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -318,7 +318,6 @@ async function main(argv: string[]) {
   const about = flags.help || command === "help" ? STANDARD.find((o) => o.name === topic?.replace(/-/g, "_")) : undefined;
   if (about) return print(`banto ${about.name} ${about.args?.map((a) => `<${a}>`).join(" ") ?? ""}\n\n${about.description}\n\n${Object.entries(about.input).map(([n, s]) => `  --${n.padEnd(12)} ${s.description ?? s.type}${about.required.includes(n) ? " (required)" : ""}`).join("\n")}`);
   if (command === "version") return print(VERSION);
-  if (command === "look-for-news") return lookForNews();
   if (!command || command === "help" || flags.help) return print(HELP);
 
   if (command === "init") {
@@ -398,7 +397,7 @@ ${out.keys ? `
   Connect an AI       ${out.url}/mcp (claude.ai, ChatGPT and others take this as a connector)${told ? `
   Claude Code         claude, in this folder. .mcp.json now points to the workspace online` : ""}
 
-Register your phone first. The link works once, within 3 days, and then unlocking the phone is all you need. Then register a second device, in case you lose it.
+Register your phone first. The link works once, within 3 days, and then unlocking the phone is all you need.
 The keys are in .banto/${temporary ? "cloudflare-trial" : "cloudflare"}/place.json, in case you lose the device.` : ""}${out.moved ? `
 Everything in the workspace on this computer was copied. From now on use the one online: changes in one do not reach the other.` : ""}${out.files ? "" : `
 Files cannot be sent yet. ${temporary ? "A workspace without an account has no place for them." : "Turn on R2 in the Cloudflare dashboard, or set up another store (docs/files.md), and run banto deploy again."}`}${lost.length ? `
@@ -471,9 +470,6 @@ Ctrl+C stops it`);
             const text = await response.text();
             body = text ? JSON.parse(text) : null;
           }
-          const started = message.method === "initialize" ? ((body as Data).result as Data | undefined) : undefined;
-          const news = started && newer(BANTO);
-          if (news) started.instructions = `${started.instructions ?? ""}\n- ${news}`;
           if (body) console.log(JSON.stringify(body));
         } catch (e) {
           console.error(e);
@@ -576,8 +572,6 @@ Ctrl+C stops it`);
       await pipeline(Readable.fromWeb(response.body as unknown as NodeStream), createWriteStream(out));
       return print({ saved: out, ...(result.rows === undefined ? {} : { rows: result.rows }), headings: result.headings });
     }
-    const news = name === "describe" || name === "catch_up" ? newer(BANTO) : null;
-    if (news) console.error(news);
     print(typeof result.guide === "string" ? result.guide : result);
     if (workspace.local && result.asked && !workspace.local.workspace.hasPasskeys("localhost")) {
       // Nobody could answer yet. One link does both: register this computer, then decide.
