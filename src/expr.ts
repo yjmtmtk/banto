@@ -865,23 +865,46 @@ function kindOf(n: Node, bp: Blueprint, collection: string | undefined, vars: Re
     return kinds.size > 1 || (kind === "boolean" && from.some(isText)) ? null : kind;
   }
   if (n.t !== "path") return null;
-  const path = [...n.path];
+  const { field, at, name } = fieldAt(n.path, bp, collection, vars);
+  if (!field) return at && /^(created|updated)At$/.test(name) ? "datetime" : null;
+  if (field.type === "date" || field.type === "datetime" || field.type === "boolean") return field.type;
+  if (depth > COMPUTED_DEPTH) return null;
+  if (field.type === "formula") return kindOf(parse(field.expr), bp, at, {}, depth + 1);
+  return field.type === "rollup" && field.field && (field.op === "min" || field.op === "max") ? time(kindOf(parse(field.field), bp, field.from, {}, depth + 1)) : null;
+}
+
+/** The field that names with dots lead to, and the collection it is in. */
+function fieldAt(names: string[], bp: Blueprint, collection: string | undefined, vars: Record<string, Var>): { field: Field | undefined; at: string | undefined; name: string } {
+  const path = [...names];
   const variable = Object.hasOwn(vars, path[0]!) && path.length > 1 ? vars[path.shift()!] : undefined;
   let at = variable ? (variable.kind === "row" ? variable.collection : undefined) : collection;
   let fields = variable?.kind === "value" ? variable.fields : bp.collections[at ?? ""]?.fields;
   for (const [i, name] of path.entries()) {
     const field = fields && Object.hasOwn(fields, name) ? fields[name] : undefined;
-    if (!field) return at && i === path.length - 1 && /^(created|updated)At$/.test(name) ? "datetime" : null;
-    if (i === path.length - 1) {
-      if (field.type === "date" || field.type === "datetime" || field.type === "boolean") return field.type;
-      if (depth > COMPUTED_DEPTH) return null;
-      if (field.type === "formula") return kindOf(parse(field.expr), bp, at, {}, depth + 1);
-      return field.type === "rollup" && field.field && (field.op === "min" || field.op === "max") ? time(kindOf(parse(field.field), bp, field.from, {}, depth + 1)) : null;
-    }
-    at = field.type === "ref" ? field.to : undefined;
+    if (i === path.length - 1) return { field, at, name };
+    at = field?.type === "ref" ? field.to : undefined;
     fields = bp.collections[at ?? ""]?.fields;
   }
-  return null;
+  return { field: undefined, at: undefined, name: "" };
+}
+/** The field an expression only names. undefined when it computes something. */
+export function namedField(source: string, bp: Blueprint, collection?: string, vars: Record<string, Var> = {}): Field | undefined {
+  const n = parse(source);
+  return n.t === "path" ? fieldAt(n.path, bp, collection, vars).field : undefined;
+}
+const NOBODY = new Set(["ref", "number", "boolean", "date", "datetime", "file", "list", "rollup"]);
+/** Why an expression can never give the id of a member, or null. */
+export function namesNobody(source: string, bp: Blueprint, collection?: string, vars: Record<string, Var> = {}): string | null {
+  const look = (n: Node): string | null => {
+    if (n.t === "call" && CHOICES.has(n.name)) return choices(n).map(look).find(Boolean) ?? null;
+    if (n.t === "lit") return n.v === null || typeof n.v === "string" ? null : `${String(n.v)} is not the id of a member`;
+    if (n.t !== "path") return null;
+    const { field } = fieldAt(n.path, bp, collection, vars);
+    if (!field || !NOBODY.has(field.type)) return null;
+    const own = field.type === "ref" ? Object.entries(bp.collections[field.to]?.fields ?? {}).filter(([, f]) => f.type === "member").map(([name]) => `${n.path.join(".")}.${name}`) : [];
+    return `${n.path.join(".")} is a ${field.type}${field.type === "ref" ? ` to ${field.to}` : ""}, not a member${own.length ? `. Use ${own.join(" or ")}` : ""}`;
+  };
+  return look(parse(source));
 }
 const time = (kind: Kind): Timed | null => (kind === "boolean" ? null : kind);
 const timeType = (...of: Parameters<typeof kindOf>) => time(kindOf(...of));

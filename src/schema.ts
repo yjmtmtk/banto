@@ -126,6 +126,7 @@ export function createSystem(db: Db) {
       if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} ${type}`);
     // After the columns they need. These serve what runs all the time: looking for work, and the journal of one collection.
     for (const index of [
+      "asks_tx ON asks(json_extract(result, '$.tx')) WHERE state = 'approved'",
       "notices_tx ON notices(tx) WHERE title IS NOT NULL",
       "journal_collection ON journal(collection)",
       "asks_decided ON asks(decided_at) WHERE decided_at IS NOT NULL",

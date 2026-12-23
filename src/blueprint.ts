@@ -1,5 +1,5 @@
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, compile, daysOf, type Node, parse, sentVar, type Scope, scope, computeAll, type Var } from "./expr.ts";
+import { actorVar, compile, daysOf, type Node, parse, sentVar, type Scope, scope, computeAll, namesNobody, type Var } from "./expr.ts";
 import { SIGNATURES } from "./inbox.ts";
 import { scheduleProblems } from "./schedule.ts";
 import { type Problem, record } from "./fields.ts";
@@ -30,6 +30,8 @@ export const EMPTY: Blueprint = { name: "New workspace", collections: {} };
 export const VERBS: Verb[] = ["read", "create", "update", "delete"];
 /** Roles that always exist. owner is the person in charge, banto is the AI that runs the workspace for them. */
 export const BUILTIN_ROLES = ["owner", "banto", "system"];
+/** Whether a role runs an action, asking or not. */
+const runs = (role: Role, action: string) => !!role.run && !!(Object.hasOwn(role.run, action) ? role.run[action] : role.run["*"]);
 
 const NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
@@ -181,6 +183,12 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   const before = problems.length;
   for (const [name, c] of Object.entries(bp.collections)) for (const [what, part] of [["", c], [".fields", c?.fields]] as const) if (kindOf(part) !== "object") { bad(`collections.${name}${what}`, "must be an object"); break; }
   if (problems.length > before) throwProblems(problems);
+  const asksIn = (p: unknown) => p === "ask" || !!(p as Grant | undefined)?.ask;
+  const approverShape = (at: string, approver: string | undefined, asked: boolean) => {
+    if (approver === undefined) return;
+    if (!isExpression(approver) && !/^[a-z0-9][a-z0-9_-]*$/.test(approver)) bad(`${at}.approver`, `is the id of a member, a role, or an expression that gives an id, such as "=${/^[\w.]+$/.test(approver) ? approver : "target.team.head"}"`);
+    if (!asked) bad(`${at}.approver`, "goes with ask. Without one, nobody is asked");
+  };
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
@@ -189,6 +197,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
       for (const [verb, ask] of Object.entries(c.ask)) if (ask !== true && typeof ask !== "string") bad(`${at}.ask.${verb}`, "must be true or an expression");
+    approverShape(at, c.approver, !!c.ask || Object.values(bp.roles ?? {}).some((r) => Object.values((r?.can?.[name] ?? {}) as Data).some(asksIn)));
     fieldsShape(`${at}.fields`, c.fields, "collection");
     checksShape(`${at}.rules`, c.rules);
     c.unique?.forEach((entry, i) => {
@@ -229,6 +238,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       label: "string", description: "string", on: "string", input: "object", require: "array", ask: "any", approver: "string", faceId: "boolean", steps: "array", answer: "object",
     }, ["steps"])) continue;
     const a = value as unknown as Action;
+    approverShape(at, a.approver, !!a.ask || Object.values(bp.roles ?? {}).some((r) => asksIn(r?.run?.[name] ?? r?.run?.["*"])));
     if (a.ask !== undefined && a.ask !== true && typeof a.ask !== "string") bad(`${at}.ask`, "must be true or an expression");
     if (a.on !== undefined && !bp.collections[a.on]) bad(`${at}.on`, `there is no collection "${a.on}"`);
     if (a.input) fieldsShape(`${at}.input`, a.input, "input");
@@ -422,12 +432,13 @@ function usesOf(bp: Blueprint) {
   const zoned = new Set<string>();
   const given = new Set<string>();
   const places = new Set<string>();
-  expressions(bp, () => {}, (at) => {
+  const silent: string[] = [];
+  expressions(bp, (at, why) => at.endsWith(".tell") && silent.push(`${at} reaches nobody: ${why}`), (at) => {
     places.add(at);
     const chosen = /^actions\.\w+\.(require|steps\[\d+\]\.(if|where)$)|^collections\.\w+\.(rules|noOverlap)/.test(at);
     return { chosen, reads: (collection, field, how, asked) => fields.push({ at, collection, field, how, asked }), zoned: () => zoned.add(at), given: () => given.add(at) };
   });
-  return { fields, zoned, given, places };
+  return { fields, zoned, given, places, silent };
 }
 type Uses = ReturnType<typeof usesOf>;
 
@@ -448,6 +459,12 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
   const attempt = (at: string, source: string, make: Partial<Scope>) =>
     trying(at, () => compile(source, scope({ blueprint: bp, params: new Params(), now, strict: true, ...hears?.(at), ...make })));
   const row = (collection: string) => ({ row: { collection, alias: "r" } });
+  /** An expression that gives the id of a member. A notice to nobody does no harm, so it is only told, see silentTells. */
+  const person = (at: string, value: string, vars: Record<string, Var>, on?: string) => trying(at, () => {
+    compile(value.slice(1), scope({ blueprint: bp, params: new Params(), now, strict: true, ...hears?.(at), vars, ...(on ? row(on) : {}) }));
+    const why = namesNobody(value.slice(1), bp, on, vars);
+    if (why && (hears || !at.endsWith(".tell"))) bad(at, why);
+  });
   /** What something that runs by itself hands to its action. */
   const given = (at: string, trigger: Trigger & { id?: string }, make: Partial<Scope>) => {
     const fields = bp.actions?.[trigger.run]?.input ?? {};
@@ -503,7 +520,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     });
     for (const [verb, ask] of Object.entries(c.ask ?? {}))
       if (typeof ask === "string") attempt(`${at}.ask.${verb}`, ask, { vars: { actor: someone, before: beforeVar(c, null) }, ...row(name) });
-    if (isExpression(c.approver)) attempt(`${at}.approver`, c.approver.slice(1), { vars: { actor: someone, before: beforeVar(c, null) }, ...row(name) });
+    if (isExpression(c.approver)) person(`${at}.approver`, c.approver, { actor: someone, before: beforeVar(c, null) }, name);
   }
   for (const [name, a] of Object.entries(bp.actions ?? {})) {
     const at = `actions.${name}`;
@@ -513,7 +530,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     const own = a.on ? row(a.on) : {};
     a.require?.forEach((r, i) => attempt(`${at}.require[${i}].check`, r.check, { vars, ...own }));
     if (typeof a.ask === "string") attempt(`${at}.ask`, a.ask, { vars, ...own });
-    if (isExpression(a.approver)) attempt(`${at}.approver`, a.approver.slice(1), { vars, ...own });
+    if (isExpression(a.approver)) person(`${at}.approver`, a.approver, vars, a.on);
     for (const [f, field] of Object.entries(a.input ?? {}))
       if (isExpression(field.default)) attempt(`${at}.input.${f}.default`, field.default.slice(1), { vars: { actor: someone, ...(vars.target ? { target: vars.target } : {}) }, ...own });
     a.steps.forEach((step, i) => {
@@ -538,7 +555,8 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       const other = step.find ?? step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
       if (other) attempt(`${path}.where`, step.where!, { vars: local, ...row(other) });
       if (step.find) for (const key of sorted(step.sort)) attempt(`${path}.sort`, key.replace(/^-/, ""), row(step.find));
-      for (const key of ["tell", "title", "text", "once"] as const) {
+      if (isExpression(step.tell)) person(`${path}.tell`, step.tell, local, a.on);
+      for (const key of ["title", "text", "once"] as const) {
         const value = step[key];
         if (isExpression(value)) attempt(`${path}.${key}`, value.slice(1), { vars: local, ...own });
       }
@@ -715,14 +733,24 @@ function chosenApprovers(bp: Blueprint): string[] {
   const uses = usesOf(bp);
   const place = /^(collections|actions)\.(\w+)\.approver$/;
   const handed = [...uses.given].filter((at) => place.test(at)).map((at) => `${at} names whom the one who asks chooses, so they could pick anyone. Take it from a record they cannot change.`);
+  const roles = Object.entries(bp.roles ?? {});
+  /** The actions that put something handed in into this field. */
+  const fills = (field: string) => Object.entries(bp.actions ?? {}).filter(([a, action]) =>
+    action.steps.some((s, i) => Object.keys(s.set ?? {}).some((f) => `${s.create ?? s.update ?? action.on}.${f}` === field && uses.given.has(`actions.${a}.steps[${i}].set.${f}`)))).map(([a]) => a);
   const written = uses.fields.flatMap(({ at, collection, field }) => {
     const [, part, name] = place.exec(at) ?? [];
     if (!part) return [];
-    return Object.entries(bp.roles ?? {}).filter(([, role]) => (part === "collections" || !!role.run && !!(role.run[name!] ?? role.run["*"])) && writes(bp, role, collection, field))
-      .map(([who]) => `${at} reads ${field} of ${collection}, which the role ${who} can write, so whoever has it could choose who approves. Lock that field, or take it from a record they cannot change.`);
+    return roles.filter(([, role]) => part === "collections" || runs(role, name!)).flatMap(([who, role]) => {
+      const by = writes(bp, role, collection, field) ? "can write" : fills(`${collection}.${field}`).filter((a) => runs(role, a)).map((a) => `can fill with ${a}`)[0];
+      return by ? [`${at} reads ${field} of ${collection}, which the role ${who} ${by}, so whoever has it could choose who approves. Take it from a record they cannot change.`] : [];
+    });
   });
   return [...new Set([...handed, ...written])];
 }
+
+/** Notices that no member can ever get. */
+export const silentTells = (bp: Blueprint): string[] =>
+  Object.values(bp.actions ?? {}).some((a) => a.steps.some((s) => isExpression(s.tell))) ? usesOf(bp).silent : [];
 
 /** What is easy to get wrong with confirmations: one set only on a role does not apply to banto, and an approver can be one that the asker chooses. */
 export function askNotes(bp: Blueprint): string[] {
@@ -870,7 +898,6 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
     if (reach.hidden.size) found.get(to)!.set(name, reach);
   };
   const actions = Object.entries(bp.actions ?? {});
-  const runs = (role: Role, action: string) => !!role.run && !!(Object.hasOwn(role.run, action) ? role.run[action] : role.run["*"]);
   /** The fields that an action fills with something handed in, and which actions do. */
   const filled = new Map<string, string[]>();
   for (const [a, action] of actions)

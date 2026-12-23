@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { BantoError } from "../src/errors.ts";
 import type { Data } from "../src/types.ts";
 import { banto, inUse, open, owner, refuses } from "./helpers.ts";
 
@@ -89,4 +90,74 @@ test("who may approve does not change without a person, and choosing one's own a
   assert.equal(notes({}).length, 0);
   assert.match(notes({ roles: { staff: { can: { staff: true } } } })[0], /reads team of staff, which the role staff can write/);
   assert.match(notes({ actions: { settle: { input: { who: { type: "member" } }, approver: "=input.who" } } })[0], /whom the one who asks chooses/);
+});
+
+test("taking back what one person approved goes to the same person", () => {
+  const { do: run, member, workspace } = company();
+  const [ann, sato, ito] = [member("ann", "staff"), member("sato", "head"), member("ito", "head")];
+  const team = run(owner, "create", { collection: "teams", data: { head: "sato" } }).record.id;
+  const by = run(owner, "create", { collection: "staff", data: { account: "ann", team } }).record.id;
+  const paid = () => {
+    const ask = run(ann, "settle", { id: run(owner, "file", { n: 5, by }).made.it.id }).asked;
+    run(sato, "decide", { id: ask.id, approve: true });
+    return workspace.db.all("SELECT json_extract(result, '$.tx') AS tx FROM asks WHERE id = ?", ask.id)[0]!.tx as string;
+  };
+  const back = run(banto, "undo", { tx: paid() }).asked;
+  assert.equal(back.approver, "sato");
+  refuses("not_found", () => run(ito, "decide", { id: back.id, approve: true }));
+  assert.equal(run(sato, "decide", { id: back.id, approve: true }).state, "approved");
+  assert.equal(run(owner, "undo", { tx: paid() }).asked, undefined);
+});
+
+test("a name is a role where there is one, and what an expression gives is a member", () => {
+  const { do: run, member } = company();
+  // A member whose id is the name of a role, and the other way round.
+  const [ann, books, kei] = [member("ann", "staff"), member("books", "staff"), member("kei", "books")];
+  const claim = (account: string, head: string) => {
+    const team = run(owner, "create", { collection: "teams", data: { head } }).record.id;
+    return run(owner, "file", { n: 5, by: run(owner, "create", { collection: "staff", data: { account, team } }).record.id }).made.it.id;
+  };
+  const one = claim("ann", "books");
+  const close = run(ann, "close", { id: one }).asked;
+  assert.equal(close.approver, "books");
+  refuses("not_found", () => run(books, "decide", { id: close.id, approve: true }));
+  assert.equal(run(kei, "decide", { id: close.id, approve: true }).state, "approved");
+  const settle = run(ann, "settle", { id: one }).asked;
+  assert.equal(settle.approver, "books");
+  refuses("not_found", () => run(kei, "decide", { id: settle.id, approve: true }));
+  assert.equal(run(books, "decide", { id: settle.id, approve: true }).state, "approved");
+  // The same for whom a notice goes to.
+  run(owner, "apply", { patch: { actions: { ring: { input: { who: { type: "member" } }, steps: [{ tell: "=input.who", title: "one" }, { tell: "books", title: "all" }] } } } });
+  run(owner, "ring", { who: "books" });
+  const got = run(owner, "messages").notices.map((n: Data) => `${n.member} ${n.title}`).sort();
+  assert.deepEqual(got, ["books one", "kei all"]);
+});
+
+test("an approver who could never be anyone is refused, and one who is nobody yet is told", () => {
+  const { do: run } = company();
+  const why = (patch: Data) => {
+    try {
+      return run(owner, "plan", { patch }).notes?.join("\n") ?? "";
+    } catch (error) {
+      return JSON.stringify((error as BantoError).details);
+    }
+  };
+  const settle = (approver: string) => ({ actions: { settle: { approver } } });
+  assert.match(why(settle("=by.team")), /by\.team is a ref to teams, not a member\. Use by\.team\.head/);
+  assert.match(why(settle("=target.n")), /target\.n is a number, not a member/);
+  assert.match(why(settle("=coalesce(by.team, 'sato')")), /not a member/);
+  assert.match(why(settle("by.team.head")), /such as \\"=by\.team\.head\\"/);
+  assert.match(why({ actions: { settle: { ask: null } } }), /goes with ask/);
+  assert.match(why({ collections: { claims: { ask: null } } }), /goes with ask/);
+  assert.match(why(settle("nobody")), /no person has this id or role/);
+  assert.match(why({ actions: { ring: { on: "claims", steps: [{ tell: "=by.team", title: "x" }] } } }), /ring\.steps\[0\]\.tell reaches nobody: by\.team is a ref/);
+  assert.equal(why(settle("=coalesce(by.team.head, 'sato')")).includes("not a member"), false);
+  // A role's own ask is one too.
+  assert.equal(why({ actions: { settle: { ask: null } }, roles: { staff: { run: { settle: "ask" } } } }).includes("goes with ask"), false);
+});
+
+test("an action that fills in the approver with what it is handed is pointed out", () => {
+  const { do: run } = company();
+  const notes = run(owner, "plan", { patch: { actions: { settle: { approver: "=target.boss" }, choose: { on: "claims", input: { who: { type: "member" } }, steps: [{ set: { boss: "=input.who" } }] } }, collections: { claims: { fields: { boss: { type: "member", locked: true } } } }, roles: { staff: { run: { choose: true } } } } }).notes;
+  assert.match(notes.join("\n"), /reads boss of claims, which the role staff can fill with choose/);
 });

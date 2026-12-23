@@ -12,6 +12,7 @@ import {
   normalizePermission,
   AGENT_LIMIT,
   askNotes,
+  silentTells,
   newlySeen,
   holdsBack,
   loosensProof,
@@ -27,11 +28,12 @@ import {
   validate,
   wellNamed,
   asksFree,
+  BUILTIN_ROLES,
   grantOf,
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, daysOf, isCondition, isLong, listed, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
+import { actorVar, column, compile, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -273,6 +275,10 @@ const PAGE_MAX = 500;
 
 /** Stands for whoever a role lets approve, beside others who are named. No id or role can look like it. */
 const ANY_ROLE = "*";
+/** Before the name of a role, where the id of a member could stand as well. */
+const ROLE = "role:";
+/** What a name in the blueprint stands for: a role where there is one of this name, else the id of a member. An expression gives an id. */
+const roleOrMember = (bp: Blueprint, name: string) => (Object.hasOwn(bp.roles ?? {}, name) || BUILTIN_ROLES.includes(name) ? `${ROLE}${name}` : name);
 
 /** Records of an import that are tried before it is taken back. A trial is one step, and nobody else can be served during it. */
 const TRY_BACK = 5000;
@@ -1433,13 +1439,21 @@ export class Workspace {
 
   /** Who alone may approve besides the owner. null when nobody is there, or only the one who asks: nobody approves their own. */
   private approverOf(approver: string, asker: Actor, make: (p: Params) => Scope, record?: { collection: string; id: string }): string | null {
-    const by = isExpression(approver) ? this.evaluate([approver.slice(1)], make, record)[0] : approver;
-    return by != null && this.db.all("SELECT 1 FROM members WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) AND id != ?2 LIMIT 1", by, asker.id).length ? String(by) : null;
+    return this.unless(asker, isExpression(approver) ? this.evaluate([approver.slice(1)], make, record)[0] : roleOrMember(this.blueprint, approver));
+  }
+
+  private unless = (asker: Actor, by: SqlValue | undefined): string | null => (by != null && this.peopleOf(String(by)).some((p) => p.id !== asker.id) ? String(by) : null);
+
+  /** The people a member id, or what roleOrMember() gives, stands for. */
+  private peopleOf(who: string): { id: string; phone: boolean }[] {
+    const role = who.startsWith(ROLE);
+    return this.db.all(`SELECT id, EXISTS (SELECT 1 FROM devices WHERE member = m.id) AS phone FROM members m WHERE disabled = 0 AND kind = 'person' AND ${role ? "role" : "id"} = ? ORDER BY created_at LIMIT 100`, role ? who.slice(ROLE.length) : who)
+      .map((r) => ({ id: String(r.id), phone: r.phone === 1 }));
   }
 
   /** Whom an AI can say it waits for. */
   private namedIn(asks: Need[]): Data {
-    const by = [...new Set(asks.flatMap((n) => (n.by === undefined ? [] : [n.by ?? "owner"])))];
+    const by = [...new Set(asks.flatMap((n) => (n.by === undefined ? [] : [n.by?.replace(ROLE, "") ?? "owner"])))];
     return by.length ? { approver: by.length === 1 ? by[0] : "owner" } : {};
   }
 
@@ -1660,19 +1674,8 @@ export class Workspace {
   private answerOf(answer: Data, make: (params: Params) => Scope, record: { collection: string; id: string } | undefined, vars: Record<string, Var>, on: string | undefined): Data {
     const named = Object.entries(answer).filter((e): e is [string, string] => isExpression(e[1]));
     const values = this.evaluate(named.map(([, e]) => e.slice(1)), make, record);
-    const field = (source: string): Field | undefined => {
-      const path = source.trim().split(".");
-      const variable = Object.hasOwn(vars, path[0]!) && path.length > 1 ? vars[path.shift()!]! : undefined;
-      let fields = variable?.kind === "value" ? variable.fields : this.blueprint.collections[(variable?.kind === "row" ? variable.collection : on) ?? ""]?.fields;
-      let found: Field | undefined;
-      for (const name of path) {
-        found = fields && Object.hasOwn(fields, name) ? fields[name] : undefined;
-        fields = found?.type === "ref" ? this.blueprint.collections[found.to]?.fields : undefined;
-      }
-      return found;
-    };
     return { ...answer, ...Object.fromEntries(named.map(([key, e], i) => {
-      const known = field(e.slice(1));
+      const known = namedField(e.slice(1), this.blueprint, on, vars);
       const yesNo = isCondition(e.slice(1), this.blueprint, on, vars);
       return [key, yesNo && values[i] !== null ? values[i] === 1 : known ? fromSql(known, values[i]) : values[i]];
     })) };
@@ -1766,10 +1769,10 @@ export class Workspace {
       records.push(...rows.map((r) => String(r.id)));
     }
     if (to === null) return;
-    const people = this.db.all("SELECT id FROM members WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) ORDER BY created_at LIMIT 100", to!);
+    const people = this.peopleOf(isExpression(step.tell) ? String(to) : roleOrMember(this.blueprint, String(to)));
     const body = [text, lines.join("\n")].filter(Boolean).join("\n").slice(0, NOTICE_MAX);
     for (const { id } of people) {
-      const state = this.phones.leave({ member: String(id), title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records, tx: tx.id });
+      const state = this.phones.leave({ member: id, title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records, tx: tx.id });
       tx.told.push({ member: id, title, ...(body ? { text: body } : {}), ...(step.hidden ? { hidden: true } : {}), state: state ?? "told before, so not again", sent: state !== null });
     }
   }
@@ -2065,7 +2068,7 @@ export class Workspace {
     if (!ask.named || this.isOwner(actor)) return this.approves(actor, ask.subject);
     // Each reason has its own approver, and one person answers them all.
     return actor.kind === "person" && ask.actor.id !== actor.id
-      && ask.named.every((by) => (by === ANY_ROLE ? this.approves(actor, ask.subject) : by !== null && [actor.id, actor.role].includes(by)));
+      && ask.named.every((by) => (by === ANY_ROLE ? this.approves(actor, ask.subject) : by !== null && [actor.id, `${ROLE}${actor.role}`].includes(by)));
   }
 
   /** Whoever could approve it is not asked. Where one person decides, everyone else is, whatever their role may approve. */
@@ -2634,7 +2637,11 @@ export class Workspace {
       const own = first?.actor === actor.id;
       if (!first || (!own && !this.runsWorkspace(actor))) return fail("not_found", `There is no transaction "${id}"`);
       // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
-      if (!this.isOwner(actor) && first.approver) tx.asks.push({ why: "undoing what a person approved" });
+      if (!this.isOwner(actor) && first.approver) {
+        // Whoever alone could approve it is the one to ask before it is taken back.
+        const row = this.db.all("SELECT named FROM asks WHERE state = 'approved' AND json_extract(result, '$.tx') = ?", id)[0];
+        for (const by of row?.named ? (JSON.parse(String(row.named)) as (string | null)[]) : [ANY_ROLE]) tx.asks.push({ why: "undoing what a person approved", ...(by === ANY_ROLE ? {} : { by: this.unless(actor, by) }) });
+      }
       // What people have read does not come back with the records, and they may act on it.
       const told = this.runsWorkspace(actor) ? this.db.all("SELECT member, title, state FROM notices WHERE tx = ? AND title IS NOT NULL ORDER BY at LIMIT 20", id) : [];
       if (told.length) tx.more = { alreadyTold: told, aboutTold: "These notices went out with it, or are on their way (waiting), and are not taken back. Tell the person, so that nobody acts on them." };
@@ -3894,10 +3901,12 @@ export class Workspace {
       .map(([name, i]) => `The inbox ${name} refuses everything until the environment variable ${i.secret.slice(1)} is set on the server. The sender's address for it is ${this.base}/inbox/${name}`);
     const told = [...new Set(Object.values(bp.actions ?? {}).flatMap((a) => a.steps.flatMap((s) => (s.tell && !isExpression(s.tell) ? [s.tell] : []))))];
     const silent = told.flatMap((to) => {
-      const people = this.db.all("SELECT id, EXISTS (SELECT 1 FROM devices WHERE member = m.id) AS phone FROM members m WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) LIMIT 20", to);
-      return !people.length ? [`tell names "${to}", but no person has this id or role`] : people.filter((p) => !p.phone).map((p) => this.phones.noPhone(String(p.id)));
+      const people = this.peopleOf(roleOrMember(bp, to));
+      return !people.length ? [`tell names "${to}", but no person has this id or role`] : people.filter((p) => !p.phone).slice(0, 20).map((p) => this.phones.noPhone(p.id));
     });
-    return [...askNotes(bp), ...unset, ...new Set(silent), ...active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
+    const lost = Object.entries({ ...bp.collections, ...bp.actions }).flatMap(([name, { approver }]) =>
+      approver && !isExpression(approver) && !this.peopleOf(roleOrMember(bp, approver)).length ? [`The approver of ${name} is "${approver}", but no person has this id or role, so only the owner can approve`] : []);
+    return [...askNotes(bp), ...unset, ...lost, ...silentTells(bp), ...new Set(silent), ...active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
   }
 
   private fileInfo(id: string) {
@@ -4948,7 +4957,7 @@ export class Workspace {
       ...(input.used ? { columns: input.used } : {}),
     };
     if (unfinished) return { ...base, unfinished, state: state === "returning" ? "taking back" : state, rows: total, done, ...(error ? { because: error } : {}) };
-    if (ask?.state === "waiting") return { ...base, unfinished, state, asked: { id: ask.id, why: ask.why }, ...seen, message: "Every row was tried and nothing has changed yet. This waits for a person to approve it, and then runs." };
+    if (ask?.state === "waiting") return { ...base, unfinished, state, asked: { id: ask.id, why: ask.why, ...this.namedIn((ask.named ?? []).flatMap((by) => (by === ANY_ROLE ? [] : [{ why: "", by }]))) }, ...seen, message: "Every row was tried and nothing has changed yet. This waits for a person to approve it, and then runs." };
     if (ask) return { ...base, unfinished, state: ask.state, ...(ask.note ? { note: ask.note } : {}), message: "Nothing changed." };
     if (state === "failed") return { ...base, unfinished, state, because: error, ...(problems.length ? { problems } : {}), message: "Nothing is left of it." };
     if (state === "misfits") return { ...base, unfinished, state, rows: total, misfits: counts.misfits, ...(error ? { stopped: error } : {}), ...seen, message: "Nothing was saved. Correct the file, columns or the settings and try again, or pass skip: true to bring in the rows that fit." };
