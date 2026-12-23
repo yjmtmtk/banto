@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { BantoError, fail } from "./errors.ts";
+import { fail } from "./errors.ts";
 import type { Data } from "./types.ts";
 
 /**
- * Connects the command line to a shop far away. The person says yes with Face ID or a fingerprint on any device; nobody copies a key.
+ * Connects the command line to a shop far away. The person says yes on any device they registered; nobody copies a key.
  * The keys are in a file only this user can read. They act as an AI with the role of that person, never as the person.
  */
 interface Known {
@@ -68,6 +68,10 @@ const send = async (url: string, path: string, form: Record<string, string>): Pr
   return (await response.json().catch(() => fail("invalid", `${url} does not answer like a Banto shop`, "Its engine may be older than this one."))) as Data;
 };
 
+const DAY = 86_400_000;
+/** Many AIs stop a command after two minutes. */
+export const WAIT = 100_000;
+
 /** Opens the page in the browser of this computer, if it has one. The link is printed anyway. */
 function show(link: string) {
   const [command, ...args] = process.platform === "darwin" ? ["open", link] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", link] : process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? ["xdg-open", link] : [];
@@ -75,28 +79,36 @@ function show(link: string) {
 }
 
 /**
- * Two steps, because an AI sees what a command printed only when it ends: the first run gives the link, the next one finishes.
- * With a person at the terminal it waits instead.
+ * Two steps, because an AI sees what a command printed only when it ends: the first run gives the link, the next one, with wait,
+ * returns as soon as the person has answered. Nobody has to say "done". With a person at the terminal it is one step.
+ * null means that nobody has answered yet.
  */
-export async function login(url: string, self: string, say: (text: string) => void, wait = process.stdin.isTTY === true && process.stdout.isTTY === true): Promise<string> {
+export async function login(url: string, self: string, say: (text: string) => void, wait: boolean): Promise<string | null> {
+  const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
   const now = () => new Date().toISOString();
   const known = shops()[url];
   let waiting = known?.waiting && known.waiting.until > now() ? known.waiting : null;
+  const again = `${self} login ${url} --wait`;
   const redeem = async (): Promise<string | null> => {
     const answer = await send(url, "/oauth/token", { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: waiting!.device });
-    if (typeof answer.access_token !== "string") return answer.error === "authorization_pending" ? null : fail("refused", "The link was not used in time", `Start again: ${self} login ${url}`);
+    if (typeof answer.access_token !== "string") {
+      if (answer.error === "authorization_pending") return null;
+      if (answer.error === "access_denied") return ended("The person declined");
+      return answer.error === "expired_token" || answer.error === "invalid_grant" ? ended("The link was not used in time") : fail("internal", `${url} could not answer`, `Try again: ${again}`);
+    }
     // One key per shop. The one before is not left behind.
     if (known?.key) await send(url, "/oauth/revoke", { token: known.key }).catch(() => {});
     save(url, { key: answer.access_token, until: new Date(Date.now() + Number(answer.expires_in) * 1000).toISOString() });
     return `Logged in to ${url}, as an AI with the role this person may give. It ends after ${Math.round(Number(answer.expires_in) / 86_400)} days, or with: ${self} logout ${url}
 Try it: ${self} describe${Object.keys(shops()).length > 1 ? ` --shop ${url}` : ""}`;
   };
+  const ended = (message: string): never => {
+    save(url, known?.key ? { key: known.key, until: known.until! } : null);
+    return fail("refused", message, `For a new link: ${self} login ${url}`);
+  };
   const link = () => `${url}/oauth/device?code=${waiting!.code}`;
   if (waiting) {
-    const done = await redeem().catch((e: unknown) => {
-      if (e instanceof BantoError && e.code === "refused") save(url, known?.key ? { key: known.key, until: known.until! } : null);
-      throw e;
-    });
+    const done = await redeem();
     if (done) return done;
   } else {
     const given = await send(url, "/oauth/device", { client_name: `Banto CLI (${hostname()})` });
@@ -111,14 +123,20 @@ Try it: ${self} describe${Object.keys(shops()).length > 1 ? ` --shop ${url}` : "
   Code: ${waiting.code}
 
 The link works for 10 minutes.`;
-  if (!wait) return `${ask} When they say it is done, run this again: ${self} login ${url}`;
-  say(ask);
-  while (waiting.until > now()) {
-    await new Promise((next) => setTimeout(next, 3000));
+  if (!wait && !terminal) return `${ask}
+
+Show it to the person, then run this at once. It returns by itself when they have answered, so do not ask them to tell you:
+  ${again}`;
+  if (terminal) say(ask);
+  const until = Date.now() + (terminal ? DAY : WAIT);
+  while (Date.now() < until) {
+    if (waiting.until <= now()) return ended("The link was not used in time");
+    await new Promise((next) => setTimeout(next, 2000));
     const done = await redeem();
     if (done) return done;
   }
-  return fail("refused", "The link was not used in time", `Start again: ${self} login ${url}`);
+  say(`Nobody has answered yet. The link still works. Run it again: ${again}`);
+  return null;
 }
 
 /** Ends the key at the shop, then forgets it. */

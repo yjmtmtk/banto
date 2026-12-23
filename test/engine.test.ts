@@ -6,7 +6,7 @@ import { PLUGINS } from "../src/plugins.ts";
 import { PUBLIC } from "../src/shop.ts";
 import { normalizeDateTime } from "../src/time.ts";
 import type { Data } from "../src/types.ts";
-import { as, banto, open, owner, preset, refuses } from "./helpers.ts";
+import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 const DAY = 86_400_000;
 
@@ -64,7 +64,7 @@ test("stock: if one line is short, neither order nor movement remains", () => {
   t.do(owner, "adjust", { id: a, counted: 7 });
   assert.deepEqual(stock(), [7, 1]);
   refuses("forbidden", () => t.do(owner, "create", { collection: "moves", data: { product: a, qty: 99, kind: "receive" } }), /only by an action/);
-  refuses("refused", () => t.do(owner, "create", { collection: "products", data: { code: "A", name: "x", price: 1 } }), /code/);
+  refuses("refused", () => t.do(owner, "create", { collection: "products", data: { code: "A", name: "x", price: 1 } }), /品番/);
 });
 
 test("claims: see only your own, cannot approve them, and rules hold when the amount changes later", () => {
@@ -345,6 +345,7 @@ test("requests: do not run if the outcome differs from what was seen; a new day 
 
 test("blueprint: what can be undone goes through; removing a stop, or sending data outside, asks", () => {
   const t = open(preset("booking"));
+  inUse(t.shop);
   const free: Data[] = [
     { collections: { bookings: { fields: { tel: { type: "text", label: "電話" } } }, faq: { fields: { q: { type: "text" } } } } },
     { collections: { sessions: { rules: null } } },
@@ -612,6 +613,7 @@ test("says when a confirmation on a role does not cover banto", () => {
 
 test("confirmations and roles: stricter goes through; looser, or not certain, asks", () => {
   const t = open(preset("booking"));
+  inUse(t.shop);
   const asks = (patch: Data) => !!t.do(banto, "apply", { patch, preview: true }).needsApproval;
   const ask = (value: unknown) => ({ actions: { cancel_booking: { ask: value } } });
   // It is input.refund > 5000 now.
@@ -732,4 +734,40 @@ test("several records change in one call, all or none, also when a person has to
   assert.ok(asked);
   s.do(as("owner"), "decide", { id: asked.id, approve: true });
   assert.deepEqual(s.do(owner, "find", { collection: "items" }).records.map((r: Data) => [r.n, r.ok]), [[1, false]]);
+});
+
+test("a shop being set up: changes freely until a record or a device is there, except how a person confirms", () => {
+  const t = open(preset("booking"));
+  const loose = { roles: { staff: { can: { sessions: true } } } };
+  assert.ok(t.do(banto, "apply", { patch: loose }).revision, "nobody could answer yet");
+  assert.ok(t.do(banto, "apply", { patch: { actions: { cancel_booking: null }, jobs: null, roles: null }, preview: true }).needsApproval === undefined, "the preset can be reshaped");
+  t.do(banto, "apply", { patch: { session: "1h", actions: { book: { faceId: true, ask: true } } } });
+  assert.ok(t.do(banto, "apply", { patch: { session: "8h" } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: { actions: { book: { faceId: null } } } }).asked);
+  const { record } = t.do(banto, "create", { collection: "sessions", data: { title: "a", startsAt: "2027-01-30", capacity: 2 } });
+  t.do(banto, "delete", { collection: "sessions", id: record.id });
+  const { asked } = t.do(banto, "apply", { patch: { roles: { staff: { can: { bookings: true } } } } });
+  assert.ok(asked, "deleting every record does not bring it back");
+  assert.equal(t.do(banto, "asks", { id: asked.id }).asks[0].input, undefined, "the changes are enough");
+});
+
+test("unique: a condition, words of its own, and labels", () => {
+  const t = open({ name: "yoga", collections: {
+    classes: { fields: { title: { type: "text" } } },
+    bookings: { label: "予約", fields: { lesson: { type: "ref", to: "classes" }, name: { type: "text", label: "名前" }, state: { type: "select", options: ["in", "out"], default: "in" }, tag: { type: "text", label: "札" } },
+      unique: [{ fields: ["lesson", "name"], where: "state != 'out'", message: "もう予約があります" }, ["tag"]] },
+  } });
+  const [a, b] = ["a", "b"].map((title) => t.do(owner, "create", { collection: "classes", data: { title } }).record.id);
+  const book = (lesson: string, name: string, more: Data = {}) => t.do(banto, "create", { collection: "bookings", data: { lesson, name, ...more } }).record;
+  const first = book(a, "花子");
+  refuses("refused", () => book(a, "花子"), /^もう予約があります$/);
+  book(b, "花子");
+  t.do(banto, "update", { collection: "bookings", id: first.id, data: { state: "out" } });
+  book(a, "花子");
+  refuses("refused", () => t.do(banto, "update", { collection: "bookings", id: first.id, data: { state: "in" } }), /もう予約/);
+  book(a, "太郎", { tag: "x" });
+  refuses("refused", () => book(b, "太郎", { tag: "x" }), /予約: there is one already with the same 札/);
+  refuses("refused", () => t.do(banto, "create", { collection: "bookings", records: [{ lesson: b, name: "三郎" }, { lesson: b, name: "三郎" }] }), /もう予約/);
+  assert.ok(t.do(banto, "describe").collections.bookings.rules.includes("もう予約があります"));
+  refuses("invalid", () => t.do(owner, "apply", { patch: { collections: { bookings: { unique: [{ fields: ["lesson"], where: "nope == 1" }] } } } }));
 });

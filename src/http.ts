@@ -24,6 +24,8 @@ export interface Backend {
   origin?: string;
   /** A secret to open a new shop from afar, once. */
   setup?: string;
+  /** A secret whoever runs the server sets when the owner lost every device and key. It registers one device at /join, once. */
+  recover?: string;
   /** How the pages people see look. The default is src/pages.ts. */
   pages?: Pages;
 }
@@ -129,7 +131,7 @@ function settled(backend: Backend): Backend {
 
 async function route(request: Request, url: URL, given: Backend): Promise<Response> {
   const backend = settled(given);
-  const { shop, blobs, origin, setup, pages = PAGES } = backend;
+  const { shop, blobs, origin, setup, recover, pages = PAGES } = backend;
   const path = url.pathname;
   const lang = request.headers.get("Accept-Language");
   const visitor: Actor = { ...PUBLIC, ...(origin ? { origin } : {}), ...(lang ? { lang } : {}) };
@@ -146,7 +148,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const preview = await handlePreview(request, url, backend, visitor, () => readJson(request, JSON_MAX), json);
   if (preview) return preview;
 
-  const person = await handlePerson(shop, request, url, () => readJson(request, 64 * 1024), pages);
+  const person = await handlePerson(shop, request, url, () => readJson(request, 64 * 1024), pages, recover);
   if (person) return person;
   const oauth = await handleOauth(shop, request, url, pages);
   if (oauth) return oauth;

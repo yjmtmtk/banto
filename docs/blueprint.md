@@ -56,7 +56,7 @@ Any field takes `label` `description` `required` `default` (a value or `"=expres
 - **`rules`** are checked at the end of every write, on the record and on the parents that sum it up. Adding one booking is enough to protect `left >= 0` of its session.
 - A comparison with an empty field is not true, so it is refused. To allow empty, write `end == null or end > start`.
 - `ask`: when to ask a person. `"ask": { "delete": true, "update": "before.price != price" }` applies whichever action writes it, and to banto too. `before.field` is the value before the change.
-- `unique` also works for several fields together: `"unique": [["session", "email"]]` on the collection.
+- `unique` also works for several fields together, on the collection. "The same person cannot book the same session twice": `"unique": [{ "fields": ["session", "person"], "where": "state != 'cancelled'", "message": "Already booked" }]`, or just `[["session", "person"]]`. Make the person a `ref` to a collection of people when they come back often: names typed twice are rarely the same. Text is compared as it is, and a record with one of the fields empty is not compared.
 - `noOverlap` keeps two records from taking the same time: `"noOverlap": [{ "by": ["room"], "from": "startsAt", "to": "endsAt", "where": "state != 'cancelled'", "message": "The room is taken" }]`. For rooms, equipment, vehicles, shifts. One may start when another ends. An empty `to` has not ended yet and takes all time from its start, so a second open shift is refused too. Without `by`, it holds for the whole collection.
 - `sort` is the usual order of a list, and gets an index. Write `-startsAt` for newest first.
 - `search` in `find` looks for a piece of text in every text field the reader may see. Collections with a `markdown` field have an index for it, which works for short Japanese words too. `"search": true` adds it to a collection with very many short records, and `false` leaves it out.
@@ -84,7 +84,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 
 - `on`: the collection it works on. Calls then need an `id`, and `require` and `set` can use the record's fields by name.
 - `ask`: when to ask a person. `"ask": "input.refund > 50"` stops only then, `true` every time. It applies to every role, banto included. Write it here when someone says "check with me when…". Do not add it unasked.
-- `faceId`: with `true`, this action is always confirmed with Face ID or a fingerprint, never in the conversation. Goes with `ask`. Works on collections too. For "always use Face ID for this".
+- `faceId`: with `true`, this action is always confirmed on the person's device, never in the conversation. Goes with `ask`. Works on collections too. For "always check that it is me for this".
 - `input`: what it takes, in the same form as fields.
 - `require`: when it may run. `{ "check": expression, "message": why not }`.
 - `steps`: done in order. With `if`, only when that is true.
@@ -142,7 +142,7 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 - A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise.
 - `owner` and `banto`, the AI that runs the shop, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
 
-**Confirming in the conversation** works on a connection where the person has used Face ID or a fingerprint once. It ends `"session": "8h"` after their last answer, and at most `"sessionMax": "24h"` after the device check. Both go at the top of the blueprint, and these are the defaults. `"session": "0m"` means the device every time. Making them longer needs the device.
+**Confirming in the conversation** works on a connection where the person has shown once, on their device, that it is them. It ends `"session": "8h"` after their last answer, and at most `"sessionMax": "24h"` after the device check. Both go at the top of the blueprint, and these are the defaults. `"session": "0m"` means the device every time. Making them longer needs the device.
 
 **Write limits** belong to roles, in `limit`, not to keys. Each member is counted alone. An AI or a program without a `limit`, banto included, may write 1000 times an hour, as a stop for loops (500 records created together count as one). To change that, write `"agentLimit": "3000/hour"` at the top of the blueprint. Only raising it asks a person. People have no such limit.
 

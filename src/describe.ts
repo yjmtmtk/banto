@@ -26,7 +26,7 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
       fields,
       can: Object.fromEntries(verbs.map(([v, g]) => [v, allowance(g!)])),
       ...(c.ask ? { ask: c.ask } : {}),
-      ...(writes && (c.rules?.length || c.noOverlap?.length) ? { rules: [...(c.rules ?? []), ...(c.noOverlap ?? [])].map((r) => r.message) } : {}),
+      ...(writes && (c.rules?.length || c.noOverlap?.length || c.unique?.length) ? { rules: [...[...(c.rules ?? []), ...(c.noOverlap ?? [])].map((r) => r.message), ...(c.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)).map((u) => u.message ?? `${u.fields.join(" + ")} must be unique${u.where ? ` where ${u.where}` : ""}`)] } : {}),
     };
   }
   if (only && !collections[only]) fail("not_found", `There is no collection "${only}"`, `You can use: ${Object.keys(describe(shop, actor).collections).join(", ")}`);
@@ -49,6 +49,7 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
     you: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind, ...(actor.kind === "agent" && shop.sessionOf(actor.connection) ? { confirmsInChatUntil: shop.sessionOf(actor.connection)!.until } : {}) },
     collections,
     actions,
+    ...(!only && ["owner", "banto"].includes(actor.role) && Object.keys(bp.jobs ?? {}).length ? { jobs: bp.jobs } : {}),
     ...(!only && ["owner", "banto"].includes(actor.role) && askNotes(bp).length ? { attention: askNotes(bp) } : {}),
     ...(!only && shop.plugins.length && ["owner", "banto"].includes(actor.role) ? { plugins: plugins(shop) } : {}),
     ...(only ? {} : {

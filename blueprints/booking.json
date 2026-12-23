@@ -109,7 +109,7 @@
     "expire_requests": {
       "every": "1h",
       "run": "cancel_booking",
-      "where": "state == 'requested' and createdAt < now('-2d')"
+      "where": "state == 'requested' and createdBy == 'public' and createdAt < now('-2d')"
     }
   }
 }

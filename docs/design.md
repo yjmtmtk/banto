@@ -73,11 +73,11 @@ If every key had its own permissions and limits, reading the blueprint would no 
 
 An AI whose role has no limit still stops at 1000 writes an hour. Ordinary work never gets there, and one stuck in a loop stops.
 
-### Face ID once at the start, then in the conversation
+### Showing who you are once at the start, then in the conversation
 
 Opening a page for every confirmation would bring back a screen. So we split two things.
 
-- **That the person is there** is checked with a passkey on their device (Face ID or a fingerprint), once at the start of the work. Connecting an AI with a passkey counts as that once.
+- **That the person is there** is checked with a passkey on their device (whatever unlocks it: Face ID, a fingerprint, a PIN), once at the start of the work. Connecting an AI with a passkey counts as that once.
 - **That they approve this change** is answered every time, in the conversation. MCP elicitation lets the app, not the AI, ask the person directly.
 
 It stays open for 8 hours after the person's last answer (`session`), and at most 24 hours after the device check (`sessionMax`). What the AI does never extends it. It only counts for that one connection, not for another AI of the same person. "Lock it now" ends it at once.
@@ -87,6 +87,7 @@ The shop writes the question from the recorded change. The reason an AI gave is 
 These need the device even while it is open:
 
 - making keys and invitations. Only the approver may see them, and in the conversation the AI would too
+- (While a shop is being set up, the blueprint changes freely: until a record was ever written or a device registered, there is nothing to protect and nobody who could answer. The next line holds even then.)
 - loosening `session` `sessionMax` `faceId`. The weaker side of a protection must not remove it
 - actions and collections the shop marked `faceId: true`
 

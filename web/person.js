@@ -18,7 +18,11 @@ const h = (tag, props, ...children) => {
 const show = (...children) => main.replaceChildren(...children.flat(4).filter(Boolean));
 const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const base64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const excuse = (e) => (e.name === "NotAllowedError" ? t("notProven") : e.message);
+const able = () => !!(window.PublicKeyCredential && navigator.credentials);
+/** Errors of the browser say nothing a person can use. Each becomes what to do next. */
+const excuse = (e) => (!able() ? t("joinNoBrowser") : e.name === "NotAllowedError" || e.name === "AbortError" ? t("notProven") : e instanceof DOMException ? t("joinBlocked") : e.message);
+/** For browsers inside other apps, which often cannot do it: the same page somewhere else. */
+const elsewhere = (title, link = location.href) => [h("p.bad", { role: "alert" }, title), h("p", {}, t("joinElsewhere")), h("div.row", {}, copier(link, t("copyLink")))];
 const copier = (text, label) => {
   const button = h("button.go", { onclick: async () => { await navigator.clipboard.writeText(text); button.textContent = t("copied"); } }, label);
   return button;
@@ -50,9 +54,9 @@ async function ask() {
       v.sections.map((s) => (s.rows.length > 0 || s.note || s.title) && h("section", {}, s.title && h("h2", {}, s.title), h("dl", {}, s.rows.map(pair)), s.note && h("p.sub", {}, s.note))),
       v.stamps.length > 0 && h("p.sub.stamps", {}, t("stamps", { fields: v.stamps.map((r) => r.label).join(t("comma")) })),
       v.hidden ? h("p", {}, t("hidden")) : note,
-      h("p.bad", { role: "alert" }, problem && excuse(problem)),
+      able() && h("p.bad", { role: "alert" }, problem && excuse(problem)),
       // Offered only when it is likely to help: nothing is registered here yet, or the check did not work.
-      !v.registered ? [h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: join().href }, t("register")))] : [
+      !able() ? elsewhere(t("joinNoBrowser")) : !v.registered ? [h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: join().href }, t("register")))] : [
         v.hidden
           ? h("div.row", {}, h("button.go", { onclick: act("reveal") }, t("reveal")))
           : h("div.row", {}, h("button", { onclick: act("decline") }, t("decline")), h("button.go", { onclick: act("approve") }, t("approve"))),
@@ -82,21 +86,15 @@ async function join() {
   const bad = h("p.bad", { role: "alert" });
   const enter = () => show(h("h1", {}, t("joinTitle")), h("p", {}, t("joinKey")), h("label", {}, t("joinKeyLabel"), field), bad,
     h("div.row", {}, h("button.go", { onclick: () => { key = field.value.trim(); bad.textContent = ""; open(true); } }, t("register"))));
-  /** Browsers inside other apps sometimes cannot use Face ID. Offer a way on instead of a dead end. */
-  const elsewhere = (title) => {
-    const link = `${location.origin}/join${location.search}${/^bnt_/.test(key) && field.value === "" ? `#${key}` : ""}`;
-    const copy = copier(link, t("copyLink"));
-    return [h("p.bad", { role: "alert" }, title), h("p", {}, t("joinElsewhere")), h("div.row", {}, copy)];
-  };
+  const here = () => `${location.origin}/join${location.search}${/^bnt_/.test(key) && field.value === "" ? `#${key}` : ""}`;
   async function open(go) {
     const usable = await window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.().catch(() => false);
-    if (!window.PublicKeyCredential) return show(h("h1", {}, t("joinTitle")), elsewhere(t("joinNoBrowser")));
+    if (!able()) return show(h("h1", {}, t("joinTitle")), elsewhere(t("joinNoBrowser"), here()));
     let who;
     try { who = await post("/join", { key }); } catch (e) { bad.textContent = e.message; return enter(); }
     const wrong = h("div", {});
     const button = h("button.go", { onclick: register }, t("joinButton"));
-    show(h("p.shop", {}, who.shop), h("h1", {}, t("joinFor", { name: who.name })), h("p", {}, t("joinNotYet")),
-      usable === false && h("p.sub", {}, t("joinNoSensor")), wrong, h("div.row", {}, button));
+    show(h("p.shop", {}, who.shop), h("h1", {}, t("joinFor", { name: who.name })), h("p", {}, t(usable === false ? "joinNoSensor" : "joinNotYet")), wrong, h("div.row", {}, button));
     if (go) await register();
     async function register() {
       const started = Date.now();
@@ -110,19 +108,33 @@ async function join() {
           authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" }, attestation: "none", timeout: 120000,
         } });
         const r = c.response;
-        await post("/join", { key, passkey: { id: c.id, clientData: base64(r.clientDataJSON), authData: base64(r.getAuthenticatorData()), publicKey: base64(r.getPublicKey()) } });
+        const kept = await post("/join", { key, passkey: { id: c.id, apart: c.authenticatorAttachment === "cross-platform", clientData: base64(r.clientDataJSON), authData: base64(r.getAuthenticatorData()), publicKey: base64(r.getPublicKey()) } });
         if (/^\/ask\/[\w-]+$/.test(next || "")) return location.assign(next);
-        done(who);
+        done(who, kept);
       } catch (e) {
         button.disabled = false;
         // Refused before a check could appear: the browser did not allow it, the person did not cancel.
-        if (e.name === "NotAllowedError" && Date.now() - started < 1000) { if (!go) wrong.replaceChildren(...elsewhere(t("joinBlocked"))); go = false; }
-        else wrong.replaceChildren(h("p.bad", { role: "alert" }, e.name === "NotAllowedError" ? t("joinRetry") : e.message || t("joinFailed")));
+        if (e.name === "NotAllowedError" && Date.now() - started < 1000) { if (!go) wrong.replaceChildren(...usable === false ? [h("p.bad", { role: "alert" }, t("joinNoLock"))] : elsewhere(t("joinBlocked"), here())); go = false; }
+        else wrong.replaceChildren(h("p.bad", { role: "alert" }, e.name === "NotAllowedError" || e.name === "AbortError" ? t("joinRetry")
+          : e.name === "InvalidStateError" ? t("error_joinedAlready")
+          : e.name === "NotSupportedError" || e.name === "ConstraintError" ? t("joinNoLock")
+          : e instanceof DOMException ? t("joinBlocked") : e.message || t("joinFailed")));
         who = await post("/join", { key }).catch(() => who);
       }
     }
   }
-  function done(who) {
+  function second(challenge) {
+    const place = h("div", {});
+    const make = h("button", { onclick: async () => {
+      try {
+        const { url } = await post("/join", { another: true, passkey: await prove(challenge) });
+        place.replaceChildren(h("p", {}, t("secondLink")), h("code", {}, url), h("div.row", {}, copier(url, t("copy"))));
+      } catch (e) { place.append(h("p.bad", { role: "alert" }, excuse(e))); make.disabled = true; }
+    } }, t("secondMake"));
+    place.append(h("div.row", {}, make));
+    return h("section", {}, h("h2", {}, t("second")), h("p", {}, t("secondNote")), place);
+  }
+  function done(who, kept) {
     const mcp = `${location.origin}/mcp`;
     const copy = copier(mcp, t("copy"));
     const tried = h("p.sub", { role: "status" });
@@ -130,7 +142,8 @@ async function join() {
     show(h("p.shop", {}, who.shop), h("h1", {}, t("joined")),
       h("p", {}, t("joinedNote")),
       h("div.row", {}, test), tried,
-      h("section", {}, h("h2", {}, t("joinNext")), h("p", {}, t("joinNextNote")), h("code", {}, mcp), h("div.row", {}, copy)));
+      h("section", {}, h("h2", {}, t("joinNext")), h("p", {}, t("joinNextNote")), h("code", {}, mcp), h("div.row", {}, copy)),
+      kept.another && second(kept.another));
   }
   key ? open() : enter();
 }

@@ -34,7 +34,7 @@ const { records, next } = await banto("find", { collection: "news" });
 | 状態 | `error.code` | どうするか |
 |---|---|---|
 | 200 | | 済んだ |
-| 202 | | `asked`: 人が `asked.url` で決めるまで待つ。送り直さない。結果は `asks` に id を渡して聞く |
+| 202 | | `asked`: 人が `asked.url` で決めるまで待つ。送り直さない。`asks` に `id` と `wait: 45` を渡すと、決まりしだい結果が返る |
 | 422 | `invalid` | 入力が違う。`details` に項目ごとの理由がある |
 | 401, 403 | `unauthorized`, `forbidden` | 鍵か、その役割では許されていない |
 | 404 | `not_found` | ないか、見せられない |

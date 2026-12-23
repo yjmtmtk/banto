@@ -58,7 +58,7 @@ export const PAGES: Pages = {
   const request = await open(location.href);
   document.querySelector("h1").textContent = request.view.title;
   document.querySelector("button").onclick = async () => {
-    await request.approve();           // Face ID を求めてから、答えを送る
+    await request.approve();           // 端末が本人を確かめてから、答えを送る
     location.reload();
   };
 </script>
@@ -107,3 +107,19 @@ const request = await open("https://your-shop.example/ask/ask_…");
 | スマホアプリ | 端末のブラウザでリンクを開く。アプリのパスキー機能では試していない |
 
 別のサイトで使うには、店が `https` の標準のポートで動いている必要があります。ブラウザが `https://<店>/.well-known/webauthn` を読むためです（Banto が返します）。Chrome は、この一覧のうち異なるサイト名を 5 つまでしか使いません。端末の登録は、いつも店のページで行います。
+
+## 使える端末
+
+画面ロックと、新しめのブラウザがあれば使えます。Face ID、指紋、Windows Hello、暗証番号やパターンのどれでもかまいません。どれもないパソコンでは、ブラウザが出す QR コードを読んで、スマホで答えられます。暗証番号を付けたセキュリティキーも使えます。顔や指紋や暗証番号は、店に届きません。届くのは、端末が作った署名だけです。
+
+ほかのアプリの中で開いたページのように、使えない場所では、そのことと、別の場所で開くためのリンクを出します。
+
+## 端末をなくしたとき
+
+端末は 2 台登録しておいてください。1 台目を登録した直後に、ページが勧め、リンクも作ります。後からなら、AI に「別の端末も登録したい」と頼み、認めて、出たリンクをその端末で開きます。
+
+1. **登録した端末が、もう 1 台ある。** なくした端末を止めるよう AI に頼み、認めます。端末は、`members` に名前と日付で並びます。
+2. **1 台しかなかった。** 新しい端末で `/join` を開き、持ち主の鍵を入れます。鍵は、店を作ったパソコンの `.banto/keys.json` にあります。`banto deploy` を使ったなら `.banto/cloudflare/place.json` です。その後、なくした端末を止めます。
+3. **鍵もない。** サーバーを管理している人が、持ち主を入れ直せます。16 文字以上の秘密 `BANTO_RECOVER` を設定し（Cloudflare なら、Worker の Settings、Variables and Secrets）、`/join` を開いて、鍵の代わりに入れます。端末を 1 台だけ登録でき、2 度は使えません。済んだら消してください。
+
+Apple や Google、パスワード管理アプリに保存されたパスキーは、同じアカウントの新しい端末に、自動で戻ります。

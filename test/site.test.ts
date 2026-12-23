@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handle } from "../src/http.ts";
 import type { Data } from "../src/types.ts";
-import { banto, open, owner, preset, refuses } from "./helpers.ts";
+import { banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 const site = "https://shop.example";
 const visit = async (t: ReturnType<typeof open>, path: string, headers: Record<string, string> = {}) => {
@@ -88,6 +88,7 @@ test("pages: a value used in a list's condition cannot rewrite the expression", 
 
 test("pages: only a page with ask is confirmed when it changes", () => {
   const t = open(preset("news"));
+  inUse(t.shop);
   t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: true }, "/about": { html: "a" } } } } } });
   assert.ok(t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: null } } } } } }).asked);
   assert.ok(!t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/about": { html: "b" } } } } } }).asked);

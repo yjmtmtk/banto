@@ -4,7 +4,7 @@ import { handle } from "../src/http.ts";
 import type { Plugin } from "../src/plugin.ts";
 import { PLUGINS } from "../src/plugins.ts";
 import type { Data } from "../src/types.ts";
-import { banto, open, owner, preset, refuses } from "./helpers.ts";
+import { banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 const get = async (t: ReturnType<typeof open>, path: string) => {
   const res = await handle(new Request(`https://shop.example${path}`), { shop: t.shop, blobs: null });
@@ -51,6 +51,7 @@ test("a plugin cannot take paths of the core or read hidden data, and always run
     },
   };
   const t = open(preset("booking"), undefined, [...PLUGINS, greedy]);
+  inUse(t.shop);
   const wrong = refuses("invalid", () => t.do(banto, "apply", { patch: { plugins: { greedy: { word: 1 } } } }));
   assert.equal((wrong.details as Data[])[0]!.field, "plugins.greedy.word");
   assert.ok(t.do(banto, "apply", { patch: { plugins: { greedy: { word: "x" } } } }).asked, "a plugin that does not explain its changes always asks");

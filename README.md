@@ -10,7 +10,7 @@ It only checks with you when needed. Everyday work does not ask, because every t
 
 <img src="docs/ask.png" width="320" alt="The confirmation page: the reason the AI gave, what would change, and buttons to decline or approve">
 
-You answer in the conversation. Once at the start you show it is you, with Face ID or a fingerprint. After that the AI's app asks "approve this change?" and you answer right there, until 8 hours after your last answer or 24 hours at most. The small page above only opens that first time, when a key is made, or when the AI's app has no way to ask.
+You answer in the conversation. Once at the start you show it is you, the way you unlock your device: Face ID, a fingerprint, a PIN. After that the AI's app asks "approve this change?" and you answer right there, until 8 hours after your last answer or 24 hours at most. The small page above only opens that first time, when a key is made, or when the AI's app has no way to ask.
 
 ## What it does
 
@@ -49,12 +49,14 @@ You need git and Node.js 22.18 or later. There is nothing to install.
    banto init ~/myshop                      # empty
    banto init ~/myshop --preset booking     # or start from booking, stock (stock and orders), approval (expense claims), news (a website)
    ```
-   Take a preset only when it is close to what they asked. `--lang ja` gives it in Japanese.
-3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `banto guide start`, which says how to talk the shop into shape, then `banto describe`.
+   A preset is for when nearly all of it fits as it is. Otherwise start empty and read it as an example: `blueprints/`. `--lang ja` gives it in Japanese.
+3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `banto guide start`, which says how to talk the shop into shape.
 4. **For next time**, Claude Code finds the shop by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/banto/src/cli.ts mcp --dir ~/myshop` as an MCP server over stdio.
-5. **Tell the person** what you made, how to come back to it, and the link `init` printed: opened on this computer while the shop is running, it registers a fingerprint or face to answer confirmations with. Offer to put it [on Cloudflare](#on-cloudflare) when they need it on their phone or for other people. Ask before you do that.
+5. **Tell the person** what you made, how to come back to it, and that everyday work asks nothing. Only if they want to confirm some things themselves: run `banto serve` in the background and give them the link `init` printed, to register this computer with whatever unlocks it. (After 3 days, `banto invite owner --owner` makes a new one.) Offer to put it [on Cloudflare](#on-cloudflare) when they need it on their phone or for other people. Ask before you do that.
 
-Never use `--owner` or read `.banto/keys.json` to get past a confirmation. It is there for the person to decide.
+**When a person has to answer**, a command prints a link and the command that waits for it. Show the link, run that command at once, and go on with the original work when it returns. Never ask them to tell you that they approved. If nobody answered within the time it waits, run it again, in the background if you can.
+
+Never use `--owner` to approve, or read `.banto/keys.json` to get past a confirmation. It is there for the person to decide.
 
 ## From the command line
 
@@ -72,11 +74,11 @@ For a shop on the internet, from any folder:
 banto login your-shop.example
 ```
 
-It gives a link and a code. The person opens the link on any device, best the phone they registered, checks the code and says yes with Face ID or a fingerprint. No key is shown or copied. The command line then acts as an AI: it can do what the role allows, a person still decides what needs deciding, and it ends after 90 days or with `banto logout`. The key is in `~/.config/banto/`, readable only by you. Programs without a person use `BANTO_URL` and `BANTO_KEY`.
+It gives a link and a code. The person opens the link on any device, best the phone they registered, checks the code and confirms it is them, the way they unlock the device. No key is shown or copied. `banto login your-shop.example --wait` returns as soon as they have answered. The command line then acts as an AI: it can do what the role allows, a person still decides what needs deciding, and it ends after 90 days or with `banto logout`. The key is in `~/.config/banto/`, readable only by you. Programs without a person use `BANTO_URL` and `BANTO_KEY`.
 
 ## Connect an AI from afar
 
-A shop on the internet also works with AIs such as claude.ai and ChatGPT. Put `https://your-shop.example/mcp` in as the URL of a connector and a page asks for permission. On a registered device, Face ID or a fingerprint is enough. The AI gets a key that only works for MCP and expires in 90 days. Even with the owner's permission, it acts as banto.
+A shop on the internet also works with AIs such as claude.ai and ChatGPT. Put `https://your-shop.example/mcp` in as the URL of a connector and a page asks for permission. On a registered device, unlocking it is enough. The AI gets a key that only works for MCP and expires in 90 days. Even with the owner's permission, it acts as banto.
 
 Then just say what you want to keep track of. The AI reads how to write a blueprint by itself.
 
@@ -103,6 +105,7 @@ Run it in the folder of a shop. It signs you in to Cloudflare, makes the Worker 
 - `--name` chooses the name of the Worker. A Worker that already has this name is never replaced.
 - `--temporary` tries it without an account. The shop goes away after an hour unless you keep it.
 - Files live in R2, which needs a payment method in the Cloudflare dashboard, or in [another store](docs/files.md#where-files-are).
+- Registered two devices? If not, do: see [When a device is lost](docs/pages.md#when-a-device-is-lost).
 - To deploy from GitHub instead, connect your copy of this repository in the settings of the Worker (Settings → Build). Every change on `main` is then deployed. The first time, set a secret `BANTO_SETUP` of 16 or more characters, and open the shop with `BANTO_URL=https://your-shop.example BANTO_KEY=the-secret banto open`.
 
 `banto export shop.json --owner` and `import` move a shop anywhere else, files included.

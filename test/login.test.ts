@@ -67,7 +67,8 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   const code = /Code: (\S+)/.exec(first.out)![1]!;
   assert.match(first.out, new RegExp(`/oauth/device\\?code=${code}`));
   const again = await run("login", web.url);
-  assert.ok(again.out.includes(code), "running it early shows the same link");
+  assert.ok(again.out.includes(code) && again.out.includes("--wait"), "running it early shows the same link");
+  const waiting = run("login", web.url, "--wait");
   assert.match((await run("find", "sessions", "--shop", web.url)).err, /Not logged in/);
 
   const { html, done } = await approve(code);
@@ -76,12 +77,13 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   assert.equal(done.status, 200);
   assert.equal((await fetch(`${web.url}/oauth/device?code=${code}`)).status, 404, "a link works once");
 
-  const last = await run("login", web.url);
+  const last = await waiting;
   assert.match(last.out, /Logged in/);
   const { key } = saved()[web.url];
   for (const { out, err } of [first, again, last]) assert.equal((out + err).includes(key) || /bnt_|device_/.test(out + err), false, "no secret is printed");
   assert.equal(statSync(join(away, "home", "shops.json")).mode & 0o777, 0o600);
 
+  assert.equal(last.code, 0);
   assert.equal(JSON.parse((await run("describe")).out).you.role, "banto", "the only shop needs no name");
   const { record } = JSON.parse((await run("create", "sessions", "title=Clay", "startsAt=2099-01-01", "capacity=4", "price=30")).out);
   assert.equal(record.title, "Clay");
@@ -98,6 +100,17 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   assert.equal(slip.session, null);
   await send(`/ask/${asked.body.asked.id}`, { answer: "approve", passkey: phone.get(slip.challenges.approve) });
   assert.equal(local.shop.db.all("SELECT count(*) n FROM sessions")[0]!.n, 0);
+
+  // The command line waits for a decision too.
+  const held = await run("save_member", "id=aya", "name=Aya", "role=staff");
+  assert.equal(held.code, 2, "whoever chains commands stops here");
+  const id = JSON.parse(held.out).asked.id;
+  assert.ok(held.err.includes(`wait ${id} --shop ${web.url}`));
+  const outcome = run("wait", id);
+  const second = (await send(`/ask/${id}`, {})).body;
+  await send(`/ask/${id}`, { answer: "approve", passkey: phone.get(second.challenges.approve) });
+  const { code: ended, out } = await outcome;
+  assert.deepEqual([ended, JSON.parse(out).state], [0, "approved"]);
 
   // Logging in again leaves no old key behind, and logging out ends it at the shop.
   await approve(/Code: (\S+)/.exec((await run("login", web.url)).out)![1]!);
@@ -126,6 +139,10 @@ test("login: what must not work", async () => {
   const forB = /data-prove="([^"]+)"/.exec(html)![1]!.replace(/&#(\d+);/g, (_, c) => String.fromCharCode(Number(c)));
   assert.match((await form(`/oauth/device?code=${a.user_code}`, { passkey: JSON.stringify(phone.get(forB)) })).text, /couldn’t confirm/);
   assert.equal((await token(a.device_code)).body.error, "authorization_pending");
+  // Declining tells the AI at once.
+  const c = await start();
+  assert.match((await fetch(`${web.url}/oauth/device?code=${c.user_code}`, { method: "POST", body: new URLSearchParams([["decision", "yes"], ["decision", "no"]]) }).then((x) => x.text())), /Declined/);
+  assert.equal((await token(c.device_code)).body.error, "access_denied");
   // A person's key works too, before a device is registered. The key of an AI does not.
   assert.match((await form(`/oauth/device?code=${a.user_code}`, { key: localKeys(folder).owner })).text, /Connected/);
   const { access_token } = (await token(a.device_code)).body;
@@ -135,4 +152,41 @@ test("login: what must not work", async () => {
   await form("/oauth/revoke", { token: localKeys(folder).owner });
   assert.equal((await send("/api/describe", {}, localKeys(folder).owner)).status, 200);
   assert.match((await run("login", "http://shop.example.com")).err, /Use an https URL/);
+});
+
+test("devices: a second one from the first, names to tell them apart, and a way back when all are lost", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "banto-devices-"));
+  const mine = openLocal(dir, true);
+  const site = await serve(mine, { every: 1e8 });
+  const secret = "recover-me-0123456789";
+  const go = async (body: unknown, agent = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0)") => {
+    const res = await fetch(`${site.url}/join`, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": agent }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const add = async (key: string, by = device(site.url), agent?: string, apart = false) => go({ key, passkey: { ...by.create((await go({ key })).body.challenge), apart } }, agent);
+  try {
+    const first = device(site.url);
+    const { another } = (await add(localKeys(dir).invite, first)).body;
+    assert.equal((await go({ another: true, passkey: device(site.url).get(another) })).status, 401, "only a registered device");
+    const { url } = (await go({ another: true, passkey: first.get(another) })).body;
+    assert.equal((await go({ another: true, passkey: first.get(another) })).status, 401, "once");
+    const second = await add(url.split("#")[1], undefined, "Mozilla/5.0 (Macintosh)", true);
+    assert.equal(second.body.another, undefined, "suggested only for the second");
+    const labels = () => mine.shop.db.all("SELECT label FROM passkeys ORDER BY rowid").map((r) => r.label);
+    assert.deepEqual(labels(), ["iPhone", "phone or security key, added on Mac"]);
+
+    // Everything is lost. Without the setting, a guess does nothing.
+    assert.equal((await go({ key: secret })).status, 401);
+    process.env.BANTO_RECOVER = secret;
+    assert.equal((await go({ key: `${secret}x` })).status, 401);
+    assert.equal((await add(secret, undefined, "Mozilla/5.0 (Windows NT 10.0)")).status, 200);
+    assert.deepEqual(labels()[2], "Windows");
+    assert.match((await go({ key: secret })).body.error.message, /already used/);
+    assert.equal((await fetch(`${site.url}/api/describe`, { method: "POST", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" }, body: "{}" })).status, 401, "it opens nothing else");
+  } finally {
+    delete process.env.BANTO_RECOVER;
+    await site.stop();
+    mine.close();
+    rmSync(dir, { recursive: true });
+  }
 });

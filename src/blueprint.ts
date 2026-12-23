@@ -181,9 +181,11 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       for (const [verb, ask] of Object.entries(c.ask)) if (ask !== true && typeof ask !== "string") bad(`${at}.ask.${verb}`, "must be true or an expression");
     fieldsShape(`${at}.fields`, c.fields, "collection");
     checksShape(`${at}.rules`, c.rules);
-    c.unique?.forEach((set, i) => {
+    c.unique?.forEach((entry, i) => {
+      if (!Array.isArray(entry) && !shape(`${at}.unique[${i}]`, entry, { fields: "array", where: "string", message: "string" }, ["fields"])) return;
+      const set = Array.isArray(entry) ? entry : entry.fields;
       if (!Array.isArray(set) || !set.length || set.some((f) => !c.fields[f] || isComputed(c.fields[f]!)))
-        bad(`${at}.unique[${i}]`, "must be an array of this collection's field names");
+        bad(`${at}.unique[${i}]`, "must be an array of this collection's field names, or { fields, where, message }");
     });
     if (Array.isArray(c.noOverlap)) c.noOverlap.forEach((rule, i) => {
       const path = `${at}.noOverlap[${i}]`;
@@ -359,6 +361,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (isComputed(field)) attempt(`${at}.fields.${f}`, f, row(name));
     }
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
+    c.unique?.forEach((u, i) => { if (!Array.isArray(u) && u.where) attempt(`${at}.unique[${i}].where`, u.where, row(name)); });
     c.noOverlap?.forEach((rule, i) => { if (rule.where) attempt(`${at}.noOverlap[${i}].where`, rule.where, row(name)); });
     for (const [verb, ask] of Object.entries(c.ask ?? {}))
       if (typeof ask === "string") attempt(`${at}.ask.${verb}`, ask, { vars: { actor: someone, before: beforeVar(c, null) }, ...row(name) });

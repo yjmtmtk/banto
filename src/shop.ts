@@ -47,6 +47,7 @@ import {
   type Row,
   type Step,
   SYSTEM_FIELDS,
+  type Unique,
   type Verb,
 } from "./types.ts";
 
@@ -1182,18 +1183,24 @@ export class Shop {
         if (answer !== 1)
           fail("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`);
       });
-      const uniques = [
-        ...Object.entries(def.fields).filter(([, f]) => f.unique).map(([name]) => [name]),
-        ...(def.unique ?? []),
+      const uniques: Unique[] = [
+        ...Object.entries(def.fields).filter(([, f]) => f.unique).map(([name]) => ({ fields: [name] })),
+        ...(def.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)),
       ];
-      for (const set of uniques) {
+      for (const { fields: set, where: only, message } of uniques) {
         const values = set.map((name) => row.data[name] ?? null);
         if (values.some((v) => v === null || v === "")) continue;
+        const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" } });
+        if (only && this.evaluate([only], make, { collection, id })[0] !== 1) continue;
         const params = new Params();
         const where = set.map((name, n) => `${column("r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
         const clash = this.query(
-          `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where} AND r.id != ${params.add(id)} LIMIT 1`, params);
-        if (clash.length) fail("refused", `${collection} already has a record with ${set.map((name, n) => `${name} ${JSON.stringify(values[n])}`).join(" and ")}`, "Use another value.");
+          `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where} AND r.id != ${params.add(id)}${only ? ` AND (${compile(only, make(params))})` : ""} LIMIT 1`, params);
+        if (clash.length) {
+          const speak = voice(tx.actor.kind === "public" ? tx.actor.lang : "en");
+          const same = set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma"));
+          fail("refused", message ?? speak.t("taken", { what: def.label ?? collection, fields: same }), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`);
+        }
       }
       if (written.has(key)) for (const rule of def.noOverlap ?? []) this.assertApart(tx, collection, id, row.data, rule);
     }
@@ -1367,9 +1374,11 @@ export class Shop {
     const asks = rows.map((r) => this.readAsk(String(r.id))!).flatMap((ask) => {
       const decides = this.mayDecide(actor, ask);
       if (!decides && ask.actor.id !== actor.id && !this.runsShop(actor)) return [];
-      const { basis: _, actor: by, preview, proof, ...rest } = ask;
+      const { basis: _, actor: by, preview, proof, input, ...rest } = ask;
       return [{
         ...rest,
+        // The changes say it already, in fewer words than a whole blueprint.
+        ...(ask.op === "apply" ? {} : { input }),
         ...(proof ? { proof } : {}),
         by: { id: by.id, name: by.name, kind: by.kind, ...(by.kind === "agent" && by.app ? { via: by.app } : {}) },
         ...(decides || this.runsShop(actor) ? { changes: preview, names: this.namesIn(preview) } : {}),
@@ -2459,9 +2468,14 @@ export class Shop {
     };
   }
 
-  /** The first blueprint of an empty shop goes through: there is nothing to protect yet. */
+  /**
+   * While a shop is being set up there is nothing to protect, and nobody could answer: no record was ever written, and no device
+   * is registered. Until then the blueprint changes freely, except for how a person confirms, which someone asked for.
+   */
   private needsOwner(changes: Change[]) {
-    return this.rev > 0 && changes.some((c) => c.careful);
+    if (this.rev === 0 || !changes.some((c) => c.careful)) return false;
+    const used = this.db.all("SELECT 1 FROM journal WHERE collection IS NOT NULL LIMIT 1").length || this.db.all("SELECT 1 FROM passkeys LIMIT 1").length;
+    return !!used || loosensProof(changes);
   }
 
   apply(actor: Actor, input: Data, options: WriteOptions) {
@@ -2681,6 +2695,19 @@ export class Shop {
     const row = this.db.all("SELECT member, public_key FROM passkeys WHERE id = ? AND site = ?", id, site)[0];
     const actor = row ? this.member(String(row.member)) : null;
     return row && actor ? { publicKey: String(row.public_key), actor } : null;
+  }
+
+  passkeysOf(member: string, site: string): number {
+    return Number(this.db.all("SELECT count(*) n FROM passkeys WHERE member = ? AND site = ?", member, site)[0]!.n);
+  }
+
+  /** Whoever runs the server can let the owner back in, by setting a secret there. Each secret works once. */
+  recovering(secret: string): Actor {
+    if (this.db.all("SELECT 1 FROM meta WHERE key = 'recovered' AND value = ?", sha256(secret)).length) failTo("recovered", "unauthorized", "This recovery secret was already used");
+    return this.member(String(this.db.all("SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1")[0]?.id)) ?? fail("refused", "This shop is not open yet");
+  }
+  recovered(secret: string) {
+    this.db.all("INSERT INTO meta(key,value) VALUES('recovered',?1) ON CONFLICT(key) DO UPDATE SET value = ?1", sha256(secret));
   }
 
   hasPasskeys(site: string) {

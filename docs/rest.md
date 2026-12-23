@@ -34,7 +34,7 @@ const { records, next } = await banto("find", { collection: "news" });
 | Status | `error.code` | What to do |
 |---|---|---|
 | 200 | | Done |
-| 202 | | `asked`: a person decides at `asked.url` first. Do not send it again. `asks` with the id says how it went |
+| 202 | | `asked`: a person decides at `asked.url` first. Do not send it again. `asks` with `id` and `wait: 45` answers as soon as they decide |
 | 422 | `invalid` | The input is wrong. `details` names each field |
 | 401, 403 | `unauthorized`, `forbidden` | The key or its role does not allow it |
 | 404 | `not_found` | Not there, or not for you |

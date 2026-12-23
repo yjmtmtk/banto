@@ -12,7 +12,7 @@ import { moment, view } from "./view.ts";
 /**
  * Where a person decides. There is no admin screen: only one confirmation at a time, and registering a device.
  *
- * The person is checked with the passkey on their device (Face ID, a fingerprint). The signature is tied to
+ * The person is checked with the passkey on their device (Face ID, a fingerprint, a PIN, a security key). The signature is tied to
  * which request they answered and how, so an AI that only knows the link, or a signature made for
  * another answer, cannot decide anything. This holds whatever page asks for it.
  */
@@ -73,7 +73,13 @@ export function proven(shop: Shop, url: URL, purpose: string, passkey: unknown, 
   return known.actor;
 }
 
-function register(shop: Shop, url: URL, secret: string, member: Actor, passkey: Data) {
+/** What to call a device in the list of members, so that the right one can be stopped when it is lost. */
+function deviceName(agent: string, apart: boolean): string {
+  const found = [[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows"], [/Macintosh/, "Mac"], [/CrOS/, "Chromebook"], [/Linux/, "Linux"]].find(([test]) => (test as RegExp).test(agent))?.[1] as string | undefined;
+  return apart ? `phone or security key${found ? `, added on ${found}` : ""}` : (found ?? "device");
+}
+
+function register(shop: Shop, url: URL, secret: string, member: Actor, passkey: Data, agent: string) {
   const { authData } = inspect(shop, url, [url.origin], `join:${member.id}`, "webauthn.create", passkey);
   const id = String(passkey.id);
   const length = authData.length > 55 ? authData.readUInt16BE(53) : 0;
@@ -84,7 +90,7 @@ function register(shop: Shop, url: URL, secret: string, member: Actor, passkey: 
   } catch {
     failTo("device", "invalid", "This kind of key is not supported");
   }
-  return shop.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: "device" }, secret);
+  return shop.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: deviceName(agent, passkey.apart === true) }, secret);
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -112,7 +118,7 @@ function shown(shop: Shop, url: URL, id: string, person: Actor | null, speak: Vo
   };
 }
 
-export async function handlePerson(shop: Shop, request: Request, url: URL, read: () => Promise<unknown>, pages: Pages): Promise<Response | null> {
+export async function handlePerson(shop: Shop, request: Request, url: URL, read: () => Promise<unknown>, pages: Pages, recover?: string): Promise<Response | null> {
   const path = url.pathname;
   const get = request.method === "GET";
   if (path === "/person.js" && get) return script(PERSON);
@@ -147,11 +153,21 @@ export async function handlePerson(shop: Shop, request: Request, url: URL, read:
 
   async function join() {
     const input = (await read()) as Data;
+    // The device that was just registered makes the link for the second one.
+    if (input.another === true) {
+      const person = proven(shop, url, "another", input.passkey);
+      return { url: `${url.origin}/join#${shop.newKey(person.id, "second device", "join", 3).key}` };
+    }
     const secret = String(input.key ?? "");
-    const { actor, scope } = shop.authenticate(secret);
+    const lost = recover && recover.length >= 16 && sha256(secret) === sha256(recover);
+    const { actor, scope } = lost ? { actor: shop.recovering(secret), scope: "all" } : shop.authenticate(secret);
     if (actor.kind !== "person" || !["all", "join"].includes(scope)) return failTo("joinPerson", "forbidden", "Only a person's key or an invitation can register a device");
     shop.speaks(actor.id, accept);
-    if (input.passkey) return register(shop, url, secret, actor, input.passkey as Data);
+    if (input.passkey) {
+      const done = register(shop, url, secret, actor, input.passkey as Data, request.headers.get("User-Agent") ?? "");
+      if (lost) shop.recovered(secret);
+      return { ...done, ...(shop.passkeysOf(actor.id, url.hostname) === 1 ? { another: challenge(shop, "another") } : {}) };
+    }
     return { name: actor.name, shop: shop.blueprint.name, user: digest(`${url.hostname}:${actor.id}`).toString("base64url"), challenge: challenge(shop, `join:${actor.id}`) };
   }
 

@@ -11,9 +11,9 @@ import { PART, partSize } from "./files.ts";
 import { handle } from "./http.ts";
 import { newId } from "./ids.ts";
 import { handleMcp } from "./mcp.ts";
-import { loggedIn, login, logout, shopsKnown, shopUrl } from "./login.ts";
-import { hasLocal, localKeys, openLocal, serve } from "./node.ts";
-import { STANDARD, waits } from "./ops.ts";
+import { loggedIn, login, WAIT, logout, shopsKnown, shopUrl } from "./login.ts";
+import { hasLocal, type LocalShop, localKeys, openLocal, serve } from "./node.ts";
+import { STANDARD, WAIT_MAX, waits } from "./ops.ts";
 import type { Data, Field } from "./types.ts";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -41,8 +41,11 @@ Use
   banto <action in the blueprint> <id> refund=30
   banto summarize bookings --group "month(createdAt)" --measures '{"guests":"sum(seats)"}'
 
-Decide as a person (with the owner's key)
+When something waits for a person
+  banto wait <id>                shows the page if the shop is here, and returns as soon as they decide
   banto asks                     what is waiting
+
+Decide as a person (with the owner's key)
   banto approve <id> --owner     approve
   banto decline <id> --owner     decline
 
@@ -63,7 +66,8 @@ Files: banto upload film.mp4     any size; after a stop, run it again to go on (
 Which shop
   In the folder of a shop, that shop, with the key of banto, the AI. --owner uses the owner's key.
   Elsewhere, a shop you logged in to:
-    banto login shop.example.com     a person says yes with Face ID or a fingerprint; no key is copied
+    banto login shop.example.com     gives a link a person says yes on; no key is copied
+    banto login shop.example.com --wait   returns as soon as they have
     banto logout [shop.example.com]  ends it
   --shop <url> chooses one, also inside a folder.
   For programs without a person: BANTO_URL and BANTO_KEY.
@@ -87,7 +91,8 @@ function parseArgs(argv: string[]): Parsed {
     if (long || arg === "-m" || arg === "-h") {
       const name = arg === "-m" ? "reason" : arg === "-h" ? "help" : long![1]!;
       if (long?.[2] !== undefined) out.flags[name] = long[2];
-      else if (SWITCHES.has(name)) out.flags[name] = true;
+      // asks takes a number of seconds here, login takes nothing.
+      else if (SWITCHES.has(name) || (name === "wait" && !/^\d+$/.test(argv[i + 1] ?? ""))) out.flags[name] = true;
       else if (argv[i + 1] === undefined) fail("invalid", `${arg} needs a value`);
       else out.flags[name] = argv[++i]!;
       continue;
@@ -146,7 +151,7 @@ function tellAi(folder: string, server: Data): boolean {
 }
 
 /** A shop here and a shop far away are both used through HTTP, so both go through the same checks. */
-function connect(folder: string, owner: boolean, shop?: string): { request: Request_; key: string; close: () => void; url: string } {
+function connect(folder: string, owner: boolean, shop?: string): { request: Request_; key: string; close: () => void; url: string; local?: LocalShop } {
   const { BANTO_URL, BANTO_KEY, BANTO_OWNER_KEY } = process.env;
   const named = shop ?? BANTO_URL;
   const url = named ? shopUrl(named) : null;
@@ -160,7 +165,7 @@ function connect(folder: string, owner: boolean, shop?: string): { request: Requ
   const local = openLocal(folder);
   const own = localKeys(folder)[owner ? "owner" : "banto"];
   return {
-    url: LOCAL, key: own, close: local.close,
+    url: LOCAL, key: own, close: local.close, local,
     request: (path, init) =>
       handle(new Request(`http://localhost:8787${path}`, { ...init, headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${own}` } }), local),
   };
@@ -324,11 +329,15 @@ async function main(argv: string[]) {
   All commands        ${BANTO} help
 
 There is no admin screen. Ask the AI you connect.
-Once a device is registered, you answer the AI's confirmations with a fingerprint or face. The link works once, within 3 days.
+Once a device is registered, you answer the AI's confirmations by unlocking it. Only what you asked to confirm, and what cannot be undone, needs that. The link works once, within 3 days.
 The keys of the owner and banto are in .banto/keys.json (git ignores it).`);
   }
 
-  if (command === "login") return print(await login(shopUrl(rest[0] ?? fail("invalid", "The URL of the shop is needed")), BANTO, print));
+  if (command === "login") {
+    const done = await login(shopUrl(rest[0] ?? fail("invalid", "The URL of the shop is needed")), BANTO, print, flags.wait === true);
+    if (!done) process.exitCode = 2;
+    return done ? print(done) : undefined;
+  }
   if (command === "logout") {
     const known = shopsKnown();
     if (!rest[0] && known.length !== 1) return known.length ? fail("invalid", "Say which shop", known.join(", ")) : print("Not logged in to any shop");
@@ -361,7 +370,7 @@ ${out.keys ? `
   Connect an AI       ${out.url}/mcp (claude.ai, ChatGPT and others take this as a connector)${told ? `
   Claude Code         claude, in this folder. .mcp.json now points to the shop online` : ""}
 
-Register your phone first. The link works once, within 3 days, and then Face ID or a fingerprint is all you need.
+Register your phone first. The link works once, within 3 days, and then unlocking the phone is all you need. Then register a second device, in case you lose it.
 The keys are in .banto/${temporary ? "cloudflare-trial" : "cloudflare"}/place.json, in case you lose the device.` : ""}${out.moved ? `
 Everything in the shop on this computer was copied. From now on use the one online: changes in one do not reach the other.` : ""}${out.files ? "" : `
 Files cannot be sent yet. ${temporary ? "A shop without an account has no place for them." : "Turn on R2 in the Cloudflare dashboard, or set up another store (docs/files.md), and run banto deploy again."}`}${lost.length ? `
@@ -461,6 +470,19 @@ Ctrl+C stops it`);
       const keys = await api(shop.request, "open", {});
       return print({ ...keys, message: "Shown only now. Open join on your phone to answer the AI's confirmations there. owner is your own key, to keep in case you lose the device. banto is the key for an AI or a program." });
     }
+    if (command === "wait") {
+      const id = rest[0] ?? fail("invalid", "The id of the request is needed", "It is in asked.id of the answer, and in asks.");
+      // The page of a shop on this computer has to be there while the person decides.
+      const window = shop.local ? await serve(shop.local, { port: 8787 }).catch(() => null) : null;
+      const until = Date.now() + WAIT;
+      let ask: Data;
+      do ask = ((await api(shop.request, "asks", { id, wait: Math.max(1, Math.min(WAIT_MAX, Math.ceil((until - Date.now()) / 1000))) })) as { asks: Data[] }).asks[0]!;
+      while (ask.state === "waiting" && Date.now() < until);
+      await window?.stop();
+      process.exitCode = ask.state === "approved" ? 0 : ask.state === "waiting" ? 2 : 1;
+      return print({ id, state: ask.state, ...(ask.note ? { note: ask.note } : {}), ...(ask.result ? { result: ask.result } : {}),
+        message: ask.state === "approved" ? "It has run. Go on with the work." : ask.state === "waiting" ? "Nobody has decided yet. The link still works. Run it again." : "Nothing changed." });
+    }
     if (command === "export") {
       const path = rest[0] ?? "banto-export.json";
       const { files, lost } = await exportTo(shop.request, path);
@@ -503,7 +525,11 @@ Ctrl+C stops it`);
     }
     const result = await api(shop.request, name, input);
     print(typeof result.guide === "string" ? result.guide : result);
-    if (result.asked && shop.url === LOCAL) console.error(`The link opens on this computer while the shop is running: ${BANTO} serve --dir ${folder}`);
+    if (result.asked) {
+      // Nothing happened yet, so whoever chains commands must not go on.
+      process.exitCode = 2;
+      console.error(`Show the person this link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${BANTO} wait ${(result.asked as Data).id}${shop.local ? ` --dir ${folder}` : ` --shop ${shop.url}`}${shop.local ? "\nThe link opens on this computer, while that command runs." : ""}`);
+    }
   } finally {
     shop.close();
   }

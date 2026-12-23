@@ -44,7 +44,8 @@ export interface Collection {
   description?: string;
   fields: Record<string, Field>;
   rules?: Check[];
-  unique?: string[][];
+  /** Fields that together may not repeat, or the same with a condition and words of its own. */
+  unique?: (string[] | Unique)[];
   /** Two records with the same values in by may not take the same time. */
   noOverlap?: NoOverlap[];
   sort?: string;
@@ -52,6 +53,11 @@ export interface Collection {
   ask?: Partial<Record<"create" | "update" | "delete", true | string>>;
   /** true asks for the person's device at every confirmation. */
   faceId?: boolean;
+}
+export interface Unique {
+  fields: string[];
+  where?: string;
+  message?: string;
 }
 export interface NoOverlap {
   by?: string[];

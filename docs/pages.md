@@ -58,7 +58,7 @@ export const PAGES: Pages = {
   const request = await open(location.href);
   document.querySelector("h1").textContent = request.view.title;
   document.querySelector("button").onclick = async () => {
-    await request.approve();           // asks for Face ID, then answers
+    await request.approve();           // the device checks the person, then answers
     location.reload();
   };
 </script>
@@ -107,3 +107,19 @@ A passkey belongs to the shop's host name. That decides what works:
 | In a native app | Open the link in the system browser. Native passkey APIs have not been tried |
 
 Another site also needs the shop on `https` and the standard port, because browsers read `https://<shop>/.well-known/webauthn` (Banto serves it). Chrome uses at most five different site names from that list. Registering a device always happens on the shop's own page.
+
+## Which devices work
+
+Any device with a screen lock and a current browser: Face ID, a fingerprint, Windows Hello, or a PIN or pattern. A computer without one can use a phone: the browser shows a QR code. A security key with a PIN works too. The shop never sees a face, a fingerprint or a PIN, only a signature the device makes.
+
+Where it cannot work, such as a page opened inside another app, the page says so and gives the link to open elsewhere.
+
+## When a device is lost
+
+Register two devices. The page suggests it right after the first and makes the link. Later, ask the AI "I want to register another device", approve, and open the link there.
+
+1. **You have another registered device.** Ask the AI to stop the lost one, and approve. `members` lists devices by name and date.
+2. **It was the only one.** Open `/join` on a new device and enter the owner's key. It is in `.banto/keys.json` on the computer where you made the shop, or in `.banto/cloudflare/place.json` if you used `banto deploy`. Then stop the lost device.
+3. **The key is gone too.** Whoever runs the server can let the owner back in. Set a secret `BANTO_RECOVER` of 16 or more characters (on Cloudflare: the Worker, Settings, Variables and Secrets), open `/join`, and enter it as the key. It registers one device and then never works again. Remove it afterwards.
+
+Passkeys kept by Apple, Google or a password manager come back by themselves on a new device with the same account.

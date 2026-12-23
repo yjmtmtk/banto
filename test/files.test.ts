@@ -13,7 +13,7 @@ import { fileBlobs, localKeys, openLocal } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import { type Blobs, places, s3 } from "../src/store.ts";
 import type { Actor, Data } from "../src/types.ts";
-import { as, banto, open, owner, preset, refuses } from "./helpers.ts";
+import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 const DAY = 86_400_000;
 const folder = mkdtempSync(join(tmpdir(), "banto-files-"));
@@ -162,6 +162,7 @@ for (const where of ["folder", "S3"])
 
 test("sizes: no limit for members, what the role says for others, and a small one for visitors", async () => {
   const s = studio();
+  inUse(s.shop);
   const TB = 1024 ** 4;
   assert.equal((await s.start("raw.mov", TB / 2)).status, 200);
   assert.ok(partSize(TB / 2) * 10_000 > TB / 2);

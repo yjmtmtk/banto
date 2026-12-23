@@ -10,6 +10,7 @@ interface Env {
   SHOP: DurableObjectNamespace<BantoShop>;
   FILES?: R2Bucket;
   BANTO_SETUP?: string;
+  BANTO_RECOVER?: string;
   /** An S3-compatible store instead of R2, as JSON. See docs/files.md. */
   BANTO_FILES?: string;
   BANTO_FILES_FROM?: string;
@@ -64,6 +65,7 @@ export class BantoShop extends DurableObject<Env> {
       pages: this.pages,
       origin: request.headers.get("CF-Connecting-IP") ?? "",
       ...(this.env.BANTO_SETUP ? { setup: this.env.BANTO_SETUP } : {}),
+      ...(this.env.BANTO_RECOVER ? { recover: this.env.BANTO_RECOVER } : {}),
     });
     await this.wake();
     return response;

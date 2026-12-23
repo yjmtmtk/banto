@@ -16,6 +16,9 @@ export const owner: Actor = { id: "owner", name: "旦那", role: "owner", kind: 
 export const banto: Actor = { id: "banto", name: "番頭", role: "banto", kind: "agent" };
 export const as = (role: string, id = role, kind: Actor["kind"] = "person"): Actor => ({ id, name: id, role, kind });
 
+/** Makes a shop one that is in use: from here on, changes that need a person ask. */
+export const inUse = (shop: Shop) => void shop.db.all("INSERT INTO passkeys(id,member,public_key,site,label,created_at) VALUES('k','owner','','else.where','phone','2026-01-01')");
+
 /** A shop in memory with a clock moved by hand. */
 export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z", plugins: readonly AnyPlugin[] = PLUGINS) {
   const clock = { now: new Date(start) };

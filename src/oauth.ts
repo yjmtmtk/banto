@@ -51,6 +51,9 @@ function read(shop: Shop, kind: string, secret: string): Data | null {
 
 const said = (speak: Voice) => (...args: Parameters<Voice["t"]>) => escape(speak.t(...args));
 
+/** The button to decline comes after the hidden answer of the form. */
+const refuses = (form: URLSearchParams) => form.getAll("decision").at(-1) === "no";
+
 /** Who answered the page: a registered device, or a person's own key. */
 function whose(shop: Shop, url: URL, form: URLSearchParams, purpose: string, accept: string | null): { actor: Actor; passkey: boolean } {
   const passkey = form.get("passkey");
@@ -68,9 +71,9 @@ function permission(shop: Shop, o: { app: string; about: string; action: string;
     `<h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: o.app, shop: shop.blueprint.name })}</p>${o.about}
      <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${o.device && o.chats && shop.sessionMs ? `<li>${t("connectSession", { time: lasting(shop.sessionText, o.speak) })}</li>` : ""}<li>${t("connectDays", { days: lasting(`${KEY_DAYS}d`, o.speak) })}</li></ul>
      <p class="bad" role="alert">${o.notice}</p><form method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes">
-     ${o.device ? `<div class="row"><button type="button" class="go" data-prove="${prove(shop, o.purpose)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
+     ${o.device ? `<div class="row"><button name="decision" value="no">${t("decline")}</button><button type="button" class="go" data-prove="${prove(shop, o.purpose)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
      <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
-     <div class="row"><button${o.device ? "" : ' class="go"'}>${t("connectKey")}</button></div>${o.device ? "</details>" : ""}</form>`,
+     <div class="row">${o.device ? "" : `<button name="decision" value="no">${t("decline")}</button>`}<button${o.device ? "" : ' class="go"'}>${t("connectKey")}</button></div>${o.device ? "</details>" : ""}</form>`,
     { name: "connect", ...(o.target ? { target: o.target } : {}), speak: o.speak, pages: o.pages },
   );
 }
@@ -132,7 +135,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     let notice = "";
     const device = shop.hasPasskeys(url.hostname);
     if (request.method === "POST") {
-      if (form.get("decision") === "no") return back({ error: "access_denied" });
+      if (refuses(form)) return back({ error: "access_denied" });
       try {
         const { actor, passkey } = whose(shop, url, form, `connect:${challenge}`, accept);
         const code = newSecret("code");
@@ -158,7 +161,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     put(shop, "device", secret, { code }, DEVICE_MS);
     put(shop, "ask", code, { name: (form.get("client_name") || "Banto CLI").slice(0, 80) }, DEVICE_MS);
     const at = `${issuer}/oauth/device`;
-    return json({ device_code: secret, user_code: code, verification_uri: at, verification_uri_complete: `${at}?code=${code}`, expires_in: DEVICE_MS / 1000, interval: 3 });
+    return json({ device_code: secret, user_code: code, verification_uri: at, verification_uri_complete: `${at}?code=${code}`, expires_in: DEVICE_MS / 1000, interval: 2 });
   }
   if (path === "/oauth/device" && (request.method === "GET" || request.method === "POST")) {
     const accept = request.headers.get("Accept-Language");
@@ -166,12 +169,18 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     const t = said(speak);
     const code = (url.searchParams.get("code") ?? "").toUpperCase();
     const asked = read(shop, "ask", code);
-    if (!asked || asked.member) return page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t("connectEnded")}</p>`, { status: 404, speak, pages });
+    if (!asked || asked.member || asked.declined) return page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t("connectEnded")}</p>`, { status: 404, speak, pages });
     let notice = "";
     if (request.method === "POST") {
+      const form = new URLSearchParams(await request.text());
+      const settle = (answer: Data) => shop.db.all("UPDATE oauth SET body = ? WHERE id = ? AND kind = 'ask'", JSON.stringify({ ...asked, ...answer }), sha256(code));
+      if (refuses(form)) {
+        settle({ declined: true });
+        return page(speak.t("done_declined"), `<h1>${t("done_declined")}</h1><p>${t("close")}</p>`, { speak, pages });
+      }
       try {
-        const { actor } = whose(shop, url, new URLSearchParams(await request.text()), `connect:${code}`, accept);
-        shop.db.all("UPDATE oauth SET body = ? WHERE id = ? AND kind = 'ask'", JSON.stringify({ ...asked, member: actor.id }), sha256(code));
+        const { actor } = whose(shop, url, form, `connect:${code}`, accept);
+        settle({ member: actor.id });
         return page(speak.t("connectDone"), `<h1>${t("connectDone")}</h1><p>${t("connectGoBack")}</p>`, { speak, pages });
       } catch {
         notice = t("connectFailed");
@@ -195,10 +204,11 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
       const asked = shop.db.tx(() => {
         const code = read(shop, "device", secret)?.code;
         const found = code ? read(shop, "ask", String(code)) : null;
-        if (found?.member) shop.db.all("DELETE FROM oauth WHERE id IN (?, ?)", sha256(secret), sha256(String(code)));
+        if (found?.member || found?.declined) shop.db.all("DELETE FROM oauth WHERE id IN (?, ?)", sha256(secret), sha256(String(code)));
         return found;
       });
       if (!asked) return problem("expired_token", "the code has expired or was used");
+      if (asked.declined) return problem("access_denied", "the person declined");
       if (!asked.member) return problem("authorization_pending", "the person has not answered yet");
       if (!shop.member(String(asked.member))) return problem("invalid_grant", "the member is gone");
       return json({ access_token: shop.newKey(String(asked.member), String(asked.name), "cli", KEY_DAYS).key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
