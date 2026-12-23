@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.21
+
+2026-12-24
+
+- `find` in a step of an action, and the list of a notice, order records that are alike in the way the operation `find` does. With `-createdAt`, the last of several made together comes first.
+- `history` says plainly when someone may read a record but not its history.
+
 ## 0.8.20
 
 2026-12-24
