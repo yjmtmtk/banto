@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.23
+
+2026-12-24
+
+- `undo` and its preview list the notices that already went out with the change, in `alreadyTold`, so that nobody acts on what no longer holds.
+- `messages` always has the link to turn notices on. Until now it was missing where no action sends one, though requests that wait for a person ring the phone too.
+
 ## 0.8.22
 
 2026-12-24
