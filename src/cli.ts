@@ -16,7 +16,7 @@ const HELP = `banto（番頭） AI に任せ、人が決める業務バックエ
 
 はじめる
   banto init [フォルダ] [--preset news|booking|stock|approval]   店を作る
-  banto serve [--port 8787]                                      動かす（画面は /desk）
+  banto serve [--port 8787]                                      動かす
   banto mcp                                                      AI の道具として動かす（stdio）
 
 使う
@@ -125,9 +125,9 @@ function connect(folder: string, owner: boolean): { request: Request_; key: stri
   const local = openLocal(folder);
   const own = localKeys(folder)[owner ? "owner" : "banto"];
   return {
-    url: "http://127.0.0.1:8787", key: own, close: local.close,
+    url: "http://localhost:8787", key: own, close: local.close,
     request: (path, init) =>
-      handle(new Request(`http://127.0.0.1:8787${path}`, { ...init, headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${own}` } }), local),
+      handle(new Request(`http://localhost:8787${path}`, { ...init, headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${own}` } }), local),
   };
 }
 
@@ -168,12 +168,12 @@ async function main(argv: string[]) {
     return print(`店を開きました: ${target}
 
   動かす            banto serve${target === process.cwd() ? "" : ` --dir ${rest[0]}`}
-  帳場を開く        http://127.0.0.1:8787/desk
-  あなたの鍵        ${keys.owner}
-  番頭（AI）の鍵    ${keys.banto}
+  AI をつなぐ       banto mcp${target === process.cwd() ? "" : ` --dir ${rest[0]}`}（つなぐ間は、これだけでも動きます）
+  端末を登録する    http://localhost:8787/join#${keys.invite}
 
-あなたの鍵は、伺いを認められる鍵です。AI には渡さず、番頭の鍵を渡してください。
-どちらも .banto/keys.json に入っています（git には入りません）。`);
+管理画面はありません。つないだ AI に頼んで使います。
+端末を登録しておくと、AI が確認を求めたときに、指紋などで答えられます。登録のリンクは 3 日のうちに 1 度だけ使えます。
+持ち主の鍵と番頭の鍵は .banto/keys.json にあります（git には入りません）。`);
   }
 
   if (command === "serve" || command === "dev") {
@@ -186,7 +186,6 @@ async function main(argv: string[]) {
     });
     return print(`「${local.shop.blueprint.name}」を開けました
 
-  帳場    ${url}/desk
   API     ${url}/api/describe
   MCP     ${url}/mcp
 
@@ -197,6 +196,13 @@ async function main(argv: string[]) {
     const remote = process.env.BANTO_URL ? connect(folder, false) : null;
     const local = remote ? null : openLocal(folder);
     const actor = local ? local.shop.authenticate(localKeys(folder).banto).actor : null;
+    // 承認のページが開けるように、手元の窓口も一緒に開く。もう動いていれば、そちらに任せる。
+    const port = Number(flags.port ?? process.env.PORT ?? 8787);
+    const window = local ? await serve(local, { port }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "EADDRINUSE") throw e;
+      return null;
+    }) : null;
+    if (local) local.shop.base = `http://localhost:${port}`;
     // 標準出力は通信に使うので、記録は標準エラーに出す。
     for await (const line of createInterface({ input: process.stdin })) {
       if (!line.trim()) continue;
@@ -209,7 +215,7 @@ async function main(argv: string[]) {
       }
       try {
         let body: unknown;
-        if (local) body = (await handleMcp(local.shop, actor!, message)).body;
+        if (local) body = (await handleMcp(local.shop, actor!, message, { base: `http://localhost:${port}` })).body;
         else {
           const params = (message.params ?? {}) as Data;
           const version = ((params._meta ?? {}) as Data)["io.modelcontextprotocol/protocolVersion"];
@@ -230,6 +236,7 @@ async function main(argv: string[]) {
         if (message.id != null) console.log(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "番頭につながりません" } }));
       }
     }
+    await window?.stop();
     return local?.close();
   }
 
@@ -247,7 +254,7 @@ async function main(argv: string[]) {
     }
     if (command === "open") {
       const keys = await api(shop.request, "open", {});
-      return print({ ...keys, message: "鍵が表示されるのは、いまだけです。owner は人の鍵、banto は AI に渡す鍵です。" });
+      return print({ ...keys, message: "表示されるのは、いまだけです。スマホなどで join を開くと、その端末で AI からの確認に答えられます。owner は人の鍵（なくしたときの控え）、banto は AI やプログラムに渡す鍵です。" });
     }
     if (command === "export") {
       const { tables } = (await api(shop.request, "dump", {})) as { tables: string[] };

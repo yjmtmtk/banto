@@ -77,6 +77,7 @@
     },
     "adjust": {
       "label": "棚卸しで直す",
+      "ask": "abs(input.counted - stock) > 10",
       "description": "数えた数を counted に入れる。差は自動で計算する。",
       "on": "products",
       "input": { "counted": { "type": "number", "label": "数えた数", "integer": true, "min": 0, "required": true } },
@@ -89,7 +90,7 @@
       "label": "倉庫",
       "description": "入出庫を扱う。棚卸しの差が 10 を超えたら、人に伺う。",
       "can": { "*": "read" },
-      "run": { "receive": true, "ship": true, "return_order": true, "adjust": { "ask": "abs(input.counted - stock) > 10" } }
+      "run": { "receive": true, "ship": true, "return_order": true, "adjust": true }
     },
     "manager": { "label": "責任者", "can": { "*": true }, "run": { "*": true }, "approve": true, "journal": true, "undo": true }
   }

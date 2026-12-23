@@ -37,7 +37,7 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
         ...(a.on ? { on: a.on } : {}),
         ...(a.input ? { input: Object.fromEntries(Object.entries(a.input).map(([n, f]) => [n, short(f)])) } : {}),
         ...(a.require?.length ? { requires: a.require.map((r) => r.message) } : {}),
-        ...(grant.ask ? { ask: grant.ask } : {}),
+        ...(grant.ask || a.ask ? { ask: [grant.ask, a.ask].filter(Boolean).length > 1 ? [grant.ask, a.ask] : (grant.ask ?? a.ask) } : {}),
       }]];
     }),
   );

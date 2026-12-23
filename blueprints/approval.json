@@ -44,6 +44,7 @@
     },
     "pay": {
       "label": "支払い済みにする",
+      "ask": "amount > 50000",
       "on": "expenses",
       "require": [{ "check": "state == 'approved'", "message": "承認されていません" }],
       "steps": [{ "set": { "state": "paid", "paidOn": "=today()" } }]
@@ -73,7 +74,7 @@
       "label": "経理（AI も可）",
       "description": "承認済みの経費を支払う。5 万円を超える支払いは、人に伺う。",
       "can": { "expenses": { "read": { "where": "state in ['approved', 'paid']" } } },
-      "run": { "pay": { "ask": "amount > 50000" } }
+      "run": { "pay": true }
     }
   }
 }

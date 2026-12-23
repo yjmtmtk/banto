@@ -1,9 +1,10 @@
-import { DESK, DESK_SCRIPT, EMBED } from "./assets.gen.ts";
+import { EMBED } from "./assets.gen.ts";
 import { BantoError, fail } from "./errors.ts";
 import { newId, sha256 } from "./ids.ts";
 import { type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
-import { available, call } from "./ops.ts";
+import { available, call, linked } from "./ops.ts";
+import { handlePerson } from "./person.ts";
 import { PUBLIC, type Shop } from "./shop.ts";
 import type { Actor, Data } from "./types.ts";
 
@@ -26,7 +27,7 @@ const JSON_MAX = 2 * 1024 * 1024;
 const LOAD_MAX = 64 * 1024 * 1024;
 const FILE_MAX = 20 * 1024 * 1024;
 /** GET で呼べる操作。どれも何も変えない。 */
-const SAFE = new Set(["describe", "find", "get", "summarize", "asks", "journal", "blueprint", "members", "messages"]);
+const SAFE = new Set(["describe", "find", "get", "summarize", "asks", "journal", "blueprint", "members", "messages", "file_link"]);
 /** ブラウザがその場で開いてよい種類。HTML や SVG は、店のページの権限で動いてしまうので開かせない。 */
 const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|audio\/|video\/|text\/plain)/;
 
@@ -123,18 +124,14 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
 async function route(request: Request, url: URL, { shop, blobs, origin, setup }: Backend): Promise<Response> {
   const path = url.pathname;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-  if (path === "/" && request.method === "GET") return Response.redirect(`${url.origin}/desk`, 302);
+  if (path === "/" && request.method === "GET")
+    return new Response(`${shop.blueprint.name}\n\nここは Banto（番頭）の店です。管理画面はありません。AI からつないで、会話で使います。\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   if (path === "/health") return json({ ok: true });
-  if (path === "/desk" && request.method === "GET")
-    return new Response(DESK, {
-      headers: {
-        "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; script-src '${DESK_SCRIPT}'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-      },
-    });
   if (path === "/banto.js" && request.method === "GET")
     return new Response(EMBED, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=300", ...CORS } });
 
+  const person = await handlePerson(shop, request, url, () => readJson(request, 64 * 1024));
+  if (person) return person;
   const oauth = await handleOauth(shop, request, url);
   if (oauth) return oauth;
 
@@ -142,9 +139,12 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup }:
   const key = header?.startsWith("Bearer ") ? header.slice(7).trim() : null;
   if (path === "/api/open" && request.method === "POST") {
     if (!setup || setup.length < 16 || !key || sha256(key) !== sha256(setup)) fail("unauthorized", "合言葉が違います");
-    return json(shop.open());
+    const { invite, ...keys } = shop.open();
+    return json({ ...keys, join: `${url.origin}/join#${invite}` });
   }
   const known = key ? shop.authenticate(key) : null;
+  if (known?.scope === "join") fail("forbidden", "これは招待です。/join で端末を登録するためにだけ使えます");
+  if (known) shop.base = url.origin;
   if (header && !known) fail("unauthorized", "Authorization: Bearer <鍵> の形で送ってください");
 
   const upload = async (actor: Actor, name: string, type: string, read: () => Promise<Uint8Array>) => {
@@ -164,7 +164,7 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup }:
     if (from && local(url.hostname) && !(URL.canParse(from) && local(new URL(from).hostname))) return json({ error: { code: "forbidden", message: "この Origin からは使えません" } }, 403);
     if (!known) return fail("unauthorized", "鍵が必要です");
     const extras: Extras = {
-      askUrl: (id) => `${url.origin}/desk#${id}`,
+      base: url.origin,
       ...(blobs ? {
         upload: (actor: Actor, input: Data) => {
           const { name, type, text, base64 } = input as Record<string, unknown>;
@@ -181,20 +181,21 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup }:
   // OAuth で渡した鍵は AI の窓口専用。人として振る舞える API には入れない。
   if (known && known.scope !== "all") fail("forbidden", "この鍵は MCP 専用です");
   const actor: Actor = known?.actor ?? { ...PUBLIC, ...(origin ? { origin } : {}) };
-  if (!known && !shop.role(actor)) fail("unauthorized", "鍵が必要です", "Authorization: Bearer <鍵> を付けてください。");
+  const file = request.method === "GET" ? /^\/files\/([\w-]+)$/.exec(path) : null;
+  const signed = file ? url.searchParams.get("sign") : null;
+  if (!known && !signed && !shop.role(actor)) fail("unauthorized", "鍵が必要です", "Authorization: Bearer <鍵> を付けてください。");
 
   if (path === "/api/files" && request.method === "POST")
     return json(await upload(actor, url.searchParams.get("name") ?? "file", request.headers.get("Content-Type") ?? "", () => readBody(request, FILE_MAX)));
-  const file = /^\/files\/([\w-]+)$/.exec(path);
-  if (file && request.method === "GET") {
-    const info = shop.file(actor, file[1]!);
+  if (file) {
+    const info = signed ? shop.linkedFile(file[1]!, Number(url.searchParams.get("until")), signed) : shop.file(actor, file[1]!);
     const body = await blobs?.get(info.id);
     if (!body) return fail("not_found", "ファイルの中身が見つかりません");
     return new Response(body as BodyInit, {
       headers: {
         "Content-Type": info.type, "Content-Length": String(info.size), "X-Content-Type-Options": "nosniff",
         "Content-Disposition": `${INLINE.test(info.type) ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(info.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
-        "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": known ? "private, no-store" : "public, max-age=60",
+        "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": known || signed ? "private, no-store" : "public, max-age=60",
         "Cross-Origin-Resource-Policy": "cross-origin", ...CORS,
       },
     });
@@ -206,9 +207,7 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup }:
   if (request.method !== "GET" && request.method !== "POST") return json({ error: { code: "invalid", message: "GET か POST で送ってください" } }, 405, { Allow: "GET, POST" });
   const input = request.method === "GET" ? fromQuery(shop, actor, op, url.searchParams) : await readJson(request, op === "load" ? LOAD_MAX : JSON_MAX);
   const result = call(shop, actor, op, input) as Data;
-  const asked = result.asked as Data | undefined;
-  if (asked) return json({ ...result, asked: { ...asked, url: `${url.origin}/desk#${String(asked.id)}` } }, 202);
-  return json(result, 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
+  return json(linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
 }
 
 /** 溜まった通知を送り、消してよいファイルを片付ける。動かす側が、定期的に呼ぶ。 */

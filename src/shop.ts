@@ -1,4 +1,6 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import {
+  ASK,
   canonical,
   type Change,
   diff,
@@ -113,6 +115,8 @@ export class Shop {
     this.db = db;
     this.clock = clock;
     createSystem(db);
+    // 索引の作り方は版で変わる。新しい版で開いたときに、足りない索引を足す。
+    if (this.rev) db.tx(() => createCollections(db, this.blueprint));
   }
 
   // ---- 設計図 ----
@@ -160,7 +164,7 @@ export class Shop {
 
   grant(actor: Actor, collection: string, verb: Verb): Grant | null {
     if (this.isOwner(actor)) return {};
-    if (actor.role === "banto") return verb === "delete" ? { ask: true } : {};
+    if (actor.role === "banto") return {};
     const can = this.role(actor)?.can ?? {};
     const grants = Object.hasOwn(can, collection) ? can[collection] : can["*"];
     if (grants === undefined || typeof grants === "boolean") return grants ? {} : null;
@@ -493,7 +497,7 @@ export class Shop {
           id, tx.now.toISOString(), JSON.stringify(who), op, JSON.stringify([...tx.subjects]), JSON.stringify(input),
           tx.reason, JSON.stringify(tx.asks), JSON.stringify(changes), JSON.stringify(basis),
         );
-        this.enqueue({ ...tx, events: [{ event: "ask.create" }] }, { ask: id, op, reason: tx.reason, why: tx.asks });
+        this.enqueue({ ...tx, events: [{ event: "ask.create" }] }, { id, url: `${this.base}/ask/${id}`, title: this.opName(op), reason: tx.reason });
         const response = {
           asked: { id, why: tx.asks },
           message: "まだ何も変えていません。人の承認を待っています。承認されると、この内容で実行されます。",
@@ -804,6 +808,9 @@ export class Shop {
     for (const rule of action.require ?? [])
       if (this.evaluate([rule.check], make(), record)[0] !== 1) fail("refused", rule.message, `条件: ${rule.check}`);
     this.maybeAsk(tx, grant, action.label ?? name, make(), record);
+    // 操作そのものに付いた承認の条件は、番頭にも効く。自分で承認できる人が行うなら、改めて聞かない。
+    if (action.ask && tx.actor.kind !== "system" && !this.approves(tx.actor, [name]))
+      this.maybeAsk(tx, { ask: action.ask }, action.label ?? name, make(), record);
 
     const made: Record<string, Data> = {};
     action.steps.forEach((step, i) => {
@@ -980,11 +987,43 @@ export class Shop {
    * 自分の依頼を自分で認めることもできない。ただし、自分の AI が代わりに出した依頼は、本人が認めてよい。
    */
   private mayDecide(actor: Actor, ask: AskRow): boolean {
+    if (actor.role !== "owner" && ask.actor.id === actor.id && ask.actor.kind === "person") return false;
+    return this.approves(actor, ask.subject);
+  }
+
+  private approves(actor: Actor, subject: string[]): boolean {
     if (actor.kind !== "person") return false;
     if (actor.role === "owner") return true;
-    if (ask.actor.id === actor.id && ask.actor.kind === "person") return false;
     const approve = this.role(actor)?.approve;
-    return approve === true || (Array.isArray(approve) && ask.subject.length > 0 && ask.subject.every((s) => approve.includes(s)));
+    return approve === true || (Array.isArray(approve) && subject.length > 0 && subject.every((s) => approve.includes(s)));
+  }
+
+  /** 承認のページに出す 1 件。person がなければ、頼んだ側に見せてよい範囲だけを返し、隠した分があることを伝える。 */
+  slip(id: string, person: Actor | null) {
+    const ask = this.readAsk(id);
+    if (!ask) return fail("not_found", "この伺いは見つかりません");
+    const full = person !== null && this.mayDecide(person, ask);
+    if (person && !full) return fail("forbidden", "この伺いは、あなたには決められません");
+    const by = ask.actor.kind === "public" ? ask.actor : (this.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
+    const seen = full || this.runsShop({ ...by, role: ask.actor.role }) ? ask.preview : ask.preview.map((c) => this.previewFor(by, c));
+    const bp = this.blueprint;
+    const words: Record<string, Data> = {};
+    for (const c of ask.preview) {
+      const def = bp.collections[String(c.collection)];
+      if (def) words[String(c.collection)] = { label: def.label ?? c.collection, fields: Object.fromEntries(Object.entries(def.fields).map(([n, f]) => [n, { label: f.label ?? n, type: f.type, ...(f.type === "select" && f.labels ? { labels: f.labels } : {}) }])) };
+    }
+    return {
+      id: ask.id, state: ask.state, at: ask.at, title: this.opName(ask.op), reason: ask.reason,
+      by: { name: ask.actor.name, kind: ask.actor.kind }, shop: { name: bp.name, timezone: this.zone },
+      ...(ask.state === "waiting" ? { changes: seen, names: this.namesIn(seen), words } : {}),
+      hidden: !full && canonical(seen) !== canonical(ask.preview),
+      ...(ask.state === "failed" ? { problem: ((ask.result as Data).error as Data).message } : {}),
+    };
+  }
+
+  private opName(op: string): string {
+    if (op.startsWith("run.")) return this.blueprint.actions?.[op.slice(4)]?.label ?? op.slice(4);
+    return { create: "作成", update: "変更", delete: "削除", undo: "取り消し", purge: "完全に消去", apply: "設計図の変更", save_member: "メンバーの登録", invite: "人を招く", issue_key: "鍵を作る", revoke_key: "鍵を止める" }[op] ?? op;
   }
 
   asks(actor: Actor, input: Data) {
@@ -1040,7 +1079,9 @@ export class Shop {
         this.settle(tx);
         this.assertSame(ask, tx);
         this.commit(tx);
-        settle("approved", { ...result, tx: tx.id });
+        // 新しい鍵は、認めた人にだけ、この 1 度だけ見せる。頼んだ AI が後で読める場所には残さない。
+        const { key, ...rest } = result;
+        settle("approved", { ...rest, tx: tx.id });
         return { ask: id, state: "approved", result: { ...result, tx: tx.id } };
       });
     } catch (e) {
@@ -1083,6 +1124,14 @@ export class Shop {
         return this.revert(tx, input.tx as string);
       case "purge":
         return this.erase(tx, collection, input.id as string);
+      case "save_member":
+        return this.keepMember(tx, input);
+      case "invite":
+        return this.keepInvite(tx, input);
+      case "issue_key":
+        return this.keepKey(tx, input);
+      case "revoke_key":
+        return this.dropKey(tx, input);
       case "apply":
         if (ask.basis.rev !== this.rev) return fail("conflict", "伺いの後に、設計図が変わりました");
         return this.install(tx, input);
@@ -1159,8 +1208,8 @@ export class Shop {
       const first = this.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0];
       const own = first?.actor === actor.id;
       if (!first || (!own && !this.runsShop(actor))) return fail("not_found", `取引「${id}」は見つかりません`);
-      if (!this.isOwner(actor) && (!own || first.approver))
-        tx.asks.push(first.approver ? "人が認めた取引の取り消し" : "他の人の取引の取り消し");
+      // 取り消しも帳簿に残り、もう一度戻せる。人が決めたことだけは、人に聞かずに覆さない。
+      if (!this.isOwner(actor) && first.approver) tx.asks.push("人が認めた取引の取り消し");
       return this.revert(tx, id);
     });
   }
@@ -1244,7 +1293,7 @@ export class Shop {
 
   private survey(next: Blueprint, rename: Record<string, string>) {
     const changes: Change[] = [
-      ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: true })),
+      ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: false })),
       ...diff(this.renamed(this.blueprint, rename), next),
     ];
     // すでにあるデータが新しい形に合わない件数。止めはしないが、次にその 1 件を書くときに直す必要がある。
@@ -1347,7 +1396,8 @@ export class Shop {
 
   members(actor: Actor) {
     if (!this.runsShop(actor)) fail("forbidden", "メンバーを見る権限がありません");
-    const keys = this.db.all("SELECT id, member, label, scope, created_at, expires_at, revoked_at FROM keys ORDER BY created_at");
+    const keys = this.db.all(`SELECT id, member, label, scope, created_at, expires_at, revoked_at FROM keys
+      UNION ALL SELECT id, member, label, 'device', created_at, NULL, NULL FROM passkeys ORDER BY created_at`);
     return {
       members: this.db.all("SELECT * FROM members ORDER BY created_at, id").map((m) => ({
         id: m.id, name: m.name, role: m.role, kind: m.kind, ...(m.disabled ? { disabled: true } : {}),
@@ -1359,13 +1409,37 @@ export class Shop {
     };
   }
 
-  saveMember(actor: Actor, input: Data, options: WriteOptions) {
-    this.onlyOwner(actor);
-    return this.write(actor, "save_member", input, options, (tx) => {
-      const member = this.putMember(input);
-      tx.notes.push({ member });
-      return { member };
+  /** 人と鍵のことは、番頭にも頼める。ただし、必ず持ち主が認める。自分や仲間の力を、AI だけで増やせないように。 */
+  private entrust(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data) {
+    if (actor.role !== "banto") this.onlyOwner(actor);
+    return this.write(actor, op, input, options, (tx) => {
+      if (actor.role === "banto") tx.asks.push(this.opName(op));
+      return fn(tx);
     });
+  }
+
+  saveMember(actor: Actor, input: Data, options: WriteOptions) {
+    return this.entrust(actor, "save_member", input, options, (tx) => this.keepMember(tx, input));
+  }
+
+  private keepMember(tx: Tx, input: Data): Data {
+    const member = this.putMember(input);
+    tx.notes.push({ member });
+    return { member };
+  }
+
+  /** 人を招く。渡すのは、端末を 1 台だけ登録できる、期限つきのリンクの元。 */
+  invite(actor: Actor, input: Data, options: WriteOptions) {
+    const { requestId: _, ...rest } = options;
+    return this.entrust(actor, "invite", input, rest, (tx) => this.keepInvite(tx, input));
+  }
+
+  private keepInvite(tx: Tx, input: Data): Data {
+    const member = this.member(String(input.member));
+    if (member?.kind !== "person") return fail("refused", "招けるのは、登録した人だけです", "先に save_member で、kind を person にして登録してください。");
+    const key = this.newKey(member.id, "招待", "join", 3);
+    tx.notes.push({ invited: key.id, member: member.id, name: member.name, role: member.role });
+    return { ...key, member: member.id, invite: true };
   }
 
   private putMember(input: Data) {
@@ -1391,17 +1465,18 @@ export class Shop {
   }
 
   issueKey(actor: Actor, input: Data, options: WriteOptions) {
-    this.onlyOwner(actor);
     const { requestId: _, ...rest } = options; // 鍵の本文を requests に残さない
-    return this.write(actor, "issue_key", input, rest, (tx) => {
-      const days = input.days === undefined ? null : Number(input.days);
-      const key = this.newKey(String(input.member), (input.label as string) ?? null, "all", days);
-      tx.notes.push({ issuedKey: key.id, member: input.member });
-      return { ...key, message: "この鍵が表示されるのは、いまだけです。" };
-    });
+    return this.entrust(actor, "issue_key", input, rest, (tx) => this.keepKey(tx, input));
   }
 
-  newKey(member: string, label: string | null, scope: "all" | "mcp", days: number | null) {
+  private keepKey(tx: Tx, input: Data): Data {
+    const days = input.days === undefined ? null : Number(input.days);
+    const key = this.newKey(String(input.member), (input.label as string) ?? null, "all", days);
+    tx.notes.push({ issuedKey: key.id, member: input.member });
+    return { ...key, message: "この鍵が表示されるのは、いまだけです。" };
+  }
+
+  newKey(member: string, label: string | null, scope: "all" | "mcp" | "join", days: number | null) {
     if (!this.member(member)) return fail("not_found", `メンバー「${member}」は見つかりません`);
     const id = newId("key", this.clock().getTime());
     const secret = newSecret("bnt");
@@ -1415,13 +1490,48 @@ export class Shop {
   }
 
   revokeKey(actor: Actor, input: Data, options: WriteOptions) {
-    this.onlyOwner(actor);
-    return this.write(actor, "revoke_key", input, options, (tx) => {
-      const row = this.db.all("UPDATE keys SET revoked_at = coalesce(revoked_at, ?) WHERE id = ? RETURNING member", this.clock().toISOString(), String(input.id))[0];
-      if (!row) return fail("not_found", `鍵「${String(input.id)}」は見つかりません`);
-      tx.notes.push({ revokedKey: input.id, member: row.member });
-      return { revoked: input.id };
+    return this.entrust(actor, "revoke_key", input, options, (tx) => this.dropKey(tx, input));
+  }
+
+  /** 鍵と、登録した端末は、どちらも同じ「鍵」として止める。 */
+  private dropKey(tx: Tx, input: Data): Data {
+    const id = String(input.id);
+    const row = this.db.all("UPDATE keys SET revoked_at = coalesce(revoked_at, ?) WHERE id = ? RETURNING member", this.clock().toISOString(), id)[0]
+      ?? this.db.all("DELETE FROM passkeys WHERE id = ? RETURNING member", id)[0];
+    if (!row) return fail("not_found", `鍵「${id}」は見つかりません`);
+    tx.notes.push({ revokedKey: id, member: row.member });
+    return { revoked: id };
+  }
+
+  /** 登録した端末（パスキー）。site は登録した場所の名前で、店の引っ越し先では使えない。 */
+  addPasskey(member: Actor, passkey: { id: string; publicKey: string; site: string; label: string }, invite: string) {
+    if (member.kind !== "person") return fail("forbidden", "端末を登録できるのは、人だけです");
+    return this.db.tx(() => {
+      if (this.db.all("SELECT 1 FROM passkeys WHERE id = ?", passkey.id).length) fail("refused", "この端末は、もう登録されています");
+      this.db.all("INSERT INTO passkeys(id,member,public_key,site,label,created_at) VALUES(?,?,?,?,?,?)",
+        passkey.id, member.id, passkey.publicKey, passkey.site, passkey.label.slice(0, 80), this.clock().toISOString());
+      // 招待は 1 度だけ。
+      this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND scope = 'join'", this.clock().toISOString(), sha256(invite));
+      return { registered: member.name };
     });
+  }
+
+  passkey(id: string, site: string): { publicKey: string; actor: Actor } | null {
+    const row = this.db.all("SELECT member, public_key FROM passkeys WHERE id = ? AND site = ?", id, site)[0];
+    const actor = row ? this.member(String(row.member)) : null;
+    return row && actor ? { publicKey: String(row.public_key), actor } : null;
+  }
+
+  hasPasskeys(site: string) {
+    return this.db.all("SELECT 1 FROM passkeys WHERE site = ? LIMIT 1", site).length > 0;
+  }
+
+  /** 店の場所。通知の中に承認のリンクを書くために、本人だと分かった相手が使った URL を覚える。 */
+  get base(): string {
+    return String(this.db.all("SELECT value FROM meta WHERE key = 'base'")[0]?.value ?? "");
+  }
+  set base(url: string) {
+    if (url !== this.base) this.db.all("INSERT INTO meta(key,value) VALUES('base',?1) ON CONFLICT(key) DO UPDATE SET value = ?1", url);
   }
 
   /** 鍵から、誰かを決める。リクエストの中の名乗りは使わない。 */
@@ -1433,12 +1543,12 @@ export class Shop {
   }
 
   /** 最初の 1 回だけ、持ち主と番頭の鍵を作る。 */
-  open(owner = "旦那"): { owner: string; banto: string } {
+  open(owner = "旦那"): { owner: string; banto: string; invite: string } {
     return this.db.tx(() => {
       if (this.db.all("SELECT 1 FROM members LIMIT 1").length) fail("refused", "この店は、もう開いています");
       this.putMember({ id: "owner", name: owner, role: "owner", kind: "person" });
       this.putMember({ id: "banto", name: "番頭", role: "banto", kind: "agent" });
-      return { owner: this.newKey("owner", "最初の鍵", "all", null).key, banto: this.newKey("banto", "最初の鍵", "all", null).key };
+      return { owner: this.newKey("owner", "最初の鍵", "all", null).key, banto: this.newKey("banto", "最初の鍵", "all", null).key, invite: this.newKey("owner", "最初の招待", "join", 3).key };
     });
   }
 
@@ -1481,6 +1591,23 @@ export class Shop {
     return { id, name: String(r.name), type: String(r.type), size: Number(r.size) };
   }
 
+  /** 人が見るための、15 分で切れるリンク。鍵を持たないブラウザでも、この 1 つだけが開ける。 */
+  fileLink(actor: Actor, id: string) {
+    const { name, type } = this.file(actor, id);
+    const until = this.clock().getTime() + 15 * 60_000;
+    return { name, type, path: `/files/${id}?until=${until}&sign=${this.fileSign(id, until)}`, minutes: 15 };
+  }
+
+  private fileSign = (id: string, until: number) => createHmac("sha256", this.hookSecret).update(`file:${id}:${until}`).digest("base64url");
+
+  linkedFile(id: string, until: number, sign: string) {
+    const right = Buffer.from(this.fileSign(id, until));
+    const given = Buffer.from(sign);
+    if (!(until > this.clock().getTime()) || right.length !== given.length || !timingSafeEqual(right, given))
+      return fail("not_found", "このリンクは、もう使えません");
+    return this.file(SYSTEM_ACTOR, id);
+  }
+
   goneFiles(): string[] {
     return this.db.all("SELECT id FROM files WHERE gone = 1 LIMIT 100").map((r) => String(r.id));
   }
@@ -1492,7 +1619,7 @@ export class Shop {
   // ---- 通知と定期実行 ----
 
   /** 通知は、変更と同じ取引の中で送信待ちに入れる。変更だけ、通知だけが残ることはない。 */
-  private enqueue(tx: Pick<Tx, "events" | "now" | "actor" | "id">, extra: Data = {}) {
+  private enqueue(tx: Pick<Tx, "events" | "now" | "actor" | "id">, ask?: Data) {
     const hooks = Object.entries(this.blueprint.hooks ?? {});
     if (!hooks.length) return;
     for (const { event, collection, record } of tx.events)
@@ -1501,7 +1628,7 @@ export class Shop {
         const target = collection && record ? { collection, id: record } : undefined;
         const make = (params: Params) =>
           scope({
-            blueprint: this.blueprint, params, now: tx.now, vars: { actor: actorVar(tx.actor) },
+            blueprint: this.blueprint, params, now: tx.now, vars: { actor: actorVar(tx.actor), ...(ask ? { ask: { ...ASK, value: ask } as Var } : {}) },
             ...(target ? { row: { collection: target.collection, alias: "r" } } : {}),
           });
         if (hook.when && this.evaluate([hook.when], make, target)[0] !== 1) continue;
@@ -1513,7 +1640,7 @@ export class Shop {
         };
         const at = tx.now.toISOString();
         const body = hook.body === undefined
-          ? { event, at, by: tx.actor.id, ...(target ? { collection, id: record } : {}), ...extra }
+          ? { event, at, by: tx.actor.id, ...(target ? { collection, id: record } : {}), ...(ask ? { ask } : {}) }
           : fill(hook.body);
         this.db.all(
           "INSERT INTO outbox(id,at,hook,url,body,next_at,state) VALUES(?,?,?,?,?,?,'waiting')",

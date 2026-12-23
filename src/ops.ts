@@ -97,6 +97,9 @@ export const STANDARD: Op[] = [
     (shop, actor) => actor.kind === "person" && (actor.role === "owner" || !!shop.role(actor)?.approve),
     (shop, actor, input) => shop.decide(actor, input), { mcp: false, args: ["id"] }),
 
+  op("file_link", "ファイルを人に見せる", "ファイルを人がブラウザで開ける、15 分だけのリンクを作る。", "read", { id: text("ファイルの id") }, ["id"],
+    (_, actor) => actor.kind !== "public", (shop, actor, input) => shop.fileLink(actor, String(input.id))),
+
   op("journal", "帳簿を見る", "いつ、誰が、何を、なぜ変えたかを、新しい順に返す。", "read", {
     collection, id, tx: text("取引の番号"), by: text("メンバーの id"), before: number("前回の next"), limit: number("件数。既定 50"),
   }, [], has("journal"), (shop, actor, input) => shop.journal(actor, input), { args: ["collection", "id"] }),
@@ -131,14 +134,17 @@ export const STANDARD: Op[] = [
   op("save_member", "メンバーを登録する", "人や AI を加える。役割を変える。disabled で止める。", "write", {
     id: text("小文字の英数字と - _"), name: text("表示名"), role: text("役割の名前"),
     kind: { type: "string", enum: ["person", "agent"], description: "人か、AI やプログラムか" }, disabled: flag("true で、すべての鍵が止まる"),
-  }, ["id"], owner, (shop, actor, input, options) => shop.saveMember(actor, input, options), { mcp: false }),
+  }, ["id"], keeper, (shop, actor, input, options) => shop.saveMember(actor, input, options)),
 
-  op("issue_key", "鍵を作る", "メンバーの鍵を作る。本文が出るのは 1 度だけ。", "write",
-    { member: text("メンバーの id"), label: text("使い道"), days: number("何日後に切れるか") }, ["member"], owner,
-    (shop, actor, input, options) => shop.issueKey(actor, input, options), { mcp: false }),
+  op("invite", "人を招く", "登録した人に渡す、端末を登録するリンクを作る。リンクは、認めた持ち主にだけ見える。", "write",
+    { member: text("メンバーの id") }, ["member"], keeper, (shop, actor, input, options) => shop.invite(actor, input, options)),
 
-  op("revoke_key", "鍵を止める", "鍵をすぐに使えなくする。", "danger", { id: text("鍵の id（key_…）") }, ["id"], owner,
-    (shop, actor, input, options) => shop.revokeKey(actor, input, options), { mcp: false }),
+  op("issue_key", "鍵を作る", "プログラムなどに持たせる鍵を作る。本文は、認めた持ち主に 1 度だけ見える。人には invite を使う。", "write",
+    { member: text("メンバーの id"), label: text("使い道"), days: number("何日後に切れるか") }, ["member"], keeper,
+    (shop, actor, input, options) => shop.issueKey(actor, input, options)),
+
+  op("revoke_key", "鍵を止める", "鍵か、登録した端末を、すぐに使えなくする。", "danger", { id: text("鍵か端末の id。members で分かる") }, ["id"], keeper,
+    (shop, actor, input, options) => shop.revokeKey(actor, input, options)),
 
   op("dump", "書き出す", "引っ越しのために、表を 500 行ずつ返す。", "read", { table: text("表の名前"), offset: number("前回の next") }, [], owner,
     (shop, actor, input) => shop.dump(actor, input), { mcp: false, args: ["table"] }),
@@ -153,7 +159,7 @@ function custom(shop: Shop, actor: Actor): Op[] {
     const grant = shop.runGrant(actor, name);
     if (!grant) return [];
     const fields = action.input ?? {};
-    const asks = grant.ask === true ? "実行には人の承認が要る。" : grant.ask ? `「${grant.ask}」のときは、人の承認が要る。` : "";
+    const asks = [grant.ask, action.ask].includes(true) ? "実行には人の承認が要る。" : grant.ask || action.ask ? `「${[grant.ask, action.ask].filter(Boolean).join(" または ")}」のときは、人の承認が要る。` : "";
     return [{
       name,
       title: action.label ?? name,
@@ -194,6 +200,21 @@ const TYPES: Record<string, (v: unknown) => boolean> = {
   array: Array.isArray,
   object: (v) => typeof v === "object" && v !== null && !Array.isArray(v),
 };
+
+/** 応答の中の場所を、人が開ける URL にする。 */
+export function linked(result: Data, base: string): Data {
+  const asked = result.asked as Data | undefined;
+  if (asked) return { ...result, asked: { ...asked, url: `${base}/ask/${String(asked.id)}` } };
+  if (typeof result.path === "string") {
+    const { path, ...rest } = result;
+    return { ...rest, url: base + path };
+  }
+  if (result.invite === true) {
+    const { key, invite: _, ...rest } = result;
+    return { ...rest, url: `${base}/join#${String(key)}` };
+  }
+  return result;
+}
 
 /** すべての入口がここを通る。引数の形、見える操作か、の 2 つを確かめてから店に渡す。 */
 export function call(shop: Shop, actor: Actor, name: string, input: unknown, viaMcp = false): unknown {

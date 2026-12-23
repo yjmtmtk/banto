@@ -59,6 +59,8 @@ export interface Action {
   on?: string;
   input?: Record<string, Field>;
   require?: Check[];
+  /** 人の承認が要る条件。自分で承認できる人が行うときを除き、番頭も含めた全員に効く。 */
+  ask?: true | string;
   steps: Step[];
 }
 export interface Grant {

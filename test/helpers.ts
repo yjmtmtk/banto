@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { BantoError } from "../src/errors.ts";
 import { openDb } from "../src/node.ts";
@@ -45,4 +46,21 @@ export function refuses(code: string, fn: () => unknown, message?: RegExp): Bant
   assert.equal(caught.code, code, `${caught.message} ${JSON.stringify(caught.details ?? "")}`);
   if (message) assert.match(caught.message, message);
   return caught;
+}
+
+/** 端末の代わり。本物と同じ形の返事を、手元の鍵で作る。 */
+export function device(origin: string) {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const id = randomBytes(16);
+  const b64 = (b: Uint8Array | string) => Buffer.from(b).toString("base64url");
+  const hash = (b: Uint8Array | string) => createHash("sha256").update(b).digest();
+  const answer = (type: string, challenge: string, flags = 5, from = origin) => {
+    const clientData = JSON.stringify({ type, challenge: b64(challenge), origin: from });
+    const authData = Buffer.concat([hash(new URL(origin).hostname), Buffer.from([flags]), Buffer.alloc(4), ...(type.endsWith("create") ? [Buffer.alloc(16), Buffer.from([0, id.length]), id] : [])]);
+    return { id: b64(id), clientData: b64(clientData), authData: b64(authData), signature: b64(sign("SHA256", Buffer.concat([authData, hash(clientData)]), privateKey)) };
+  };
+  return {
+    create: (challenge: string) => ({ ...answer("webauthn.create", challenge), publicKey: b64(publicKey.export({ format: "der", type: "spki" })) }),
+    get: (challenge: string, flags?: number, from?: string) => answer("webauthn.get", challenge, flags, from),
+  };
 }

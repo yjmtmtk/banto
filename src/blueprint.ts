@@ -12,6 +12,7 @@ import {
   type Grant,
   isComputed,
   isSystemField,
+  type Job,
   type Permission,
   type Role,
   type Step,
@@ -29,7 +30,7 @@ const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 export const RESERVED = new Set([
   "describe", "find", "get", "summarize", "create", "update", "delete", "run", "journal", "undo",
   "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
-  "purge", "dump", "load", "files", "upload", "messages", "help",
+  "purge", "dump", "load", "files", "file_link", "upload", "messages", "help", "invite", "join", "ask", "open",
 ]);
 
 type Shape = Record<string, "string" | "boolean" | "number" | "object" | "array" | "any">;
@@ -190,9 +191,10 @@ export function validate(input: unknown): Blueprint {
     const at = `actions.${name}`;
     if (RESERVED.has(name)) bad(at, "標準の道具と同じ名前です");
     if (!shape(at, value, {
-      label: "string", description: "string", on: "string", input: "object", require: "array", steps: "array",
+      label: "string", description: "string", on: "string", input: "object", require: "array", ask: "any", steps: "array",
     }, ["steps"])) continue;
     const a = value as unknown as Action;
+    if (a.ask !== undefined && a.ask !== true && typeof a.ask !== "string") bad(`${at}.ask`, "true か式が必要です");
     if (a.on !== undefined && !bp.collections[a.on]) bad(`${at}.on`, `コレクション「${a.on}」はありません`);
     if (a.input) fieldsShape(`${at}.input`, a.input, "input");
     checksShape(`${at}.require`, a.require);
@@ -340,6 +342,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     if (a.on) vars.target = { kind: "row", collection: a.on, id: null };
     const own = a.on ? row(a.on) : {};
     a.require?.forEach((r, i) => attempt(`${at}.require[${i}].check`, r.check, { vars, ...own }));
+    if (typeof a.ask === "string") attempt(`${at}.ask`, a.ask, { vars, ...own });
     for (const [f, field] of Object.entries(a.input ?? {}))
       if (isExpression(field.default)) attempt(`${at}.input.${f}.default`, field.default.slice(1), { vars: { actor: someone } });
     a.steps.forEach((step, i) => {
@@ -389,7 +392,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     for (const event of [hook.on].flat()) {
       const [head, verb] = event.split(".") as [string, string];
       const on = head === "run" ? bp.actions?.[verb]?.on : event === "ask.create" ? undefined : head;
-      const make: Partial<Scope> = { vars: { actor: someone }, ...(on ? row(on) : {}) };
+      const make: Partial<Scope> = { vars: { actor: someone, ...(event === "ask.create" ? { ask: ASK } : {}) }, ...(on ? row(on) : {}) };
       if (hook.when) attempt(`hooks.${name}.when`, hook.when, make);
       walk(hook.body, (e) => attempt(`hooks.${name}.body`, e.slice(1), make));
     }
@@ -455,55 +458,70 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
+/** 承認の伺いを知らせる通知の中で、ask.url のように使える値。 */
+export const ASK: Var = {
+  kind: "value", value: {},
+  fields: { id: { type: "text" }, url: { type: "text" }, title: { type: "text" }, reason: { type: "text" } },
+};
+
+/** 承認の条件が付いた操作と、それが書く項目。ここを変えられると、承認が抜け道だらけになる。 */
+function guarded(bp: Blueprint) {
+  const actions = new Set(
+    Object.entries(bp.actions ?? {})
+      .filter(([name, a]) => a.ask || Object.values(bp.roles ?? {}).some((r) => {
+        const p = r.run?.[name];
+        return p === "ask" || (typeof p === "object" && !!p.ask);
+      }))
+      .map(([name]) => name),
+  );
+  const written = (action: Action) =>
+    action.steps.flatMap((s) => Object.keys(s.set ?? {}).map((f) => `${s.create ?? s.update ?? action.on}.${f}`));
+  return { actions, written, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
+}
+
+/**
+ * careful は、人の承認が要る変更。元に戻せる変更は任せ、次の 2 つだけを止める。
+ * 外へ出たら戻せないもの（公開の範囲、通知の宛先）と、AI が自分への歯止めを外すもの（役割、承認の条件）。
+ */
 export function diff(before: Blueprint, after: Blueprint): Change[] {
   const changes: Change[] = [];
-  const words = ({ label: _, description: __, labels: ___, ...rest }: Data) => rest;
-  function section(
-    at: string,
-    a: Record<string, unknown> = {},
-    b: Record<string, unknown> = {},
-    careful: (kind: Change["kind"], before: unknown, after: unknown) => boolean,
-    inner?: (path: string, a: Data, b: Data) => void,
-  ) {
+  const guard = guarded(before);
+  const words = (value: Data) => {
+    if (!value || typeof value !== "object") return value;
+    const { label: _, description: __, labels: ___, ...rest } = value;
+    return rest;
+  };
+  type Judge = (kind: Change["kind"], name: string, before: unknown, after: unknown) => boolean;
+  function section(at: string, a: Record<string, unknown> = {}, b: Record<string, unknown> = {}, careful: Judge, inner?: (name: string, path: string, a: Data, b: Data) => void) {
     for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
       const path = `${at}.${name}`;
-      if (!(name in a)) changes.push({ path, kind: "add", careful: careful("add", undefined, b[name]) });
-      else if (!(name in b)) changes.push({ path, kind: "remove", careful: careful("remove", a[name], undefined) });
+      if (!(name in a)) changes.push({ path, kind: "add", careful: careful("add", name, undefined, b[name]) });
+      else if (!(name in b)) changes.push({ path, kind: "remove", careful: careful("remove", name, a[name], undefined) });
       else if (same(a[name], b[name])) continue;
-      else if (inner) inner(path, a[name] as Data, b[name] as Data);
+      else if (inner) inner(name, path, a[name] as Data, b[name] as Data);
       else {
         const wordsOnly = same(words(a[name] as Data), words(b[name] as Data));
-        changes.push({ path, kind: "change", careful: !wordsOnly && careful("change", a[name], b[name]) });
+        changes.push({ path, kind: "change", careful: !wordsOnly && careful("change", name, a[name], b[name]) });
       }
     }
   }
   for (const key of ["name", "description", "timezone"] as const)
-    if (before[key] !== after[key]) changes.push({ path: key, kind: before[key] ? "change" : "add", careful: key === "timezone" && !!before[key] });
+    if (before[key] !== after[key]) changes.push({ path: key, kind: before[key] ? "change" : "add", careful: false });
 
-  section("collections", before.collections, after.collections, (kind) => kind !== "add", (path, a, b) => {
-    section(`${path}.fields`, a.fields as Data, b.fields as Data, (kind) => kind !== "add");
+  const holds = (collection: string) => [...guard.fields].some((f) => f.startsWith(`${collection}.`));
+  section("collections", before.collections, after.collections, (kind, name) => kind === "remove" && holds(name), (collection, path, a, b) => {
+    section(`${path}.fields`, a.fields as Data, b.fields as Data, (kind, field, old, now) =>
+      kind !== "add" && guard.fields.has(`${collection}.${field}`) && !!(old as Field).locked && !(now as Field | undefined)?.locked);
     const rest = ({ fields: _, ...c }: Data) => c;
-    for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))])) {
-      if (same(a[key], b[key])) continue;
-      // 決まりは、増やすのは安全側、減らすのは危険側。
-      const kept = (list: unknown, other: unknown) =>
-        ((list as unknown[]) ?? []).every((x) => ((other as unknown[]) ?? []).some((y) => same(x, y)));
-      const careful = (key === "rules" || key === "unique") && !kept(a[key], b[key]);
-      changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful });
-    }
+    for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
+      if (!same(a[key], b[key]))
+        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: false });
   });
-  // 新しい操作でも、消すものと、いま守られている locked の項目を書くものは、抜け道になるので人に見せる。
-  const risky = (action: unknown) => {
-    const { on, steps } = action as Action;
-    return steps.some((s) => {
-      if (s.delete) return true;
-      const fields = before.collections[s.create ?? s.update ?? on ?? ""]?.fields ?? {};
-      return Object.keys(s.set ?? {}).some((name) => fields[name]?.locked);
-    });
-  };
-  section("actions", before.actions as Data, after.actions as Data, (kind, _, b) => kind !== "add" || risky(b));
-  for (const key of ["roles", "hooks", "jobs"] as const) section(key, before[key] as Data, after[key] as Data, () => true);
+  section("actions", before.actions as Data, after.actions as Data, (_, name, __, now) =>
+    guard.actions.has(name) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f))));
+  section("roles", before.roles as Data, after.roles as Data, (kind, name) => kind === "change" || (kind === "add" && name === "public"));
+  section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");
+  section("jobs", before.jobs as Data, after.jobs as Data, (kind, _, __, now) => kind !== "remove" && guard.actions.has((now as Job).run));
   const at = (bp: Blueprint, path: string) => path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);
   return changes.map((c) => (c.careful ? { ...c, before: at(before, c.path) ?? null, after: at(after, c.path) ?? null } : c));
 }
-

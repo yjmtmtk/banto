@@ -98,7 +98,7 @@ export function openLocal(folder: string, create = false): LocalShop & { created
   return { folder, shop, blobs: fileBlobs(join(home, "files")), created, close: () => db.close() };
 }
 
-export function localKeys(folder: string): { owner: string; banto: string } {
+export function localKeys(folder: string): { owner: string; banto: string; invite: string } {
   return JSON.parse(readFileSync(join(folder, ".banto", "keys.json"), "utf8"));
 }
 
@@ -145,7 +145,7 @@ export async function serve(
   timer.unref();
   const address = server.address() as { port: number };
   return {
-    url: options.publicUrl ?? `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${address.port}`,
+    url: options.publicUrl ?? `http://${["0.0.0.0", "127.0.0.1"].includes(host) ? "localhost" : host}:${address.port}`,
     server,
     stop: () =>
       new Promise((resolve) => {

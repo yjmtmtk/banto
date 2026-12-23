@@ -1,5 +1,5 @@
-import type { Db } from "./sql.ts";
-import { table } from "./expr.ts";
+import { type Db, Params } from "./sql.ts";
+import { compile, scope, table } from "./expr.ts";
 import type { Blueprint } from "./types.ts";
 
 const SYSTEM = `
@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS members (
 CREATE TABLE IF NOT EXISTS keys (
   id TEXT PRIMARY KEY, member TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, label TEXT, scope TEXT NOT NULL,
   created_at TEXT NOT NULL, expires_at TEXT, revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS passkeys (
+  id TEXT PRIMARY KEY, member TEXT NOT NULL, public_key TEXT NOT NULL, site TEXT NOT NULL, label TEXT, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS journal (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, tx TEXT NOT NULL, at TEXT NOT NULL, actor TEXT NOT NULL,
@@ -51,7 +54,7 @@ CREATE TABLE IF NOT EXISTS rates (key TEXT PRIMARY KEY, since INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "journal", "asks", "files", "links"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {
@@ -60,11 +63,31 @@ export function createSystem(db: Db) {
 }
 
 /**
+ * 集計項目が子の表から読む列。これを全部入れた索引があると、SQLite は子の行を開かずに数えられる。
+ */
+function summaries(bp: Blueprint) {
+  const found = new Map<string, { from: string; via: string; columns: string[] }>();
+  for (const [name, collection] of Object.entries(bp.collections))
+    for (const [field, def] of Object.entries(collection.fields)) {
+      if (def.type !== "rollup") continue;
+      const sql = compile(field, scope({ blueprint: bp, params: new Params(), now: new Date(0), row: { collection: name, alias: "r" } }));
+      const child = "t1";
+      const used = [...sql.matchAll(new RegExp(`json_extract\\(${child}\\.data,'\\$\\.(\\w+)'\\)|\\b${child}\\.(\\w+)`, "g"))];
+      const columns = [...new Set(used.map((m) => (m[1] ? `json_extract(data,'$.${m[1]}')` : m[2]!)))]
+        .filter((c) => c !== "data" && c !== "deleted_at" && c !== `json_extract(data,'$.${def.via}')`)
+        .sort();
+      found.set([def.from, def.via, ...columns].join(), { from: def.from, via: def.via, columns });
+    }
+  return [...found.values()];
+}
+
+/**
  * コレクションごとの表と、参照・一意・並べ替えのための索引をそろえる。
  * 設計図から消えたコレクションの表は残す。書き戻せば、中身も戻る。
  */
 export function createCollections(db: Db, bp: Blueprint) {
   const wanted = new Set<string>();
+  const rollups = summaries(bp);
   const index = (name: string, target: string, columns: string) => {
     wanted.add(name);
     db.all(`CREATE INDEX IF NOT EXISTS "${name}" ON ${target}(${columns})`);
@@ -78,9 +101,14 @@ export function createCollections(db: Db, bp: Blueprint) {
     index(`i_${name}__recent`, target, "created_at DESC, id DESC");
     const at = (field: string) => `json_extract(data,'$.${field}')`;
     for (const [field, def] of Object.entries(collection.fields))
-      if ((def.type === "ref" && !def.multiple) || def.type === "member" || def.type === "select" && !def.multiple || def.unique)
+      if (rollups.some((r) => r.from === name && r.via === field) && !def.unique) continue;
+      else if ((def.type === "ref" && !def.multiple) || def.type === "member" || def.type === "select" && !def.multiple || def.unique)
         index(`i_${name}_${field}`, target, at(field));
     collection.unique?.forEach((set) => index(`i_${name}_u_${set.join("_")}`, target, set.map(at).join(",")));
+  }
+  for (const { from, via, columns } of rollups) {
+    const names = columns.map((c) => c.replace(/.*\$\.(\w+).*/, "$1"));
+    index(`i_${from}__${via}_for_${names.join("_")}`, table(from), [`json_extract(data,'$.${via}')`, "deleted_at", ...columns].join(","));
   }
   for (const row of db.all(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'i!_%' ESCAPE '!'`))
     if (!wanted.has(String(row.name))) db.all(`DROP INDEX IF EXISTS "${row.name}"`);

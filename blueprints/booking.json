@@ -65,6 +65,7 @@
     },
     "cancel_booking": {
       "label": "予約を取り消す",
+      "ask": "input.refund > 5000",
       "description": "予約を取り消し、席を戻す。返金があれば refund に円で入れる。",
       "on": "bookings",
       "input": { "refund": { "type": "number", "label": "返金額（円）", "integer": true, "min": 0, "default": 0 } },
@@ -87,12 +88,12 @@
     },
     "staff": {
       "label": "受付",
-      "description": "予約を扱う。返金が 5,000 円を超える取り消しは、人に伺う。",
+      "description": "予約を扱う。",
       "can": {
         "sessions": "read",
         "bookings": { "read": true, "update": { "fields": ["name", "email", "note"] } }
       },
-      "run": { "book": true, "confirm_booking": true, "cancel_booking": { "ask": "input.refund > 5000" } }
+      "run": { "book": true, "confirm_booking": true, "cancel_booking": true }
     },
     "manager": {
       "label": "店長",

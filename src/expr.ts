@@ -209,6 +209,13 @@ export const column = (alias: string, field: string) =>
     ? `${alias}.${SYSTEM_FIELDS[field]}`
     : `json_extract(${alias}.data,'$.${field}')`;
 
+/**
+ * 項目（json_extract）の索引は、相手が TEXT の列だと使われない。SQLite が、比べる前に項目の側を文字に直そうとするため。
+ * 列の側に + を付けると型の決まりが外れ、索引が使える。子の表が大きいほど効く。
+ */
+const isField = (sql: string) => /^json_extract\(\w+\.data,'\$\.\w+'\)$/.test(sql);
+const plain = (sql: string, other: string) => (isField(other) && !sql.startsWith("json_extract(") ? `+${sql}` : sql);
+
 const zoneOf = (s: Scope) => s.blueprint.timezone ?? "UTC";
 
 export function compile(source: string, s: Scope): string {
@@ -231,7 +238,7 @@ export function compile(source: string, s: Scope): string {
         field.op === "count" ? "count(*)" : field.op === "sum" ? `coalesce(sum(${value}),0)` : `${field.op}(${value})`;
       const where = field.where ? ` AND (${compile(field.where, childScope)})` : "";
       sql =
-        `(SELECT ${total} FROM ${table(field.from)} ${child} WHERE ${column(child, field.via)} IS ${alias}.id` +
+        `(SELECT ${total} FROM ${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id` +
         ` AND ${child}.deleted_at IS NULL${where})`;
     } else return fail("internal", "計算項目ではありません");
     s.state.depth--;
@@ -404,8 +411,11 @@ export function compile(source: string, s: Scope): string {
           }
           return `EXISTS(SELECT 1 FROM ${rowsOf(n.right)} j WHERE j.value IS ${left})`;
         }
-        const left = emit(n.left);
-        const right = emit(n.right);
+        const a = emit(n.left);
+        const b = emit(n.right);
+        const compares = /^[=!<>]/.test(n.op);
+        const left = compares ? plain(a, b) : a;
+        const right = compares ? plain(b, a) : b;
         if (n.op === "==") return `(${left} IS ${right})`;
         if (n.op === "!=") return `(${left} IS NOT ${right})`;
         if (n.op === "&") return `(coalesce(${left},'') || coalesce(${right},''))`;
