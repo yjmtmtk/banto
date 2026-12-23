@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS requests (
 );
 CREATE TABLE IF NOT EXISTS files (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL,
-  by TEXT NOT NULL, at TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0
+  by TEXT NOT NULL, at TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0, used INTEGER
 );
 CREATE TABLE IF NOT EXISTS links (
   collection TEXT NOT NULL, record TEXT NOT NULL, field TEXT NOT NULL, file TEXT NOT NULL,
@@ -59,6 +59,7 @@ export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys
 export function createSystem(db: Db) {
   db.tx(() => {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
+    if (!db.all("SELECT 1 FROM pragma_table_info('files') WHERE name = 'used'").length) db.all("ALTER TABLE files ADD COLUMN used INTEGER");
   });
 }
 

@@ -78,5 +78,21 @@
       "run": { "*": true },
       "approve": true, "journal": true, "undo": true, "upload": true
     }
+  },
+  "pages": {
+    "*": { "html": "<style>body{margin:0 auto;padding:24px 20px 64px;max-width:44rem;font:17px/1.9 system-ui,'Hiragino Sans','Noto Sans JP',sans-serif;color:#1d2226}img{max-width:100%;height:auto}h1{line-height:1.45}time{color:#5d6770}li{margin:.5em 0}input,textarea,button{display:block;box-sizing:border-box;width:100%;margin:.3em 0 1em;padding:.6em;font:inherit}</style><header><a href='/'>トップ</a></header><main>{content}</main><footer><a href='/feed.xml'>RSS</a></footer>" },
+    "/": {
+      "title": "お知らせ",
+      "html": "<h1>お知らせ</h1><ul data-banto='news' data-limit='20'><template><li><time>{publishAt|date}</time> <a href='/news/{id}'>{title}</a></li></template><li data-empty>お知らせはありません</li></ul><p><a href='/contact'>お問い合わせ</a></p>"
+    },
+    "/news/{id}": {
+      "of": "news", "title": "{title}", "description": "{body|excerpt}", "image": "{image|file}",
+      "html": "<article><time>{publishAt|date}</time><h1>{title}</h1><img data-if='image' src='{image|file}' alt=''><div data-html='body'></div></article>"
+    },
+    "/contact": {
+      "title": "お問い合わせ",
+      "html": "<h1>お問い合わせ</h1><form data-banto-create='inquiries' data-done='送りました。ありがとうございます。'><label>お名前 <input name='name' required></label><label>メール <input name='email' type='email' required></label><label>内容 <textarea name='message' rows='6' required></textarea></label><button>送る</button><p data-message></p></form>"
+    },
+    "/feed.xml": { "feed": "news", "title": "お知らせ", "body": "body", "date": "publishAt", "link": "/news/{id}" }
   }
 }

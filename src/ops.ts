@@ -108,7 +108,7 @@ export const STANDARD: Op[] = [
     { tx: text("取引の番号（tx_…）") }, ["tx"], has("undo"), (shop, actor, input, options) => shop.undo(actor, input, options)),
 
   op("blueprint", "設計図を読む", "店の設計図を返す。guide を true にすると、設計図の書き方を返す。設計図を書く前に一度読む。", "read",
-    { revision: number("前の版の番号"), guide: flag("書き方の手引きを返す") }, [], keeper,
+    { path: text("この部分だけを返す。例: roles、actions.book、pages./news"), revision: number("前の版の番号"), guide: flag("書き方の手引きを返す") }, [], keeper,
     (shop, actor, input) => (input.guide ? { guide: GUIDE } : shop.readBlueprint(actor, input))),
 
   op("plan", "設計図の変更を試す", "変更点と、既存のデータへの影響、承認が要るかを返す。何も変えない。", "read", {

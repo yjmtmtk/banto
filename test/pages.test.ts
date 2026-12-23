@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { handle } from "../src/http.ts";
+import type { Data } from "../src/types.ts";
+import { banto, open, owner, preset, refuses } from "./helpers.ts";
+
+const site = "https://shop.example";
+const visit = async (t: ReturnType<typeof open>, path: string, headers: Record<string, string> = {}) => {
+  const res = await handle(new Request(site + path, { headers }), { shop: t.shop, blobs: null });
+  return { status: res.status, headers: res.headers, text: await res.text() };
+};
+const write = (t: ReturnType<typeof open>, data: Data) => t.do(owner, "create", { collection: "news", data }).record.id as string;
+
+test("ページ: 公開したものだけが、検索エンジンに読める HTML で出る", async () => {
+  const t = open(preset("news"));
+  const shown = write(t, { title: "<b>冬の</b> {id} 営業", body: "**年末**は休みます。\n\n<script>alert(1)</script>" });
+  const draft = write(t, { title: "まだ秘密", body: "x" });
+  t.do(owner, "publish", { id: shown });
+  const top = await visit(t, "/");
+  assert.equal(top.status, 200);
+  assert.match(top.text, /<time>2026\/12\/23<\/time> <a href='?"?\/news\/news_/);
+  assert.match(top.text, /&#60;b&#62;冬の&#60;\/b&#62; \{id\} 営業/, "値の中の印は、もう一度は読まない");
+  assert.ok(!top.text.includes("まだ秘密") && !top.text.includes("お知らせはありません") && !top.text.includes("<template"));
+  const one = await visit(t, `/news/${shown}`);
+  assert.match(one.text, /<strong>年末<\/strong>は休みます/);
+  assert.ok(!one.text.includes("<script>alert"));
+  assert.ok(!one.text.includes("<img"), "写真がなければ出さない");
+  assert.match(one.text, /<title>&#60;b&#62;冬の.*｜お知らせのあるサイト<\/title>/);
+  assert.match(one.text, /<meta name="description" content="年末は休みます。/);
+  assert.match(one.text, new RegExp(`<link rel="canonical" href="${site}/news/${shown}">`));
+  assert.equal((await visit(t, `/news/${draft}`)).status, 404);
+  assert.equal((await visit(t, "/nothing")).status, 404);
+  assert.equal((await visit(t, "/contact/")).headers.get("Location"), "/contact");
+  assert.match((await visit(t, "/contact")).text, /<script src="\/banto\.js" defer>/);
+  assert.equal((await visit(t, "/", { "If-None-Match": top.headers.get("ETag")! })).status, 304);
+  const map = (await visit(t, "/sitemap.xml")).text;
+  assert.ok(map.includes(`<loc>${site}/news/${shown}</loc>`) && !map.includes(draft) && !map.includes("feed.xml"));
+  assert.match((await visit(t, "/robots.txt")).text, /Sitemap: https:\/\/shop\.example\/sitemap\.xml/);
+  const rss = (await visit(t, "/feed.xml")).text;
+  assert.ok(rss.includes(`<link>${site}/news/${shown}</link>`) && !rss.includes("まだ秘密"));
+  assert.match(rss, /<pubDate>Wed, 23 Dec 2026 00:00:00 GMT<\/pubDate>/);
+});
+
+test("ページ: 承認の場所とは切り離し、承認のページは上書きできない", async () => {
+  const t = open(preset("news"));
+  const top = await visit(t, "/");
+  const sandbox = top.headers.get("Content-Security-Policy")!;
+  assert.match(sandbox, /^sandbox /);
+  assert.ok(!sandbox.includes("allow-same-origin"));
+  for (const path of ["/ask/x", "/join", "/api", "/mcp", "/oauth/authorize", "/files/x"])
+    refuses("invalid", () => t.do(banto, "apply", { patch: { pages: { [path]: { html: "x" } } } }));
+  assert.match((await visit(t, "/join")).headers.get("Content-Security-Policy")!, /default-src 'none'/);
+});
+
+test("ページ: 書き間違いは、出す前に場所つきで分かる", () => {
+  const t = open(preset("news"));
+  const wrong = refuses("invalid", () => t.do(banto, "plan", { patch: { pages: {
+    "/a": { html: "<ul data-banto='newz'><template>{title}</template></ul>" },
+    "/b": { html: "<ul data-banto='news' data-where='titel == 1'><template>{titlee}</template></ul>" },
+    "/c/{id}": { of: "news", html: "{title|big}" },
+    "/d/{id}": { html: "x" },
+  } } }));
+  const all = JSON.stringify(wrong.details);
+  for (const word of ["newz", "titel", "titlee", "big", "/d/"]) assert.ok(all.includes(word), word);
+  const plan = t.do(banto, "plan", { patch: { pages: { "/e": { html: "<ul data-banto='inquiries'><template>{name}</template></ul>" }, "/f/{id}": { of: "news", html: "{endAt}" } } } });
+  assert.equal(plan.needsApproval, false);
+  assert.equal(plan.notes.length, 2, "訪問者に見えないデータを使うと知らせる");
+});
+
+test("ページ: 1 件の値を、中の一覧の条件に使っても、式は書き換えられない", async () => {
+  const t = open({
+    name: "店", collections: {
+      makers: { fields: { name: { type: "text" }, slug: { type: "text", unique: true } } },
+      items: { fields: { name: { type: "text" }, maker: { type: "ref", to: "makers" }, link: { type: "text" } } },
+    },
+    roles: { public: { can: { makers: "read", items: "read" } } },
+    pages: { "/makers/{slug}": { of: "makers", html: "<h1>{name}</h1><ul data-banto='items' data-where=\"maker.name == '{name}'\"><template><li><a href='{link}'>{name}</a> {maker.name}</li></template></ul>" } },
+  });
+  // 引用符ごと差し込むので、'{name}' と書いても {name} と書いてもよい。
+  const [a, b] = ["x' or 1 == 1 or 'a' == '", "普通"].map((name, i) => t.do(owner, "create", { collection: "makers", data: { name, slug: ["a", "日本"][i] } }).record.id);
+  t.do(owner, "create", { collection: "items", records: [{ name: "一", maker: a, link: "javascript:alert(1)" }, { name: "二", maker: b, link: "https://example.com/?a=1&b=2" }] });
+  const one = (await visit(t, "/makers/a")).text;
+  assert.ok(one.includes("一</a>") && !one.includes("二</a>"), one);
+  assert.match(one, /<a href="#">一/);
+  const two = (await visit(t, `/makers/${encodeURIComponent("日本")}`)).text;
+  assert.match(two, /<a href="https:\/\/example\.com\/\?a=1&#38;b=2">二<\/a> 普通/);
+});
+
+test("ページ: ask を付けたページだけ、変えるときに人に確かめる", () => {
+  const t = open(preset("news"));
+  t.do(banto, "apply", { patch: { pages: { "/": { ask: true }, "/about": { html: "a" } } } });
+  assert.ok(t.do(banto, "apply", { patch: { pages: { "/": { ask: null } } } }).asked);
+  assert.ok(!t.do(banto, "apply", { patch: { pages: { "/about": { html: "b" } } } }).asked);
+  assert.equal(t.do(banto, "blueprint", { path: "pages./about" }).value.html, "b");
+});
+
+test("ファイル: 本文に書いた写真も公開され、使われないものは 7 日で片付く", () => {
+  const t = open(preset("news"));
+  const add = (id: string, by = owner) => t.shop.addFile(by, { id, name: `${id}.png`, type: "image/png", size: 3 });
+  ["file_a", "file_b", "file_c", "file_d", "file_e"].forEach((id) => add(id));
+  const id = write(t, { title: "a", body: "![写真](/files/file_a)", image: "file_b" });
+  t.do(owner, "apply", { patch: { pages: { "/": { html: "<img src='/files/file_c'>" } } } });
+  const visitor = { id: "public", name: "", role: "public", kind: "public" as const };
+  refuses("not_found", () => t.shop.file(visitor, "file_a"));
+  t.do(owner, "publish", { id });
+  for (const f of ["file_a", "file_b", "file_c"]) assert.equal(t.shop.file(visitor, f).id, f);
+  const writer = t.member("w", "writer");
+  t.do(writer, "create", { collection: "news", data: { title: "x", body: "/files/file_d" } });
+  assert.equal(t.db.all("SELECT 1 FROM links WHERE file = 'file_d'").length, 0, "見えないファイルは、書いても載らない");
+  t.do(owner, "delete", { collection: "news", id });
+  assert.ok(t.shop.nextWake()! > t.clock.now.getTime());
+  t.advance(8 * 86_400_000);
+  t.shop.tick();
+  assert.deepEqual(t.shop.goneFiles(), ["file_e"], "帳簿や設計図に出てくるものは残す");
+});

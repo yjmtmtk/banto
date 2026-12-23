@@ -4,6 +4,7 @@ import { newId, sha256 } from "./ids.ts";
 import { type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
 import { available, call, linked } from "./ops.ts";
+import { handlePages } from "./pages.ts";
 import { handlePerson } from "./person.ts";
 import { PUBLIC, type Shop } from "./shop.ts";
 import type { Actor, Data } from "./types.ts";
@@ -124,6 +125,8 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
 async function route(request: Request, url: URL, { shop, blobs, origin, setup }: Backend): Promise<Response> {
   const path = url.pathname;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  const page = handlePages(shop, request, url);
+  if (page) return page;
   if (path === "/" && request.method === "GET")
     return new Response(`${shop.blueprint.name}\n\nここは Banto（番頭）の店です。管理画面はありません。AI からつないで、会話で使います。\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   if (path === "/health") return json({ ok: true });
@@ -187,6 +190,17 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup }:
 
   if (path === "/api/files" && request.method === "POST")
     return json(await upload(actor, url.searchParams.get("name") ?? "file", request.headers.get("Content-Type") ?? "", () => readBody(request, FILE_MAX)));
+  // 引っ越しの受け取り。台帳にある番号に、まだない中身だけを入れられる。
+  const arriving = request.method === "PUT" ? /^\/api\/files\/([\w-]+)$/.exec(path)?.[1] : undefined;
+  if (arriving) {
+    const body = await readBody(request, FILE_MAX);
+    const info = shop.awaits(actor, arriving, body.byteLength);
+    if (!blobs) return fail("refused", "この店には、ファイルの置き場所が用意されていません");
+    const there = await blobs.get(info.id);
+    if (there instanceof ReadableStream) await there.cancel();
+    if (!there) await blobs.put(info.id, body, info.type);
+    return json({ file: info, stored: !there });
+  }
   if (file) {
     const info = signed ? shop.linkedFile(file[1]!, Number(url.searchParams.get("until")), signed) : shop.file(actor, file[1]!);
     const body = await blobs?.get(info.id);

@@ -46,6 +46,8 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
     you: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind },
     collections,
     actions,
+    ...(!only && bp.pages && ["owner", "banto"].includes(actor.role)
+      ? { pages: Object.entries(bp.pages).map(([path, p]) => (p.title ? `${path}（${p.title}）` : path)), ...(shop.base ? { site: shop.base } : {}) } : {}),
     ...(only ? {} : {
       notes: [
         "日時は UTC の ISO 8601 で返る。時差のない日時を送ると、店の地域の時刻として扱う。",

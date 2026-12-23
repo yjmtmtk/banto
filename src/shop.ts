@@ -8,6 +8,7 @@ import {
   isExpression,
   mergePatch,
   normalizePermission,
+  pageNotes,
   parseLimit,
   validate,
 } from "./blueprint.ts";
@@ -95,6 +96,7 @@ const PAGE = 50;
 const PAGE_MAX = 500;
 const STEP_MAX = 1000;
 const KEEP_REQUESTS_MS = 30 * 86_400_000;
+const UNUSED_FILE_MS = 7 * 86_400_000;
 const PUBLIC_LIMIT = "30/minute";
 export const PUBLIC: Actor = { id: "public", name: "訪問者", role: "public", kind: "public" };
 const SYSTEM_ACTOR: Actor = { id: "system", name: "定期実行", role: "system", kind: "system" };
@@ -598,12 +600,23 @@ export class Shop {
     tx.subjects.add(collection);
     tx.events.push({ event: `${collection}.${!live ? "create" : !after ? "delete" : "update"}`, collection, record: id });
 
-    this.db.all("DELETE FROM links WHERE collection = ? AND record = ?", collection, id);
-    for (const [name, field] of Object.entries(this.blueprint.collections[collection]?.fields ?? {}))
-      if (field.type === "file" && after)
-        for (const file of [after[name] ?? []].flat())
-          this.db.all("INSERT OR IGNORE INTO links(collection,record,field,file) VALUES(?,?,?,?)", collection, id, name, String(file));
+    const linked = new Set(this.db.all("DELETE FROM links WHERE collection = ? AND record = ? RETURNING field, file", collection, id).map((l) => `${l.field}/${l.file}`));
+    if (after)
+      for (const { field, file, inText } of this.filesIn(collection, after)) {
+        // 本文に番号を書くだけで、見えないはずのファイルを公開できてはいけない。
+        if (inText && !linked.has(`${field}/${file}`) && !(this.db.all("SELECT 1 FROM files WHERE id = ?", file).length && this.canOpen(tx.actor, file))) continue;
+        this.db.all("INSERT OR IGNORE INTO links(collection,record,field,file) VALUES(?,?,?,?)", collection, id, field, file);
+        this.db.all("UPDATE files SET used = 1 WHERE id = ? AND used IS NULL", file);
+      }
     return version;
+  }
+
+  /** レコードが載せているファイル。file の項目と、Markdown の本文に書いた /files/<id>。 */
+  private filesIn(collection: string, data: Data) {
+    return Object.entries(this.blueprint.collections[collection]?.fields ?? {}).flatMap(([field, def]) =>
+      def.type === "file" ? ([data[field] ?? []].flat() as string[]).map((file) => ({ field, file: String(file), inText: false }))
+      : def.type === "markdown" && typeof data[field] === "string" ? [...data[field].matchAll(/\/files\/(file_\w+)/g)].map((m) => ({ field, file: m[1]!, inText: true }))
+      : []);
   }
 
   private lookup(actor: Actor | null): Lookup {
@@ -1249,8 +1262,7 @@ export class Shop {
     const row = this.raw(collection, id);
     if (!row) return fail("not_found", `${collection} に「${id}」は見つかりません`);
     if (!row.deletedAt) return fail("refused", "先に delete で消してください", "delete は戻せます。purge は戻せません。");
-    const files = Object.entries(this.collection(collection).fields)
-      .filter(([, f]) => f.type === "file").flatMap(([n]) => [row.data[n] ?? []].flat() as string[]);
+    const files = this.filesIn(collection, row.data).map((f) => f.file).filter((f) => !this.onPages(f));
     this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
     this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id);
     // いま認められようとしている purge の伺いだけは、結果を書き込むので残す。
@@ -1324,8 +1336,9 @@ export class Shop {
     if (!this.runsShop(actor)) fail("forbidden", "設計図を変える権限がありません");
     const next = this.next(input);
     const { changes, misfits } = this.survey(next, (input.rename as Record<string, string>) ?? {});
+    const notes = pageNotes(next);
     return {
-      revision: this.rev, changes, misfits,
+      revision: this.rev, changes, misfits, ...(notes.length ? { notes } : {}),
       needsApproval: !this.isOwner(actor) && this.needsOwner(changes),
     };
   }
@@ -1363,24 +1376,40 @@ export class Shop {
       this.db.all("UPDATE links SET field = ? WHERE collection = ? AND field = ?", to, collection, field);
     }
     const rev = this.rev + 1;
-    this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", rev, tx.now.toISOString(), tx.actor.id, tx.reason, JSON.stringify(next));
+    const body = JSON.stringify(next);
+    if (Buffer.byteLength(body) > 1_500_000) fail("too_large", "設計図は、ページを含めて 1.5 MB までです", "写真や大きな部品は upload でファイルにして、/files/<id> で使ってください。");
+    this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", rev, tx.now.toISOString(), tx.actor.id, tx.reason, body);
     createCollections(this.db, next);
     this.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
     for (const [name, job] of Object.entries(next.jobs ?? {}))
       this.db.all("INSERT OR IGNORE INTO jobs(name,next_at) VALUES(?,?)", name, new Date(tx.now.getTime() + duration(job.every)!).toISOString());
     tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
-    return { revision: rev, changes, misfits };
+    const notes = pageNotes(next);
+    return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
   }
 
   readBlueprint(actor: Actor, input: Data) {
     if (!this.runsShop(actor)) fail("forbidden", "設計図を見る権限がありません");
+    if (typeof input.path === "string") {
+      // ページの場所には「.」が入ることもあるので、はじめの 1 つだけで区切る。
+      const [section, ...rest] = input.path.split(".") as [string, ...string[]];
+      const from = input.revision === undefined ? this.blueprint : this.revision(Number(input.revision));
+      const part = (from as unknown as Data)[section] as Data | undefined;
+      const value = rest.length ? part?.[rest.join(".")] : part;
+      if (value === undefined) return fail("not_found", `設計図に ${input.path} はありません`);
+      return { revision: input.revision ?? this.rev, path: input.path, value };
+    }
     if (input.revision === undefined) {
       const history = this.db.all("SELECT rev, at, by, reason FROM blueprints ORDER BY rev DESC LIMIT 20");
       return { revision: this.rev, blueprint: this.blueprint, history };
     }
-    const row = this.db.all("SELECT body FROM blueprints WHERE rev = ?", Number(input.revision))[0];
-    if (!row) return fail("not_found", `設計図の ${String(input.revision)} 版はありません`);
-    return { revision: Number(input.revision), blueprint: JSON.parse(String(row.body)) as Blueprint };
+    return { revision: Number(input.revision), blueprint: this.revision(Number(input.revision)) };
+  }
+
+  private revision(rev: number): Blueprint {
+    const row = this.db.all("SELECT body FROM blueprints WHERE rev = ?", rev)[0];
+    if (!row) return fail("not_found", `設計図の ${rev} 版はありません`);
+    return JSON.parse(String(row.body)) as Blueprint;
   }
 
   // ---- メンバーと鍵 ----
@@ -1576,6 +1605,7 @@ export class Shop {
   canOpen(actor: Actor, id: string): boolean {
     if (this.runsShop(actor)) return true;
     const own = this.db.all("SELECT by, at FROM files WHERE id = ?", id)[0];
+    if (this.onPages(id)) return true;
     const links = this.db.all("SELECT collection, record, field FROM links WHERE file = ?", id);
     if (own?.by === actor.id && (actor.kind !== "public" || !links.length)) return true;
     return links.some((l) => {
@@ -1583,6 +1613,11 @@ export class Shop {
       return this.blueprint.collections[collection] !== undefined &&
         this.readable(actor, collection).has(String(l.field)) && this.visible(actor, collection, String(l.record)) !== null;
     });
+  }
+
+  /** サイトのページに直接書いたファイル。ページを見られる人、つまり誰にでも見える。 */
+  private onPages(id: string) {
+    return !!this.blueprint.pages && Object.values(this.blueprint.pages).some((p) => p.html?.includes(id) || p.image?.includes(id));
   }
 
   file(actor: Actor, id: string) {
@@ -1606,6 +1641,22 @@ export class Shop {
     if (!(until > this.clock().getTime()) || right.length !== given.length || !timingSafeEqual(right, given))
       return fail("not_found", "このリンクは、もう使えません");
     return this.file(SYSTEM_ACTOR, id);
+  }
+
+  /**
+   * 7 日たっても、どこにも載らなかったアップロードを片付ける。
+   * 一度でも載ったものは、undo や前の版で戻せるように残す。調べるのは 1 つにつき 1 度だけ。
+   */
+  private sweepFiles(now: Date) {
+    const old = new Date(now.getTime() - UNUSED_FILE_MS).toISOString();
+    for (const row of this.db.all("SELECT id FROM files WHERE used IS NULL AND gone = 0 AND at < ? LIMIT 50", old)) {
+      const id = String(row.id);
+      const used = this.db.all(
+        `SELECT 1 WHERE EXISTS(SELECT 1 FROM links WHERE file = ?1) OR EXISTS(SELECT 1 FROM blueprints WHERE instr(body, ?1))
+         OR EXISTS(SELECT 1 FROM asks WHERE state = 'waiting' AND instr(input, ?1)) OR EXISTS(SELECT 1 FROM journal WHERE instr(after, ?1) OR instr(before, ?1))`, id,
+      ).length > 0;
+      this.db.all(used ? "UPDATE files SET used = 1 WHERE id = ?" : "UPDATE files SET gone = 1 WHERE id = ?", id);
+    }
   }
 
   goneFiles(): string[] {
@@ -1714,6 +1765,7 @@ export class Shop {
     this.db.all("DELETE FROM outbox WHERE state != 'waiting' AND at < ?", old);
     this.db.all("DELETE FROM oauth WHERE expires_at < ?", now.toISOString());
     this.db.all("DELETE FROM rates WHERE since < ?", now.getTime() - 86_400_000);
+    this.sweepFiles(now);
   }
 
   /** 次に tick や配送が必要になる時刻。Cloudflare ではこの時刻に自分を起こす。 */
@@ -1722,10 +1774,20 @@ export class Shop {
       "SELECT min(at) at FROM (SELECT min(next_at) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT max(at) FROM (SELECT CASE WHEN count(*) THEN ? END at FROM files WHERE gone = 1))",
       this.clock().toISOString(),
     )[0];
-    return row?.at ? Date.parse(String(row.at)) : null;
+    const upload = this.db.all("SELECT min(at) at FROM files WHERE used IS NULL AND gone = 0")[0]?.at;
+    const times = [...(row?.at ? [Date.parse(String(row.at))] : []), ...(upload ? [Date.parse(String(upload)) + UNUSED_FILE_MS + 1000] : [])];
+    return times.length ? Math.min(...times) : null;
   }
 
   // ---- 引っ越し ----
+
+  /** 引っ越しで、台帳にはあるのに中身がまだないファイルを受け取ってよいか。 */
+  awaits(actor: Actor, id: string, size: number) {
+    this.onlyOwner(actor);
+    const info = this.file(actor, id);
+    if (info.size !== size) fail("invalid", `ファイルの大きさが台帳と違います（台帳は ${info.size}、届いたのは ${size}）`);
+    return info;
+  }
 
   dump(actor: Actor, input: Data) {
     this.onlyOwner(actor);

@@ -1,0 +1,202 @@
+import { SYSTEM_PATH } from "./blueprint.ts";
+import { BantoError } from "./errors.ts";
+import { sha256 } from "./ids.ts";
+import { PUBLIC, type Shop } from "./shop.ts";
+import { attr, type Context, escape, excerpt, expands, fill, lists, type Node, parseHtml, render, show, walk } from "./template.ts";
+import type { Data, Page } from "./types.ts";
+
+/**
+ * 設計図の pages を、そのままサイトとして出す。
+ * 中身は必ず「鍵のない訪問者」として読むので、public に見せていないものは、ここからも出ない。
+ */
+
+/**
+ * ページは AI が書き、その中でスクリプトも動く。承認のページと同じ場所で動かすと、
+ * 「ログイン」に見せかけて、人の Face ID を承認に使えてしまう。だから、どの店のものでもない場所として動かす。
+ */
+const HEADERS = {
+  "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation allow-downloads allow-modals; frame-ancestors 'self'",
+  "Permissions-Policy": "publickey-credentials-get=(), publickey-credentials-create=()",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "X-Content-Type-Options": "nosniff",
+};
+/** 1 ページの中の一覧の数。一覧の中の一覧で、問い合わせが際限なく増えないように。 */
+const LISTS_MAX = 60;
+const SITEMAP_MAX = 5000;
+const STYLE = `<style>body{margin:0 auto;padding:32px 20px 64px;max-width:44rem;font:17px/1.9 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#1d2226;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto;border-radius:6px}h1,h2,h3{line-height:1.45}a{color:#1c4f8a}time{color:#5d6770;font-size:.9em}input,textarea,select,button{font:inherit;padding:.5em .7em;max-width:100%}@media(prefers-color-scheme:dark){body{background:#14181c;color:#e6e8e5}a{color:#8fbcf0}time{color:#9ba4ad}}</style>`;
+
+const trees = new Map<string, Node[]>();
+function tree(source: string) {
+  let known = trees.get(source);
+  if (!known) {
+    if (trees.size > 200) trees.clear();
+    trees.set(source, (known = parseHtml(source)));
+  }
+  return known;
+}
+
+/** 断られた問い合わせは「何もない」として描く。訪問者に、店の内側の事情は見せない。 */
+function quietly<T>(fn: () => T, otherwise: T): T {
+  try {
+    return fn();
+  } catch (e) {
+    if (!(e instanceof BantoError)) throw e;
+    return otherwise;
+  }
+}
+
+function match(pages: Record<string, Page>, path: string): { route: string; page: Page; param?: { field: string; value: string } } | null {
+  if (path !== "/404" && Object.hasOwn(pages, path)) return path === "*" ? null : { route: path, page: pages[path]! };
+  const parts = path.split("/");
+  for (const [route, page] of Object.entries(pages)) {
+    if (!page.of) continue;
+    const want = route.split("/");
+    if (want.length !== parts.length) continue;
+    const at = want.findIndex((s) => s.startsWith("{"));
+    if (parts[at] && want.every((s, i) => i === at || s === parts[i])) return { route, page, param: { field: want[at]!.slice(1, -1), value: parts[at]! } };
+  }
+  return null;
+}
+
+const address = (route: string, record: Data) =>
+  route.split("/").map((s) => (s.startsWith("{") ? encodeURIComponent(String(record[s.slice(1, -1)] ?? "")) : encodeURI(s))).join("/");
+
+const send = (body: string, type: string, request: Request, status = 200, more: Record<string, string> = {}) => {
+  const etag = `"${sha256(body).slice(0, 24)}"`;
+  const headers = { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "public, max-age=60", ETag: etag, ...HEADERS, ...more };
+  if (status === 200 && request.headers.get("If-None-Match")?.includes(etag)) return new Response(null, { status: 304, headers });
+  return new Response(request.method === "HEAD" ? null : body, { status, headers });
+};
+
+export function handlePages(shop: Shop, request: Request, url: URL): Response | null {
+  const pages = shop.blueprint.pages;
+  if (!pages || (request.method !== "GET" && request.method !== "HEAD")) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    return null;
+  }
+  if (SYSTEM_PATH.test(path) && path !== "/robots.txt" && path !== "/sitemap.xml") return null;
+  const zone = shop.blueprint.timezone ?? "UTC";
+  if (path === "/robots.txt")
+    return send(`User-agent: *\nDisallow: /ask/\nDisallow: /join\nDisallow: /oauth/\nDisallow: /api/\n\nSitemap: ${url.origin}/sitemap.xml\n`, "text/plain", request);
+  if (path === "/sitemap.xml") return send(sitemap(shop, pages, url.origin), "application/xml", request);
+
+  const found = match(pages, path);
+  if (!found && path.length > 1 && path.endsWith("/") && match(pages, path.replace(/\/+$/, "")))
+    return new Response(null, { status: 301, headers: { Location: `${encodeURI(path.replace(/\/+$/, "").replace(/^\/+/, "/"))}${url.search}` } });
+  if (found?.page.feed) return send(feed(shop, found.page, url.origin, found.route, zone), "application/rss+xml", request);
+
+  let record: Data | null = null;
+  let safe: string[] = [];
+  if (found?.param) {
+    const { field, value } = found.param;
+    const parts = tree([found.page.html, pages["*"]?.html, found.page.title, found.page.description, found.page.image].filter(Boolean).join("\n"));
+    const input = { collection: found.page.of, html: true, expand: expands(parts) };
+    const got = quietly<{ record?: Data; html?: string[] }>(() => {
+      if (field === "id") return shop.get(PUBLIC, { ...input, id: value }) as { record: Data; html: string[] };
+      const many = shop.find(PUBLIC, { ...input, where: `${field} == '${value.replace(/[\\']/g, "\\$&")}'`, limit: 1 }) as { records: Data[]; html: string[] };
+      return { ...(many.records[0] ? { record: many.records[0] } : {}), html: many.html };
+    }, {});
+    record = got.record ?? null;
+    safe = got.html ?? [];
+  }
+  if (found && (record || !found.param)) return send(draw(shop, pages, found.route, found.page, record, safe, url, zone), "text/html", request);
+  const lost: Page = pages["/404"] ?? { title: "見つかりません", html: "<h1>見つかりません</h1><p>このページは、ないか、なくなりました。</p>" };
+  return send(draw(shop, pages, "/404", { ...lost, noindex: true }, null, [], url, zone), "text/html", request, 404, { "Cache-Control": "no-store" });
+}
+
+function draw(shop: Shop, pages: Record<string, Page>, route: string, page: Page, record: Data | null, safe: string[], url: URL, zone: string): string {
+  const layout = pages["*"]?.html;
+  const source = layout ? layout.replace("{content}", () => page.html ?? "") : (page.html ?? "");
+  const nodes = tree(source);
+  const lang = /<html[^>]*\slang=["']?([\w-]+)/i.exec(source)?.[1] ?? "ja";
+  let left = LISTS_MAX;
+  const context: Context = {
+    record, safe, zone, lang,
+    query: (name) => url.searchParams.get(name) ?? "",
+    list(collection, { id, where, sort, limit, expand }) {
+      if (left-- <= 0) return { records: [], html: [] };
+      const input = { collection, html: true, expand };
+      return quietly(() => {
+        if (id !== undefined) {
+          const one = shop.get(PUBLIC, { ...input, id }) as { record: Data; html: string[] };
+          return { records: [one.record], html: one.html };
+        }
+        const many = shop.find(PUBLIC, { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}) }) as { records: Data[]; html: string[] };
+        return { records: many.records, html: many.html };
+      }, { records: [], html: [] });
+    },
+  };
+  const name = shop.blueprint.name;
+  const put = (text: string | undefined) => (text ? fill(text, context) : "").trim();
+  const title = put(page.title) || name;
+  const description = excerpt(put(page.description), 160);
+  const image = put(page.image);
+  const address_ = url.origin + (record ? address(route, record) : encodeURI(route));
+  const feeds = Object.entries(pages).filter(([, p]) => p.feed);
+  const meta = (key: string, value: string) => (value ? `<meta ${key.startsWith("og:") ? "property" : "name"}="${key}" content="${escape(value)}">` : "");
+  const head = [
+    /<title[\s>]/i.test(source) ? "" : `<title>${escape(title === name || title.includes(name) ? title : `${title}｜${name}`)}</title>`,
+    /<meta[^>]+viewport/i.test(source) ? "" : '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    meta("description", description),
+    page.noindex ? meta("robots", "noindex") : `<link rel="canonical" href="${escape(address_)}">`,
+    meta("og:title", title), meta("og:description", description), meta("og:type", record ? "article" : "website"), meta("og:url", address_), meta("og:site_name", name),
+    image ? meta("og:image", new URL(image, url.origin).href) + meta("twitter:card", "summary_large_image") : "",
+    ...feeds.map(([at, p]) => `<link rel="alternate" type="application/rss+xml" title="${escape(p.title ?? name)}" href="${escape(encodeURI(at))}">`),
+    /<style|rel=["']?stylesheet/i.test(source) ? "" : STYLE,
+  ].filter(Boolean).join("\n");
+  let form = false;
+  walk(nodes, (e) => void (form ||= e.name === "form" && (attr(e, "data-banto-run") ?? attr(e, "data-banto-create")) !== undefined));
+  const script = form && !/banto\.js/.test(source) ? '<script src="/banto.js" defer></script>' : "";
+  const body = render(nodes, context);
+  if (!/<html[\s>]/i.test(source)) return `<!doctype html>\n<html lang="${lang}">\n<head>\n<meta charset="utf-8">\n${head}\n</head>\n<body>\n${body}\n${script}</body>\n</html>\n`;
+  // 差し込む場所は、書いた人のタグだけから探す。値の中の「</head>」は、文字に直してあるので当たらない。
+  const withHead = /<\/head\s*>/i.test(body) ? body.replace(/<\/head\s*>/i, () => `${head}\n</head>`) : body.replace(/<html[^>]*>/i, (all) => `${all}\n<head>\n<meta charset="utf-8">\n${head}\n</head>`);
+  if (!script) return withHead;
+  const end = withHead.toLowerCase().lastIndexOf("</body");
+  return end < 0 ? withHead + script : withHead.slice(0, end) + script + withHead.slice(end);
+}
+
+function sitemap(shop: Shop, pages: Record<string, Page>, origin: string) {
+  const urls: string[] = [];
+  const add = (path: string, record?: Data) =>
+    urls.push(`<url><loc>${escape(origin + path)}</loc>${typeof record?.updatedAt === "string" ? `<lastmod>${record.updatedAt}</lastmod>` : ""}</url>`);
+  for (const [route, page] of Object.entries(pages)) {
+    if (route === "*" || route === "/404" || page.feed || page.noindex) continue;
+    if (!page.of) add(encodeURI(route));
+    else
+      quietly(() => {
+        for (let cursor: string | null | undefined; cursor !== null && urls.length < SITEMAP_MAX; ) {
+          const got = shop.find(PUBLIC, { collection: page.of, limit: 500, ...(cursor ? { cursor } : {}) }) as { records: Data[]; next: string | null };
+          got.records.forEach((r) => add(address(route, r), r));
+          cursor = got.next;
+        }
+      }, undefined);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
+}
+
+function feed(shop: Shop, page: Page, origin: string, route: string, zone: string) {
+  const { feed: collection, link, body, date = "createdAt", title } = page;
+  const name = shop.blueprint.name;
+  const field = page.item ?? "title";
+  const got = quietly(() => shop.find(PUBLIC, { collection, html: true, limit: 30, sort: `-${date}` }) as { records: Data[]; html: string[] }, { records: [], html: [] });
+  const clean = (text: string) => escape(text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ""));
+  const items = got.records.map((r) => {
+    const at = r[date];
+    const to = link ? origin + address(link, r) : "";
+    const text = body ? r[body] : undefined;
+    const html = body && got.html.includes(body) ? String(text ?? "").replace(/(\s(?:src|href)=")\/(?!\/)/g, `$1${origin}/`) : "";
+    return [
+      "<item>", `<title>${clean(show(r[field], undefined, { zone, lang: "ja" }))}</title>`,
+      to ? `<link>${escape(to)}</link>` : "", `<guid isPermaLink="${to ? "true" : "false"}">${escape(to || String(r.id))}</guid>`,
+      typeof at === "string" ? `<pubDate>${new Date(at).toUTCString()}</pubDate>` : "",
+      text ? `<description>${clean(excerpt(text, 200))}</description>` : "", html ? `<content:encoded>${clean(html)}</content:encoded>` : "", "</item>",
+    ].join("");
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+<title>${clean(title ?? name)}</title><link>${escape(origin)}/</link><description>${clean(page.description ?? shop.blueprint.description ?? name)}</description><atom:link href="${escape(origin + encodeURI(route))}" rel="self" type="application/rss+xml"/>
+${items.join("\n")}\n</channel></rss>\n`;
+}

@@ -116,8 +116,9 @@ test("承認: 登録した端末の本人だけが、見た伺いを、その答
 });
 
 test("管理画面はない", async () => {
-  assert.match(await (await fetch(running.url)).text(), /管理画面はありません/);
+  assert.match(await (await fetch(running.url)).text(), /体験の予約/, "トップは、設計図に書いたサイト");
   assert.equal((await fetch(`${running.url}/desk`)).status, 404);
+  assert.equal((await fetch(`${running.url}/admin`)).status, 404);
 });
 
 test("ファイル: 載せたレコードが見える人にだけ見える。HTML は開かせない", async () => {
@@ -284,4 +285,28 @@ test("2 つのプロセスが同時に予約しても、定員を超えない", 
     child.stdout.on("data", (c) => (out += c)).on("end", () => resolve(Number(out)));
   })));
   assert.equal(counts.reduce((a, b) => a + b), 5);
+});
+
+test("引っ越し: 書き出しにファイルの中身も入り、別の店でそのまま開ける", async () => {
+  const photo = randomBytes(3000);
+  const sent = await fetch(`${running.url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: photo });
+  const id = ((await sent.json()) as any).file.id;
+  const next = mkdtempSync(join(tmpdir(), "banto-next-"));
+  try {
+    const run = (dir: string, ...args: string[]) => {
+      const done = spawnSync(process.execPath, [cli, "--dir", dir, "--owner", ...args], { encoding: "utf8" });
+      assert.equal(done.status, 0, done.stderr);
+      return done.stdout;
+    };
+    const file = join(next, "out.json");
+    run(folder, "export", file);
+    openLocal(next, true).close();
+    assert.ok(JSON.parse(run(next, "import", file)).files >= 1);
+    const moved = openLocal(next);
+    assert.deepEqual(Buffer.from((await moved.blobs.get(id)) as Uint8Array), photo);
+    assert.throws(() => moved.shop.awaits(owner, id, 1), /大きさ/);
+    moved.close();
+  } finally {
+    rmSync(next, { recursive: true });
+  }
 });

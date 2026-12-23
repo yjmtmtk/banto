@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -267,14 +267,33 @@ async function main(argv: string[]) {
           offset = page.next;
         }
       }
+      // 1 行目が台帳、2 行目からはファイルが 1 つずつ。写真が多くても、全部を一度に抱えずに済む。
       const path = rest[0] ?? "banto-export.json";
-      writeFileSync(path, JSON.stringify({ banto: 1, tables: out }), { mode: 0o600 });
-      const files = out.files!.length;
-      return print(`${path} に書き出しました。${files ? `ファイル ${files} 件の中身は入っていません。.banto/files を別に写してください。` : ""}`);
+      writeFileSync(path, `${JSON.stringify({ banto: 1, tables: out })}\n`, { mode: 0o600 });
+      const files = (out.files as { id: string; name: string; gone: number }[]).filter((f) => !f.gone);
+      const lost: string[] = [];
+      for (const file of files) {
+        const response = await shop.request(`/files/${file.id}`);
+        if (response.ok) appendFileSync(path, `${JSON.stringify({ file: file.id, base64: Buffer.from(await response.arrayBuffer()).toString("base64") })}\n`);
+        else lost.push(file.name);
+      }
+      return print(`${path} に書き出しました。${files.length ? `ファイル ${files.length - lost.length} 件の中身も入っています。` : ""}${lost.length ? `\n中身が見つからなかったファイル: ${lost.join("、")}` : ""}`);
     }
     if (command === "import") {
-      const file = JSON.parse(readFileSync(rest[0] ?? fail("invalid", "ファイルの名前が必要です"), "utf8")) as Data;
-      return print(await api(shop.request, "load", { tables: file.tables }));
+      const path = rest[0] ?? fail("invalid", "ファイルの名前が必要です");
+      let loaded: Data | null = null;
+      let files = 0;
+      for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
+        if (!line.trim()) continue;
+        const part = JSON.parse(line) as { tables?: unknown; file?: string; base64?: string };
+        if (part.tables) loaded = await api(shop.request, "load", { tables: part.tables });
+        else if (part.file) {
+          const response = await shop.request(`/api/files/${part.file}`, { method: "PUT", body: Buffer.from(part.base64 ?? "", "base64") });
+          if (!response.ok) throw Object.assign(new Error(), { body: await response.json() });
+          files++;
+        }
+      }
+      return print({ ...(loaded ?? fail("invalid", "Banto の書き出しではありません")), files });
     }
 
     const sugar = command === "approve" || command === "decline";

@@ -20,6 +20,12 @@
       const date = new Date(/^\d{4}-\d\d-\d\d$/.test(value) ? value + "T00:00:00" : value);
       return date.toLocaleString(document.documentElement.lang || undefined, style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" });
     }
+    if (style === "time") return new Date(value).toLocaleTimeString(document.documentElement.lang || undefined, { timeStyle: "short" });
+    if (style === "excerpt") {
+      const doc = new DOMParser().parseFromString(String(value), "text/html");
+      const plain = [...doc.body.textContent.replace(/\s+/g, " ").trim()];
+      return plain.length > 120 ? plain.slice(0, 120).join("") + "…" : plain.join("");
+    }
     if (style === "file") return base + "/files/" + encodeURIComponent(value);
     if (style === "number") return Number(value).toLocaleString();
     return String(value);
