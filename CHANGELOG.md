@@ -4,6 +4,16 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.4.3
+
+2026-12-23
+
+- `purge` leaves nothing in the database file on your own computer. Before, the text could still be found in the file. The first `purge` after this version also cleans what earlier ones left behind.
+- The page that asks before erasing for good shows whose record it is and what is in it, not only an id.
+- `withdraw` takes back a request that still waits for a person. Tell your AI "never mind", and nobody can approve it later.
+- A confirmation about a record without a name of its own, such as a quote, says which customer it is for.
+- The command line: `banto files` works, `banto wait` ends when there is no such request, and `--records @file.json` reads the file. Mistakes with `approve`, `decline` and `export` say what to do.
+
 ## 0.4.2
 
 2026-12-23
