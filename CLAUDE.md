@@ -18,7 +18,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - What a reader sees of a change: `glimpse()`.
   - What waits until a change is complete, such as notices and the confirmations of a role: `tx.last`. Answers are functions, called at the very end.
   - Where copies of a record's words are: `COPIES` in src/schema.ts. `purge` goes through it, and a new table must be put there or in `NO_COPIES`.
-  - What kind of time a value is: `timeType()` in src/expr.ts. How a number comes out: `tidy()` there.
+  - What kind of value an expression gives (a day, a moment, yes or no): `kindOf()` in src/expr.ts. How a number comes out: `tidy()` there.
   - What `plan` says: it is `apply`, taken back.
 - src/overlap.ts and src/phones.ts are parts of the workspace that say in an interface what they need of it. Do the same when another part can stand alone.
 - These tests look for faults nobody thought of. Run them longer after a change to what they cover: `RANDOM=2000 node --test test/random.test.ts` (made-up workspaces), `REACH=100000 … test/reach.test.ts` (hidden fields through every operation), `ZONES=all … test/zones.test.ts` (clocks); test/forget.test.ts looks for what a purge leaves behind.
