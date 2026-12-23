@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.9.1
+
+2026-12-24
+
+- Undoing what an `approver` approved asks the same one. Until now anyone with the right to approve could agree to it.
+- A name in `approver` or `tell` is the role if there is one of that name, else the member. What an expression gives is always a member. Until now one name could reach both.
+- An `approver` that can never be a person, such as `=target.team` instead of `=target.team.head`, is refused with the field to use, and so is one without `ask`. A `tell` like that, and an approver nobody has registered yet, are pointed out.
+- An imported CSV that waits for a person says who the `approver` is.
+
 ## 0.9.0
 
 2026-12-24
