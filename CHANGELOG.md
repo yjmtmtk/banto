@@ -4,6 +4,28 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.7
+
+2026-12-23
+
+Two of these are about who sees what. If a role may read only some fields of a collection, bring this version in soon.
+
+- **Prepared changes keep to what a role may read.** `prepare` answered with titles taken from fields the role cannot read, and `prepared` showed old values and the changes of colleagues in such fields. What a reader sees of a change is now decided in one place, and a test calls every operation with every argument to look for more.
+- **The condition in `ask` of a role is judged when the change is complete**, with what `when` did to it. Before, `when` could take a record past the limit without anyone being asked. Notices, too, now tell the values at the end.
+- **A change is one per record, however many steps wrote it.** `preview`, the journal, `history`, `undo` and hooks show from what it was to what it is, and the version goes up by one. A hook used to get one message for each step.
+- **An import with `hooks: true` can be undone together with all it set off.** It was refused, because its own `when` looked like a later change.
+- **`when` hears what another `when` did to a record that was just made**, as an update. It was silent.
+- **Decimals come out as on paper**: `0.1 + 0.2` is `0.3`, in formulas, sums, conditions and `summarize`. A rule such as `paid >= total` could refuse a bill paid to the cent.
+- **`purge` clears the changes read from a CSV file too**, and `stillInFiles` names imported files that still hold the record.
+- **Records written together stay in their order**, such as the lines of an order or the rows of a file. They came back mixed.
+- **A moved workspace finds words.** After `load`, or a `deploy` of a local workspace, `search` found nothing in collections with an index.
+- `misfits` in `plan` counts records that break a new rule, `unique` or `noOverlap`, whose next change will be refused.
+- `plan` says when a role that names no fields will see a new one.
+- A blueprint whose `noOverlap` has the same field in `from` and `to` is refused, with what to write instead. It refused every record.
+- `when` on a delete can use `id`. `search` in a collection without text finds nothing instead of failing. Limits of 0, empty `measures` and the like are answered with what is wrong.
+- A new order of the inputs of an action, or of actions and jobs, is saved.
+- On your own computer, what was answered is on the disk also when the power goes out right after.
+
 ## 0.8.6
 
 2026-12-23
