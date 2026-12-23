@@ -497,6 +497,19 @@ export function compile(source: string, s: Scope): string {
   return emit(node);
 }
 
+/**
+ * When an expression asks only whether one field with several values has a value, where the records that do are listed. null when it asks anything else.
+ * Counting there opens no record. It checks no permissions, so compile the expression too.
+ */
+export function listed(source: string, s: Scope): string | null {
+  const node = parse(source);
+  const [list, item] = node.t === "call" && node.name === "has" ? node.args : node.t === "binary" && node.op === "in" ? [node.right, node.left] : [];
+  if (!s.row || !item || item.t !== "lit" || (typeof item.v !== "string" && typeof item.v !== "number") || list?.t !== "path" || list.path.length !== 1) return null;
+  const { collection } = s.row;
+  const [name] = list.path as [string];
+  return holdsSeveral(s.blueprint.collections[collection]?.fields[name]) ? `${valuesOf(collection, name)} WHERE value = ${s.params.add(item.v)}` : null;
+}
+
 /** The two dates of "days(a, b)", as they are written, for a step that repeats over the days between them. null when it is anything else. */
 export function daysOf(source: string): [string, string] | null {
   const node = parse(source);

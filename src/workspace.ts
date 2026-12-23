@@ -25,7 +25,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, daysOf, isCondition, type Scope, scope, table, valuesOf, type Var } from "./expr.ts";
+import { actorVar, column, compile, daysOf, isCondition, listed, type Scope, scope, table, valuesOf, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -652,8 +652,10 @@ export class Workspace {
     const sort = String(input.sort ?? "");
     const wanted = names.indexOf(sort.replace(/^-/, ""));
     if (sort && wanted < 0) fail("invalid", `You can sort by ${names.join(", ")}`);
+    // How many have one tag: the table of values knows, and nobody who asks is kept from some of the records.
+    const quick = where && !policy && !groups.length && columns.every((c) => c.startsWith("count(*)")) ? listed(where, s) : null;
     const rows = this.query(
-      `SELECT ${columns.join(", ")} FROM ${table(collection)} r${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")} WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}` +
+      `SELECT ${columns.join(", ")} FROM ` + (quick ?? `${table(collection)} r${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")} WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}`) +
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
         ` LIMIT 1000`,

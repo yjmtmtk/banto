@@ -78,6 +78,12 @@ test("permissions hold for several values", () => {
   assert.equal(s.titles("has(kinds, 'b')", as("reader")), "q");
   refuses("invalid", () => s.titles("has(tags, 'x')", as("blind")));
   assert.deepEqual(s.do(owner, "summarize", { collection: "posts", where: "has(kinds, 'a')", measures: { n: "count()", v: "sum(views)" } }).rows, [{ n: 2, v: 6 }]);
+  // Counting alone gives the same, for whoever asks.
+  const count = (where: string, actor = owner) => s.do(actor, "summarize", { collection: "posts", where }).rows[0].count;
+  assert.deepEqual([count("has(kinds, 'a')"), count(`'${s.x}' in tags`), count("has(kinds, 'none')"), count("has(kinds, 'b')", as("reader"))], [2, 2, 0, 1]);
+  s.do(owner, "update", { collection: "posts", id: s.p, data: { kinds: ["b"] } });
+  assert.deepEqual([count("has(kinds, 'b')"), count("has(kinds, 'b')", as("reader"))], [2, 1]);
+  refuses("invalid", () => count("has(kinds, 'a')", as("blind")));
 });
 
 test("a record can be counted by each of the records it refers to, and what is used stays", () => {
@@ -103,6 +109,15 @@ test("changing the blueprint or the version of Banto keeps the values right", ()
   new Workspace(s.db, () => new Date(s.clock.now), PLUGINS);
   assert.equal(s.db.all(`SELECT count(*) n FROM "m:posts:tags"`)[0]!.n, 3);
   assert.equal(s.titles(`has(tags, '${s.x}')`), "pq");
+  // So are triggers it wrote differently.
+  s.db.all(`DROP TRIGGER "m:posts:tags:changed"`);
+  s.db.all(`CREATE TRIGGER "m:posts:tags:changed" AFTER UPDATE ON c_posts BEGIN SELECT 1; END`);
+  const triggers = () => s.db.all("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name");
+  new Workspace(s.db, () => new Date(s.clock.now), PLUGINS);
+  const made = triggers();
+  assert.doesNotMatch(JSON.stringify(made), /SELECT 1;/);
+  new Workspace(s.db, () => new Date(s.clock.now), PLUGINS);
+  assert.deepEqual(triggers(), made);
   s.do(banto, "update", { collection: "posts", id: s.p, data: { tags: [] } });
   assert.equal(s.titles(`has(tags, '${s.x}')`), "q");
 });

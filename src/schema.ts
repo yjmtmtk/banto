@@ -127,21 +127,30 @@ function summaries(bp: Blueprint) {
  */
 function createValues(db: Db, bp: Blueprint) {
   const wanted = new Set<string>();
-  const known = new Set(db.all("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'm:%'").map((r) => String(r.name)));
+  const there = db.all("SELECT type, name, sql FROM sqlite_master WHERE name LIKE 'm:%'");
+  const known = new Set(there.filter((r) => r.type === "table").map((r) => String(r.name)));
+  const written = new Map(there.map((r) => [r.name, r.sql]));
   for (const [name, { fields }] of Object.entries(bp.collections))
     for (const [field, def] of Object.entries(fields)) {
       if (!holdsSeveral(def)) continue;
       const target = valuesOf(name, field);
       const plain = target.slice(1, -1);
       wanted.add(plain);
-      if (known.has(plain)) continue;
       const at = (row: string) => `json_each(${row}.data,'$.${field}')`;
-      const add = `INSERT INTO ${target}(value,id) SELECT DISTINCT j.value, new.id FROM ${at("new")} j WHERE new.deleted_at IS NULL AND j.value IS NOT NULL;`;
+      const add = `INSERT OR IGNORE INTO ${target}(value,id) SELECT j.value, new.id FROM ${at("new")} j WHERE new.deleted_at IS NULL AND j.value IS NOT NULL;`;
       const drop = `DELETE FROM ${target} WHERE id = old.id AND value IN (SELECT j.value FROM ${at("old")} j);`;
-      db.all(`CREATE TABLE ${target} (value, id TEXT NOT NULL, PRIMARY KEY (value, id)) WITHOUT ROWID`);
-      db.all(`INSERT INTO ${target}(value,id) SELECT DISTINCT j.value, r.id FROM ${table(name)} r, ${at("r")} j WHERE r.deleted_at IS NULL AND j.value IS NOT NULL ORDER BY 1, 2`);
-      const trigger = (suffix: string, when: string, body: string) => db.all(`CREATE TRIGGER "${plain}:${suffix}" AFTER ${when} BEGIN ${body} END`);
-      trigger("new", `INSERT ON ${table(name)}`, add);
+      if (!known.has(plain)) {
+        db.all(`CREATE TABLE ${target} (value, id TEXT NOT NULL, PRIMARY KEY (value, id)) WITHOUT ROWID`);
+        db.all(`INSERT INTO ${target}(value,id) SELECT DISTINCT j.value, r.id FROM ${table(name)} r, ${at("r")} j WHERE r.deleted_at IS NULL AND j.value IS NOT NULL ORDER BY 1, 2`);
+      }
+      const trigger = (suffix: string, when: string, body: string) => {
+        const sql = `CREATE TRIGGER "${plain}:${suffix}" AFTER ${when} BEGIN ${body} END`;
+        if (written.get(`${plain}:${suffix}`) === sql) return;
+        // An earlier version wrote it differently.
+        db.all(`DROP TRIGGER IF EXISTS "${plain}:${suffix}"`);
+        db.all(sql);
+      };
+      trigger("new", `INSERT ON ${table(name)} WHEN json_extract(new.data,'$.${field}') IS NOT NULL`, add);
       // One trigger, because SQLite does not say in which order several would run.
       trigger("changed", `UPDATE ON ${table(name)} WHEN (old.deleted_at IS NULL) != (new.deleted_at IS NULL) OR json_extract(old.data,'$.${field}') IS NOT json_extract(new.data,'$.${field}')`, `${drop} ${add}`);
       trigger("gone", `DELETE ON ${table(name)}`, drop);
