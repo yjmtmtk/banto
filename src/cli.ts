@@ -114,6 +114,19 @@ function parseArgs(argv: string[]): Parsed {
   return out;
 }
 
+/** Splits at commas, but not inside brackets or quotes: year(add(day, -3, 'months')) is one. */
+function split(value: string): string[] {
+  const parts = [""];
+  let depth = 0;
+  for (const [token] of value.matchAll(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[\s\S]/g)) {
+    if (/^[([{]$/.test(token)) depth++;
+    else if (/^[)\]}]$/.test(token)) depth--;
+    if (token === "," && depth <= 0) parts.push("");
+    else parts[parts.length - 1] += token;
+  }
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
 const content = (value: string) => (value.startsWith("@") && existsSync(value.slice(1)) ? readFileSync(value.slice(1), "utf8") : value);
 function parseJson(value: string, name: string): unknown {
   try {
@@ -327,7 +340,7 @@ async function main(argv: string[]) {
   const about = flags.help || command === "help" ? STANDARD.find((o) => o.name === topic?.replace(/-/g, "_")) : undefined;
   if (about) return print(`banto ${about.name} ${about.args?.map((a) => `<${a}>`).join(" ") ?? ""}\n\n${about.description}\n\n${Object.entries(about.input).map(([n, s]) => `  --${n.padEnd(12)} ${s.description ?? s.type}${about.required.includes(n) ? " (required)" : ""}`).join("\n")}`);
   if (command === "version") return print(VERSION);
-  if (!command || command === "help" || flags.help) return print(HELP);
+  if (!command || (!topic && (command === "help" || flags.help)) || ((command === "help" || flags.help) && HELP.includes(`banto ${topic} `))) return print(HELP);
 
   if (command === "init") {
     const target = resolve(rest[0] ?? ".");
@@ -501,6 +514,13 @@ Ctrl+C stops it`);
 
   const workspace = connect(folder, flags.owner === true, at, here);
   try {
+    if (command === "help" || flags.help) {
+      const { actions } = (await api(workspace.request, "describe", {})) as { actions: Record<string, { label?: string; description?: string; on?: string; input?: Record<string, Field & { required?: boolean }>; requires?: string[] }> };
+      const action = actions[topic!] ?? fail("not_found", `There is no command or action "${topic}"`, `Actions here: ${Object.keys(actions).join(", ") || "none"}. All commands: ${BANTO} help`);
+      const about = [action.label, action.description].filter(Boolean).join(": ");
+      const lines = Object.entries(action.input ?? {}).map(([n, f]) => `  ${`${n}=`.padEnd(14)} ${[f.label, f.type === "select" ? f.options.join(" | ") : f.type === "ref" ? `id of ${f.to}` : f.type, f.required ? "required" : "", f.default === undefined ? "" : `default ${JSON.stringify(f.default)}`].filter(Boolean).join(", ")}`);
+      return print([`banto ${topic}${action.on ? ` <id of ${action.on}>` : ""}${lines.length ? " name=value …" : ""}`, about, lines.join("\n"), action.requires?.length ? `Needs:\n${action.requires.map((r) => `  ${r}`).join("\n")}` : "", "--preview tries it, -m gives a reason"].filter(Boolean).join("\n\n"));
+    }
     if (command === "upload") {
       const path = rest[0] ?? fail("invalid", "A file name is needed");
       const link = typeof flags.link === "string" ? new URL(flags.link) : null;
@@ -557,10 +577,12 @@ Ctrl+C stops it`);
     const op = STANDARD.find((o) => o.name === name);
     const input: Data = sugar ? { approve: command === "approve" } : {};
     if ((name === "apply" || name === "plan") && rest[0]) input.blueprint = parseJson(`@${rest.shift()}`, "The blueprint");
-    (op?.args ?? ["id"]).forEach((key, i) => {
-      if (rest[i] !== undefined) input[key] = content(rest[i]!);
+    // A note about a record takes the place of the record first, as get and update do.
+    const args = name === "note" && rest.length === 2 ? ["collection", "id"] : (op?.args ?? ["id"]);
+    args.forEach((key, i) => {
+      if (rest[i] !== undefined) input[key] = ["integer", "number"].includes(String(op?.input[key]?.type)) ? Number(rest[i]) : content(rest[i]!);
     });
-    if (rest.length > (op?.args ?? ["id"]).length) fail("invalid", `"${rest.at(-1)}" is left over`, "Write fields as name=value.");
+    if (rest.length > args.length) fail("invalid", `"${rest.at(-1)}" is left over`, "Write fields as name=value.");
     for (const [key, value] of Object.entries(flags)) {
       if (["owner", "dir", "workspace", "here"].includes(key)) continue;
       const camel = key.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
@@ -569,7 +591,7 @@ Ctrl+C stops it`);
         value === true || type === "boolean" ? value === true || value === "true"
         : type === "integer" || type === "number" ? Number(value)
         : type === "object" || (type === "array" && /^[[@]/.test(value)) ? parseJson(value, key)
-        : type === "array" ? value.split(",").map((v) => v.trim()) : content(value);
+        : type === "array" ? split(value) : content(value);
     }
     if (pairs.length) {
       const inData = name === "create" || name === "update";

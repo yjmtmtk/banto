@@ -72,7 +72,7 @@ test("HTTP: a request returns 202 and the page to approve it on; the owner's key
   const made = await post("/api/save_member", { id: "new", role: "staff" }, keys.banto);
   assert.equal(made.status, 202);
   assert.equal(made.body.asked.url, `${running.url}/ask/${made.body.asked.id}`);
-  assert.equal((await post("/api/decide", { id: made.body.asked.id, approve: true }, keys.banto)).status, 404);
+  assert.equal((await post("/api/decide", { id: made.body.asked.id, approve: true }, keys.banto)).status, 403);
   assert.equal((await post("/api/decide", { id: made.body.asked.id, approve: true }, keys.owner)).body.state, "approved");
 });
 
@@ -255,7 +255,7 @@ test("messages: signed, and sent again later when they fail", async () => {
   const [, at, v1] = /^t=(\d+),v1=(\w+)$/.exec(got[1]!.signature)!;
   const { createHmac } = await import("node:crypto");
   assert.equal(createHmac("sha256", (call(local.workspace, owner, "hook_secret", { hook: "tell" }) as any).secret).update(`${at}.${got[1]!.body}`).digest("hex"), v1);
-  refuses("not_found", () => call(local.workspace, banto, "hook_secret", { hook: "tell" }));
+  refuses("forbidden", () => call(local.workspace, banto, "hook_secret", { hook: "tell" }));
   receiver.close();
 });
 

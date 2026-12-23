@@ -453,6 +453,12 @@ export class Workspace {
     );
   }
 
+  /** The time where the workspace is, with the day of the week, for AIs that have no clock of their own. */
+  now(): string {
+    const local = localTime(this.clock(), this.zone);
+    return `${local} (${new Date(local.slice(0, 10)).toLocaleDateString("en", { weekday: "long", timeZone: "UTC" })})`;
+  }
+
   // ---- Reading ----
 
   /** Runs SQL made from expressions. Some use no values at all. */
@@ -1025,12 +1031,14 @@ export class Workspace {
       if (!isExpression(field.default)) out[name] = field.default;
       else later.push([name, field, field.default.slice(1)]);
     }
+    // Joined from parts that are all empty, a time is empty too.
+    const made = (field: Field, value: SqlValue | undefined) => (["date", "datetime"].includes(field.type) && typeof value === "string" && !value.trim() ? null : fromSql(field, value));
     const words = (source: string) => new Set(source.replace(/'[^']*'|"[^"]*"/g, "").match(/[A-Za-z_]\w*/g));
     const [plain, needy] = [later.filter(([, , e]) => !own.some((f) => words(e).has(f))), later.filter(([, , e]) => own.some((f) => words(e).has(f)))];
     const record = on?.id ? { collection: on.collection, id: on.id } : undefined;
-    this.evaluate(plain.map(([, , e]) => e), make, record).forEach((value, i) => (out[plain[i]![0]] = fromSql(plain[i]![1], value)));
+    this.evaluate(plain.map(([, , e]) => e), make, record).forEach((value, i) => (out[plain[i]![0]] = made(plain[i]![1], value)));
     // One after another, so that one can use the one above it.
-    for (const [name, field, source] of needy) out[name] = fromSql(field, this.evaluate([source], make, { data: out, at: tx.now.toISOString(), by: tx.actor.id })[0]);
+    for (const [name, field, source] of needy) out[name] = made(field, this.evaluate([source], make, { data: out, at: tx.now.toISOString(), by: tx.actor.id })[0]);
     return out;
   }
 
@@ -1367,7 +1375,8 @@ export class Workspace {
           fail("refused", message ?? speak.t("taken", { what: def.label ?? collection, fields: same }), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`);
         }
       }
-      if (written.has(key)) for (const rule of def.noOverlap ?? []) this.assertApart(tx, collection, id, row.data, rule);
+      // A record nobody wrote still moves when its length is summed up from others.
+      for (const rule of def.noOverlap ?? []) if (written.has(key) || rule.where || isComputed(def.fields[rule.to]!)) this.assertApart(tx, collection, id, row.data, rule);
     }
   }
 

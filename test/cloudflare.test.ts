@@ -70,6 +70,8 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     await post("update", { collection: "articles", id: art, data: { marks: ["new", "hot"] } }, keys.banto);
     assert.equal((await post("update", { collection: "articles", id: art, data: { marks: ["hot"] } }, keys.banto)).status, 200);
     for (const [mark, count] of [["hot", 1], ["new", 0]]) assert.equal((await post("find", { collection: "articles", where: `has(marks, '${mark}')` }, keys.banto)).body.records.length, count);
+    const shown = (await post("summarize", { collection: "articles", measures: { a: "max(round(94 * 8.25 / 100, 2))", b: "max(add('2026-12-31', 2, 'months'))", c: "max('' & round(7, 0))" } }, keys.banto)).body;
+    assert.deepEqual(shown.rows, [{ a: 7.76, b: "2027-02-28", c: "7" }], JSON.stringify(shown));
     // Large files go to R2 in parts and play from the middle.
     const film = new Uint8Array(16 * 1024 * 1024 + 5).map((_, i) => i % 251);
     const files = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>

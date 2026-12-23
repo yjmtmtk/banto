@@ -191,7 +191,7 @@ test("roles hold for every row, and for whose file it is", async () => {
   const [clerk, reader] = [s.member("c", "clerk"), s.member("r", "reader")];
   s.do(owner, "create", { collection: "customers", records: [{ code: "1", name: "見える" }, { code: "2", name: "見えない", state: "off" }] });
   await assert.rejects(s.go(clerk, "read_csv", { file: s.file("a,b\n1,2") }), /no file/);
-  await assert.rejects(s.go(reader, "import_csv", { file: s.file("a\n", reader), collection: "customers" }), /no operation/);
+  await assert.rejects(s.go(reader, "import_csv", { file: s.file("a\n", reader), collection: "customers" }), /cannot use/);
   const input = { collection: "customers", key: "code" };
   const denied = await s.go(clerk, "import_csv", { ...input, file: s.file("顧客番号,氏名\n1,x\n2,y\n", clerk) });
   assert.deepEqual(denied.problems, [{ line: 3, problem: "You may not change the record with this 顧客番号" }]);
@@ -201,7 +201,7 @@ test("roles hold for every row, and for whose file it is", async () => {
     assert.match(because, /may not write|only by an action|is computed|no field/);
   }
   const { import: id } = await s.go(clerk, "import_csv", { ...input, file: s.file("顧客番号,氏名\n1,x\n", clerk) });
-  await assert.rejects(s.go(reader, "import_status", { id }), /no operation/);
+  await assert.rejects(s.go(reader, "import_status", { id }), /cannot use/);
   await assert.rejects(s.go(s.member("d", "clerk"), "import_status", { id }), /no import/);
 });
 

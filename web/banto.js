@@ -113,10 +113,14 @@
       say(words[0], "sending");
       const data = {};
       const files = [];
+      // Boxes that share a name, and lists that take several, are one field with several values. Nothing ticked is an empty one.
+      const several = new Set([...el.elements].filter((i) => i.name && (i.type === "select-multiple" || (i.type === "checkbox" && el.querySelectorAll(`input[type=checkbox][name="${CSS.escape(i.name)}"]`).length > 1))).map((i) => i.name));
+      for (const name of several) data[name] = [];
       for (const [name, value] of new FormData(el, event.submitter)) {
         const type = el.elements[name]?.type;
         if (value instanceof File && value.size) files.push([name, value, el.elements[name]?.multiple]);
         if (typeof value !== "string" || value === "") continue;
+        if (several.has(name)) { data[name].push(value); continue; }
         data[name] = type === "number" || type === "range" ? Number(value) : type === "checkbox" && value === "on" ? true : value;
       }
       try {

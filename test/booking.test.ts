@@ -115,7 +115,7 @@ test("free times come from the same rule, and tell nobody who is there", () => {
   refuses("invalid", () => at({ by: { start: "x" } }));
   refuses("invalid", () => at({ hours: { open: "25:00", close: "1" } }));
   refuses("invalid", () => at({ by: { staff: "staf_nobody" } }));
-  refuses("not_found", () => s.do(s.member("sato", "stylist"), "free_time", { collection: "cuts", to: "2027-05-10" }));
+  refuses("forbidden", () => s.do(s.member("sato", "stylist"), "free_time", { collection: "cuts", to: "2027-05-10" }));
   assert.equal(s.do(PUBLIC, "describe").collections.stays.can.free, true);
   assert.equal("rooms" in s.do(PUBLIC, "describe").collections.stays.fields, false);
   assert.ok(s.do(banto, "free_time", { collection: "stays", to: "2027-01-01" }).free.length);
@@ -173,4 +173,24 @@ test("answers say what an AI would otherwise miss", () => {
     return assert.fail("it fits");
   };
   assert.equal(clash().hint, `Taken by "${id}" in cuts from 2027-05-07 10:00 (Asia/Tokyo) to 2027-05-07 11:00 (Asia/Tokyo). Nothing was saved.`);
+});
+
+test("a visit that grows through its lines cannot reach into the next one", () => {
+  const s = open({
+    name: "a",
+    collections: {
+      visits: {
+        fields: {
+          who: { type: "text" }, startsAt: { type: "datetime" }, minutes: { type: "rollup", from: "lines", via: "visit", op: "sum", field: "m" },
+          endsAt: { type: "formula", expr: "add(startsAt, minutes, 'minutes')" },
+        },
+        noOverlap: [{ by: ["who"], from: "startsAt", to: "endsAt", where: "minutes > 0", message: "taken" }],
+      },
+      lines: { fields: { visit: { type: "ref", to: "visits" }, m: { type: "number" } } },
+    },
+  });
+  const [a, b] = s.do(owner, "create", { collection: "visits", records: [{ who: "x", startsAt: "2027-01-04T10:00:00Z" }, { who: "x", startsAt: "2027-01-04T11:00:00Z" }] }).ids;
+  s.do(owner, "create", { collection: "lines", records: [{ visit: a, m: 60 }, { visit: b, m: 60 }] });
+  refuses("refused", () => s.do(owner, "create", { collection: "lines", data: { visit: a, m: 60 } }), /taken/);
+  s.do(owner, "create", { collection: "lines", data: { visit: b, m: 60 } });
 });

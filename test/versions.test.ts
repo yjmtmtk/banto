@@ -66,7 +66,7 @@ test("only whoever may change a record reads its history, and only the fields th
   assert.deepEqual(versions[0].changed, { title: { before: "a", after: "b" } });
   assert.equal(JSON.stringify(s.do(ann, "history", { collection: "docs", id: mine, version: 1 })).includes("secret"), false);
   refuses("not_found", () => s.do(ann, "history", { collection: "docs", id: other }));
-  refuses("not_found", () => s.do(as("reader"), "history", { collection: "docs", id: mine }));
+  refuses("forbidden", () => s.do(as("reader"), "history", { collection: "docs", id: mine }));
   // Going back leaves alone what they cannot read or write.
   const back = s.do(ann, "restore", { collection: "docs", id: mine, version: 1 });
   assert.deepEqual(back.kept, ["secret"]);

@@ -78,6 +78,8 @@ function op(
 const finishedIfImport = (workspace: Workspace, actor: Actor, result: Data) => (result.import && !result.preview ? finished(workspace, actor, result, PATIENCE) : result);
 /** Whoever may send files and create or change records may bring them in as a file. */
 const imports = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && verb("create", "update")(workspace, actor);
+/** Looking into a file comes first, before there is a collection for it. */
+const looks = (workspace: Workspace, actor: Actor) => imports(workspace, actor) || keeper(workspace, actor);
 const FORMAT = {
   header: number("The line of the file the headings are on. 1 unless set, 0 when there are none; the columns are then called #1, #2 and so on"),
   delimiter: text("What separates the cells. Found out unless set"),
@@ -211,7 +213,7 @@ export const STANDARD: Op[] = [
     { id: text("id of the file") }, ["id"], (workspace, actor) => actor.kind !== "public" && workspace.canUpload(actor), (workspace, actor, input, options) => workspace.deleteFile(actor, input, options), { args: ["id"] }),
 
   op("read_csv", "Look into a CSV file", "Returns the headings, the first rows and the number of rows of a CSV file that was uploaded, and the choices in columns with few different values. With collection, also suggests which column goes to which field. The first step of an import. The rows stay out of the conversation.", "read",
-    { file: text("id of the file"), collection: text("Where the rows should go"), ...FORMAT }, ["file"], imports, (workspace, actor, input) => readCsv(workspace, actor, input), { args: ["file", "collection"] }),
+    { file: text("id of the file"), collection: text("Where the rows should go"), ...FORMAT }, ["file"], looks, (workspace, actor, input) => readCsv(workspace, actor, input), { args: ["file", "collection"] }),
 
   op("import_csv", "Import a CSV file", "Creates or updates records from the rows of a CSV file that was uploaded. Tries every row first. If one does not fit, saves nothing and lists what is wrong by line. All of it is one transaction, and one undo takes it back. Try it with preview: true first. A large file goes on by itself after the answer: see import_status.", "write", {
     file: text("id of the file"), collection,
@@ -295,8 +297,9 @@ export const STANDARD: Op[] = [
 
   op("check", "Check what was made outside", "Checks something made outside the workspace that uses a plugin, such as the HTML of another website that shows records with banto.js. Says what does not fit this workspace. Changes nothing.", "read", {
     text: text("The content, such as the HTML of a page"), plugin: text("Name of the plugin. Only needed when several can check"),
-  }, ["text"], (workspace, actor) => keeper(workspace, actor) && checkers(workspace).length > 0, (workspace, _, input) => {
+  }, ["text"], keeper, (workspace, _, input) => {
     const all = checkers(workspace).filter(({ plugin }) => input.plugin === undefined || plugin.name === input.plugin);
+    if (!checkers(workspace).length) fail("refused", "No plugin that checks such things is in use here", "For a website, add plugins.site to the blueprint first.");
     if (all.length !== 1) fail("invalid", `plugin must be one of ${checkers(workspace).map(({ plugin }) => plugin.name).join(", ")}`);
     const problems = all[0]!.plugin.inspect!(all[0]!.config, workspace.blueprint, String(input.text));
     return { ok: !problems.length, problems };
@@ -456,6 +459,8 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
   const found = all.find((o) => o.name === name);
   if (!found) {
     if (actor.kind === "public") return fail("unauthorized", "This operation needs a key", "Add Authorization: Bearer <key>.");
+    // The operations of Banto are no secret. What the workspace adds is.
+    if (STANDARD.some((o) => o.name === name)) return fail("forbidden", `Your role cannot use ${name} here`, `You can use: ${all.map((o) => o.name).join(", ")}`);
     return fail("not_found", `There is no operation "${name}"`, `You can use: ${all.map((o) => o.name).join(", ")}`);
   }
   if (!TYPES.object!(input)) return fail("invalid", "The input must be an object");

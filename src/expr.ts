@@ -244,6 +244,9 @@ export function isCondition(source: string): boolean {
   return (node.t === "binary" && CONDITIONS.has(node.op)) || (node.t === "unary" && node.op === "not") || (node.t === "lit" && typeof node.v === "boolean") || (node.t === "call" && YES_NO.has(node.name));
 }
 
+/** A number by its first 15 digits, without what computing in binary leaves behind them. */
+const DIGITS = (value: string) => `CAST(printf('%.15g',${value}) AS REAL)`;
+
 const zoneOf = (s: Scope) => s.blueprint.timezone ?? "UTC";
 
 export function compile(source: string, s: Scope): string {
@@ -357,6 +360,14 @@ export function compile(source: string, s: Scope): string {
     return `json_each(coalesce(${emit(arg)},'[]'))`;
   }
 
+  /** A value as it is joined to text: 6, not 6.0. */
+  function written(n: Node, sql: string): string {
+    if (n.t === "lit" || (n.t === "binary" && n.op === "&") || (n.t === "call" && ["now", "today", "date", "month", "year", "add", "lower", "upper", "trim"].includes(n.name))) return sql;
+    const field = n.t === "path" && n.path.length === 1 && s.row ? s.blueprint.collections[s.row.collection]?.fields[n.path[0]!]?.type : undefined;
+    if (field && !["number", "formula", "rollup"].includes(field)) return sql;
+    return once(sql, (value) => `CASE WHEN typeof(${value}) = 'real' AND ${value} = CAST(${value} AS INTEGER) THEN CAST(${value} AS INTEGER) ELSE ${value} END`);
+  }
+
   /** For functions that need a value several times. Writing a long one out each time would multiply with every level, so it is computed once, as a row. */
   function once(value: string, use: (value: string) => string): string {
     if (value.length <= 80 && !value.includes("SELECT")) return `(${use(value)})`;
@@ -403,7 +414,8 @@ export function compile(source: string, s: Scope): string {
         if (unit.t !== "lit" || !["minutes", "hours", "days", "months"].includes(String(unit.v)))
           broken(source, "the unit of add(date, number, unit) is 'minutes', 'hours', 'days' or 'months'");
         return once(arg(1), (amount) => once(arg(0), (value) => {
-          const step = `(${amount}) || ' ${(unit as { v: string }).v}'`;
+          // A month after January 31 is the last day of February, as people count it.
+          const step = `(${amount}) || ' ${(unit as { v: string }).v}'${unit.t === "lit" && unit.v === "months" ? ",'floor'" : ""}`;
           return `CASE WHEN length(${value}) = 10 THEN date(${value},${step}) ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${value},${step}) END`;
         }));
       }
@@ -434,10 +446,11 @@ export function compile(source: string, s: Scope): string {
         return `${name}(${arg(0)})`;
       case "round":
         arity(1, 2);
-        return `round(${args.map(emit).join(",")})`;
+        // 7.755 is stored as a little less. Taken by its first 15 digits and nudged by the smallest step, a half goes up as it does on paper.
+        return once(arg(0), (value) => `CASE WHEN ${value} IS NULL THEN NULL ELSE round(${DIGITS(value)} * 1.0000000000000004${args[1] ? `,${arg(1)}` : ""}) END`);
       case "floor":
         arity(1);
-        return once(arg(0), (value) => `CAST(${value} AS INTEGER) - (${value} < CAST(${value} AS INTEGER))`);
+        return once(once(arg(0), (value) => `CASE WHEN typeof(${value}) = 'real' THEN ${DIGITS(value)} ELSE ${value} END`), (value) => `CAST(${value} AS INTEGER) - (${value} < CAST(${value} AS INTEGER))`);
       case "contains":
         arity(2);
         return `(instr(lower(${arg(0)}),lower(${arg(1)})) > 0)`;
@@ -488,7 +501,7 @@ export function compile(source: string, s: Scope): string {
         const right = compares ? plain(b, a) : b;
         if (n.op === "==") return `(${left} IS ${right})`;
         if (n.op === "!=") return `(${left} IS NOT ${right})`;
-        if (n.op === "&") return `(coalesce(${left},'') || coalesce(${right},''))`;
+        if (n.op === "&") return `(coalesce(${written(n.left, left)},'') || coalesce(${written(n.right, right)},''))`;
         if (n.op === "/") return `(${left} * 1.0 / ${right})`;
         return `(${left} ${n.op === "and" ? "AND" : n.op === "or" ? "OR" : n.op} ${right})`;
       }

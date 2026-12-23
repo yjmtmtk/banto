@@ -47,6 +47,8 @@ export function isDate(value: string): boolean {
  * Without an offset it is read as local time in the workspace's time zone.
  */
 export function normalizeDateTime(value: string, zone: string): string | null {
+  // A date and then nothing where the time should be, as when an empty field was joined to it.
+  if (/^\S{10}[T ]\s*$/.test(value)) return null;
   const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2}(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(
     value.trim(),
   );

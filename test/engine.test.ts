@@ -305,10 +305,10 @@ test("requests: only people approve, and never their own", () => {
   const id = book();
   const ask = t.do(staff, "cancel_booking", { id, refund: 9000 }).asked.id;
   assert.equal(t.do(owner, "get", { collection: "bookings", id }).record.state, "requested", "nothing has changed yet");
-  refuses("not_found", () => t.do(staff, "decide", { id: ask, approve: true }));
-  refuses("not_found", () => t.do(robot, "decide", { id: ask, approve: true }));
+  refuses("forbidden", () => t.do(staff, "decide", { id: ask, approve: true }));
+  refuses("forbidden", () => t.do(robot, "decide", { id: ask, approve: true }));
   refuses("forbidden", () => t.workspace.decide(banto, { id: ask, approve: true }));
-  refuses("not_found", () => t.do(banto, "decide", { id: ask, approve: true }));
+  refuses("forbidden", () => t.do(banto, "decide", { id: ask, approve: true }));
   const done = t.do(manager, "decide", { id: ask, approve: true });
   assert.equal(done.state, "approved");
   const entry = t.do(owner, "journal", { collection: "bookings", id }).entries[0];
@@ -446,7 +446,7 @@ test("people and keys: banto may ask, the owner always approves, and only they s
   const secret = yes(made).key;
   assert.equal(t.workspace.authenticate(secret).actor.id, "banto");
   for (const s of [key, secret]) assert.equal(JSON.stringify([t.do(banto, "asks", { state: "all" }), t.db.all("SELECT * FROM asks"), t.db.all("SELECT * FROM journal")]).includes(s), false);
-  refuses("not_found", () => t.do(t.member("s", "staff"), "invite", { member: "owner" }));
+  refuses("forbidden", () => t.do(t.member("s", "staff"), "invite", { member: "owner" }));
   yes(t.do(banto, "revoke_key", { id: t.do(banto, "members").members.find((m: any) => m.id === "banto").keys.at(-1).id }));
   refuses("unauthorized", () => t.workspace.authenticate(secret));
 });
@@ -843,4 +843,34 @@ test("noOverlap: the end may be computed from a length", () => {
   book("11:00", 30);
   book("10:30", 60, "B");
   refuses("refused", () => t.do(owner, "update", { collection: "bookings", id, data: { minutes: 90 } }), /埋まって/);
+});
+
+test("numbers and months come out as on paper", () => {
+  const s = open({ name: "a", collections: { a: { fields: { d: { type: "date" }, n: { type: "number" }, e: { type: "number" } } } } });
+  s.do(owner, "create", { collection: "a", data: { d: "2026-12-31", n: 94 } });
+  const cases: [string, unknown][] = [
+    ["round(n * 8.25 / 100, 2)", 7.76], ["round(0 - n * 8.25 / 100, 2)", -7.76], ["round(1.005, 2)", 1.01], ["round(2.5)", 3], ["round(2.4999)", 2], ["round(e, 2)", null], ["round(123456789012.345, 2)", 123456789012.35],
+    ["floor(0.29 * 100)", 29], ["floor(28.99)", 28], ["floor(0 - 0.29 * 100)", -29], ["floor(-1.5)", -2], ["floor(e)", null], ["floor(9007199254740991)", 9007199254740991],
+    ["add(d, 2, 'months')", "2027-02-28"], ["add(d, -1, 'months')", "2026-11-30"], ["add(d, 1, 'days')", "2027-01-01"], ["add(now(), 2, 'months') > now()", 1],
+    ["'' & (days('2027-01-04', d) % 7)", "-4"], ["n & '/' & (n / 4)", "94/23.5"], ["'' & round(7, 0)", "7"], ["'x' & e", "x"],
+  ];
+  for (const [what, expected] of cases) assert.deepEqual(s.do(owner, "summarize", { collection: "a", group: ["d"], measures: { v: `max(${what})` } }).rows[0].v, expected, what);
+});
+
+test("a time joined from empty parts is empty, and one with only a date is refused", () => {
+  const s = open({ name: "a", collections: { a: { fields: { d: { type: "text" }, t: { type: "text" }, at: { type: "datetime", default: "=d & ' ' & t" } } } } });
+  const make = (data: object) => s.do(owner, "create", { collection: "a", data }).record.at;
+  assert.equal(make({ d: "2027-01-01", t: "10:00" }), "2027-01-01T10:00:00.000Z");
+  assert.equal(make({}), null);
+  refuses("invalid", () => make({ d: "2027-01-01" }));
+});
+
+test("what a role cannot use is said, and looking comes before the first collection", () => {
+  const s = open({ name: "a", timezone: "Asia/Tokyo", collections: {} });
+  refuses("invalid", () => s.do(banto, "read_csv", {}), /file/);
+  refuses("refused", () => s.do(banto, "check", { text: "<p>" }), /plugin/);
+  s.do(owner, "apply", { patch: { collections: { a: { fields: { t: { type: "text" } } } }, roles: { staff: { can: { a: "read" } } } } });
+  refuses("forbidden", () => s.do(as("staff"), "apply"), /Your role cannot use apply/);
+  refuses("not_found", () => s.do(as("staff"), "secret_action"), /no operation/);
+  assert.equal(s.do(as("staff"), "describe").workspace.now, "2026-12-23 09:00 (Wednesday)");
 });
