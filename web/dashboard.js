@@ -39,11 +39,15 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
   const card = { trouble: (reason) => (wrong.textContent = reason ? t("dashboardBroken", { reason }) : ""), fresh: () => {} };
   card.trouble(problem);
   const { port1: port, port2 } = new MessageChannel();
+  // It comes another way than what the card asks for, so it may arrive a moment later.
+  const { port1: presses, port2: presses2 } = new MessageChannel();
+  const touched = new Promise((yes) => { presses.onmessage = () => yes(true); });
+  const untouched = () => new Promise((no) => { setTimeout(no, 300, false); });
   const withMore = (d, m) => ({ ...d, more: m });
   addEventListener("message", function ready(e) {
     if (e.source !== area.contentWindow || e.data !== "ready") return;
     removeEventListener("message", ready);
-    area.contentWindow.postMessage({ html, me, lang: document.documentElement.lang, data: withMore(data, more) }, "*", [port2]);
+    area.contentWindow.postMessage({ html, me, lang: document.documentElement.lang, data: withMore(data, more) }, "*", [port2, presses2]);
   });
   card.fresh = (d, m) => read(d) && port.postMessage({ data: withMore(d, m) });
   port.onmessage = async ({ data: m }) => {
@@ -63,7 +67,7 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
       return (await say({ card: id, file: m.file })).url;
     }
     // Nothing is written by a card that nobody has touched yet.
-    if ((m.send || typeof m.do === "string") && !m.touched) throw new Error("banto.do and banto.send work once the person has pressed something in the card");
+    if ((m.send || typeof m.do === "string") && !(await Promise.race([touched, untouched()]))) throw new Error("banto.do and banto.send work once the person has pressed something in the card");
     if (m.send instanceof Blob) {
       const { key } = await say({ card: id, send: true });
       return read((await sendFile("", m.send, key)).id);
