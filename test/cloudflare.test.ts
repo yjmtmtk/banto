@@ -57,6 +57,12 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     assert.match(await (await mf.dispatchFetch(link.url)).text(), /later/);
     await post("release", { id: prepared }, keys.banto);
     assert.equal((await post("get", { collection: "articles", id: art }, keys.banto)).body.record.title, "later");
+    // A page made elsewhere, drawn by the plugin, with an index for a filter and its order.
+    const made = await post("apply", { patch: { plugins: { site: {} }, collections: { goods: { index: [["kind", "-price"]], fields: { kind: { type: "text" }, price: { type: "number" }, sizes: { type: "list", fields: { size: { type: "text" } } } } } }, roles: { public: { can: { goods: "read" } } } } }, keys.owner);
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    await post("create", { collection: "goods", records: [{ kind: "a", price: 1 }, { kind: "a", price: 2, sizes: [{ size: "S" }, { size: "M" }] }] }, keys.banto);
+    const drawn = await mf.dispatchFetch(`${url}/draw`, { method: "POST", body: `<p data-banto="goods" data-where="kind == 'a'" data-sort="-price"><template>{price}<b data-each="sizes">{item.size}</b></template></p>` });
+    assert.equal(await drawn.text(), "<p>2<b>S</b><b>M</b>1</p>");
     // The dashboard: a shortcut, the session in a cookie, and a change that would break it.
     const card = await post("save_shortcut", { title: "b", html: "<p>x</p>", does: ["update articles"], data: { all: { collection: "articles", where: "title == input.t or empty(input.t)", input: { t: { type: "text" } } }, n: { collection: "articles", measures: { n: "count()" } } } }, keys.owner);
     assert.ok(card.body.shortcut, JSON.stringify(card.body));
