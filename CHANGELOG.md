@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.13.0
+
+2026-12-24
+
+- The whole workspace on Cloudflare can go back to any moment of the last 30 days: `banto rewind --to "2027-01-31 09:30"`. It first shows what would go away, by whom and where. Stopped keys stay stopped, what was erased for good is erased again, nothing is sent twice, and `--back` undoes it. Only whoever holds the Cloudflare account can do it, and it works when the workspace no longer opens. From this version on it stops exactly before the change you choose. See [Take everything back](README.md#take-everything-back).
+
 ## 0.12.2
 
 2026-12-24
