@@ -46,3 +46,16 @@ Any HTML, anywhere, can load `banto.js` and use the same lists and forms. `"plug
 When an action has an `answer`, `<output data-answer="state"></output>` inside the form shows that part of it. Boxes that share a `name`, or a `<select multiple>`, send one field with several values.
 
 Before such a page goes live, pass its HTML to `check` (or `banto check @page.html`). It names collections, fields and conditions that do not exist, what visitors may not see, and forms that would be refused. `check` is only for other sites: the workspace and its own pages are checked by `plan` and `apply`.
+
+## Protecting a form
+
+Whatever `public` may create, anyone may send, from anywhere, up to 30 a minute from one address. For most inquiry forms that is enough. When you make one, mention in a sentence that a check against bots can be added, and leave it at that unless the person wants it.
+
+For such a check (Cloudflare Turnstile, hCaptcha and the like), or to take a form from one place only, a small server of the site stands in between, such as a Worker:
+
+1. A role that may only create these records, with only the fields of the form: `"contact_form": { "can": { "inquiries": { "create": { "fields": ["name", "text"] } } }, "limit": "30/minute" }`. All visitors now come with one key, so this limit counts them together.
+2. A member with this role and `"kind": "agent"`, and a key for it (`issue_key`). A person approves it, sees the key once and enters it as a secret of that server themselves. It never goes into a page.
+3. **Take the right to create these records from `public`.** Otherwise the way around stays open, and the check protects nothing. The same goes for a widget on the page that no server asks about.
+4. The form sends to that server. It asks the service whether the token is genuine, and only then calls `POST /api/create` here with the key. See [REST](../rest.md).
+
+Put this form on a page of that server or of another site. Pages of this plugin run isolated, and the widget of such a service may not work there. `data-banto-create` is not for it, since it sends straight to the workspace.

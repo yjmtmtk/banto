@@ -143,3 +143,19 @@ test("a page on another site is checked against this workspace: names, what visi
   assert.match(t.do(banto, "guide", { topic: "import" }).guide, /^# Bring records in/);
   refuses("not_found", () => t.do(banto, "guide", { topic: "x" }));
 });
+
+test("the guide's key for a form sends that form and nothing else, and visitors cannot go around it", async () => {
+  const t = open({ name: "x", collections: { inquiries: { fields: { name: { type: "text" }, text: { type: "text" }, state: { type: "text", default: "new" } } }, news: { fields: { title: { type: "text" } } } } });
+  const role = /`("contact_form": .*)`\. All visitors/.exec(t.do(banto, "guide", { topic: "site" }).guide)![1]!;
+  t.do(owner, "apply", { patch: { roles: JSON.parse(`{${role}}`) } });
+  t.do(owner, "save_member", { id: "form", name: "Form", role: "contact_form", kind: "agent" });
+  const { key } = t.workspace.newKey("form", "server of the site", "all", null);
+  const send = async (op: string, body: Data, as?: string) =>
+    (await handle(new Request(`${site}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", ...(as ? { Authorization: `Bearer ${as}` } : {}) }, body: JSON.stringify(body) }), { workspace: t.workspace, blobs: null })).status;
+  const data = { name: "Tanaka", text: "Hello" };
+  assert.equal(await send("create", { collection: "inquiries", data }, key), 200);
+  assert.equal(await send("create", { collection: "inquiries", data }), 401);
+  assert.equal(await send("create", { collection: "inquiries", data: { ...data, state: "done" } }, key), 403);
+  for (const [op, body] of [["find", { collection: "inquiries" }], ["create", { collection: "news", data: { title: "x" } }], ["blueprint", {}], ["journal", {}], ["members", {}]] as const)
+    assert.ok([403, 404].includes(await send(op, body, key)), op);
+});
