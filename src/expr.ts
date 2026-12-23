@@ -58,11 +58,11 @@ const MAX_SQL = 60_000;
 const MAX_SQL_ALL = 600_000;
 /**
  * A query of a Durable Object has 100,000. So much for the computed fields of a record, and so much for what a caller asks for:
- * whatever the blueprint may have as one field, a caller can filter and sort by.
+ * by whatever the blueprint may have as one field, a caller can filter and sort. Rules and actions are asked alone, so they may be longer.
  */
-const MAX_FIELD = 12_000;
-const MAX_COMPUTED = 65_000;
-const MAX_ASKED = 25_000;
+const MAX_FIELD = 20_000;
+const MAX_COMPUTED = 50_000;
+const MAX_ASKED = 40_000;
 /** From this height on, a part of an expression is computed below the rest of it. */
 const LOW = 24;
 /** Durable Objects refuse 100. A field may be so high, and what a caller does with it a little higher. The rest is for the query around it. */
@@ -78,44 +78,58 @@ interface Frame {
   /** The column of what has been looked up already. */
   known: Map<string, string>;
 }
-const NAMES = /"#\d+"/g;
+const NAMES = /"#\d+\.\d+"/g;
 /** Shorter pieces are never high. */
 const isLow = (sql: string) => sql.length <= 150 || height(sql) <= LOW;
+/** A single value from a table. What is within a SELECT counts twice when it stands in an expression, so a high one stands after FROM. */
+const single = (value: string, from: string) => {
+  const sql = `(SELECT ${value} FROM ${from})`;
+  return isLow(sql) ? sql : `(SELECT "#0" FROM (SELECT ${value} AS "#0" FROM ${from}))`;
+};
 /** Worth a column when it is needed twice. */
 const isLong = (sql: string) => sql.length > 80 || sql.includes("SELECT");
 
-/** Writes the columns of a frame below the expression that uses them. */
-function assemble({ columns }: Frame, sql: string): string {
-  if (!columns.length) return sql;
-  // What is named only once goes back to where it is named, so SQLite computes it only when it gets there.
+/** Puts back what is named only once, so SQLite computes it only when it gets there. The rest comes in layers, each above those it names. */
+function settle({ columns }: Frame, tops: string[]): { tops: string[]; layers: string[][] } {
   const uses = new Map<string, number>();
-  for (const text of [sql, ...columns.map((c) => c.sql)]) for (const [name] of text.matchAll(NAMES)) uses.set(name, (uses.get(name) ?? 0) + 1);
-  const kept: typeof columns = [];
+  for (const text of [...tops, ...columns.map((c) => c.sql)]) for (const [name] of text.matchAll(NAMES)) uses.set(name, (uses.get(name) ?? 0) + 1);
   const sqls = new Map(columns.map((c) => [c.name, c.sql]));
   const back = (text: string) => {
     for (const [name] of text.matchAll(NAMES)) {
-      const whole = uses.get(name) === 1 && sqls.has(name) ? text.replace(name, () => sqls.get(name)!) : text;
-      if (whole !== text && isLow(whole)) (text = whole), sqls.delete(name);
+      const sql = uses.get(name) === 1 ? sqls.get(name) : undefined;
+      if (sql === undefined) continue;
+      const whole = text.replace(name, () => sql);
+      // With nothing around it, it gets no higher.
+      if (text === name || isLow(whole)) (text = whole), sqls.delete(name);
     }
     return text;
   };
   for (const { name } of columns) if (sqls.has(name)) sqls.set(name, back(sqls.get(name)!));
-  let top = back(sql);
-  for (const { name } of columns) if (sqls.has(name)) kept.push({ name, sql: sqls.get(name)! });
-  if (!kept.length) return top;
-  // A column comes above those it names. LIMIT keeps SQLite from writing a layer out again in each place of the one above.
+  const settled = tops.map(back);
   const layers: string[][] = [];
   const at = new Map<string, number>();
-  for (const { name, sql: value } of kept) {
-    const layer = Math.max(-1, ...[...value.matchAll(NAMES)].map(([n]) => at.get(n) ?? -1)) + 1;
+  for (const [name, sql] of sqls) {
+    const layer = Math.max(-1, ...[...sql.matchAll(NAMES)].map(([n]) => at.get(n) ?? -1)) + 1;
     at.set(name, layer);
-    (layers[layer] ??= []).push(`${value} AS ${name}`);
+    (layers[layer] ??= []).push(`${sql} AS ${name}`);
   }
-  const below = layers.reduce((under, layer, i) => `(SELECT ${i ? "*, " : ""}${layer.join(", ")}${i ? ` FROM ${under}` : ""} LIMIT 1)`, "");
-  const whole = `(SELECT ${top} FROM ${below})`;
-  // Named as well, the top adds nothing to what is below it.
-  if (isLow(whole)) return whole;
-  return `(SELECT "#0" FROM (SELECT ${top} AS "#0" FROM ${below} LIMIT 1))`;
+  return { tops: settled, layers };
+}
+
+/** One value, with the row it is computed from below it. LIMIT keeps SQLite from writing a layer out again in each place of the one above. */
+function assemble(frame: Frame, sql: string): string {
+  const { tops: [top], layers } = settle(frame, [sql]) as { tops: [string]; layers: string[][] };
+  if (!layers.length) return top;
+  return single(top, layers.reduce((under, layer, i) => `(SELECT ${i ? "*, " : ""}${layer.join(", ")}${i ? ` FROM ${under}` : ""} LIMIT 1)`, ""));
+}
+
+/** Several values of the same rows, with everything they share computed once. from turns a source of rows called r into one that has it all. */
+export function computeAll(sources: string[], s: Scope): { values: string[]; from: (rows: string) => string } {
+  const frame: Frame = { columns: [], known: new Map() };
+  const { tops, layers } = settle(frame, sources.map((source) => compile(source, { ...s, frame })));
+  const length = [...tops, ...layers.flat()].reduce((sum, sql) => sum + sql.length, 0);
+  if (s.strict && length > MAX_COMPUTED) broken(sources.join(", ").slice(0, 80), "together they are too large to compute", "The formulas they use count too. Make them shorter, or keep a part in a stored field that an action sets.");
+  return { values: tops, from: (rows) => layers.reduce((under, layer) => `(SELECT r.*, ${layer.join(", ")} FROM ${under} r LIMIT -1)`, rows) };
 }
 
 const broken = (source: string, why: string, hint?: string) =>
@@ -278,8 +292,8 @@ export interface Scope {
   few?: (collection: string, field: string, value: string | number) => boolean;
   /** How many references and sums the caller may ask for. Each is looked up again for every record. */
   lookups?: number;
-  /** aliases only makes names. lookups counts the references and sums, size all that was put together on the way, length what came out. */
-  state: { aliases: number; lookups: number; size: number; length: number };
+  /** lookups counts the references and sums, size all that was put together on the way, length what came out. */
+  state: { lookups: number; size: number; length: number };
   /** The computed fields this one is inside of, from the outside in. */
   inside?: string[];
   /** For a computed field, that of the expression naming it. */
@@ -289,7 +303,7 @@ export interface Scope {
 export function scope(
   base: Pick<Scope, "blueprint" | "params" | "now"> & Partial<Scope>,
 ): Scope {
-  return { vars: {}, state: { aliases: 0, lookups: 0, size: 0, length: 0 }, ...base };
+  return { vars: {}, state: { lookups: 0, size: 0, length: 0 }, ...base };
 }
 
 export function actorVar(actor: Actor): Var {
@@ -368,9 +382,14 @@ export function compile(source: string, s: Scope, within = false): string {
       frame = outer;
     }
   }
+  /** How many rows inside each other we are in. Names go by it, so what computes the same reads the same, and is computed once. */
+  let depth = Number(/^t(\d+)$/.exec(s.row?.alias ?? "")?.[1] ?? 0);
   function below(sql: string): string {
-    const name = `"#${++s.state.aliases}"`;
-    frame!.columns.push({ name, sql });
+    const { columns } = frame!;
+    const same = columns.find((c) => c.sql === sql);
+    if (same) return same.name;
+    const name = `"#${depth}.${columns.length + 1}"`;
+    columns.push({ name, sql });
     return name;
   }
 
@@ -389,7 +408,7 @@ export function compile(source: string, s: Scope, within = false): string {
     else if (field.type === "rollup") {
       s.reads?.(field.from, field.via);
       s.state.lookups++;
-      const child = `t${++s.state.aliases}`;
+      const child = `t${depth + 1}`;
       const childScope = inner({ collection: field.from, alias: child });
       const value = field.field ? compile(field.field, childScope, field.op === "sum") : "1";
       const total = field.op === "count" ? "count(*)" : `${field.op}(${value})`;
@@ -398,10 +417,9 @@ export function compile(source: string, s: Scope, within = false): string {
       // Deleted records are not in there, so counting needs nothing else.
       if (several && field.op === "count" && !where) sql = `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
       else if (several)
-        sql = `(SELECT ${total} FROM ${valuesOf(field.from, field.via)} l${child} CROSS JOIN ${table(field.from)} ${child} ON ${child}.id = l${child}.id WHERE l${child}.value = +${alias}.id${where})`;
+        sql = single(total, `${valuesOf(field.from, field.via)} l${child} CROSS JOIN ${table(field.from)} ${child} ON ${child}.id = l${child}.id WHERE l${child}.value = +${alias}.id${where}`);
       else sql =
-        `(SELECT ${total} FROM ${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id` +
-        ` AND ${child}.deleted_at IS NULL${where})`;
+        single(total, `${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id AND ${child}.deleted_at IS NULL${where}`);
       if (field.op === "sum") sql = `coalesce(${isWhole(field.field!, field.from, s.blueprint) ? below(sql) : tidy(below(sql), true)},0)`;
     } else return fail("internal", "Not a computed field");
     s.state.lookups = Math.min(s.state.lookups, asked + 1);
@@ -426,12 +444,11 @@ export function compile(source: string, s: Scope, within = false): string {
 
   function follow(collection: string, id: string, rest: string[], within: boolean): string {
     s.state.lookups++;
-    const alias = `t${++s.state.aliases}`;
+    const alias = `t${++depth}`;
     const policy = s.policy?.(collection, alias);
-    return (
-      `(SELECT ${apart(() => fromRow(collection, alias, rest, within))} FROM ${table(collection)} ${alias}` +
-      ` WHERE ${alias}.id = ${id} AND ${alias}.deleted_at IS NULL${policy ? ` AND (${policy})` : ""})`
-    );
+    const value = apart(() => fromRow(collection, alias, rest, within));
+    depth--;
+    return single(value, `${table(collection)} ${alias} WHERE ${alias}.id = ${id} AND ${alias}.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}`);
   }
 
   function resolve(path: string[], within = false): string {
@@ -459,7 +476,10 @@ export function compile(source: string, s: Scope, within = false): string {
       const known = frame.known.get(key);
       if (known) return known;
       const sql = read();
-      if (!isLong(sql)) return sql;
+      if (!isLong(sql)) {
+        frame.known.set(key, sql);
+        return sql;
+      }
       const name = below(sql);
       frame.known.set(key, name);
       return name;
@@ -741,9 +761,9 @@ export function compile(source: string, s: Scope, within = false): string {
     }
   }
   const sql = emit(node, within);
-  if (s.inside) return sql;
+  if (s.inside || s.frame) return sql;
   s.state.length += sql.length;
-  if ((s.strict && sql.length > MAX_FIELD) || s.state.length > (s.guard ? MAX_ASKED : s.strict ? MAX_COMPUTED : Infinity)) return tooLarge();
+  if (s.state.length > (s.guard ? MAX_ASKED : !s.strict ? Infinity : s.row && node.t === "path" ? MAX_FIELD : MAX_COMPUTED)) return tooLarge();
   if ((s.strict || s.guard) && height(sql) > (s.guard ? ASKED_HIGH : HIGH)) return broken(source.slice(0, 80), "it is computed over too many steps inside each other", "Keep one of those between in a stored field that an action sets.");
   return sql;
 }

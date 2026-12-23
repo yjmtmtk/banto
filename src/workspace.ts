@@ -29,7 +29,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, daysOf, isCondition, listed, pathsOf, type Scope, scope, sentVar, summed, table, valuesOf, type Var } from "./expr.ts";
+import { actorVar, column, compile, daysOf, isCondition, listed, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -601,11 +601,11 @@ export class Workspace {
     if (!sources.length) return [];
     const params = new Params();
     const s = make(params);
-    const values = sources.map((source, i) => `${compile(source, s)} AS v${i}`).join(", ");
-    const from = !record ? "" : "id" in record
-      ? ` FROM ${table(record.collection)} r WHERE r.id = ${params.add(record.id)}`
-      : ` FROM (SELECT NULL AS id, 1 AS version, ${params.add(record.at)} AS created_at, ${params.add(record.by)} AS created_by, ${params.add(record.at)} AS updated_at, ${params.add(record.by)} AS updated_by, NULL AS deleted_at, ${params.add(JSON.stringify(record.data))} AS data) r`;
-    const row = this.query(`SELECT ${values}${from}`, params)[0];
+    const { values, from } = computeAll(sources, s);
+    const rows = !record ? "(SELECT 1)" : "id" in record
+      ? `(SELECT * FROM ${table(record.collection)} WHERE id = ${params.add(record.id)} LIMIT 1)`
+      : `(SELECT NULL AS id, 1 AS version, ${params.add(record.at)} AS created_at, ${params.add(record.by)} AS created_by, ${params.add(record.at)} AS updated_at, ${params.add(record.by)} AS updated_by, NULL AS deleted_at, ${params.add(JSON.stringify(record.data))} AS data LIMIT 1)`;
+    const row = this.query(`SELECT ${values.map((value, i) => `${value} AS v${i}`).join(", ")} FROM ${from(rows)} r`, params)[0];
     return sources.map((_, i) => row?.[`v${i}`] ?? null);
   }
 
@@ -634,19 +634,17 @@ export class Workspace {
     const visible = Object.entries(fields).filter(([name]) => readable.has(name));
     // The limit is for what a caller writes. The computed fields are the workspace's own, and a record always has to be readable.
     const { guard: _, ...own } = s;
-    const columns = [
-      ...system.map((f) => `${column("r", f)} AS "${f}"`),
-      ...visible.filter(([, f]) => isComputed(f)).map(([name]) => `${compile(name, own)} AS "x_${name}"`),
-    ];
+    const computed = visible.filter(([, f]) => isComputed(f)).map(([name]) => name);
+    const { values, from } = computeAll(computed, own);
     Object.assign(s.state, { lookups: 0, size: 0, length: 0 });
     const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
     const { where, extra = "", order = "" } = clause(params, s);
     const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr, this.blueprint, collection)).map(([name]) => name));
-    const rows = this.query(
-      `SELECT ${columns.join(", ")}, r.data AS "$data"${extra} FROM ${table(collection)} r` +
-        ` WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order}`,
-      params,
-    );
+    // The rows are chosen and put in order first. Only for those that come out is anything computed.
+    const chosen = `(SELECT r.*${extra} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order || " LIMIT -1"})`;
+    const sorts = [...extra.matchAll(/ AS ("\$s\d+")/g)].map((m) => m[1]!);
+    const columns = [...system.map((f) => `${column("r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), 'r.data AS "$data"', ...sorts];
+    const rows = this.query(`SELECT ${columns.join(", ")} FROM ${from(chosen)} r`, params);
     return rows.map((row) => {
       const data = JSON.parse(String(row.$data)) as Data;
       const out: Record_ & { $sort?: SqlValue[] } = { id: String(row.id) };
@@ -711,7 +709,8 @@ export class Workspace {
       (p, s) => {
         // The default order comes from the blueprint. Only the caller's own order is limited to fields they can read.
         const { guard: _, ...trusted } = s;
-        const keys = sort.map((k) => compile(k.name, input.sort === undefined ? trusted : s));
+        const extra = sort.map((k, i) => `, ${compile(k.name, input.sort === undefined ? trusted : s)} AS "$s${i}"`).join("");
+        const keys = sort.map((_, i) => `"$s${i}"`);
         const conditions = ["1"];
         if (where) conditions.push(`(${compile(where, s)})`);
         if (search) {
@@ -736,7 +735,6 @@ export class Workspace {
           conditions.push(`(${clauses.join(" OR ")})`);
         }
         const order = keys.map((k, i) => `${k} ${sort[i]!.desc ? "DESC" : "ASC"}`).join(", ");
-        const extra = keys.map((k, i) => `, ${k} AS "$s${i}"`).join("");
         return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}` };
       },
       { html: html === true, list: true, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined },

@@ -24,7 +24,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - Where copies of a record's words are: `COPIES` in src/schema.ts. `purge` goes through it, and a new table must be put there or in `NO_COPIES`.
   - What kind of value an expression gives (a day, a moment, yes or no): `kindOf()` in src/expr.ts. How a number comes out: `tidy()` there.
   - What `plan` says: it is `apply`, taken back.
-  - What SQLite computes once and what stays below the limits of a Durable Object: `Frame` in src/expr.ts. A value needed twice, or too high, becomes a column of a row below. Never write a long piece of SQL out twice yourself. test/helpers.ts holds every statement of every test to those limits.
+  - What SQLite computes once and what stays below the limits of a Durable Object: `Frame` in src/expr.ts. A value needed twice, or too high, becomes a column of a row below; `computeAll()` shares them between several values of a record. Names go by how deep they stand, so what computes the same reads the same. Never write a long piece of SQL out twice yourself. test/helpers.ts holds every statement of every test to those limits.
 - src/overlap.ts and src/phones.ts are parts of the workspace that say in an interface what they need of it. Do the same when another part can stand alone.
 - These tests look for faults nobody thought of. Run them longer after a change to what they cover: `RANDOM=2000 node --test test/random.test.ts` (made-up workspaces), `REACH=100000 … test/reach.test.ts` (hidden fields through every operation), `ZONES=all … test/zones.test.ts` (clocks); `DEEP=2000 … test/deep.test.ts` (computed fields on computed fields); test/forget.test.ts looks for what a purge leaves behind.
 - Check with `npm run check` and `npm test`.

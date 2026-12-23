@@ -82,7 +82,7 @@ test(`${COUNT} made-up piles of computed fields give what they should`, () => {
         for (const row of rows[level]!) assert.equal(found.find((r) => r.id === row.id)![field] ?? null, of(row) + 0, `seed ${seed}: ${name}.${field}`);
     });
   }
-  assert.ok(refused <= COUNT / 10, `${refused} of ${COUNT} refused`);
+  assert.ok(refused <= COUNT / 50, `${refused} of ${COUNT} refused`);
 });
 
 test("a chain of calculations as in any quotation, and expressions as long as they may be", () => {
@@ -103,6 +103,34 @@ test("a chain of calculations as in any quotation, and expressions as long as th
   const seen = t.do(banto, "find", { collection: "quotes", where: many(100, " or ", (i) => `rate == ${i}`) }).records[0];
   assert.deepEqual([seen.text, seen.plus, seen.ifs], ["5".repeat(40), 2000, 20]);
   refuses("invalid", () => t.do(banto, "find", { collection: "quotes", where: many(60, " or ", (i) => `total + tax + net > ${i} + off`) }), /too large|too many/);
+});
+
+test("sums that look at each other through references, as real workspaces have them", () => {
+  const formula = (expr: string) => ({ type: "formula", expr });
+  const [number, ref] = [{ type: "number", default: 0 }, (to: string) => ({ type: "ref", to })];
+  const sum = (from: string, via: string, field: string) => ({ type: "rollup", from, via, op: "sum", field });
+  // Half the price for every child but the first, from days that are worked out from the calendar in the clock of a place where it changes.
+  const day = (name: string) => `date(${name}) >= add(date(year(date(${name})) & '-03-31'), 0 - (weekday(year(date(${name})) & '-03-31') % 7), 'days') and date(${name}) < add(date(year(date(${name})) & '-10-31'), 0 - (weekday(year(date(${name})) & '-10-31') % 7), 'days')`;
+  const children = { family: ref("families"), code: { type: "number" }, start: { type: "datetime" }, price: number, active: formula("month(start) <= month(today())"),
+    fee: formula("if(active, if(code == family.first, price, round(price / 2)), 0)"), summer: formula(day("start")) };
+  const families = { top: { type: "rollup", from: "children", via: "family", op: "max", field: "price", where: "active" },
+    first: { type: "rollup", from: "children", via: "family", op: "min", field: "code", where: "active and price == family.top" }, total: sum("children", "family", "fee") };
+  // What is missing at each of three levels, down a list of parts that lists its own parts.
+  const need = (level: number, of: string) => formula(`qty * if(maker.level == ${level}, max(0, ${of} - maker.stock), 0)`);
+  const parts = { level: number, stock: number, ordered: sum("orders", "part", "qty"), from3: sum("uses", "part", "pull3"), from2: sum("uses", "part", "pull2"), from1: sum("uses", "part", "pull1"),
+    need: formula("ordered + from3 + from2 + from1"), short: formula("max(0, need - stock)") };
+  const uses = { part: ref("parts"), maker: ref("parts"), qty: number, pull3: need(3, "maker.ordered"), pull2: need(2, "maker.ordered + maker.from3"), pull1: need(1, "maker.ordered + maker.from3 + maker.from2") };
+  const t = open({ name: "x", timezone: "Europe/London", collections: {
+    families: { fields: families }, children: { fields: children }, parts: { fields: parts }, uses: { fields: uses }, orders: { fields: { part: ref("parts"), qty: number } } } });
+  const make = (collection: string, records: Data[]) => t.do(owner, "create", { collection, records }).ids as string[];
+  const [family] = make("families", [{}]);
+  make("children", [{ code: 1, price: 100 }, { code: 2, price: 300 }, { code: 3, price: 300 }, { code: 4, price: 900, start: "2027-07-01T00:00:00Z" }].map((c) => ({ start: "2026-02-01T00:00:00Z", ...c, family })));
+  assert.deepEqual(t.do(banto, "find", { collection: "children", where: "fee >= 0", sort: "code" }).records.map((r: Data) => [r.fee, r.summer]), [[50, false], [300, false], [150, false], [0, true]]);
+  const [bike, wheel, spoke, wire] = make("parts", [{ level: 3 }, { level: 2, stock: 5 }, { level: 1, stock: 10 }, { level: 0, stock: 1 }]);
+  make("uses", [{ maker: bike, part: wheel, qty: 2 }, { maker: wheel, part: spoke, qty: 30 }, { maker: spoke, part: wire, qty: 2 }]);
+  make("orders", [{ part: bike, qty: 10 }, { part: spoke, qty: 5 }]);
+  assert.deepEqual(t.do(banto, "find", { collection: "parts", where: "short > 0", sort: "-short" }).records.map((r: Data) => r.short), [889, 445, 15, 10]);
+  assert.deepEqual(t.do(banto, "summarize", { collection: "families", measures: { all: "sum(total)", top: "max(total + first)" } }).rows, [{ all: 500, top: 502 }]);
 });
 
 test("height counts as SQLite does", () => {

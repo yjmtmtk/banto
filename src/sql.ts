@@ -20,9 +20,11 @@ export interface Db {
 export class Params {
   readonly values: unknown[] = [];
 
+  /** Where a value is. The same one is there once, so two expressions about it read the same. */
   add(value: unknown): string {
-    this.values.push(value ?? null);
-    return `json_extract(?1,'$[${this.values.length - 1}]')`;
+    const known = typeof value === "object" ? -1 : this.values.indexOf(value);
+    if (known < 0) this.values.push(value ?? null);
+    return `json_extract(?1,'$[${known < 0 ? this.values.length - 1 : known}]')`;
   }
 
   /** Reads the items of an array as rows, for has() and in. */

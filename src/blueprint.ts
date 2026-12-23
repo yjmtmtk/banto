@@ -1,5 +1,5 @@
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, compile, daysOf, pathsOf, sentVar, type Scope, scope, type Var } from "./expr.ts";
+import { actorVar, compile, daysOf, pathsOf, sentVar, type Scope, scope, computeAll, type Var } from "./expr.ts";
 import { SIGNATURES } from "./inbox.ts";
 import { scheduleProblems } from "./schedule.ts";
 import { type Problem, record } from "./fields.ts";
@@ -414,9 +414,9 @@ export function wellNamed(bp: Blueprint) {
 function expressions(bp: Blueprint, bad: (field: string, message: string) => void, reads?: (at: string, collection: string, field: string) => void) {
   const now = new Date();
   const someone = actorVar({ id: "x", name: "x", role: "x", kind: "agent" });
-  const attempt = (at: string, source: string, make: Partial<Scope>): boolean => {
+  const trying = (at: string, run: () => unknown): boolean => {
     try {
-      compile(source, scope({ blueprint: bp, params: new Params(), now, strict: true, ...(reads ? { reads: (c: string, f: string) => reads(at, c, f) } : {}), ...make }));
+      run();
       return true;
     } catch (e) {
       if (!(e instanceof BantoError)) throw e;
@@ -424,6 +424,8 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       return false;
     }
   };
+  const attempt = (at: string, source: string, make: Partial<Scope>) =>
+    trying(at, () => compile(source, scope({ blueprint: bp, params: new Params(), now, strict: true, ...(reads ? { reads: (c: string, f: string) => reads(at, c, f) } : {}), ...make })));
   const row = (collection: string) => ({ row: { collection, alias: "r" } });
   /** What something that runs by itself hands to its action. */
   const given = (at: string, trigger: Trigger & { id?: string }, make: Partial<Scope>) => {
@@ -463,8 +465,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (isComputed(field) && attempt(`${at}.fields.${f}`, f, row(name))) computed.push(f);
     }
     // Reading a record computes all of them at once, so together they have to fit too.
-    const own = { ...row(name), state: { aliases: 0, lookups: 0, size: 0, length: 0 } };
-    if (!reads) computed.every((f) => attempt(`${at}.fields.${f}`, f, own));
+    if (!reads && computed.length) trying(`${at}.fields`, () => computeAll(computed, scope({ blueprint: bp, params: new Params(), now, strict: true, ...row(name) })));
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
     c.unique?.forEach((u, i) => { if (!Array.isArray(u) && u.where) attempt(`${at}.unique[${i}].where`, u.where, row(name)); });
     c.noOverlap?.forEach((rule, i) => { 
