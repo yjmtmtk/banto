@@ -1,5 +1,5 @@
 /** The version of this engine. The same as in package.json and at the top of CHANGELOG.md; a test checks it. */
-export const VERSION = "0.5.3";
+export const VERSION = "0.6.0";
 
 /**
  * How the data is laid out. It goes up only when an earlier version could not work with the data any more.

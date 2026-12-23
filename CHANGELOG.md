@@ -4,6 +4,16 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.6.0
+
+2026-12-23
+
+- **Closed days.** A booking rule can name the collection of holidays and days off, for everyone or for one person. Bookings then are refused, and `free_time` no longer calls these times free.
+- **An action can look something up and answer.** A visitor types the number of a repair and hears its state, without a right to read anything. A new answer for a role is a wider right, so a person is asked.
+- **Trying a change shows what it does to totals**: the new balance, the seats left. Before, only the fields that were written showed.
+- Older records can be imported together with their states and other locked fields. A person is asked once.
+- A problem that many rows of a file share is listed once, not once for every row.
+
 ## 0.5.3
 
 2026-12-23
