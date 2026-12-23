@@ -4,6 +4,17 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.12.1
+
+2026-12-24
+
+- A time written by the clock of the workspace, such as `2028-04-13 12:30`, now means the same everywhere. Defaults and actions that computed from it, such as an end 90 minutes later, took it as UTC, and in Japan came out nine hours off. Records made that way before keep their wrong end; `find` with `where: "end > add(start, 90, 'minutes')"` or the like shows them.
+- A list that got no answer because visitors asked for too much at once no longer says that there is nothing. The page comes with 503 and is not kept; `/draw` refuses and says why.
+- One page without a key can keep a large workspace busy for about 3 seconds at most. What reads a whole large collection counts too.
+- Pages for one record by a number, such as `/n/{number}`, work. `{photos.0|file}` is the first of several.
+- With banto.js, times are shown by the clock of the workspace, not that of the visitor's device.
+- `banto draw /news/opening` and `banto draw @page.html` show a finished page on the command line.
+
 ## 0.12.0
 
 2026-12-24
