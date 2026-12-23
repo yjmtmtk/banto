@@ -109,7 +109,7 @@ async function join() {
         } });
         const r = c.response;
         const kept = await post("/join", { key, passkey: { id: c.id, apart: c.authenticatorAttachment === "cross-platform", clientData: base64(r.clientDataJSON), authData: base64(r.getAuthenticatorData()), publicKey: base64(r.getPublicKey()) } });
-        if (/^\/ask\/[\w-]+$/.test(next || "")) return location.assign(next);
+        if (/^\/(ask\/[\w-]+|notify)$/.test(next || "")) return location.assign(next);
         done(who, kept);
       } catch (e) {
         button.disabled = false;
@@ -183,6 +183,71 @@ async function upload() {
   }
 }
 
+/* ---- Notices on this device ---- */
+async function notify() {
+  const id = new URLSearchParams(location.search).get("id");
+  const device = localStorage.getItem("banto-device");
+  const say = (body) => post("/notify", { ...(device ? { device } : {}), ...body });
+  const bad = h("p.bad", { role: "alert" });
+  const head = (v, title) => [h("p.workspace", {}, v.workspace), h("h1", {}, title)];
+  const button = (label, run, main) => {
+    const b = h(main ? "button.go" : "button", { onclick: async () => {
+      b.disabled = true;
+      bad.textContent = "";
+      try { await run(); } catch (e) { bad.textContent = excuse(e); }
+      b.disabled = false;
+    } }, label);
+    return h("div.row", {}, b);
+  };
+
+  if (id) {
+    const draw = (v) => v.notice
+      ? show(head(v, v.notice.title), v.notice.text && h("p.text", {}, v.notice.text), h("p.sub", {}, v.notice.time))
+      : show(head(v, t("noticeTitle")), h("p", {}, t("noticeLocked")), bad, button(t("noticeOpen"), async () => {
+        try { draw(await say({ id, passkey: await prove(v.challenge) })); } catch (e) { v = await say({ id }); throw e; }
+      }, true));
+    return draw(await say({ id }));
+  }
+
+  const registration = await navigator.serviceWorker?.register("/notify.js", { scope: "/notify" }).catch(() => null);
+  const manager = registration?.pushManager ?? window.pushManager;
+  const current = await manager?.getSubscription().catch(() => null);
+  const v = await say(device && current ? { subscription: current } : {});
+  if (v.on && current) return on(v);
+  // Here from an earlier time, but the browser forgot it: start again.
+  const fresh = v.on ? await post("/notify", {}) : v;
+  if (!v.registered) return show(head(v, t("noticeTitle")), h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: "/join?next=/notify" }, t("register"))));
+  const phone = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  if (!manager) return show(head(v, t("noticeTitle")), phone ? [h("p", {}, t("noticeHome")), h("ol", {}, ["noticeHome1", "noticeHome2", "noticeHome3"].map((k) => h("li", {}, t(k))))] : elsewhere(t("noticeNoBrowser")));
+  let { challenge, key } = fresh;
+  let subscription = null;
+  show(head(v, t("noticeTitle")), h("p", {}, t("noticeWhat")), bad, button(t("noticeOn"), async () => {
+    if (!subscription) {
+      // The browser asks for permission only right after the tap, so this comes first.
+      try {
+        const old = await manager.getSubscription();
+        subscription = old ?? (await manager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) }));
+      } catch (e) { throw new Error(t(window.Notification?.permission === "denied" || e.name === "NotAllowedError" ? "noticeDenied" : "noticeNoBrowser")); }
+    }
+    let kept;
+    try { kept = await post("/notify", { subscription, passkey: await prove(challenge) }); } catch (e) {
+      ({ challenge } = await post("/notify", {}));
+      throw e;
+    }
+    localStorage.setItem("banto-device", kept.device);
+    location.reload();
+  }, true));
+
+  function on(v) {
+    show(head(v, t("noticeIsOn")), h("p", {}, t("noticeIsOnNote")), bad, button(t("noticeOff"), async () => {
+      await say({ off: true });
+      await current.unsubscribe();
+      localStorage.removeItem("banto-device");
+      show(head(v, t("noticeIsOff")), h("p.sub", {}, t("close")));
+    }));
+  }
+}
+
 /* ---- Connecting an AI: the server made the form, this only adds the passkey ---- */
 function connect() {
   const form = main.querySelector("form");
@@ -196,5 +261,5 @@ function connect() {
   });
 }
 
-const page = { ask, join, connect, upload }[document.body.dataset.page];
+const page = { ask, join, connect, upload, notify }[document.body.dataset.page];
 Promise.resolve(page?.()).catch((e) => show(h("h1", {}, t("cannotOpen")), h("p", {}, e.message)));

@@ -13,11 +13,11 @@ import { banto, owner, preset } from "./helpers.ts";
  * Timings differ between machines, so this looks at what the database is asked instead:
  * how many statements an operation needs, and whether any of them reads a whole table that grows with the workspace.
  */
-const GROWS = /\b(c_\w+|journal|files|links|file_uses|asks|requests|outbox|notes|r)\b/;
+const GROWS = /\b(c_\w+|journal|files|links|file_uses|asks|requests|outbox|notes|notices|r)\b/;
 /** Read whole on purpose. */
 const FINE = [
   /FROM \(SELECT NULL AS id/, // one row that is not stored yet
-  /^DELETE FROM (asks|requests|notes|outbox) WHERE .*instr\(/, // erasing for good, which a person approves each time
+  /^(DELETE FROM (asks|requests|notes|outbox)|UPDATE notices SET .*) WHERE .*instr\(/, // erasing for good, which a person approves each time
   /^DELETE FROM (requests|outbox|notes) WHERE /, // cleaning up, every ten minutes
   /^SELECT count\(\*\) n, coalesce\(sum\(size\)/, // how much space files take
 ];
@@ -62,6 +62,8 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   const id = s.do(owner, "find", { collection: "bookings", limit: 1 }).records[0].id;
   const visitor: Actor = { id: "public", name: "", role: "public", kind: "public" };
   const ai = { ...banto, connection: "k", work: "k" };
+  s.do(owner, "apply", { patch: { actions: { ring: { on: "sessions", steps: [{ tell: "owner", title: "=target.title", once: "=target.id", list: { from: "bookings", where: "session == target.id", line: "=name" } }] } } } });
+  s.do(ai, "describe");
   let tx = "";
   let set = "";
   const limits: [string, number, () => unknown][] = [
@@ -89,12 +91,14 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["asks", 5, () => s.do(owner, "asks")],
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
-    ["purge", 14, () => s.do(owner, "purge", { collection: "bookings", id })],
-    ["the regular round", 16, () => s.workspace.tick()],
+    ["purge", 15, () => s.do(owner, "purge", { collection: "bookings", id })],
+    ["telling a person", 14, () => s.do(ai, "ring", { id: sessions[2] })],
+    ["messages", 9, () => s.do(ai, "messages")],
+    ["the regular round", 18, () => s.workspace.tick()],
     ["the next wake", 7, () => s.workspace.nextWake()],
   ];
   // Once a minute, a read also looks whether a job is late.
-  assert.ok((await s.watch("late jobs", () => s.workspace.overdue())) <= 1);
+  assert.ok((await s.watch("late jobs", () => s.workspace.overdue())) <= 2);
   for (const [what, most, run] of limits) {
     const count = await s.watch(what, run);
     assert.ok(count <= most, `${what} took ${count} statements, more than ${most}`);

@@ -105,6 +105,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 | Delete | `{ "delete": true }` or `{ "delete": "moves", "where": "order == target.id" }` |
 | Create unless it is there | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }` creates nothing when one matches, and `customer` is the one that was there |
 | Look up | `{ "find": "repairs", "where": "code == input.code", "as": "repair", "message": "No repair with this number" }` takes the first that matches. Without `message` it goes on, and `repair.id` is empty |
+| Tell a person | `{ "tell": "owner", "title": "='Rent late: ' & target.tenant.name", "once": "=target.id" }` sends a notice to their phone. See "Telling a person" |
 | Repeat for each line | Add `"each": "input.lines"` and read it with `item.` A list on the record works too, `target.lines`, and one on what they refer to, such as the parts of a product: `input.product.parts` |
 | Repeat for each day | `"each": "days(input.from, input.to)"` gives `item.date` and `item.number` (from 1) for every day from the first up to, but not including, the last: the nights of a stay. For both ends, `days(input.from, add(input.to, 1, 'days'))` |
 
@@ -118,7 +119,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 - Text goes in `'…'`. Empty is `null`.
 - References can be followed: `session.title`, `order.customer.name`
 - Names: fields, `actor.id` `actor.role`, `input.…`, `target.…` (the record of an action), `item.…` (one line of a repeat)
-- Functions: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `weekday(x)` (1 is Monday, 7 is Sunday) `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `replace(x, '-', '')` `has(field with multiple values, value)`
+- Functions: `now('-2d')` `today('+1d')` `date(x)` `time(x)` (such as 09:30) `month(x)` `year(x)` `weekday(x)` (1 is Monday, 7 is Sunday) `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `replace(x, '-', '')` `has(field with multiple values, value)`
 
 - A date with hours or minutes added becomes a moment, counted from midnight in the workspace: opening hours are `"rules": [{ "check": "startsAt >= add(date(startsAt), 9, 'hours') and endsAt <= add(date(startsAt), 18, 'hours')", "message": "We are open from 9 to 18" }]`.
 
@@ -178,6 +179,30 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 `$NAME` in `url` is read from an environment variable. Always do this for a URL that contains a key. The name cannot begin with `BANTO_`. Without `body`, only the event and the id are sent.
 Field names work when every event in `on` is about the same collection. A failed message is sent again up to 8 times, with growing gaps.
 `ask.create` has `ask.id` `ask.title` `ask.reason` `ask.url`. `ask.url` is the link to the page for deciding.
+
+## Telling a person
+
+When someone says "let me know when …", a `tell` step sends a notice to the phone they registered. Set up only what they asked for.
+
+```json
+"actions": {
+  "rent_late": { "on": "bills", "steps": [{ "tell": "owner", "title": "='Rent late: ' & target.tenant.name", "text": "='Due ' & target.due", "once": "=target.id" }] },
+  "too_hot":   { "on": "ovens", "steps": [{ "tell": "owner", "title": "=target.name & ' is at ' & target.temp & ' degrees'" }] },
+  "next_day":  { "steps": [{ "tell": "owner", "title": "Tomorrow's visits",
+                 "list": { "from": "visits", "where": "date(startsAt) == today('+1d')", "sort": "startsAt", "line": "=time(startsAt) & ' ' & patient.name" } }] }
+},
+"jobs": { "rent_late": { "at": "09:00", "run": "rent_late", "where": "not paid and days(due, today()) >= 5" },
+          "next_day":  { "at": "17:00", "run": "next_day" } },
+"when": { "too_hot": { "on": "ovens.update", "if": "temp > 200 and before.temp <= 200", "run": "too_hot" } }
+```
+
+- `tell` is the id of a member, a role (everyone who has it), or an expression that gives an id, such as `=staff.account`. Telling anyone but the owner asks a person once, when the blueprint changes, because the notice may show them what they cannot read.
+- **`once`** tells the same person only once for the same value, however often the job runs. For something that comes back, put the period in: `"=target.id & month(today())"`. A condition that compares with `before` tells only when a line is crossed.
+- `list` puts one line for each record into the notice, up to 50. With nothing on the list, no notice goes out.
+- `"hidden": true` keeps the words off the lock screen. The phone then only says that there is a notice, and shows it after checking that it is them. Use it for health, money and the like.
+- A notice is part of the change: when that is refused or only tried, nobody is told. An undo cannot take back what the phone already showed.
+- **On the phone, once:** the person opens `/notify` of the workspace and turns notices on. `messages` has the link in `phones.turnOn`. An iPhone or iPad needs iOS 16.4 and the page on the home screen; the page shows how. The phone must be able to open the workspace, so one that runs only on a computer can tell only that computer.
+- A phone that is off gets the notice when it is back, within 3 days. When a notice reaches no phone, the AI finds a note about it, and `messages` shows the text. `retry` sends it again. More than 30 in an hour for one person do not ring any more, but are kept there.
 
 ## What runs by itself
 

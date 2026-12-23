@@ -1,10 +1,11 @@
 import { createHash, createHmac, createPublicKey, createVerify, timingSafeEqual } from "node:crypto";
-import { CONFIRM, PERSON } from "./assets.gen.ts";
+import { CONFIRM, NOTIFY, PERSON } from "./assets.gen.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { newSecret, sha256 } from "./ids.ts";
 import { lasting, type Messages, type Voice, voice } from "./messages.ts";
 import { linked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
+import { type Device, pushKey, servesPush } from "./push.ts";
 import type { Workspace } from "./workspace.ts";
 import type { Actor, Data } from "./types.ts";
 import { moment, view } from "./view.ts";
@@ -123,6 +124,10 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   const get = request.method === "GET";
   if (path === "/person.js" && get) return script(PERSON);
   if (path === "/confirm.js" && get) return script(CONFIRM);
+  if (path === "/notify.js" && get) return script(NOTIFY);
+  // An iPhone takes notices only from a page on its home screen, and that needs this.
+  if (path === "/notify.webmanifest" && get)
+    return new Response(JSON.stringify({ id: "/notify", name: workspace.blueprint.name, start_url: "/notify", scope: "/", display: "standalone" }), { headers: { "Content-Type": "application/manifest+json", "Cache-Control": "no-cache" } });
   // Lets a passkey made here be used on the other sites the installer named.
   if (path === "/.well-known/webauthn" && get && pages.origins?.length) return json({ origins: [url.origin, ...pages.origins] });
 
@@ -131,7 +136,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     return page(speak.t("uploadTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "upload", speak, pages });
   }
   const id = /^\/ask\/([\w-]+)$/.exec(path)?.[1];
-  if (!id && path !== "/join") return null;
+  if (!id && path !== "/join" && path !== "/notify") return null;
   const accept = request.headers.get("Accept-Language");
   const speak = voice(accept, pages.languages);
   const from = request.headers.get("Origin") ?? "";
@@ -139,16 +144,53 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   const cors: Record<string, string> = id && pages.origins?.includes(from) ? { "Access-Control-Allow-Origin": from, Vary: "Origin" } : {};
   if (get) {
     if (id && pages.ask) return pages.ask(request, id);
+    if (path === "/notify") return page(speak.t("noticeTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "notify", speak, pages, app: workspace.blueprint.name });
     return page(speak.t(id ? "confirmTitle" : "joinTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: id ? "ask" : "join", speak, pages });
   }
   if (request.method !== "POST") return null;
   try {
-    return json(id ? await decide(id) : await join(), 200, cors);
+    return json(id ? await decide(id) : path === "/notify" ? await notify() : await join(), 200, cors);
   } catch (e) {
     if (!(e instanceof BantoError)) throw e;
     const { error } = e.toJSON();
     const own = e.say ? speak.all[`error_${e.say}` as keyof Messages] : undefined;
     return json({ error: { ...error, message: own ? speak.t(`error_${e.say}` as keyof Messages, { reason: error.message }) : error.message } }, e.status, cors);
+  }
+
+  /** Turns notices on or off for one device, and shows one that came. Only to the person it is for. */
+  async function notify() {
+    const input = (await read()) as Data;
+    const site = { workspace: workspace.blueprint.name, registered: workspace.hasPasskeys(url.hostname) };
+    const device = typeof input.device === "string" ? workspace.device(input.device) : null;
+    const to = (): Omit<Device, "id"> => {
+      const s = (input.subscription ?? {}) as { endpoint?: unknown; keys?: Data };
+      const [p256dh, auth] = [String(s.keys?.p256dh ?? ""), String(s.keys?.auth ?? "")];
+      if (!servesPush(s.endpoint, url.hostname) || decode(p256dh).length !== 65 || decode(auth).length !== 16) return failTo("noticePlace", "invalid", "This browser takes messages at a place Banto does not know");
+      return { endpoint: String(s.endpoint), p256dh, auth };
+    };
+    if (typeof input.id === "string") {
+      const purpose = `notice:${input.id.slice(0, 80)}`;
+      const reader = input.passkey ? proven(workspace, url, purpose, input.passkey) : (device?.member ?? null);
+      const notice = workspace.notice(input.id);
+      if (!reader || (notice?.hidden && !input.passkey)) return { ...site, challenge: challenge(workspace, purpose) };
+      if (!notice || notice.member !== reader.id) return failTo("noticeGone", "not_found", "There is no such notice for this person");
+      return { ...site, notice: { title: notice.title, text: notice.text, time: moment(notice.at, workspace.blueprint.timezone ?? "UTC", speak) } };
+    }
+    if (device && input.off === true) {
+      workspace.dropDevice(device.id);
+      return { ...site, on: false };
+    }
+    if (device && input.subscription) workspace.moveDevice(device.id, to());
+    if (device) return { ...site, on: true };
+    if (input.subscription && input.passkey) {
+      const place = to();
+      const person = proven(workspace, url, "notify", input.passkey);
+      workspace.speaks(person.id, accept);
+      const secret = workspace.addDevice(person, String((input.passkey as Data).id), deviceName(request.headers.get("User-Agent") ?? "", false), place);
+      workspace.greet(person.id, speak.t("noticeFirst"));
+      return { ...site, on: true, device: secret };
+    }
+    return { ...site, on: false, key: (await pushKey(workspace)).publicKey, challenge: challenge(workspace, "notify") };
   }
 
   async function join() {
@@ -196,7 +238,7 @@ main{background:var(--paper);width:min(460px,calc(100vw - 24px));margin:12px;pad
 h1{font-size:23px;line-height:1.4;margin:2px 0 4px;text-wrap:balance}h2{font-size:15px;margin:0 0 6px}p{margin:8px 0;text-wrap:pretty}ul{padding-left:1.2em;font-size:15px}
 .logo{display:block;max-width:160px;max-height:44px;margin:0 0 16px}.workspace,.sub{color:var(--dim);font-size:14px;margin:0}a{color:inherit}
 .key{margin:20px 0 4px;display:grid;gap:12px}.key dt{font-size:14px}.key dd{font-size:32px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums}.key del{font-size:18px;font-weight:400}
-.reason{margin:18px 0 4px;padding:2px 0 2px 14px;border-left:3px solid var(--line)}section{border-top:1px solid var(--line);padding:14px 0 6px;margin-top:16px}
+.text{white-space:pre-wrap}ol{padding-left:1.4em}.reason{margin:18px 0 4px;padding:2px 0 2px 14px;border-left:3px solid var(--line)}section{border-top:1px solid var(--line);padding:14px 0 6px;margin-top:16px}
 dl{display:grid;grid-template-columns:minmax(76px,max-content) 1fr;gap:4px 16px;margin:0}dl.key{grid-template-columns:1fr;gap:0}dt{color:var(--dim);font-size:15px}dd{margin:0;white-space:pre-wrap}
 .wide{grid-column:1/-1}dd.wide>*{display:block}dd small{margin-top:4px;color:var(--dim);font-size:12px;overflow-wrap:anywhere}del{color:var(--dim);margin-right:8px}ins{text-decoration:none;font-weight:650}.stamps{margin-top:10px;font-size:13px}
 input:not([type=hidden]){display:block;width:100%;padding:11px 12px;margin-top:4px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}label{display:block;font-size:14px}.note{margin-top:20px!important}
@@ -207,20 +249,20 @@ input:not([type=hidden]){display:block;width:100%;padding:11px 12px;margin-top:4
 /** Words the script on the page needs. JSON inside HTML, so "<" must not close the element. */
 const words = (speak: Voice) => JSON.stringify(speak.all).replace(/</g, "\\u003c");
 
-export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect" | "upload"; status?: number; target?: URL }): Response {
-  const { name, status = 200, target, speak, pages } = options;
+export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect" | "upload" | "notify"; app?: string; status?: number; target?: URL }): Response {
+  const { name, app, status = 200, target, speak, pages } = options;
   const action = target ? ` ${target.host ? target.origin : target.protocol}` : "";
   // Pictures and fonts from elsewhere are allowed only when the installer added their own look.
   const own = pages.css || pages.logo ? " https: data:" : "";
   return new Response(
-    `<!doctype html><html lang="${escape(speak.lang)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><title>${escape(title)}</title>
+    `<!doctype html><html lang="${escape(speak.lang)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><title>${escape(title)}</title>${app === undefined ? "" : `<link rel="manifest" href="/notify.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="${escape(app)}">`}
 <style>${STYLE}</style>${pages.css ? `<style>${pages.css.replace(/<\//g, "<\\/")}</style>` : ""}
 <body data-page="${name ?? ""}">${`<main>${pages.logo ? `<img class="logo" src="${escape(pages.logo.src)}" alt="${escape(pages.logo.alt)}">` : ""}<div id="page">${body}</div></main>`}${name ? `<script type="application/json" id="words">${words(speak)}</script><script type="module" src="/person.js"></script>` : ""}</body></html>`,
     {
       status,
       headers: {
         "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Vary: "Accept-Language", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'${own ? " https:" : ""};${own ? ` img-src${own}; font-src${own};` : ""} form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
+        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self';${app === undefined ? "" : " manifest-src 'self';"} style-src 'unsafe-inline'${own ? " https:" : ""};${own ? ` img-src${own}; font-src${own};` : ""} form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
       },
     },
   );

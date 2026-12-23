@@ -80,7 +80,7 @@ export function handlePages(workspace: Host<Site>, request: Request, url: URL): 
   }
   const zone = workspace.blueprint.timezone ?? "UTC";
   if (path === "/robots.txt")
-    return send(`User-agent: *\nDisallow: /ask/\nDisallow: /join\nDisallow: /oauth/\nDisallow: /api/\nDisallow: /preview/\n\nSitemap: ${url.origin}/sitemap.xml\n`, "text/plain", request);
+    return send(`User-agent: *\nDisallow: /ask/\nDisallow: /join\nDisallow: /notify\nDisallow: /oauth/\nDisallow: /api/\nDisallow: /preview/\n\nSitemap: ${url.origin}/sitemap.xml\n`, "text/plain", request);
   if (path === "/sitemap.xml") return send(sitemap(workspace, pages, url.origin), "application/xml", request);
 
   const found = match(pages, path);

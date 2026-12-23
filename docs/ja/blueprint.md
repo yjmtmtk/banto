@@ -107,6 +107,7 @@
 | 消す | `{ "delete": true }` か `{ "delete": "moves", "where": "order == target.id" }` |
 | なければ作る | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }`。合うものがあれば何も作らず、`customer` はその 1 件になる |
 | 探す | `{ "find": "repairs", "where": "code == input.code", "as": "repair", "message": "この番号の修理はありません" }`。合うものの最初の 1 件を使う。`message` を書かなければ、なくても先へ進み、`repair.id` は空になる |
+| 人に知らせる | `{ "tell": "owner", "title": "='家賃の遅れ: ' & target.tenant.name", "once": "=target.id" }` で、その人の携帯に知らせが届く。「人に知らせる」を参照 |
 | 明細の数だけ繰り返す | `"each": "input.lines"` を足し、`item.` で読む。レコードが持つ明細 `target.lines` や、参照先の明細（商品の部品表など）`input.product.parts` でもよい |
 | 日の数だけ繰り返す | `"each": "days(input.from, input.to)"`。最初の日から、最後の日の前日まで（宿泊の各泊）、`item.date` と `item.number`（1 から）で読む。最後の日も含めるなら `days(input.from, add(input.to, 1, 'days'))` |
 
@@ -120,7 +121,7 @@
 - 文字は `'` で囲む。空は `null`。
 - 参照はたどれる: `session.title`、`order.customer.name`
 - 使える名前: 項目名、`actor.id` `actor.role`、`input.…`、`target.…`（操作の対象）、`item.…`（繰り返しの 1 行）
-- 関数: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `weekday(x)`（1 が月曜、7 が日曜）`add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `replace(x, '-', '')` `has(複数の項目, 値)`
+- 関数: `now('-2d')` `today('+1d')` `date(x)` `time(x)`（09:30 の形）`month(x)` `year(x)` `weekday(x)`（1 が月曜、7 が日曜）`add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `replace(x, '-', '')` `has(複数の項目, 値)`
 - 日付に時間や分を足すと、ワークスペースの時間帯の 0 時から数えた日時になる。営業時間は、次のように書く: `"rules": [{ "check": "startsAt >= add(date(startsAt), 9, 'hours') and endsAt <= add(date(startsAt), 18, 'hours')", "message": "営業時間は 9 時から 18 時です" }]`。
 
 `ask` に書いた `input.refund > 5000` のような簡単な条件は、項目の表示名を使って、人に言葉で見せる。ほかの条件は、書いたまま見せる。だから、`ask` にはなるべく簡単な条件を書く。
@@ -179,6 +180,30 @@
 `url` を `$名前` にすると、環境変数から読む。名前は `BANTO_` で始められない。鍵を含む URL は、必ずこう書く。`body` を省くと、出来事の種類と id だけを送る。
 項目名を使えるのは、`on` がすべて同じコレクションの出来事のとき。失敗したら、間隔を空けて 8 回まで送り直す。
 `ask.create` では `ask.id` `ask.title` `ask.reason` `ask.url` を使える。`ask.url` は、確認のページのリンク。
+
+## 人に知らせる
+
+「…になったら教えて」と頼まれたら、`tell` の手順で、その人が登録した携帯に知らせを送る。頼まれたものだけを作る。
+
+```json
+"actions": {
+  "rent_late": { "on": "bills", "steps": [{ "tell": "owner", "title": "='家賃の遅れ: ' & target.tenant.name", "text": "='期日 ' & target.due", "once": "=target.id" }] },
+  "too_hot":   { "on": "ovens", "steps": [{ "tell": "owner", "title": "=target.name & ' が ' & target.temp & ' 度です'" }] },
+  "next_day":  { "steps": [{ "tell": "owner", "title": "明日の予約",
+                 "list": { "from": "visits", "where": "date(startsAt) == today('+1d')", "sort": "startsAt", "line": "=time(startsAt) & ' ' & patient.name" } }] }
+},
+"jobs": { "rent_late": { "at": "09:00", "run": "rent_late", "where": "not paid and days(due, today()) >= 5" },
+          "next_day":  { "at": "17:00", "run": "next_day" } },
+"when": { "too_hot": { "on": "ovens.update", "if": "temp > 200 and before.temp <= 200", "run": "too_hot" } }
+```
+
+- `tell` に書くのは、メンバーの id、役割（その役割の全員）、または `=staff.account` のように id を返す式。持ち主以外に知らせるものは、本人が読めない内容を見せることがあるので、設計図を変えるときに 1 度だけ人に確かめる。
+- **`once`** の値が同じ知らせは、仕事が何度動いても、同じ人に 1 度しか届かない。繰り返すものには期間を入れる: `"=target.id & month(today())"`。`before` と比べる条件にすれば、境を越えたときだけ知らせる。
+- `list` は、記録 1 件につき 1 行を知らせに並べる。50 行まで。1 件も無ければ、知らせは出ない。
+- `"hidden": true` にすると、ロック画面に中身を出さない。知らせがあることだけを出し、本人の確認の後に見せる。健康やお金のことなどに使う。
+- 知らせは変更の一部。変更が断られたときや、試しただけのときは、誰にも届かない。携帯に出たものは、取り消しても戻せない。
+- **携帯での準備は 1 度だけ:** 本人がワークスペースの `/notify` を開き、「受け取る」を押す。リンクは `messages` の `phones.turnOn` にある。iPhone と iPad は iOS 16.4 以上で、ページをホーム画面に置く必要がある（やり方はページに出る）。携帯からワークスペースを開けることが条件なので、パソコンの中だけで動かしているときは、そのパソコンにしか届かない。
+- 電源が切れていた携帯には、3 日以内なら、つながったときに届く。どの携帯にも届かなかったときは、AI あての伝言に残り、中身は `messages` で見られる。`retry` でもう一度送る。1 人に 1 時間 30 件を超えた分は鳴らさず、そこに残す。
 
 ## ひとりでに動くもの
 

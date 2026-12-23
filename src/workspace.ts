@@ -18,6 +18,7 @@ import {
   SESSION_MAX,
   beforeVar,
   liftAsks,
+  sorted,
   listOf,
   fileSize,
   keepMs,
@@ -34,6 +35,7 @@ import { newId, newSecret, sha256 } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
+import type { Device } from "./push.ts";
 import { type Blobs, type Content, OWN } from "./store.ts";
 import { buildSearch, candidates, indexRecord, searchWaits } from "./search.ts";
 import { createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
@@ -263,6 +265,10 @@ const FIRST_LOOK_MS = 3 * 86_400_000;
 /** Lines and notes in one catch-up. It has to stay short, because it uses up the AI's context. */
 const NEWS_MAX = 15;
 const NOTE_MAX = 600;
+/** A notice: its length, the lines of a list in it, and how many ring one person's phone in an hour. */
+const NOTICE_MAX = 10_000;
+const LINES_MAX = 50;
+const NOTICES_AN_HOUR = 30;
 /** Visitors send small files unless the role says otherwise, and what no record uses may not pile up. */
 const PUBLIC_FILE = 20 * 1024 * 1024;
 const PUBLIC_UNUSED = 1024 ** 3;
@@ -1297,6 +1303,8 @@ export class Workspace {
       this.maybeAsk(tx, { ask: action.ask }, action.label ?? name, make(), record);
 
     const made: Record<string, Data> = {};
+    const told: Data[] = [];
+    const tell = (step: Step, make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope, extra: Record<string, Var>) => told.push(...this.notify(name, step, make, extra, record));
     action.steps.forEach((step, i) => {
       const days = step.each ? daysOf(step.each) : null;
       const items = days ? this.datesOf(this.evaluate(days, make(), record), step.each!) : step.each ? this.linesOf(step.each, input, make, record) : [null];
@@ -1305,6 +1313,10 @@ export class Workspace {
           ? { item: { kind: "value", value: item, fields: days ? DAY_FIELDS : listOf(this.blueprint, action, step.each!)!.fields } }
           : {};
         if (step.if && this.evaluate([step.if], make(extra), record)[0] !== 1) continue;
+        if (step.tell) {
+          tell(step, make, extra);
+          continue;
+        }
         this.step(tx, step, i, record, make, extra, (as, collection, created) => {
           vars[as] = { kind: "row", collection, id: created };
           if (step.find || created === null) return;
@@ -1320,6 +1332,7 @@ export class Workspace {
       ...(record ? { record: this.after(tx.actor, record.collection, record.id) } : {}),
       ...(Object.keys(made).length ? { made } : {}),
       ...(answer ? { answer } : {}),
+      ...(told.length && this.runsWorkspace(tx.actor) ? { told } : {}),
     };
   }
 
@@ -1411,6 +1424,65 @@ export class Workspace {
       else this.store(tx, t.collection, row, values(t.collection, set, t), look);
     }
   }
+
+  /** Leaves a notice for people's phones, in the same transaction as the change. Without the change there is no notice. */
+  private notify(action: string, step: Step, make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope, extra: Record<string, Var>, record?: { collection: string; id: string }): Data[] {
+    const parts = [step.tell, step.title, step.text, step.once];
+    const formulas = parts.map((p) => (isExpression(p) ? p.slice(1) : null));
+    const values = this.evaluate(formulas.map((f) => f ?? "null"), make(extra), record);
+    const [to, title, text, once] = parts.map((p, i) => (formulas[i] === null ? (p ?? null) : values[i] === null ? null : String(values[i])));
+    const lines: string[] = [];
+    const records = record ? [record.id] : [];
+    if (step.list) {
+      const { from, where, line, sort } = step.list;
+      const params = new Params();
+      const s = make(extra, from)(params);
+      const shown = isExpression(line) ? compile(line.slice(1), s) : params.add(line);
+      const order = [...sorted(sort).map((k) => `${compile(k.replace(/^-/, ""), s)}${k.startsWith("-") ? " DESC" : ""}`), "r.created_at", "r.id"].join(", ");
+      const rows = this.query(`SELECT r.id AS id, ${shown} AS line, count(*) OVER () AS n FROM ${table(from)} r WHERE r.deleted_at IS NULL AND (${compile(where, { ...s, few: this.few })}) ORDER BY ${order} LIMIT ${LINES_MAX}`, params);
+      // Nothing on the list is nothing to tell.
+      if (!rows.length) return [];
+      lines.push(...rows.map((r) => String(r.line ?? "")));
+      if (Number(rows[0]!.n) > rows.length) lines.push(`+ ${Number(rows[0]!.n) - rows.length}`);
+      records.push(...rows.map((r) => String(r.id)));
+    }
+    if (to === null) return [];
+    const people = this.db.all("SELECT id FROM members WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) ORDER BY created_at LIMIT 100", to!);
+    const body = [text, lines.join("\n")].filter(Boolean).join("\n").slice(0, NOTICE_MAX);
+    return people.flatMap(({ id }) => {
+      const state = this.leave({ member: String(id), title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records });
+      return state ? [{ member: id, state }] : [];
+    });
+  }
+
+  private leave(n: { member: string; title: string; text: string; hidden: boolean; once: string | null; records: string[] }): string | null {
+    const now = this.clock();
+    const at = now.toISOString();
+    const recent = Number(this.db.all("SELECT count(*) n FROM notices WHERE member = ? AND at > ?", n.member, new Date(now.getTime() - 3_600_000).toISOString())[0]!.n);
+    const id = newSecret("ntc");
+    if (!this.db.all("INSERT OR IGNORE INTO notices(id,at,member,title,text,hidden,once,records,state) VALUES(?,?,?,?,?,?,?,?,'waiting') RETURNING id", id, at, n.member, n.title, n.text, n.hidden ? 1 : 0, n.once, n.records.length ? JSON.stringify(n.records) : null).length) return null;
+    // A mistake in a condition should not ring a phone all night.
+    if (recent >= NOTICES_AN_HOUR) {
+      this.db.all("UPDATE notices SET state = 'held' WHERE id = ?", id);
+      this.tell(`held_${n.member}`, `More than ${NOTICES_AN_HOUR} notices for ${n.member} came within an hour, so the rest did not go to the phone. messages has them. Tell the person what they were, and check the action that sends them.`);
+      return "held";
+    }
+    return this.dispatch(id, n.member);
+  }
+
+  /** Queues a notice for each device of a member. */
+  private dispatch(id: string, member: string): string {
+    const at = this.clock().toISOString();
+    const devices = this.db.all("SELECT id FROM devices WHERE member = ?", member);
+    for (const d of devices)
+      this.db.all("INSERT INTO outbox(id,at,hook,url,body,next_at,state) VALUES(?,?,'',?,?,?,'waiting')", newId("msg", this.clock().getTime()), at, `push:${String(d.id)}`, JSON.stringify({ notice: id }), at);
+    const state = devices.length ? "waiting" : "nobody";
+    this.db.all("UPDATE notices SET state = ? WHERE id = ?", state, id);
+    if (!devices.length) this.tell(`phone_${member}`, this.noPhone(member));
+    return state;
+  }
+
+  private noPhone = (member: string) => `Notices for ${member} reach no phone. They can open ${this.base}/notify on it and turn them on.`;
 
   // ---- Checks before the commit ----
 
@@ -2452,11 +2524,13 @@ export class Workspace {
   /** Every version is in the journal. Whoever may change a record reads its history, in the fields they may read. */
   history(actor: Actor, input: Data): Data {
     const { collection, id, version, compare, before } = input as { collection: string; id: string; version?: number; compare?: number; before?: number };
-    const all = this.runsWorkspace(actor) || !!this.role(actor)?.journal;
+    const all = this.runsWorkspace(actor);
     if (!all) this.need(actor, collection, "read");
     this.collection(collection);
     const row = this.raw(collection, id);
-    if (!row || (!all && !this.mayChange(actor, collection, row))) return fail("not_found", `There is no "${id}" in ${collection} that you may change`, "The history is for whoever may change the record.");
+    // Nobody sees more records or fields here than they may read now, whatever else their role allows.
+    const may = () => !!this.visible(actor, collection, id) && (!!this.role(actor)?.journal || this.mayChange(actor, collection, row!));
+    if (!row || (!all && !may())) return fail("not_found", `There is no "${id}" in ${collection} that you may change`, "The history is for whoever may change the record.");
     const readable = all ? null : this.readable(actor, collection);
     const pick = (data: Data) => Object.fromEntries(Object.entries(data).filter(([name]) => (readable?.has(name) ?? true) && Object.hasOwn(this.collection(collection).fields, name)));
     const differ = (a: Data, b: Data) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((n) => canonical(a[n] ?? null) !== canonical(b[n] ?? null));
@@ -2992,6 +3066,7 @@ export class Workspace {
     this.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id);
     this.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id);
     this.db.all("DELETE FROM outbox WHERE instr(body, ?) > 0", id);
+    this.db.all("UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE title IS NOT NULL AND instr(records, ?) > 0", id);
     this.db.all("DELETE FROM inbox WHERE body IS NOT NULL AND instr(body, ?) > 0", id);
     for (const r of this.db.all("SELECT * FROM prepared WHERE instr(changes, ?1) > 0 OR instr(releaser, ?1) > 0", id)) {
       const rest = this.readPrepared(r).changes.filter((c) => !JSON.stringify(c).includes(id));
@@ -3327,6 +3402,7 @@ export class Workspace {
     const id = String(input.id);
     const row = this.db.all("UPDATE keys SET revoked_at = coalesce(revoked_at, ?) WHERE id = ? RETURNING member", this.clock().toISOString(), id)[0]
     const device = row ? undefined : this.db.all("DELETE FROM passkeys WHERE id = ? RETURNING member, created_at", id)[0];
+    if (device) this.db.all("DELETE FROM devices WHERE passkey = ?", id);
     const member = (row ?? device)?.member;
     if (member === undefined) return fail("not_found", `There is no key "${id}"`);
     // Nobody kept which device opened a conversation, so all of this person start again with a device.
@@ -3353,6 +3429,89 @@ export class Workspace {
     const row = this.db.all("SELECT member, public_key FROM passkeys WHERE id = ? AND site = ?", id, site)[0];
     const actor = row ? this.member(String(row.member)) : null;
     return row && actor ? { publicKey: String(row.public_key), actor } : null;
+  }
+
+  // ---- Phones that take notices ----
+
+  /** The key for push services. Given one, keeps it unless there is one already. */
+  pushKey(made?: string): string | null {
+    if (made) this.db.all("INSERT OR IGNORE INTO meta(key,value) VALUES('push_key',?)", made);
+    return (this.db.all("SELECT value FROM meta WHERE key = 'push_key'")[0]?.value as string | undefined) ?? null;
+  }
+
+  /** The person proved it is them on this device. secret is known to the device alone, and shows it its own notices. */
+  addDevice(person: Actor, passkey: string, label: string, to: Omit<Device, "id">): string {
+    const secret = newSecret("dev");
+    this.db.tx(() => {
+      this.db.all("DELETE FROM devices WHERE endpoint = ?", to.endpoint);
+      this.db.all("INSERT INTO devices(id,member,passkey,label,at,endpoint,p256dh,auth) VALUES(?,?,?,?,?,?,?,?)", sha256(secret), person.id, passkey, label.slice(0, 80), this.clock().toISOString(), to.endpoint, to.p256dh, to.auth);
+      this.settled(`phone_${person.id}`);
+    });
+    return secret;
+  }
+
+  /** Whose device it is, while they are a member. */
+  device(secret: string): { id: string; member: Actor } | null {
+    const row = this.db.all("SELECT id, member FROM devices WHERE id = ?", sha256(secret))[0];
+    const member = row ? this.member(String(row.member)) : null;
+    return row && member ? { id: String(row.id), member } : null;
+  }
+
+  /** The browser may change where it takes messages. */
+  moveDevice(id: string, to: Omit<Device, "id">) {
+    this.db.tx(() => {
+      this.db.all("DELETE FROM devices WHERE endpoint = ? AND id != ?", to.endpoint, id);
+      this.db.all("UPDATE devices SET endpoint = ?, p256dh = ?, auth = ? WHERE id = ?", to.endpoint, to.p256dh, to.auth, id);
+    });
+  }
+  dropDevice(id: string) {
+    this.db.all("DELETE FROM devices WHERE id = ?", id);
+  }
+
+  /** The first notice, so that the person sees at once that it works. */
+  greet(member: string, title: string) {
+    this.db.tx(() => this.leave({ member, title, text: "", hidden: false, once: null, records: [] }));
+  }
+
+  notice(id: string): { member: string; title: string; text: string; at: string; hidden: boolean } | null {
+    const r = this.db.all("SELECT * FROM notices WHERE id = ? AND title IS NOT NULL", id)[0];
+    return r ? { member: String(r.member), title: String(r.title), text: String(r.text), at: String(r.at), hidden: r.hidden === 1 } : null;
+  }
+
+  /** What to send where, for a queued notice. null when the device, the member or the text is gone meanwhile. */
+  toDevice(message: { url: string; body: string }): { device: Device; message: string } | null {
+    const id = String((JSON.parse(message.body) as Data).notice);
+    const row = this.db.all("SELECT * FROM devices WHERE id = ?", message.url.slice(5))[0];
+    const notice = this.notice(id);
+    if (!row || !notice || row.member !== notice.member || !this.member(notice.member)) return null;
+    const title = notice.hidden ? voice(this.speaks(notice.member)).t("noticeHidden", { workspace: this.blueprint.name }) : notice.title;
+    // The whole message must stay under 4 KB. The page shows the rest.
+    const body = notice.hidden ? "" : notice.text.length > 700 ? `${notice.text.slice(0, 700)}…` : notice.text;
+    return {
+      device: { id: String(row.id), endpoint: String(row.endpoint), p256dh: String(row.p256dh), auth: String(row.auth) },
+      // Safari shows this form without a script. The script for other browsers reads it too.
+      message: JSON.stringify({ web_push: 8030, notification: { title, body, tag: id, navigate: `${this.base}/notify?id=${id}` } }),
+    };
+  }
+
+  /** gone: the device takes nothing any more, because the person turned notices off there or it was stopped here. */
+  settleNotice(message: { id: string; url: string; body: string; attempts: number }, error: string | null, gone = false) {
+    this.db.tx(() => {
+      const idOf = (body: unknown) => String((JSON.parse(String(body)) as Data).notice);
+      let over = [idOf(message.body)];
+      if (gone) {
+        over = this.db.all("DELETE FROM outbox WHERE url = ? AND state = 'waiting' RETURNING body", message.url).map((r) => idOf(r.body));
+        const lost = this.db.all("DELETE FROM devices WHERE id = ? RETURNING member, label", message.url.slice(5))[0];
+        if (lost) this.tell(`phone_${String(lost.member)}`, `The ${String(lost.label)} of ${String(lost.member)} takes no notices any more. ${this.db.all("SELECT 1 FROM devices WHERE member = ?", lost.member!).length ? "Another of theirs still does." : `They can open ${this.base}/notify on it to turn them on again. messages has what did not arrive.`}`);
+      } else this.settleMessage(message.id, message.attempts, error);
+      if (error === null) return void this.db.all("UPDATE notices SET state = 'sent' WHERE id = ?", over[0]!);
+      for (const id of over) {
+        // Another device of theirs may still get it.
+        if (this.db.all("SELECT 1 FROM outbox WHERE state = 'waiting' AND body = ? LIMIT 1", JSON.stringify({ notice: id })).length) continue;
+        const failed = this.db.all("UPDATE notices SET state = 'failed' WHERE id = ? AND state = 'waiting' RETURNING member", id)[0];
+        if (failed && !gone) this.tell(`notice_${String(failed.member)}`, `A notice for ${String(failed.member)} did not reach their phone (${error}). messages has it, and retry sends it again.`);
+      }
+    });
   }
 
   passkeysOf(member: string, site: string): number {
@@ -3571,7 +3730,12 @@ export class Workspace {
   private notesOn(bp: Blueprint) {
     const unset = Object.entries(bp.inbox ?? {}).filter(([, i]) => this.hasSecret?.(i.secret.slice(1)) === false)
       .map(([name, i]) => `The inbox ${name} refuses everything until the environment variable ${i.secret.slice(1)} is set on the server. The sender's address for it is ${this.base}/inbox/${name}`);
-    return [...askNotes(bp), ...unset, ...active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
+    const told = [...new Set(Object.values(bp.actions ?? {}).flatMap((a) => a.steps.flatMap((s) => (s.tell && !isExpression(s.tell) ? [s.tell] : []))))];
+    const silent = told.flatMap((to) => {
+      const people = this.db.all("SELECT id, EXISTS (SELECT 1 FROM devices WHERE member = m.id) AS phone FROM members m WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) LIMIT 20", to);
+      return !people.length ? [`tell names "${to}", but no person has this id or role`] : people.filter((p) => !p.phone).map((p) => this.noPhone(String(p.id)));
+    });
+    return [...askNotes(bp), ...unset, ...new Set(silent), ...active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
   }
 
   private fileInfo(id: string) {
@@ -3762,9 +3926,14 @@ export class Workspace {
   messages(actor: Actor) {
     if (!this.runsWorkspace(actor)) fail("forbidden", "You may not see the messages");
     const { jobs = {}, inbox = {} } = this.blueprint;
+    const tells = Object.values(this.blueprint.actions ?? {}).some((a) => a.steps.some((s) => s.tell)) || this.db.all("SELECT 1 FROM notices LIMIT 1").length > 0;
     const bare = (row: Data) => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null));
     return {
-      messages: this.db.all("SELECT id, at, hook, state, attempts, next_at AS nextAt, error FROM outbox ORDER BY id DESC LIMIT 100"),
+      messages: this.db.all("SELECT id, at, hook, state, attempts, next_at AS nextAt, error FROM outbox WHERE hook != '' ORDER BY id DESC LIMIT 100"),
+      ...(tells ? {
+        notices: this.db.all("SELECT id, at, member, title, text, state FROM notices WHERE title IS NOT NULL ORDER BY at DESC LIMIT 50"),
+        phones: { turnOn: `${this.base}/notify`, on: this.db.all("SELECT member, label, at FROM devices ORDER BY at LIMIT 100") },
+      } : {}),
       ...(Object.keys(jobs).length ? { jobs: this.db.all("SELECT name, coalesce(own_at, next_at) AS nextAt, last_at AS lastAt, error FROM jobs ORDER BY name").map(bare) } : {}),
       ...(Object.keys(inbox).length ? {
         inbox: Object.entries(inbox).map(([name, { secret }]) => ({ name, url: `${this.base}/inbox/${name}`, ...(this.hasSecret?.(secret.slice(1)) === false ? { missing: `The environment variable ${secret.slice(1)} is not set, so everything is refused` } : {}) })),
@@ -3781,6 +3950,14 @@ export class Workspace {
     if (!this.runsWorkspace(actor)) fail("forbidden", "You may not see the messages");
     const now = this.clock().toISOString();
     if (this.db.all("UPDATE outbox SET state = 'waiting', attempts = 0, next_at = ? WHERE id = ? AND state != 'sent' RETURNING id", now, id).length) return { id, message: "It goes out again now." };
+    const told = this.db.all("SELECT member FROM notices WHERE id = ? AND title IS NOT NULL AND state != 'sent'", id)[0];
+    if (told) {
+      const state = this.db.tx(() => {
+        this.db.all("DELETE FROM outbox WHERE state != 'sent' AND body = ?", JSON.stringify({ notice: id }));
+        return this.dispatch(id, String(told.member));
+      });
+      return { id, state, message: state === "nobody" ? this.noPhone(String(told.member)) : "It goes out again now." };
+    }
     const notice = this.db.all("UPDATE inbox SET state = 'waiting', attempts = 0, next_at = ? WHERE id = ? AND body IS NOT NULL RETURNING id", now, id)[0];
     const job = notice ? undefined : this.blueprint.jobs?.[id];
     if (job && this.db.all("SELECT 1 FROM jobs WHERE name = ? AND due IS NOT NULL", id).length) {
@@ -3982,6 +4159,9 @@ export class Workspace {
     this.db.all("DELETE FROM oauth WHERE expires_at < ?", now.toISOString());
     this.db.all("DELETE FROM sessions WHERE proven_at < ?", new Date(now.getTime() - 7 * 86_400_000).toISOString());
     this.db.all("DELETE FROM rates WHERE since < ?", now.getTime() - 86_400_000);
+    // That something was told stays, so that it is never told twice.
+    this.db.all("DELETE FROM notices WHERE at < ? AND title IS NOT NULL AND once IS NULL", old);
+    this.db.all("UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE at < ? AND title IS NOT NULL", old);
     this.db.all("DELETE FROM notes WHERE done_at < ?1 OR (text IS NULL AND held_until < ?1)", old);
     this.db.all("DELETE FROM prepared WHERE done_at < ?", old);
     // What did not fit was shown with its content, and nobody needs that for long.

@@ -69,6 +69,18 @@ CREATE TABLE IF NOT EXISTS inbox (
 );
 CREATE INDEX IF NOT EXISTS inbox_due ON inbox(next_at) WHERE next_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS inbox_at ON inbox(at);
+CREATE TABLE IF NOT EXISTS notices (
+  id TEXT PRIMARY KEY, at TEXT NOT NULL, member TEXT NOT NULL, title TEXT, text TEXT, hidden INTEGER NOT NULL DEFAULT 0,
+  once TEXT, records TEXT, state TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS notices_once ON notices(member, once) WHERE once IS NOT NULL;
+CREATE INDEX IF NOT EXISTS notices_member ON notices(member, at);
+CREATE INDEX IF NOT EXISTS notices_kept ON notices(at) WHERE title IS NOT NULL;
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY, member TEXT NOT NULL, passkey TEXT NOT NULL, label TEXT NOT NULL, at TEXT NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS devices_member ON devices(member);
 CREATE TABLE IF NOT EXISTS rates (key TEXT PRIMARY KEY, since INTEGER NOT NULL, count INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (connection TEXT PRIMARY KEY, member TEXT NOT NULL, proven_at TEXT NOT NULL, answered_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS notes (
@@ -93,7 +105,7 @@ CREATE TABLE IF NOT EXISTS seen (work TEXT PRIMARY KEY, connection TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "file_uses", "notes", "prepared"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "file_uses", "notes", "prepared", "notices"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {

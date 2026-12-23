@@ -239,3 +239,20 @@ test("who sees prepared changes, and that a prepared file stays", async () => {
   s.do(owner, "purge", { collection: "items", id });
   assert.equal(JSON.stringify(s.db.all("SELECT * FROM prepared")).includes("個人名"), false);
 });
+
+test("reading the journal shows no more of a record's history than of the record", () => {
+  const s = open({ name: "a", collections: { jobs: { fields: { title: { type: "text" }, cost: { type: "number" }, mine: { type: "member" } } } },
+    roles: { clerk: { can: { jobs: { read: { fields: ["title", "mine"], where: "mine == actor.id" }, update: { fields: ["title"] } } }, journal: true }, auditor: { can: { jobs: { read: true, update: { fields: ["title"] } } }, journal: true } } });
+  const ann = s.member("ann", "clerk");
+  const make = (mine?: string) => {
+    const { id } = s.do(owner, "create", { collection: "jobs", data: { title: "x", cost: 111, ...(mine ? { mine } : {}) } }).record;
+    s.do(owner, "update", { collection: "jobs", id, data: { title: "y", cost: 222 } });
+    return id;
+  };
+  const [own, other] = [make("ann"), make()];
+  for (const input of [{}, { version: 1 }, { version: 1, compare: 0 }]) {
+    assert.equal(/cost|111|222/.test(JSON.stringify(s.do(ann, "history", { collection: "jobs", id: own, ...input }))), false);
+    refuses("not_found", () => s.do(ann, "history", { collection: "jobs", id: other, ...input }));
+  }
+  assert.equal(s.do(s.member("bob", "auditor"), "history", { collection: "jobs", id: other, version: 1 }).record.cost, 111, "who reads all of it still sees all of it");
+});

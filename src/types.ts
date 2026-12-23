@@ -86,6 +86,15 @@ export interface Step {
   update?: string;
   delete?: string | true;
   where?: string;
+  /** Sends a notice to the phone of a member, or of everyone with a role. */
+  tell?: string;
+  title?: string;
+  text?: string;
+  list?: { from: string; where: string; line: string; sort?: string };
+  /** The same value never tells the same person twice. */
+  once?: string;
+  /** Leaves the text out of the lock screen. The page behind the notice shows it after a device check. */
+  hidden?: boolean;
 }
 export interface Action {
   label?: string;

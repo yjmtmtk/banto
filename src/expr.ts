@@ -428,6 +428,11 @@ export function compile(source: string, s: Scope): string {
         const minutes = offsetMinutes(s.now, zoneOf(s));
         return once(arg(0), (value) => `CASE WHEN length(${value}) = 10 THEN ${value} ELSE date(${value},'${minutes} minutes') END`);
       }
+      case "time": {
+        arity(1);
+        const minutes = offsetMinutes(s.now, zoneOf(s));
+        return `strftime('%H:%M',${arg(0)},'${minutes} minutes')`;
+      }
       case "month":
         arity(1);
         return `substr(${call("date", args)},1,7)`;
@@ -585,6 +590,7 @@ export const FUNCTIONS = [
   "now('-2d') the current time, shifted by the argument (m h d w)",
   "today('+1d') today in the workspace's time zone",
   "date(x) the date of a time in the workspace's time zone",
+  "time(x) as '09:30', in the workspace's time zone",
   "month(x) as '2026-12'",
   "year(x) as '2026'",
   "weekday(x) 1 for Monday to 7 for Sunday, in the workspace's time zone",

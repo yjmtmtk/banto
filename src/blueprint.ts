@@ -233,8 +233,19 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       if (!shape(path, step, {
         if: "string", each: "string", set: "object", create: "string", unless: "string", as: "string", update: "string",
         delete: "any", where: "string", find: "string", message: "string",
+        tell: "string", title: "string", text: "string", list: "object", once: "string", hidden: "boolean",
       })) return;
       const s = step as Step;
+      if (s.tell !== undefined) {
+        for (const key of ["set", "create", "unless", "as", "update", "delete", "where", "find", "message"] as const)
+          if (s[key] !== undefined) bad(`${path}.${key}`, "does not go with tell. Write another step");
+        if (!s.title) bad(`${path}.title`, "is required with tell");
+        if (!s.tell) bad(`${path}.tell`, 'is the id of a member, a role, or an expression that gives the id, such as "=staff.account"');
+        if (s.list !== undefined && shape(`${path}.list`, s.list, { from: "string", where: "string", line: "string", sort: "string" }, ["from", "where", "line"]) && !bp.collections[s.list.from])
+          bad(`${path}.list.from`, `there is no collection "${s.list.from}"`);
+        return;
+      }
+      for (const key of ["title", "text", "list", "once", "hidden"] as const) if (s[key] !== undefined) bad(`${path}.${key}`, "goes with tell");
       const targets = [s.create, s.find, s.update, typeof s.delete === "string" ? s.delete : undefined];
       if ([s.create, s.find, s.update, s.delete].filter((v) => v !== undefined).length > 1)
         bad(path, "a step has only one of create, find, update and delete");
@@ -482,6 +493,16 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (step.unless && step.create) attempt(`${path}.unless`, step.unless, { vars: local, ...row(step.create) });
       const other = step.find ?? step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
       if (other) attempt(`${path}.where`, step.where!, { vars: local, ...row(other) });
+      for (const key of ["tell", "title", "text", "once"] as const) {
+        const value = step[key];
+        if (isExpression(value)) attempt(`${path}.${key}`, value.slice(1), { vars: local, ...own });
+      }
+      if (step.list) {
+        const { from, where, line, sort } = step.list;
+        attempt(`${path}.list.where`, where, { vars: local, ...row(from) });
+        if (isExpression(line)) attempt(`${path}.list.line`, line.slice(1), { vars: local, ...row(from) });
+        for (const key of sorted(sort)) attempt(`${path}.list.sort`, key.replace(/^-/, ""), row(from));
+      }
       const into = step.create ?? step.update ?? a.on;
       if (step.set && into)
         values(`${path}.set`, step.set, bp.collections[into]!.fields, {
@@ -549,6 +570,8 @@ const JOB_VARS: Record<string, Var> = { job: { kind: "value", value: {}, fields:
 
 /** What item. is in a step that repeats over days: the date, and which one it is, from 1. */
 export const DAY_FIELDS: Record<string, Field> = { date: { type: "date" }, number: { type: "number" } };
+export const sorted = (sort: string | undefined) => (sort ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+
 /** The list that "each" goes through: of the input, of the record, or of a record that one of them refers to. */
 export function listOf(bp: Blueprint, action: Action, each: string): (Field & { type: "list" }) | null {
   const [from, ...names] = each.split(".");
@@ -849,7 +872,10 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   // An answer is computed with the rights of the blueprint, so a new one can show what the role cannot read.
   const tells = (name: string, old: Action | undefined, now: Action | undefined) => !!now?.answer && !same([old?.answer ?? null, old?.steps ?? null, old?.require ?? null], [now.answer, now.steps, now.require ?? null])
     && Object.values(before.roles ?? {}).some((r) => r.run && (Object.hasOwn(r.run, name) ? r.run[name] : r.run["*"]));
+  // So is a notice. What the owner gets, the owner could see anyway.
+  const others = (old: Action | undefined, now: Action | undefined) => !!now?.steps.some((s) => s.tell && s.tell !== "owner") && !same(old?.steps ?? null, now.steps);
   section("actions", before.actions as Data, after.actions as Data, (_, name, old, now) => !onlyTighter(old, now) && (
+    others(old as Action | undefined, now as Action | undefined) ||
     tells(name, old as Action | undefined, now as Action | undefined) ||
     guard.actions.has(name) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
   section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower(old as Role, now as Role)) || (kind === "add" && (name === "public" || (held.has(name) && !narrower({}, now as Role)))));

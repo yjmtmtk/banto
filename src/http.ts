@@ -7,6 +7,7 @@ import { asAgent, type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
 import { available, call, callAndWait, linked, SAFE } from "./ops.ts";
 import { handlePerson } from "./person.ts";
+import { push } from "./push.ts";
 import { PAGES, type Pages } from "./pages.ts";
 import { handlePreview } from "./preview.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
@@ -254,7 +255,15 @@ export async function work(backend: Backend, secrets: Record<string, string | un
   await Promise.all(
     workspace.dueMessages().map(async (message) => {
       let error: string | null = null;
+      let gone = false;
+      const notice = message.url.startsWith("push:");
       try {
+        if (notice) {
+          const to = workspace.toDevice(message);
+          if (!to) return workspace.settleNotice(message, "The device or the notice is gone", true);
+          ({ error, gone = false } = await push(workspace, to.device, to.message, send));
+          return workspace.settleNotice(message, error, gone);
+        }
         const url = message.url.startsWith("$") ? secrets[message.url.slice(1)] : message.url;
         if (!url) throw new Unsent(`The environment variable ${message.url.slice(1)} is not set`);
         if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) throw new Unsent("The address is not an http(s) URL");
@@ -272,7 +281,8 @@ export async function work(backend: Backend, secrets: Record<string, string | un
         // The text of other errors can hold the address, and with it a secret.
         error = e instanceof Unsent ? e.message : e instanceof Error && e.name === "TimeoutError" ? "No answer within 10 seconds" : "Could not connect";
       }
-      workspace.settleMessage(message.id, message.attempts, error);
+      if (notice) workspace.settleNotice(message, error, gone);
+      else workspace.settleMessage(message.id, message.attempts, error);
     }),
   );
   await runImports(workspace);

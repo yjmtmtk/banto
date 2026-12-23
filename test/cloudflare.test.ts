@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createECDH, createHmac } from "node:crypto";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import iconv from "iconv-lite";
-import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import { convertV4MiniflareOptions, Miniflare, Response as Reply } from "miniflare";
 import { bundled } from "./worker.ts";
 import { device, preset } from "./helpers.ts";
 
@@ -94,9 +94,14 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
 });
 
 test("what runs by itself runs on workerd too", async () => {
+  const pushed: { url: string; length: number; signed: boolean }[] = [];
   const mf = new Miniflare(convertV4MiniflareOptions({
     ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
     durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup", GITHUB_SECRET: "gh" },
+    outboundService: async (request) => {
+      pushed.push({ url: request.url, length: (await request.arrayBuffer()).byteLength, signed: /^vapid t=[\w-]+\.[\w-]+\.[\w-]{86}, k=/.test(request.headers.get("Authorization") ?? "") });
+      return new Reply(null, { status: 201 });
+    },
   }));
   try {
     const url = "http://workspace.example";
@@ -106,7 +111,7 @@ test("what runs by itself runs on workerd too", async () => {
     await post("apply", { blueprint: {
       name: "a", timezone: "Asia/Tokyo",
       collections: { news: { fields: { text: { type: "text" }, seen: { type: "number", default: 0 } } } },
-      actions: { hear: { input: { text: { type: "text" } }, steps: [{ create: "news", set: { text: "=input.text" } }] }, count: { on: "news", steps: [{ set: { seen: "=seen + 1" } }] } },
+      actions: { ring: { steps: [{ tell: "owner", title: "x", text: "='at ' & time('2027-01-01T15:00:00Z')", once: "a", list: { from: "news", where: "true", sort: "-text", line: "=text" } }] }, hear: { input: { text: { type: "text" } }, steps: [{ create: "news", set: { text: "=input.text" } }] }, count: { on: "news", steps: [{ set: { seen: "=seen + 1" } }] } },
       jobs: { nightly: { at: "03:00", days: ["last", "2nd tue"], run: "count", where: "seen > 0 and createdAt < job.due" } },
       when: { first: { on: "news.create", if: "before.text == null and text != null", run: "count" } },
       inbox: { push: { verify: "github", secret: "$GITHUB_SECRET", if: "len(commits.0.id) > 1", run: "hear", input: { text: "=commits.0.id & sent.ref" } } },
@@ -123,6 +128,22 @@ test("what runs by itself runs on workerd too", async () => {
     assert.deepEqual([news.text, news.seen], ["abc/main", 1]);
     const sums = await post("summarize", { collection: "news", measures: { h: "max(round(days(date(createdAt), createdAt) * 24))", at: "max(add('2027-01-10', 9, 'hours'))", r: "max(replace(text, '/', ''))" } }, keys.banto);
     assert.deepEqual([sums.rows[0].h < 25, sums.rows[0].at, sums.rows[0].r], [true, "2027-01-10T00:00:00.000Z", "abcmain"]);
+    const { told } = await post("ring", {}, keys.banto);
+    assert.deepEqual([told, (await post("ring", {}, keys.banto)).told], [[{ member: "owner", state: "nobody" }], undefined]);
+    assert.equal((await post("messages", {}, keys.banto)).notices[0].text, "at 00:00\nabc/main");
+    // Turning a phone on, encrypting and signing for it.
+    const page = async (path: string, body: unknown) => (await (await mf.dispatchFetch(`${url}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()) as any;
+    const phone = device(url);
+    const opened = await page("/join", { key: keys.owner });
+    await page("/join", { key: keys.owner, passkey: phone.create(opened.challenge) });
+    const own = createECDH("prime256v1");
+    own.generateKeys();
+    const { key, challenge } = await page("/notify", {});
+    assert.equal(Buffer.from(key, "base64url").length, 65);
+    const on = await page("/notify", { subscription: { endpoint: "https://web.push.apple.com/abc", keys: { p256dh: own.getPublicKey("base64url"), auth: "BTBZMqHH6r4Tts7J_aSIgg" } }, passkey: phone.get(challenge) });
+    assert.equal(on.on, true, JSON.stringify(on));
+    for (let i = 0; i < 50 && !pushed.length; i++) await new Promise((next) => setTimeout(next, 100));
+    assert.deepEqual([pushed[0]!.url, pushed[0]!.length > 150, pushed[0]!.signed], ["https://web.push.apple.com/abc", true, true]);
     const { jobs, inbox } = await post("messages", {}, keys.banto);
     assert.match(jobs[0].nextAt, /T18:00:00.000Z$/);
     assert.deepEqual(inbox, [{ name: "push", url: `${url}/inbox/push` }]);
