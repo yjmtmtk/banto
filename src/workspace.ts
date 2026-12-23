@@ -101,7 +101,7 @@ interface Tx {
   entries: Map<string, Entry>;
   /** The records as they were before all of it. */
   was: Map<string, Row>;
-  asks: string[];
+  asks: Need[];
   subjects: Set<string>;
   events: { event: string; collection?: string; record?: string }[];
   /** Records written since the blueprint last looked at what a change sets off. */
@@ -130,6 +130,16 @@ interface Tx {
   answer?: Data | undefined;
   around?: { places: { collection: string; id: string }[]; after: Map<string, Data> };
 }
+/** Something a person has to approve. by is who alone may, besides the owner: a member or a role, null when there is nobody else. Without it, the roles say who. */
+export interface Need {
+  why: string;
+  by?: string | null;
+}
+const reasons = (asks: Need[]) => [...new Set(asks.map((n) => n.why))];
+const sameNeed = (n: Need) => canonical([n.why, n.by]);
+/** Each only once. */
+export const distinct = (asks: Need[]) => [...new Map(asks.map((n) => [sameNeed(n), n])).values()];
+
 export interface WriteOptions {
   reason?: string;
   requestId?: string;
@@ -150,7 +160,7 @@ export interface Planned {
   was?: Data;
   version?: number;
   /** What a person must approve because of the role of whoever prepared it. */
-  asks?: string[];
+  asks?: Need[];
 }
 interface Prepared {
   id: string;
@@ -184,6 +194,8 @@ interface AskRow {
   input: Data;
   reason: string | null;
   why: string[];
+  /** Who alone may approve, besides the owner: one for each reason. ANY_ROLE where the roles say it. null in all when they always do. */
+  named: (string | null)[] | null;
   preview: Data[];
   basis: { now: string; entries: Entry[]; rev: number };
   state: string;
@@ -258,6 +270,9 @@ const PAGE = 50;
 /** How many records of a collection a new blueprint is held against. */
 const SURVEY_MAX = 5000;
 const PAGE_MAX = 500;
+
+/** Stands for whoever a role lets approve, beside others who are named. No id or role can look like it. */
+const ANY_ROLE = "*";
 
 /** Records of an import that are tried before it is taken back. A trial is one step, and nobody else can be served during it. */
 const TRY_BACK = 5000;
@@ -934,7 +949,7 @@ export class Workspace {
       if (options.preview)
         return {
           preview: true,
-          ...(tx.asks.length ? { needsApproval: tx.asks } : {}),
+          ...(tx.asks.length ? { needsApproval: reasons(tx.asks), ...this.namedIn(tx.asks) } : {}),
           changes: this.runsWorkspace(actor) ? changes : this.previewFor(actor, changes),
           ...this.moved(actor, tx),
           ...(tx.answer ? { answer: tx.answer } : {}),
@@ -945,16 +960,17 @@ export class Workspace {
         const id = newId("ask", tx.now.getTime());
         const basis = { now: tx.now.toISOString(), entries: changesOf(tx), rev: this.rev };
         const { origin: _, ...who } = actor;
+        const named = tx.asks.some((n) => n.by !== undefined) ? [...new Set(tx.asks.map((n) => (n.by === undefined ? ANY_ROLE : n.by)))] : null;
         this.db.all(
-          "INSERT INTO asks(id,at,actor,op,subject,input,reason,why,preview,basis,state) VALUES(?,?,?,?,?,?,?,?,?,?,'waiting')",
+          "INSERT INTO asks(id,at,actor,op,subject,input,reason,why,preview,basis,named,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,'waiting')",
           id, tx.now.toISOString(), JSON.stringify(who), op, JSON.stringify([...tx.subjects]), JSON.stringify(input),
-          tx.reason, JSON.stringify(tx.asks), JSON.stringify(changes), JSON.stringify(basis),
+          tx.reason, JSON.stringify(reasons(tx.asks)), JSON.stringify(changes), JSON.stringify(basis), named ? JSON.stringify(named) : null,
         );
         this.enqueue({ ...tx, events: [{ event: "ask.create" }] }, { id, url: `${this.base}/ask/${id}`, title: this.opName(op), reason: tx.reason });
-        this.phones.ringFor({ actor, op, subject: [...tx.subjects] }, tx.now);
+        this.phones.ringFor({ actor, op, subject: [...tx.subjects], named }, tx.now);
         const response = {
           // A visitor can ask with the id how it stands. The condition is the business of the workspace.
-          asked: actor.kind === "public" ? { id } : { id, why: tx.asks },
+          asked: actor.kind === "public" ? { id } : { id, why: reasons(tx.asks), ...this.namedIn(tx.asks) },
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
         };
         remember(response);
@@ -1399,7 +1415,7 @@ export class Workspace {
       fail("not_found", `There is no "${id}" in ${collection}`);
     }
     // Something the change sets off can still fill in what the condition looks at. Of what is deleted, nothing is left to look at then.
-    const judge = () => this.maybeAsk(tx, grant, `${verb} in ${collection}`, make, { collection, id });
+    const judge = () => this.maybeAsk(tx, { ...grant, approver: this.collection(collection).approver }, `${verb} in ${collection}`, make, { collection, id });
     if (verb === "delete") judge();
     else if (grant.ask)
       tx.last.push(() => {
@@ -1408,11 +1424,23 @@ export class Workspace {
       });
   }
 
-  private maybeAsk(tx: Tx, grant: Grant, what: string, make: (p: Params) => Scope, record?: { collection: string; id: string }) {
+  private maybeAsk(tx: Tx, grant: { ask?: Grant["ask"]; approver?: string | undefined }, what: string, make: (p: Params) => Scope, record?: { collection: string; id: string }) {
     if (!grant.ask || tx.approver) return;
     // When the condition cannot be computed, ask a person.
     if (typeof grant.ask === "string" && this.evaluate([grant.ask], make, record)[0] === 0) return;
-    tx.asks.push(typeof grant.ask === "string" ? `${what} (${grant.ask})` : what);
+    tx.asks.push({ why: typeof grant.ask === "string" ? `${what} (${grant.ask})` : what, ...(grant.approver ? { by: this.approverOf(grant.approver, tx.actor, make, record) } : {}) });
+  }
+
+  /** Who alone may approve besides the owner. null when nobody is there, or only the one who asks: nobody approves their own. */
+  private approverOf(approver: string, asker: Actor, make: (p: Params) => Scope, record?: { collection: string; id: string }): string | null {
+    const by = isExpression(approver) ? this.evaluate([approver.slice(1)], make, record)[0] : approver;
+    return by != null && this.db.all("SELECT 1 FROM members WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) AND id != ?2 LIMIT 1", by, asker.id).length ? String(by) : null;
+  }
+
+  /** Whom an AI can say it waits for. */
+  private namedIn(asks: Need[]): Data {
+    const by = [...new Set(asks.flatMap((n) => (n.by === undefined ? [] : [n.by ?? "owner"])))];
+    return by.length ? { approver: by.length === 1 ? by[0] : "owner" } : {};
   }
 
   private createOne(tx: Tx, collection: string, data: Data, look = this.lookup(tx.actor), id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime())): string {
@@ -1584,10 +1612,10 @@ export class Workspace {
     if (record && version !== undefined) this.target(tx, record.collection, record.id, version, {});
     for (const rule of action.require ?? [])
       if (!this.holds(rule.check, make(), record)) fail("refused", rule.message, `Condition: ${rule.check}`);
-    this.maybeAsk(tx, grant, action.label ?? name, make(), record);
+    this.maybeAsk(tx, { ...grant, approver: action.approver }, action.label ?? name, make(), record);
     // A confirmation on the action itself applies to banto too. Someone who may approve it is not asked again.
-    if (action.ask && !this.approves(tx.actor, [name]))
-      this.maybeAsk(tx, { ask: action.ask }, action.label ?? name, make(), record);
+    if (action.ask && !this.exempt(tx.actor, name, action.approver))
+      this.maybeAsk(tx, { ask: action.ask, approver: action.approver }, action.label ?? name, make(), record);
 
     const made: Record<string, Data> = {};
     const steps = action.steps;
@@ -1983,16 +2011,16 @@ export class Workspace {
       if (!def?.ask) continue;
       const verb = !before ? "create" : !after ? "delete" : "update";
       const ask = def.ask[verb];
-      if (!ask || asked.has(`${collection}.${verb}`) || this.approves(tx.actor, [collection])) continue;
+      if (!ask || (!def.approver && asked.has(`${collection}.${verb}`)) || this.exempt(tx.actor, collection, def.approver)) continue;
       const count = tx.asks.length;
-      this.maybeAsk(tx, { ask }, `${verb} in ${collection}`, this.over(collection, tx.now, { actor: actorVar(tx.actor), before: beforeVar(def, before) }), { collection, id: record });
+      this.maybeAsk(tx, { ask, approver: def.approver }, `${verb} in ${collection}`, this.over(collection, tx.now, { actor: actorVar(tx.actor), before: beforeVar(def, before) }), { collection, id: record });
       if (tx.asks.length > count) asked.add(`${collection}.${verb}`);
     }
   }
 
   private commit(tx: Tx) {
     // Whoever commits has to have asked first. What only shows halfway through long work is not done without an answer.
-    if (tx.asks.length && !tx.approver) fail("refused", `A person has to approve this first: ${[...new Set(tx.asks)].join(", ")}`);
+    if (tx.asks.length && !tx.approver) fail("refused", `A person has to approve this first: ${reasons(tx.asks).join(", ")}`);
     const at = tx.now.toISOString();
     const log = (e: Partial<Entry> & { after?: unknown }) =>
       this.db.all(
@@ -2020,7 +2048,7 @@ export class Workspace {
     const json = (v: SqlValue | undefined) => (v == null ? null : JSON.parse(String(v)));
     return {
       id: String(r.id), at: String(r.at), actor: json(r.actor), op: String(r.op), subject: json(r.subject),
-      input: json(r.input), reason: r.reason as string | null, why: json(r.why), preview: json(r.preview),
+      input: json(r.input), reason: r.reason as string | null, why: json(r.why), named: json(r.named), preview: json(r.preview),
       basis: json(r.basis), state: String(r.state), decidedBy: r.decided_by as string | null,
       decidedAt: r.decided_at as string | null, proof: r.proof as string | null, note: r.note as string | null, result: json(r.result),
     };
@@ -2030,11 +2058,19 @@ export class Workspace {
    * Whether this person may approve it. An AI never can, whatever its role.
    * Nobody approves their own request, except one their own AI made for them.
    */
-  private mayDecide(actor: Actor, ask: Pick<AskRow, "actor" | "op" | "subject">): boolean {
+  private mayDecide(actor: Actor, ask: Pick<AskRow, "actor" | "op" | "subject" | "named">): boolean {
     if (actor.role !== "owner" && ask.actor.id === actor.id && ask.actor.kind === "person") return false;
     // Whoever decides these could give themselves or others any right.
     if (OWNER_ONLY.has(ask.op)) return actor.role === "owner" && actor.kind === "person";
-    return this.approves(actor, ask.subject);
+    if (!ask.named || this.isOwner(actor)) return this.approves(actor, ask.subject);
+    // Each reason has its own approver, and one person answers them all.
+    return actor.kind === "person" && ask.actor.id !== actor.id
+      && ask.named.every((by) => (by === ANY_ROLE ? this.approves(actor, ask.subject) : by !== null && [actor.id, actor.role].includes(by)));
+  }
+
+  /** Whoever could approve it is not asked. Where one person decides, everyone else is, whatever their role may approve. */
+  private exempt(actor: Actor, subject: string, approver: string | undefined): boolean {
+    return approver ? actor.kind === "person" && this.isOwner(actor) : this.approves(actor, [subject]);
   }
 
   private approves(actor: Actor, subject: string[]): boolean {
@@ -2598,7 +2634,7 @@ export class Workspace {
       const own = first?.actor === actor.id;
       if (!first || (!own && !this.runsWorkspace(actor))) return fail("not_found", `There is no transaction "${id}"`);
       // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
-      if (!this.isOwner(actor) && first.approver) tx.asks.push("undoing what a person approved");
+      if (!this.isOwner(actor) && first.approver) tx.asks.push({ why: "undoing what a person approved" });
       // What people have read does not come back with the records, and they may act on it.
       const told = this.runsWorkspace(actor) ? this.db.all("SELECT member, title, state FROM notices WHERE tx = ? AND title IS NOT NULL ORDER BY at LIMIT 20", id) : [];
       if (told.length) tx.more = { alreadyTold: told, aboutTold: "These notices went out with it, or are on their way (waiting), and are not taken back. Tell the person, so that nobody acts on them." };
@@ -2826,7 +2862,7 @@ export class Workspace {
           if (!c.asks.length) delete c.asks;
         }
         // A confirmation meant for the one who prepared it does not go away because someone else releases it.
-        if (!how.authors && !tx.approver && c.asks && c.who.id !== tx.actor.id && !this.isOwner(tx.actor) && !this.approves(tx.actor, [collection ?? c.op.slice(4)])) tx.asks.push(...c.asks);
+        if (!how.authors && !tx.approver && c.asks && c.who.id !== tx.actor.id && !this.isOwner(tx.actor) && (c.asks.some((n) => n.by !== undefined) || !this.approves(tx.actor, [collection ?? c.op.slice(4)]))) tx.asks.push(...c.asks);
       } catch (e) {
         if (!(e instanceof BantoError)) throw e;
         throw new BantoError(e.code, `${what}: ${e.message}`, e.hint, e.details, e.say);
@@ -2883,7 +2919,7 @@ export class Workspace {
     const p = this.preparedOf(actor, String(input.id));
     const clashes: string[] = [];
     let problem: string | null;
-    let asks: string[] = [];
+    let asks: Need[] = [];
     try {
       const { tx, problem: found } = this.trial(actor, p.changes, { authors: true, clashes }, this.releaseTime(p));
       [problem, asks] = [found, tx.asks];
@@ -2904,7 +2940,7 @@ export class Workspace {
           ...(c.was && part?.before ? { before: part.before } : {}), by: c.who.id,
         };
       }),
-      ...(asks.length ? { needsApproval: [...new Set(asks)] } : {}),
+      ...(asks.length ? { needsApproval: reasons(asks) } : {}),
       ...(clashes.length ? { conflicts: clashes } : {}),
       ...(problem ? { problem } : {}),
     };
@@ -3006,7 +3042,7 @@ export class Workspace {
           const record = c.id ?? c.input.id;
           return { n: i + 1, op: c.op.replace("run.", ""), ...(c.input.collection ? { collection: c.input.collection } : {}), ...(record ? { id: record } : {}), ...(titles.get(String(record)) ? { title: titles.get(String(record)) } : {}) };
         }),
-        ...(tx?.asks.length ? { needsApproval: [...new Set(tx.asks)] } : {}),
+        ...(tx?.asks.length ? { needsApproval: reasons(tx.asks) } : {}),
         ...(clashes.length ? { conflicts: clashes } : {}),
         ...(problem ? { problem, note: "It is kept, but it cannot be released like this." } : {}),
         ...(known?.releaseAt ? { unscheduled: "It was planned to be released at a time. Since it changed, plan that again." } : {}),
@@ -3048,7 +3084,7 @@ export class Workspace {
     // Only what was approved may happen, so the approval is for this content.
     const mark = sha256(canonical([p.changes, at]));
     if (seen && !seen.some((p) => (p.scheduled as Data | undefined)?.mark === mark)) return fail("conflict", "The prepared changes are not the same as when this was asked");
-    if (!tx.approver) tx.asks.push(...new Set(then.asks));
+    if (!tx.approver) tx.asks.push(...distinct(then.asks));
     for (const subject of then.subjects) tx.subjects.add(subject);
     tx.notes.push({ scheduled: { id: p.id, ...(p.name ? { name: p.name } : {}), at, mark } });
     const rows = this.net(then);
@@ -3148,7 +3184,7 @@ export class Workspace {
       const slip = row?.by === sender(actor) && !row.used;
       if (!row || (!slip && !this.runsWorkspace(actor))) return fail("not_found", `There is no file "${id}"`);
       // Something sent by mistake and never used can go without asking.
-      if (!slip && !this.isOwner(actor)) tx.asks.push("deleting for good");
+      if (!slip && !this.isOwner(actor)) tx.asks.push({ why: "deleting for good" });
       return this.dropFile(tx, id);
     });
   }
@@ -3187,7 +3223,7 @@ export class Workspace {
   purge(actor: Actor, input: Data, options: WriteOptions) {
     if (!this.runsWorkspace(actor)) fail("forbidden", "You may not purge");
     return this.write(actor, "purge", input, options, (tx) => {
-      if (!this.isOwner(actor)) tx.asks.push("deleting for good");
+      if (!this.isOwner(actor)) tx.asks.push({ why: "deleting for good" });
       return this.eraseAll(tx, input);
     });
   }
@@ -3384,7 +3420,7 @@ export class Workspace {
     if (!changes.length) return { revision: this.rev, changes, misfits: [], ...(notes.length ? { notes } : {}) };
     const old = this.renamed(this.blueprint, rename);
     if (!this.isOwner(tx.actor) && !tx.approver && this.needsOwner(changes))
-      tx.asks.push(...changes.filter((c) => c.careful).map((c) => `blueprint: ${c.kind} ${c.path}`));
+      tx.asks.push(...changes.filter((c) => c.careful).map((c) => ({ why: `blueprint: ${c.kind} ${c.path}` })));
     for (const [from, to] of Object.entries(rename)) {
       const [collection, field] = from.split(".") as [string, string];
       const move = (col: string) =>
@@ -3470,7 +3506,7 @@ export class Workspace {
   private entrust(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data) {
     if (actor.role !== "banto") this.onlyOwner(actor);
     return this.write(actor, op, input, options, (tx) => {
-      if (actor.role === "banto") tx.asks.push(this.opName(op));
+      if (actor.role === "banto") tx.asks.push({ why: this.opName(op) });
       return fn(tx);
     });
   }
@@ -4542,7 +4578,7 @@ export class Workspace {
    * Tries or writes one batch. done is null for a trial, which is always taken back.
    * A batch goes in as one. Only when something in it is refused, it goes row by row to find out which.
    */
-  importRows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[]; go: boolean; content: string; unsure: Misfit[] } {
+  importRows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: Need[]; shown: Data[]; go: boolean; content: string; unsure: Misfit[] } {
     const { collection, input } = job;
     const def = this.collection(collection);
     const { key, create = true, clear = false } = input as { key?: string; create?: boolean; clear?: boolean };
@@ -4591,7 +4627,7 @@ export class Workspace {
     const trial = done === null;
     const attempt = (careful: boolean) => {
       const tx: Tx = { ...this.begin(actor, "import_csv", job.reason, job.approver), id: job.tx, ...(trial ? { now: new Date(job.at) } : {}), ...(job.proof ? { proof: job.proof } : {}), quiet: !input.hooks, silent: !input.hooks, fills: (input.fills as string[] | undefined) ?? [] };
-      if (input.fillsAsk && !job.approver) tx.asks.push(`fills ${tx.fills!.join(", ")} in ${collection}, which only actions change otherwise`);
+      if (input.fillsAsk && !job.approver) tx.asks.push({ why: `fills ${tx.fills!.join(", ")} in ${collection}, which only actions change otherwise` });
       const look = this.lookup(actor);
       const counts: Counts = { created: 0, updated: 0, same: 0, misfits: 0 };
       const misfits: Misfit[] = [];
@@ -4714,12 +4750,12 @@ export class Workspace {
   }
 
   /** The trial is over. Decides whether anything is written, and whether a person has to say yes first. */
-  triedImport(id: string, { counts, problems, unsure, asks, shown, content }: { counts: Counts; problems: Misfit[]; unsure: Misfit[]; asks: string[]; shown: Data[]; content: string }, stopped: boolean) {
+  triedImport(id: string, { counts, problems, unsure, asks, shown, content }: { counts: Counts; problems: Misfit[]; unsure: Misfit[]; asks: Need[]; shown: Data[]; content: string }, stopped: boolean) {
     const job = this.importing(id);
     const { input } = job;
     const actor = this.importer(job);
     if (counts.misfits && !input.skip) return this.closeImport(id, "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
-    if (input.preview) return this.closeImport(id, "checked", { counts, problems, input: { ...input, ...(unsure.length ? { unsure } : {}), ...(asks.length ? { asks } : {}) } });
+    if (input.preview) return this.closeImport(id, "checked", { counts, problems, input: { ...input, ...(unsure.length ? { unsure } : {}), ...(asks.length ? { asks: reasons(asks) } : {}) } });
     if (job.approver && (canonical(input.tried) !== canonical(counts) || input.content !== content || input.design !== this.rev)) return this.closeImport(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
     if (!counts.created && !counts.updated) return this.closeImport(id, "done", { counts, problems });
     this.db.tx(() => {
@@ -4794,8 +4830,8 @@ export class Workspace {
    * What taking back an import would do and what a person has to say first. It happens in batches later, when nobody can be asked any more,
    * so the same batches run now and are thrown away. Of a very long import only the newest records are tried, and the rest asks wherever a confirmation could apply.
    */
-  private tryBack(tx: Tx, imported: string, total: number): Data & { asks: string[] } {
-    const asks: string[] = [];
+  private tryBack(tx: Tx, imported: string, total: number): Data & { asks: Need[] } {
+    const asks: Need[] = [];
     const left: Misfit[] = [];
     let [tried, below] = [0, Number.MAX_SAFE_INTEGER];
     this.peek(() => {
@@ -4812,17 +4848,19 @@ export class Workspace {
     });
     return {
       returned: tried - left.length, ...(tried < total ? { tried, of: total } : {}), ...(left.length ? { left: left.length, problems: whyLeft(left) } : {}),
-      asks: [...new Set([...asks, ...(tried < total ? this.asksPossible(tx.actor, imported) : [])])],
+      asks: distinct([...asks, ...(tried < total ? this.asksPossible(tx.actor, imported) : [])]),
     };
   }
 
   /** Every confirmation that taking this back could need. */
-  private asksPossible(actor: Actor, imported: string): string[] {
+  private asksPossible(actor: Actor, imported: string): Need[] {
     const verbs = this.db.all(`SELECT DISTINCT collection, CASE WHEN before IS NULL THEN 'delete' WHEN after IS NULL THEN 'create' ELSE 'update' END AS verb FROM journal WHERE tx = ?`, imported);
     return verbs.flatMap((r) => {
       const [collection, verb] = [String(r.collection), String(r.verb) as Verb & "create"];
       const ask = this.blueprint.collections[collection]?.ask?.[verb];
-      return !ask || this.approves(actor, [collection]) ? [] : [`${verb} in ${collection}${typeof ask === "string" ? ` (${ask})` : ""}`];
+      const approver = this.blueprint.collections[collection]?.approver;
+      // Whoever would decide each of them is not looked up for so many.
+      return !ask || this.exempt(actor, collection, approver) ? [] : [{ why: `${verb} in ${collection}${typeof ask === "string" ? ` (${ask})` : ""}`, ...(approver ? { by: null } : {}) }];
     });
   }
 
@@ -4841,12 +4879,12 @@ export class Workspace {
       return left;
     }
     for (const r of rows) {
-      const part = { ...this.partOf(tx), asks: [] as string[] };
+      const part = { ...this.partOf(tx), asks: [] as Need[] };
       try {
         this.db.tx(() => {
           back(part, r);
           this.settle(part);
-          if (answered && part.asks.length) fail("refused", `A person has to approve this now: ${part.asks.join(", ")}`);
+          if (answered && part.asks.length) fail("refused", `A person has to approve this now: ${reasons(part.asks).join(", ")}`);
         });
         this.join(tx, part);
         tx.asks.push(...part.asks);

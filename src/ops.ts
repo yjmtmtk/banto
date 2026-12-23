@@ -200,7 +200,7 @@ export const STANDARD: Op[] = [
 
   op("decide", "Decide a request", "Approves or declines a request. Only a person can.", "read",
     { id: text("id of the request"), approve: flag("true approves, false declines"), note: text("A note") }, ["id", "approve"],
-    (workspace, actor) => actor.kind === "person" && (actor.role === "owner" || !!workspace.role(actor)?.approve),
+    (workspace, actor) => actor.kind === "person" && (actor.role === "owner" || !!workspace.role(actor)?.approve || [...Object.values(workspace.blueprint.actions ?? {}), ...Object.values(workspace.blueprint.collections)].some((d) => d.approver)),
     (workspace, actor, input) => workspace.decide(actor, input), { mcp: false, args: ["id"] }),
 
   op("end_session", "Stop confirming in the conversation", "Ends the time in which confirmations can be answered in the conversation. The next one needs the person's device. Use it when they ask to lock or close it.", "write",

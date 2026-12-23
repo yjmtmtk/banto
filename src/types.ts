@@ -52,6 +52,8 @@ export interface Collection {
   /** When a person must approve. Applies to every way of writing, and to everyone, banto included, except people who may approve it themselves. */
   ask?: Partial<Record<"create" | "update" | "delete", true | string>>;
   /** true asks for the person's device at every confirmation. */
+  /** Who alone may approve, besides the owner. As on an action. */
+  approver?: string;
   faceId?: boolean;
 }
 export interface Unique {
@@ -107,6 +109,8 @@ export interface Action {
   require?: Check[];
   /** When a person must approve. Applies to everyone, banto included, except people who may approve it themselves. */
   ask?: true | string;
+  /** Who alone may approve, besides the owner: the id of a member, a role, or an expression that gives one of them. */
+  approver?: string;
   /** true asks for the person's device at every confirmation. */
   faceId?: boolean;
   steps: Step[];

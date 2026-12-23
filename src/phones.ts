@@ -15,7 +15,7 @@ const ASKS = "+asks:";
 const DAY = 86_400_000;
 
 /** What decides who may answer a request, and what it is called. */
-type Waiting = { actor: Actor; op: string; subject: string[] };
+type Waiting = { actor: Actor; op: string; subject: string[]; named: (string | null)[] | null };
 
 /** What this needs of the workspace. */
 export interface Home {
@@ -83,8 +83,8 @@ export class Phones {
   /** The requests that still wait for them since the notice was planned. With none left there is nothing to tell. */
   private asking(id: string, person: Actor, since: string) {
     const { t, all } = voice(this.home.speaks(person.id));
-    const open = this.home.db.all("SELECT id, actor, op, subject FROM asks WHERE state = 'waiting' AND at >= ? ORDER BY id DESC LIMIT 100", since)
-      .map((r) => ({ id: String(r.id), op: String(r.op), actor: JSON.parse(String(r.actor)) as Actor, subject: JSON.parse(String(r.subject)) as string[] }))
+    const open = this.home.db.all("SELECT id, actor, op, subject, named FROM asks WHERE state = 'waiting' AND at >= ? ORDER BY id DESC LIMIT 100", since)
+      .map((r) => ({ id: String(r.id), op: String(r.op), actor: JSON.parse(String(r.actor)) as Actor, subject: JSON.parse(String(r.subject)) as string[], named: r.named ? (JSON.parse(String(r.named)) as (string | null)[]) : null }))
       .filter((a) => this.unheard(person, a));
     if (!open.length) return this.home.db.all("DELETE FROM notices WHERE id = ?", id);
     const what = (a: (typeof open)[number]) => (a.op.startsWith("run.") ? this.home.opName(a.op) : (all[`op_${a.op}` as keyof Messages] ?? a.op));

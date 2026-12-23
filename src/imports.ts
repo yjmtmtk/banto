@@ -2,7 +2,7 @@ import { sha256 } from "./ids.ts";
 import { cellText, cellValue, csvLine, type CsvRow, delimiterOf, DELIMITERS, encode, type Encoding, encodingOf, headingsOf, pieces, plain, type Reading, rowsOf, Unread } from "./csv.ts";
 import { BantoError, fail } from "./errors.ts";
 import type { Actor, Collection, Data, Field } from "./types.ts";
-import type { Importing, Workspace } from "./workspace.ts";
+import { distinct, type Importing, type Need, type Workspace } from "./workspace.ts";
 
 /**
  * Brings the rows of a CSV file into a collection, and writes one from it.
@@ -71,7 +71,7 @@ interface Runner {
   problems: Problem[];
   /** Refused in the trial, where a batch does not see the rows of the ones before it. Only the import itself can tell. */
   unsure: Problem[];
-  asks: string[];
+  asks: Need[];
   shown: Data[];
   /** What the rows would write, in short. A person approves exactly that. */
   content: string;
@@ -343,7 +343,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
     for (const name of ["created", "updated", "same", "misfits"] as const) runner.counts[name] += result.counts[name];
     result.problems.forEach((p) => gather(runner.problems, p));
     result.unsure.forEach((p) => gather(runner.unsure, p));
-    for (const ask of result.asks) if (!runner.asks.includes(ask)) runner.asks.push(ask);
+    runner.asks = distinct([...runner.asks, ...result.asks]);
     if (runner.shown.length < SAMPLE) runner.shown.push(...result.shown.slice(0, SAMPLE - runner.shown.length));
     runner.content = sha256(runner.content + result.content);
     if (!write && position % (BATCH * 10) < BATCH) workspace.importProgress(job.id, position);

@@ -184,7 +184,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", ask: "object", faceId: "boolean", keepFiles: "string", search: "boolean",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
@@ -226,7 +226,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     const at = `actions.${name}`;
     if (RESERVED.has(name)) bad(at, "is the name of a standard tool");
     if (!shape(at, value, {
-      label: "string", description: "string", on: "string", input: "object", require: "array", ask: "any", faceId: "boolean", steps: "array", answer: "object",
+      label: "string", description: "string", on: "string", input: "object", require: "array", ask: "any", approver: "string", faceId: "boolean", steps: "array", answer: "object",
     }, ["steps"])) continue;
     const a = value as unknown as Action;
     if (a.ask !== undefined && a.ask !== true && typeof a.ask !== "string") bad(`${at}.ask`, "must be true or an expression");
@@ -503,6 +503,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     });
     for (const [verb, ask] of Object.entries(c.ask ?? {}))
       if (typeof ask === "string") attempt(`${at}.ask.${verb}`, ask, { vars: { actor: someone, before: beforeVar(c, null) }, ...row(name) });
+    if (isExpression(c.approver)) attempt(`${at}.approver`, c.approver.slice(1), { vars: { actor: someone, before: beforeVar(c, null) }, ...row(name) });
   }
   for (const [name, a] of Object.entries(bp.actions ?? {})) {
     const at = `actions.${name}`;
@@ -512,6 +513,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     const own = a.on ? row(a.on) : {};
     a.require?.forEach((r, i) => attempt(`${at}.require[${i}].check`, r.check, { vars, ...own }));
     if (typeof a.ask === "string") attempt(`${at}.ask`, a.ask, { vars, ...own });
+    if (isExpression(a.approver)) attempt(`${at}.approver`, a.approver.slice(1), { vars, ...own });
     for (const [f, field] of Object.entries(a.input ?? {}))
       if (isExpression(field.default)) attempt(`${at}.input.${f}.default`, field.default.slice(1), { vars: { actor: someone, ...(vars.target ? { target: vars.target } : {}) }, ...own });
     a.steps.forEach((step, i) => {
@@ -706,9 +708,25 @@ export const beforeVar = (c: Collection, data: Data | null): Var => ({
   kind: "value", value: data ?? {}, fields: Object.fromEntries(Object.entries(c.fields).filter(([, f]) => !isComputed(f))),
 });
 
-/** Confirmations set only on a role. They do not apply to banto, which is easy to get wrong. */
+/** Approvers that whoever asks can choose, by what they hand in or by a field they write. A confirmation somebody can send to a friend is none. */
+function chosenApprovers(bp: Blueprint): string[] {
+  const named = Object.values({ ...bp.actions, ...bp.collections }).some((d) => isExpression(d.approver));
+  if (!named) return [];
+  const uses = usesOf(bp);
+  const place = /^(collections|actions)\.(\w+)\.approver$/;
+  const handed = [...uses.given].filter((at) => place.test(at)).map((at) => `${at} names whom the one who asks chooses, so they could pick anyone. Take it from a record they cannot change.`);
+  const written = uses.fields.flatMap(({ at, collection, field }) => {
+    const [, part, name] = place.exec(at) ?? [];
+    if (!part) return [];
+    return Object.entries(bp.roles ?? {}).filter(([, role]) => (part === "collections" || !!role.run && !!(role.run[name!] ?? role.run["*"])) && writes(bp, role, collection, field))
+      .map(([who]) => `${at} reads ${field} of ${collection}, which the role ${who} can write, so whoever has it could choose who approves. Lock that field, or take it from a record they cannot change.`);
+  });
+  return [...new Set([...handed, ...written])];
+}
+
+/** What is easy to get wrong with confirmations: one set only on a role does not apply to banto, and an approver can be one that the asker chooses. */
 export function askNotes(bp: Blueprint): string[] {
-  const notes: string[] = [];
+  const notes = chosenApprovers(bp);
   for (const [name, role] of Object.entries(bp.roles ?? {})) {
     const who = role.label ?? name;
     for (const [action, p] of Object.entries(role.run ?? {}))
@@ -777,7 +795,7 @@ function guarded(bp: Blueprint, uses: Uses) {
   // What a confirmation or a condition of a role is computed from decides as much as the condition itself.
   const asks = new Set<string>();
   const shows = new Set<string>();
-  const [asked, shown] = [/^(collections|actions)\.\w+\.ask\b|^roles\..*\.ask$/, /^roles\..*\.where$/];
+  const [asked, shown] = [/^(collections|actions)\.\w+\.(ask|approver)\b|^roles\..*\.ask$/, /^roles\..*\.where$/];
   for (const { at, collection, field } of uses.fields)
     if (asked.test(at)) asks.add(`${collection}.${field}`);
     else if (shown.test(at)) shows.add(`${collection}.${field}`);
@@ -1082,7 +1100,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   const holds = (collection: string) => [...guard.fields, ...guard.asks].some((f) => f.startsWith(`${collection}.`));
   section("collections", before.collections, after.collections, (kind, name) => kind === "remove"
     ? holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId
-    : Object.entries(after.collections[name]!.fields).some(([f, field]) => exposes(name, f, undefined, field)), (collection, path, a, b) => {
+    : !!after.collections[name]!.approver || Object.entries(after.collections[name]!.fields).some(([f, field]) => exposes(name, f, undefined, field)), (collection, path, a, b) => {
     section(`${path}.fields`, a.fields as Data, b.fields as Data, (kind, field, old, now) =>
       exposes(collection, field, old as Field | undefined, now as Field | undefined) ||
       kind !== "add" && !same(plain(old), plain(now)) && guard.asks.has(`${collection}.${field}`) ||
@@ -1092,7 +1110,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!same(a[key], b[key]))
-        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: reached.under(`${path}.${key}`) || (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
+        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: reached.under(`${path}.${key}`) || key === "approver" || (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
   });
   // Adding a confirmation or making one stricter does not keep anyone waiting.
   const onlyTighter = (old: unknown, now: unknown) =>
@@ -1103,6 +1121,8 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   // So is a notice. What the owner gets, the owner could see anyway.
   const others = (old: Action | undefined, now: Action | undefined) => !!now?.steps.some((s) => s.tell && s.tell !== "owner") && !same(old?.steps ?? null, now.steps);
   section("actions", before.actions as Data, after.actions as Data, (_, name, old, now) => !onlyTighter(old, now) && (
+    // It says who may approve, with or without a right of their role.
+    (old as Action | undefined)?.approver !== (now as Action | undefined)?.approver ||
     others(old as Action | undefined, now as Action | undefined) ||
     tells(name, old as Action | undefined, now as Action | undefined) || (!!now && reached.under(`actions.${name}`)) ||
     guard.actions.has(name) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
