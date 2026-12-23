@@ -4,6 +4,16 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.4.4
+
+2026-12-23
+
+- **Please bring your workspace up to this version.** It closes gaps found in a review of our own: what a visitor could read or slow down, how a confirmation could be gone around, and what stood in error messages. We know of nobody who used them.
+- Only the owner approves changes to people, keys and the way the workspace works, whatever else a role may approve.
+- A release planned for a time does exactly what was approved. If the data has changed by then, nothing happens and a note says so.
+- Changing what a confirmation is computed from asks a person, as changing the confirmation itself does.
+- The address of a message from an environment variable cannot be one whose name begins with `BANTO_`.
+
 ## 0.4.3
 
 2026-12-23
