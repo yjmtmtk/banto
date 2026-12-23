@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.4.1
+
+2026-12-23
+
+- Turning Markdown into HTML takes about a third less time on Cloudflare for long Japanese texts.
+- An e-mail address or URL in `<…>` inside a link is now plain text there. It used to become a second link, which broke the outer one.
+
 ## 0.4.0
 
 2026-12-23
