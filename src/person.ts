@@ -186,7 +186,7 @@ dl{display:grid;grid-template-columns:minmax(76px,max-content) 1fr;gap:4px 16px;
 input:not([type=hidden]){display:block;width:100%;padding:11px 12px;margin-top:4px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}label{display:block;font-size:14px}.note{margin-top:20px!important}
 .row{display:flex;gap:10px;margin-top:16px}button,.button{flex:1;font:inherit;min-height:48px;padding:8px 16px;border:1px solid var(--line);background:none;color:inherit;border-radius:10px;cursor:pointer;text-align:center;text-decoration:none}.go{background:var(--main);color:var(--on-main);border-color:var(--main);font-weight:650}button:disabled{opacity:.5}
 .after{margin-top:14px;font-size:13px;line-height:1.6}.after+.after{margin-top:6px}
-:focus-visible{outline:3px solid var(--main);outline-offset:2px}.bad{color:var(--alert)}.bad:empty{display:none}.done{font-size:18px}code{display:block;font:14px/1.6 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:8px;padding:10px 12px}summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:16px}`;
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}.bad{color:var(--alert)}.bad:empty{display:none}.done{font-size:18px}code{display:block;font:14px/1.6 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:8px;padding:10px 12px}.big{font-size:26px;letter-spacing:.08em;text-align:center;margin:18px 0 8px}summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:16px}`;
 
 /** Words the script on the page needs. JSON inside HTML, so "<" must not close the element. */
 const words = (speak: Voice) => JSON.stringify(speak.all).replace(/</g, "\\u003c");

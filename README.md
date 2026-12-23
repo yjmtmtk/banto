@@ -29,27 +29,50 @@ You answer in the conversation. Once at the start you show it is you, with Face 
 
 ## Start
 
-You need Node.js 22.18 or later. No `npm install`.
+Ask your AI, one that can run commands on your computer, such as Claude Code or Codex:
+
+> Use https://github.com/yjmtmtk/banto to set up bookings for my pottery classes. Follow "For the AI" in its README.
+
+Say what you want to keep track of in your own words. You type no commands and copy no keys.
+
+### For the AI
+
+You need git and Node.js 22.18 or later. There is nothing to install.
+
+1. **Get the engine**, in a place that stays: the shop runs from it. Skip this if it is there already.
+   ```sh
+   git clone https://github.com/yjmtmtk/banto ~/banto
+   ```
+   Below, `banto` means `node ~/banto/src/cli.ts`.
+2. **Open a shop.** If the person already has one online, use [login](#from-the-command-line) instead. Otherwise make a folder for it, outside the engine:
+   ```sh
+   banto init ~/myshop                      # empty
+   banto init ~/myshop --preset booking     # or start from booking, stock (stock and orders), approval (expense claims), news (a website)
+   ```
+   Take a preset only when it is close to what they asked. `--lang ja` gives it in Japanese.
+3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `banto guide start`, which says how to talk the shop into shape, then `banto describe`.
+4. **For next time**, Claude Code finds the shop by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/banto/src/cli.ts mcp --dir ~/myshop` as an MCP server over stdio.
+5. **Tell the person** what you made, how to come back to it, and the link `init` printed: opened on this computer while the shop is running, it registers a fingerprint or face to answer confirmations with. Offer to put it [on Cloudflare](#on-cloudflare) when they need it on their phone or for other people. Ask before you do that.
+
+Never use `--owner` or read `.banto/keys.json` to get past a confirmation. It is there for the person to decide.
+
+## From the command line
 
 ```sh
-git clone https://github.com/yjmtmtk/banto && cd banto
-node src/cli.ts init ../myshop --preset booking
-cd ../myshop && claude
-```
-
-Claude Code finds the shop through the `.mcp.json` in its folder. For any other AI that speaks MCP over stdio, the command is `node …/banto/src/cli.ts mcp --dir …/myshop`. Then say "add an indigo dyeing workshop on May 1st at 10, for 6 people".
-
-`init` prints `http://localhost:8787/join#…`. Open it while the AI is connected, and that device can answer confirmations with a fingerprint or face. The presets are `booking`, `stock` (stock and orders), `news` (a website with news; Banto CMS) and `approval` (expense claims). `--lang ja` gives them in Japanese. Without `--preset` you start with an empty shop.
-
-You can also work as banto from the command line.
-
-```sh
-alias banto="node $PWD/src/cli.ts --dir $PWD/../myshop"
+cd ~/myshop
 banto create sessions title="Indigo dyeing" "startsAt=2099-05-01 10:00" capacity=6 price=60
 banto find sessions --where "left > 0"
 banto delete sessions <id> -m "wrong day"          # does not ask
 banto undo <tx>                                    # and it is back
 ```
+
+For a shop on the internet, from any folder:
+
+```sh
+banto login your-shop.example
+```
+
+It gives a link and a code. The person opens the link on any device, best the phone they registered, checks the code and says yes with Face ID or a fingerprint. No key is shown or copied. The command line then acts as an AI: it can do what the role allows, a person still decides what needs deciding, and it ends after 90 days or with `banto logout`. The key is in `~/.config/banto/`, readable only by you. Programs without a person use `BANTO_URL` and `BANTO_KEY`.
 
 ## Connect an AI from afar
 

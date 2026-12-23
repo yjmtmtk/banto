@@ -11,9 +11,15 @@ import { PART, partSize } from "./files.ts";
 import { handle } from "./http.ts";
 import { newId } from "./ids.ts";
 import { handleMcp } from "./mcp.ts";
-import { localKeys, openLocal, serve } from "./node.ts";
+import { loggedIn, login, logout, shopsKnown, shopUrl } from "./login.ts";
+import { hasLocal, localKeys, openLocal, serve } from "./node.ts";
 import { STANDARD, waits } from "./ops.ts";
 import type { Data, Field } from "./types.ts";
+
+const SELF = fileURLToPath(import.meta.url);
+/** From npm it has a name. From a copy of the repository it is found by its path. */
+const NAMED = /[\\/]node_modules[\\/]/.test(SELF);
+const BANTO = NAMED ? "banto" : `node ${SELF}`;
 
 const PRESETS = fileURLToPath(new URL("../blueprints/", import.meta.url));
 
@@ -53,8 +59,12 @@ Move: banto export shop.json --owner / banto import shop.json --owner
 Files: banto upload film.mp4     any size; after a stop, run it again to go on (--link sends with a link from upload_link)
 
 Which shop
-  Opens the shop in the current folder with the key of banto, the AI. --owner uses the owner's key.
-  With BANTO_URL and BANTO_KEY set, connects to the shop at that URL.
+  In the folder of a shop, that shop, with the key of banto, the AI. --owner uses the owner's key.
+  Elsewhere, a shop you logged in to:
+    banto login shop.example.com     a person says yes with Face ID or a fingerprint; no key is copied
+    banto logout [shop.example.com]  ends it
+  --shop <url> chooses one, also inside a folder.
+  For programs without a person: BANTO_URL and BANTO_KEY.
 Values
   field=value, field:=JSON, @file reads a file`;
 
@@ -134,14 +144,16 @@ function tellAi(folder: string, server: Data): boolean {
 }
 
 /** A shop here and a shop far away are both used through HTTP, so both go through the same checks. */
-function connect(folder: string, owner: boolean): { request: Request_; key: string; close: () => void; url: string } {
-  const url = process.env.BANTO_URL?.replace(/\/$/, "");
-  const key = owner ? (process.env.BANTO_OWNER_KEY ?? process.env.BANTO_KEY) : process.env.BANTO_KEY;
-  if (url) {
-    if (!key) fail("unauthorized", "BANTO_KEY is not set");
-    const { protocol, hostname } = new URL(url);
-    if (protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) fail("invalid", "Use an https URL, so that nobody can read the key on the way");
-    return { url, key: key!, close: () => {}, request: far(url, key!) };
+function connect(folder: string, owner: boolean, shop?: string): { request: Request_; key: string; close: () => void; url: string } {
+  const { BANTO_URL, BANTO_KEY, BANTO_OWNER_KEY } = process.env;
+  const named = shop ?? BANTO_URL;
+  const url = named ? shopUrl(named) : null;
+  const given = BANTO_URL && url === shopUrl(BANTO_URL) ? (owner ? (BANTO_OWNER_KEY ?? BANTO_KEY) : BANTO_KEY) : undefined;
+  if (url || !hasLocal(folder)) {
+    const known = given ? { url: url!, key: given } : loggedIn(url);
+    if (known && owner && !given) fail("forbidden", "A login acts as an AI, never as the owner", "To decide on a request, the person opens its link.");
+    if (known) return { ...known, close: () => {}, request: far(known.url, known.key) };
+    if (url) fail("unauthorized", `Not logged in to ${url}`, `Run: ${BANTO} login ${url}`);
   }
   const local = openLocal(folder);
   const own = localKeys(folder)[owner ? "owner" : "banto"];
@@ -277,6 +289,7 @@ async function main(argv: string[]) {
   const { words, flags, pairs } = parseArgs(argv);
   const [command, ...rest] = words;
   const folder = resolve(typeof flags.dir === "string" ? flags.dir : ".");
+  const at = typeof flags.shop === "string" ? flags.shop : undefined;
   if (!command || command === "help" || flags.help) return print(HELP);
 
   if (command === "init") {
@@ -297,27 +310,33 @@ async function main(argv: string[]) {
       await api(shop.request, "apply", { blueprint: JSON.parse(readFileSync(file, "utf8")), reason: `Preset ${preset}` });
       shop.close();
     }
-    const self = fileURLToPath(import.meta.url);
-    // From npm it is found again by its name. From a copy of the repository, by its path.
-    const told = tellAi(target, /[\\/]node_modules[\\/]/.test(self) ? { command: "npx", args: ["-y", "banto", "mcp"] } : { command: process.execPath, args: [self, "mcp"] });
-    const at = target === process.cwd() ? "" : ` --dir ${rest[0]}`;
+    const told = tellAi(target, NAMED ? { command: "npx", args: ["-y", "banto", "mcp"] } : { command: process.execPath, args: [SELF, "mcp"] });
+    const where = target === process.cwd() ? "" : ` --dir ${target}`;
     return print(`Your shop is open: ${target}
 
-  Claude Code         ${told ? `${at ? `cd ${rest[0]} && ` : ""}claude (it finds the shop through .mcp.json)` : "claude mcp add banto, with the command below"}
-  Any other AI        banto mcp${at} (tools over stdio)
+  Claude Code         ${told ? `${where ? `cd ${rest[0]} && ` : ""}claude (it finds the shop through .mcp.json)` : "claude mcp add banto, with the command below"}
+  Any other AI        ${BANTO} mcp${where} (tools over stdio)
   Register a device   http://localhost:8787/join#${keys.invite}
-                      (open it while an AI is connected, or while banto serve${at} runs)
-  Put it online       banto deploy${at}
+                      (open it while an AI is connected, or while this runs: ${BANTO} serve${where})
+  Put it online       ${BANTO} deploy${where}
+  All commands        ${BANTO} help
 
 There is no admin screen. Ask the AI you connect.
 Once a device is registered, you answer the AI's confirmations with a fingerprint or face. The link works once, within 3 days.
 The keys of the owner and banto are in .banto/keys.json (git ignores it).`);
   }
 
+  if (command === "login") return print(await login(shopUrl(rest[0] ?? fail("invalid", "The URL of the shop is needed")), BANTO, print));
+  if (command === "logout") {
+    const known = shopsKnown();
+    if (!rest[0] && known.length !== 1) return known.length ? fail("invalid", "Say which shop", known.join(", ")) : print("Not logged in to any shop");
+    return print(await logout(shopUrl(rest[0] ?? known[0]!)));
+  }
+
   if (command === "deploy") {
+    if (process.env.BANTO_URL || !hasLocal(folder)) fail("invalid", "deploy starts from the shop in a folder", "Go to that folder and leave out BANTO_URL.");
     const shop = connect(folder, true);
     try {
-      if (shop.url !== "http://localhost:8787") fail("invalid", "deploy starts from the shop in a folder. Leave out BANTO_URL");
       const { revision } = (await api(shop.request, "blueprint", {})) as { revision: number };
       const temporary = flags.temporary === true;
       let lost: string[] = [];
@@ -368,7 +387,7 @@ Ctrl+C stops it`);
   }
 
   if (command === "mcp") {
-    const remote = process.env.BANTO_URL ? connect(folder, false) : null;
+    const remote = at || process.env.BANTO_URL || !hasLocal(folder) ? connect(folder, false, at) : null;
     const local = remote ? null : openLocal(folder);
     // The person at this computer started it, so it is the owner's AI. Each start is a connection of its own.
     const actor = local ? { ...local.shop.authenticate(localKeys(folder).owner).actor, connection: newId("conn") } : null;
@@ -428,7 +447,7 @@ Ctrl+C stops it`);
     return local?.close();
   }
 
-  const shop = connect(folder, flags.owner === true);
+  const shop = connect(folder, flags.owner === true, at);
   try {
     if (command === "upload") {
       const path = rest[0] ?? fail("invalid", "A file name is needed");
@@ -463,7 +482,7 @@ Ctrl+C stops it`);
     });
     if (rest.length > (op?.args ?? ["id"]).length) fail("invalid", `"${rest.at(-1)}" is left over`, "Write fields as name=value.");
     for (const [key, value] of Object.entries(flags)) {
-      if (["owner", "dir"].includes(key)) continue;
+      if (["owner", "dir", "shop"].includes(key)) continue;
       const camel = key.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
       const type = op?.input[camel]?.type ?? (["preview"].includes(camel) ? "boolean" : camel === "version" ? "integer" : "string");
       input[camel] =

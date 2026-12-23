@@ -2,6 +2,8 @@
 
 [English](../../CLAUDE.md)
 
+これは、本体を直す人と AI のための決まりです。店を作ったり使ったりするときは、[README](../../README.ja.md) の「AI へ」に従い、店のフォルダで作業してください。
+
 - 設計図の書き方は [blueprint.md](blueprint.md)、設計の理由は [design.md](design.md)。
 - 実行時の依存パッケージは増やさない。Node の型はがしで直接動くので、enum や parameter properties は使わない。
 - 書き込みは必ず `Shop.write()`、読み取りは必ず `Shop.select()` を通す。権限の判定を別の場所に書かない。

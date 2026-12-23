@@ -1,17 +1,22 @@
 import { createHash } from "node:crypto";
-import { newSecret, sha256 } from "./ids.ts";
+import { newCode, newSecret, sha256 } from "./ids.ts";
 import { challenge as prove, escape, page, proven } from "./person.ts";
-import { lasting, voice } from "./messages.ts";
+import { lasting, type Voice, voice } from "./messages.ts";
 import type { Pages } from "./pages.ts";
 import type { Shop } from "./shop.ts";
-import type { Data } from "./types.ts";
+import type { Actor, Data } from "./types.ts";
 
 /**
  * The entrance for AIs whose settings take no key, such as claude.ai and ChatGPT.
  * The person proves who they are, with Face ID or, before any device is registered, their key. The AI gets a key of its own that expires and only works for MCP.
+ *
+ * The command line comes in here too, by the device flow (RFC 8628): it shows a link, and the person may open it on any device, such as the phone
+ * that is registered. Its key also works for the API, but everywhere as an AI, and it never answers confirmations.
  */
 const CODE_MS = 5 * 60_000;
 const CLIENT_MS = 365 * 86_400_000;
+const DEVICE_MS = 10 * 60_000;
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const KEY_DAYS = 90;
 
 const json = (body: unknown, status = 200) =>
@@ -44,6 +49,32 @@ function read(shop: Shop, kind: string, secret: string): Data | null {
   return row ? (JSON.parse(String(row.body)) as Data) : null;
 }
 
+const said = (speak: Voice) => (...args: Parameters<Voice["t"]>) => escape(speak.t(...args));
+
+/** Who answered the page: a registered device, or a person's own key. */
+function whose(shop: Shop, url: URL, form: URLSearchParams, purpose: string, accept: string | null): { actor: Actor; passkey: boolean } {
+  const passkey = form.get("passkey");
+  const { actor, scope } = passkey ? { actor: proven(shop, url, purpose, JSON.parse(passkey)), scope: "all" } : shop.authenticate((form.get("key") ?? "").trim());
+  if (scope !== "all") throw new Error("scope");
+  shop.speaks(actor.id, accept);
+  return { actor, passkey: !!passkey };
+}
+
+/** The page that asks a person whether an AI may connect. */
+function permission(shop: Shop, o: { app: string; about: string; action: string; keep: string; purpose: string; device: boolean; chats: boolean; notice: string; target?: URL; speak: Voice; pages: Pages }) {
+  const t = said(o.speak);
+  return page(
+    o.speak.t("connectTitle"),
+    `<h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: o.app, shop: shop.blueprint.name })}</p>${o.about}
+     <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${o.device && o.chats && shop.sessionMs ? `<li>${t("connectSession", { time: lasting(shop.sessionText, o.speak) })}</li>` : ""}<li>${t("connectDays", { days: lasting(`${KEY_DAYS}d`, o.speak) })}</li></ul>
+     <p class="bad" role="alert">${o.notice}</p><form method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes">
+     ${o.device ? `<div class="row"><button type="button" class="go" data-prove="${prove(shop, o.purpose)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
+     <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
+     <div class="row"><button${o.device ? "" : ' class="go"'}>${t("connectKey")}</button></div>${o.device ? "</details>" : ""}</form>`,
+    { name: "connect", ...(o.target ? { target: o.target } : {}), speak: o.speak, pages: o.pages },
+  );
+}
+
 export async function handleOauth(shop: Shop, request: Request, url: URL, pages: Pages): Promise<Response | null> {
   const issuer = url.origin;
   const path = url.pathname;
@@ -56,7 +87,9 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
       token_endpoint: `${issuer}/oauth/token`,
       registration_endpoint: `${issuer}/oauth/register`,
       response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code"],
+      device_authorization_endpoint: `${issuer}/oauth/device`,
+      revocation_endpoint: `${issuer}/oauth/revoke`,
+      grant_types_supported: ["authorization_code", DEVICE_GRANT],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       authorization_response_iss_parameter_supported: true,
@@ -79,7 +112,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : url.searchParams;
     const accept = request.headers.get("Accept-Language");
     const speak = voice(accept, pages.languages);
-    const t = (...args: Parameters<typeof speak.t>) => escape(speak.t(...args));
+    const t = said(speak);
     const wrong = (why: "connectUnknown" | "connectMethod") => page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t(why)}</p>`, { status: 400, speak, pages });
     const clientId = form.get("client_id") ?? "";
     const redirect = form.get("redirect_uri") ?? "";
@@ -101,12 +134,9 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     if (request.method === "POST") {
       if (form.get("decision") === "no") return back({ error: "access_denied" });
       try {
-        const passkey = form.get("passkey");
-        const { actor, scope } = passkey ? { actor: proven(shop, url, `connect:${challenge}`, JSON.parse(passkey)), scope: "all" } : shop.authenticate((form.get("key") ?? "").trim());
-        if (scope !== "all") throw new Error("scope");
-        shop.speaks(actor.id, accept);
+        const { actor, passkey } = whose(shop, url, form, `connect:${challenge}`, accept);
         const code = newSecret("code");
-        put(shop, "code", code, { member: actor.id, proven: !!passkey, client: clientId, name: client.name, redirect, challenge }, CODE_MS);
+        put(shop, "code", code, { member: actor.id, proven: passkey, client: clientId, name: client.name, redirect, challenge }, CODE_MS);
         return back({ code });
       } catch {
         notice = t("connectFailed");
@@ -114,23 +144,66 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     }
     const keep = ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state"]
       .map((n) => (form.get(n) === null ? "" : `<input type="hidden" name="${n}" value="${escape(form.get(n)!)}">`)).join("");
-    const days = lasting(`${KEY_DAYS}d`, speak);
-    return page(
-      speak.t("connectTitle"),
-      `<h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: String(client.name), shop: shop.blueprint.name })}</p>
-       <p class="sub">${t("connectBack", { host: new URL(redirect).host || new URL(redirect).protocol })}</p>
-       <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${device && shop.sessionMs ? `<li>${t("connectSession", { time: lasting(shop.sessionText, speak) })}</li>` : ""}<li>${t("connectDays", { days })}</li></ul>
-       <p class="bad" role="alert">${notice}</p><form method="post" action="/oauth/authorize">${keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes">
-       ${device ? `<div class="row"><button type="button" class="go" data-prove="${prove(shop, `connect:${challenge}`)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
-       <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
-       <div class="row"><button${device ? "" : ' class="go"'}>${t("connectKey")}</button></div>${device ? "</details>" : ""}</form>`,
-      { name: "connect", target: new URL(redirect), speak, pages },
-    );
+    return permission(shop, {
+      app: String(client.name), about: `<p class="sub">${t("connectBack", { host: new URL(redirect).host || new URL(redirect).protocol })}</p>`,
+      action: "/oauth/authorize", keep, purpose: `connect:${challenge}`, device, chats: true, notice, target: new URL(redirect), speak, pages,
+    });
+  }
+
+  if (path === "/oauth/device" && request.method === "POST" && !url.searchParams.has("code")) {
+    const form = new URLSearchParams(await request.text());
+    if (Number(shop.db.all("SELECT count(*) n FROM oauth WHERE kind = 'device'")[0]!.n) > 1000) return problem("temporarily_unavailable", "too many are waiting, try again in ten minutes", 503);
+    const secret = newSecret("device");
+    const code = newCode();
+    put(shop, "device", secret, { code }, DEVICE_MS);
+    put(shop, "ask", code, { name: (form.get("client_name") || "Banto CLI").slice(0, 80) }, DEVICE_MS);
+    const at = `${issuer}/oauth/device`;
+    return json({ device_code: secret, user_code: code, verification_uri: at, verification_uri_complete: `${at}?code=${code}`, expires_in: DEVICE_MS / 1000, interval: 3 });
+  }
+  if (path === "/oauth/device" && (request.method === "GET" || request.method === "POST")) {
+    const accept = request.headers.get("Accept-Language");
+    const speak = voice(accept, pages.languages);
+    const t = said(speak);
+    const code = (url.searchParams.get("code") ?? "").toUpperCase();
+    const asked = read(shop, "ask", code);
+    if (!asked || asked.member) return page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t("connectEnded")}</p>`, { status: 404, speak, pages });
+    let notice = "";
+    if (request.method === "POST") {
+      try {
+        const { actor } = whose(shop, url, new URLSearchParams(await request.text()), `connect:${code}`, accept);
+        shop.db.all("UPDATE oauth SET body = ? WHERE id = ? AND kind = 'ask'", JSON.stringify({ ...asked, member: actor.id }), sha256(code));
+        return page(speak.t("connectDone"), `<h1>${t("connectDone")}</h1><p>${t("connectGoBack")}</p>`, { speak, pages });
+      } catch {
+        notice = t("connectFailed");
+      }
+    }
+    return permission(shop, {
+      app: String(asked.name), about: `<code class="big">${escape(code)}</code><p>${t("connectCode")}</p>`, action: `/oauth/device?code=${code}`, keep: "", purpose: `connect:${code}`,
+      device: shop.hasPasskeys(url.hostname), chats: false, notice, speak, pages,
+    });
+  }
+
+  if (path === "/oauth/revoke" && request.method === "POST") {
+    shop.endKey(new URLSearchParams(await request.text()).get("token") ?? "");
+    return json({});
   }
 
   if (path === "/oauth/token" && request.method === "POST") {
     const form = new URLSearchParams(await request.text());
-    if (form.get("grant_type") !== "authorization_code") return problem("unsupported_grant_type", "authorization_code only");
+    if (form.get("grant_type") === DEVICE_GRANT) {
+      const secret = form.get("device_code") ?? "";
+      const asked = shop.db.tx(() => {
+        const code = read(shop, "device", secret)?.code;
+        const found = code ? read(shop, "ask", String(code)) : null;
+        if (found?.member) shop.db.all("DELETE FROM oauth WHERE id IN (?, ?)", sha256(secret), sha256(String(code)));
+        return found;
+      });
+      if (!asked) return problem("expired_token", "the code has expired or was used");
+      if (!asked.member) return problem("authorization_pending", "the person has not answered yet");
+      if (!shop.member(String(asked.member))) return problem("invalid_grant", "the member is gone");
+      return json({ access_token: shop.newKey(String(asked.member), String(asked.name), "cli", KEY_DAYS).key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
+    }
+    if (form.get("grant_type") !== "authorization_code") return problem("unsupported_grant_type", "authorization_code or device_code");
     const secret = form.get("code") ?? "";
     // Reading a code deletes it. It never works twice, whether or not it succeeds.
     const code = shop.db.tx(() => {

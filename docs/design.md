@@ -92,6 +92,8 @@ These need the device even while it is open:
 
 **The weak spot.** Answers in the conversation come through the AI's app. We rely on the app honestly asking the person. An AI that can read the key of the connection and send requests by itself, such as one that controls your computer, could fake an answer while it is open, and the shop could not tell. That is why it ends, belongs to one connection, is marked `chat` in the journal, and why changes to data can be undone. Where that is not enough, set `faceId: true`. An AI cannot fake a passkey.
 
+The command line keeps its key in a file such an AI can read. So `banto login` never opens the conversation: what needs a person always goes to the page.
+
 Apps that cannot ask, and older versions of MCP, get a link, and the person decides on their device each time. An AI saying "they approved" never moves anything.
 
 ### On the device it is the person that counts, not a screen

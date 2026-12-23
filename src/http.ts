@@ -1,7 +1,7 @@
 import { BantoError, fail } from "./errors.ts";
 import { handleFiles, keep, tidy } from "./files.ts";
 import { sha256 } from "./ids.ts";
-import { type Extras, handleMcp } from "./mcp.ts";
+import { asAgent, type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
 import { available, call, callAndWait, linked, SAFE } from "./ops.ts";
 import { handlePerson } from "./person.ts";
@@ -194,9 +194,9 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
     return reply.body ? json(reply.body, reply.status, reply.session ? { "Mcp-Session-Id": reply.session } : {}) : new Response(null, { status: reply.status, headers: CORS });
   }
 
-  // Keys given through OAuth are for MCP only. They do not open the API, where they would act as the person.
-  if (known && known.scope !== "all") fail("forbidden", "This key only works for MCP");
-  const actor: Actor = known?.actor ?? visitor;
+  // Keys given through OAuth are for MCP only. They do not open the API, where they would act as the person. The one of the command line acts as an AI there too.
+  if (known && !["all", "cli"].includes(known.scope)) fail("forbidden", "This key only works for MCP");
+  const actor: Actor = known ? (known.scope === "cli" ? asAgent(known.actor) : known.actor) : visitor;
   const signed = path.startsWith("/files/") && url.searchParams.has("sign");
   if (!known && !signed && !shop.role(actor)) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
   if (/^\/(api\/)?(files|uploads)(\/|$)/.test(path) && !(path === "/api/files" && request.method === "GET")) {

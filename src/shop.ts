@@ -1330,7 +1330,7 @@ export class Shop {
       ...(ask.op.startsWith("run.") && !hidden ? { given: { input: (ask.input.input as Data | undefined) ?? {}, fields: bp.actions?.[ask.op.slice(4)]?.input ?? {} } } : {}),
       ...(ask.state === "waiting" ? { changes: seen.map((c) => this.withFile(c)), names: this.namesIn(seen), words } : {}),
       ...(ask.state === "waiting" && ask.op === "apply" ? { designs: this.designs(ask.input) } : {}),
-      ...(ask.state === "waiting" && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) ? { session: this.sessionText } : {}),
+      ...(ask.state === "waiting" && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) && !this.keptInFile(ask.actor.connection) ? { session: this.sessionText } : {}),
       hidden,
       ...(ask.state === "failed" ? { problem: ((ask.result as Data).error as Data).message } : {}),
     };
@@ -1405,13 +1405,18 @@ export class Shop {
 
   /** Lets a connection answer in the conversation for a while, only if the device and the connection belong to the same person. */
   startSession(person: Actor, connection: string, member: string) {
-    if (person.kind !== "person" || person.id !== member || !this.sessionMs) return;
+    if (person.kind !== "person" || person.id !== member || !this.sessionMs || this.keptInFile(connection)) return;
     const now = this.clock();
     const at = now.toISOString();
     this.db.tx(() => {
       this.db.all("INSERT INTO sessions(connection,member,proven_at,answered_at) VALUES(?1,?2,?3,?3) ON CONFLICT(connection) DO UPDATE SET member = ?2, proven_at = ?3, answered_at = ?3", connection, member, at);
       this.db.all("INSERT INTO journal(tx,at,actor,op,after,proof) VALUES(?,?,?,'start_session',?,'faceId')", newId("tx", now.getTime()), at, member, JSON.stringify({ connection }));
     });
+  }
+
+  /** The command line keeps its key in a file the AI can read, so an answer over that connection proves nothing. */
+  private keptInFile(connection: string): boolean {
+    return this.db.all("SELECT 1 FROM keys WHERE id = ? AND scope = 'cli'", connection).length > 0;
   }
 
   /** The person answered in the conversation. Only this extends the time, never what the AI does. */
@@ -2625,7 +2630,7 @@ export class Shop {
     return { ...key, message: "This key is shown only now." };
   }
 
-  newKey(member: string, label: string | null, scope: "all" | "mcp" | "join", days: number | null) {
+  newKey(member: string, label: string | null, scope: "all" | "mcp" | "cli" | "join", days: number | null) {
     if (!this.member(member)) return fail("not_found", `There is no member "${member}"`);
     const id = newId("key", this.clock().getTime());
     const secret = newSecret("bnt");
@@ -2640,6 +2645,12 @@ export class Shop {
 
   revokeKey(actor: Actor, input: Data, options: WriteOptions) {
     return this.entrust(actor, "revoke_key", input, options, (tx) => this.dropKey(tx, input));
+  }
+
+  /** An AI gives back the key it got through a sign-in. Whoever holds the key may end it; other keys are left alone. */
+  endKey(secret: string) {
+    const row = this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND scope IN ('mcp', 'cli') AND revoked_at IS NULL RETURNING id", this.clock().toISOString(), sha256(secret))[0];
+    if (row) this.db.all("DELETE FROM sessions WHERE connection = ?", String(row.id));
   }
 
   /** Keys and registered devices are both stopped here. */

@@ -1,5 +1,7 @@
 # Developing Banto
 
+This is for changing the engine. To set up or use a shop, follow "For the AI" in README.md instead, and work in the folder of the shop.
+
 - How to write a blueprint: docs/blueprint.md. Why it is built this way: docs/design.md.
 - Add no runtime dependencies. Node runs the TypeScript by stripping types, so no enums and no parameter properties.
 - Every write goes through `Shop.write()`, every read through `Shop.select()`. Do not check permissions anywhere else.

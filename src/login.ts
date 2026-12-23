@@ -1,0 +1,133 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
+import { join } from "node:path";
+import { BantoError, fail } from "./errors.ts";
+import type { Data } from "./types.ts";
+
+/**
+ * Connects the command line to a shop far away. The person says yes with Face ID or a fingerprint on any device; nobody copies a key.
+ * The keys are in a file only this user can read. They act as an AI with the role of that person, never as the person.
+ */
+interface Known {
+  key?: string;
+  until?: string;
+  /** A sign-in the person has not answered yet. */
+  waiting?: { device: string; code: string; until: string };
+}
+type Shops = Record<string, Known>;
+
+const home = () => process.env.BANTO_HOME ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "banto");
+
+function shops(): Shops {
+  try {
+    return JSON.parse(readFileSync(join(home(), "shops.json"), "utf8")) as Shops;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
+    return fail("invalid", `${join(home(), "shops.json")} cannot be read`, "Correct it, or delete it and log in again.");
+  }
+}
+
+function save(url: string, known: Known | null) {
+  const all = shops();
+  if (known) all[url] = known;
+  else delete all[url];
+  mkdirSync(home(), { recursive: true, mode: 0o700 });
+  // Written aside first, so that the mode holds even when the file was there, and a stop in between loses nothing.
+  const aside = join(home(), `.shops.${process.pid}`);
+  writeFileSync(aside, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
+  renameSync(aside, join(home(), "shops.json"));
+}
+
+/** The address of a shop as it was typed: with or without https://, or the one for connectors. */
+export function shopUrl(text: string): string {
+  const full = /^[a-z]+:\/\//i.test(text) ? text : `https://${text}`;
+  if (!URL.canParse(full)) return fail("invalid", `"${text}" is not the URL of a shop`);
+  const { protocol, hostname: host, origin } = new URL(full);
+  if (protocol !== "https:" && !(protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(host)))
+    return fail("invalid", "Use an https URL, so that nobody can read the key on the way");
+  return origin;
+}
+
+const live = (known: Known | undefined) => (known?.key && known.until! > new Date().toISOString() ? known.key : null);
+
+/** The key for a shop someone logged in to. Without a URL, the only one there is. */
+export function loggedIn(url: string | null): { url: string; key: string } | null {
+  const all = shops();
+  if (url) {
+    const key = live(all[url]);
+    return key ? { url, key } : null;
+  }
+  const open = Object.keys(all).filter((u) => live(all[u]));
+  if (open.length > 1) return fail("invalid", "You are logged in to several shops", `Say which one with --shop: ${open.join(", ")}`);
+  return open[0] ? { url: open[0], key: live(all[open[0]])! } : null;
+}
+
+const send = async (url: string, path: string, form: Record<string, string>): Promise<Data> => {
+  const response = await fetch(url + path, { method: "POST", redirect: "error", body: new URLSearchParams(form) }).catch(() => fail("internal", `Cannot reach ${url}`));
+  return (await response.json().catch(() => fail("invalid", `${url} does not answer like a Banto shop`, "Its engine may be older than this one."))) as Data;
+};
+
+/** Opens the page in the browser of this computer, if it has one. The link is printed anyway. */
+function show(link: string) {
+  const [command, ...args] = process.platform === "darwin" ? ["open", link] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", link] : process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? ["xdg-open", link] : [];
+  if (command && process.env.BROWSER !== "none") spawn(command, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+}
+
+/**
+ * Two steps, because an AI sees what a command printed only when it ends: the first run gives the link, the next one finishes.
+ * With a person at the terminal it waits instead.
+ */
+export async function login(url: string, self: string, say: (text: string) => void, wait = process.stdin.isTTY === true && process.stdout.isTTY === true): Promise<string> {
+  const now = () => new Date().toISOString();
+  const known = shops()[url];
+  let waiting = known?.waiting && known.waiting.until > now() ? known.waiting : null;
+  const redeem = async (): Promise<string | null> => {
+    const answer = await send(url, "/oauth/token", { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: waiting!.device });
+    if (typeof answer.access_token !== "string") return answer.error === "authorization_pending" ? null : fail("refused", "The link was not used in time", `Start again: ${self} login ${url}`);
+    // One key per shop. The one before is not left behind.
+    if (known?.key) await send(url, "/oauth/revoke", { token: known.key }).catch(() => {});
+    save(url, { key: answer.access_token, until: new Date(Date.now() + Number(answer.expires_in) * 1000).toISOString() });
+    return `Logged in to ${url}, as an AI with the role this person may give. It ends after ${Math.round(Number(answer.expires_in) / 86_400)} days, or with: ${self} logout ${url}
+Try it: ${self} describe${Object.keys(shops()).length > 1 ? ` --shop ${url}` : ""}`;
+  };
+  const link = () => `${url}/oauth/device?code=${waiting!.code}`;
+  if (waiting) {
+    const done = await redeem().catch((e: unknown) => {
+      if (e instanceof BantoError && e.code === "refused") save(url, known?.key ? { key: known.key, until: known.until! } : null);
+      throw e;
+    });
+    if (done) return done;
+  } else {
+    const given = await send(url, "/oauth/device", { client_name: `Banto CLI (${hostname()})` });
+    if (!/^[A-Z]{4}-[A-Z]{4}$/.test(String(given.user_code)) || typeof given.device_code !== "string") return fail("invalid", `${url} does not know this way to log in`, "Its engine is older than this one. Update the shop first.");
+    waiting = { device: given.device_code, code: String(given.user_code), until: new Date(Date.now() + Number(given.expires_in) * 1000).toISOString() };
+    save(url, { ...known, waiting });
+    show(link());
+  }
+  const ask = `Waiting for the person. Give them this link and code; it opens on any device, best on the phone they registered:
+
+  ${link()}
+  Code: ${waiting.code}
+
+The link works for 10 minutes.`;
+  if (!wait) return `${ask} When they say it is done, run this again: ${self} login ${url}`;
+  say(ask);
+  while (waiting.until > now()) {
+    await new Promise((next) => setTimeout(next, 3000));
+    const done = await redeem();
+    if (done) return done;
+  }
+  return fail("refused", "The link was not used in time", `Start again: ${self} login ${url}`);
+}
+
+/** Ends the key at the shop, then forgets it. */
+export async function logout(url: string): Promise<string> {
+  const known = shops()[url];
+  if (!known) return `Not logged in to ${url}`;
+  if (known.key) await send(url, "/oauth/revoke", { token: known.key });
+  save(url, null);
+  return `Logged out of ${url}. The key no longer works.`;
+}
+
+export const shopsKnown = () => Object.keys(shops());

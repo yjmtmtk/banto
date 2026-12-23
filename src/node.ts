@@ -126,12 +126,14 @@ export interface LocalShop {
   close(): void;
 }
 
+export const hasLocal = (folder: string) => existsSync(join(folder, ".banto", "shop.db"));
+
 /** Opens folder/.banto. Makes it if asked, and puts the keys of the owner and banto in keys.json. */
 export function openLocal(folder: string, create = false, plugins: readonly AnyPlugin[] = PLUGINS): LocalShop & { created: boolean } {
   const home = join(folder, ".banto");
   const path = join(home, "shop.db");
   const created = !existsSync(path);
-  if (created && !create) throw new Error(`There is no shop in ${folder}. Make one with banto init.`);
+  if (created && !create) throw new Error(`There is no shop in ${folder}. Make one with init, or connect to one far away with login.`);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   if (created) writeFileSync(join(home, ".gitignore"), "*\n");
   const db = openDb(path);

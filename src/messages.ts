@@ -200,6 +200,10 @@ const en = {
   connectBad: "Can’t connect",
   connectUnknown: "This app isn’t registered, or its return address doesn’t match. Start the connection again from the app.",
   connectMethod: "The app’s connection method (PKCE S256) doesn’t match.",
+  connectCode: "Continue only if you asked for this just now, and your AI or your screen shows this same code.",
+  connectDone: "Connected",
+  connectGoBack: "Go back to your AI and tell it you’re done. You can close this page.",
+  connectEnded: "This link was already used, or it has expired. Ask your AI for a new one.",
 
   // Problems a person can meet on these pages
   error_linkEnded: "This link no longer works. Ask for a new one.",
@@ -450,6 +454,10 @@ const ja: Messages = {
   connectBad: "つなげません",
   connectUnknown: "このアプリは、まだ登録されていないか、戻り先が登録と違います。アプリの側で、接続をやり直してください。",
   connectMethod: "アプリの接続の方式（PKCE S256）が合いません。",
+  connectCode: "いま自分で頼んだもので、AI や画面に出ている文字がこれと同じときだけ、進んでください。",
+  connectDone: "つながりました",
+  connectGoBack: "AI に戻って、済んだと伝えてください。このページは閉じてかまいません。",
+  connectEnded: "このリンクは、もう使われたか、期限が切れています。AI に新しいリンクを頼んでください。",
 
   error_linkEnded: "このリンクはもう使えません。新しいリンクを頼んでください。",
   error_previewEnded: "この確認用リンクは、もう使えません。",

@@ -29,27 +29,50 @@
 
 ## はじめる
 
-Node.js 22.18 以上が必要です。`npm install` は要りません。
+Claude Code や Codex のように、パソコンで命令を動かせる AI に、こう頼みます。
+
+> https://github.com/yjmtmtk/banto を使って、陶芸教室の予約を受け付ける仕組みを作って。README の「AI へ」のとおりに進めて。
+
+何を管理したいかを、自分の言葉で言うだけです。命令を打つことも、鍵を写すこともありません。
+
+### AI へ
+
+必要なのは、git と Node.js 22.18 以上です。インストールするものはありません。
+
+1. **本体を手に入れます。** 店はここから動くので、消えない場所に置きます。もうあれば、飛ばします。
+   ```sh
+   git clone https://github.com/yjmtmtk/banto ~/banto
+   ```
+   以下の `banto` は、`node ~/banto/src/cli.ts` のことです。
+2. **店を開きます。** すでにインターネットに店があるなら、代わりに [login](#命令で使う) を使います。なければ、本体の外にフォルダを作ります。
+   ```sh
+   banto init ~/myshop --lang ja                      # 空の店
+   banto init ~/myshop --lang ja --preset booking     # 見本から。booking（予約）、stock（在庫と受注）、approval（経費の承認）、news（お知らせのサイト）
+   ```
+   見本は、頼まれたことに近いときだけ使います。
+3. **すぐに仕事を始めます。** 接続を待つ必要はありません。どの操作も、そのフォルダで命令として使えます。まず `banto guide start` で、話しながら店を形にする手順を読み、次に `banto describe` を見ます。
+4. **次からのために。** Claude Code は、そのフォルダで起動すれば、自分で店を見つけます（`.mcp.json`）。ほかの AI には、`node ~/banto/src/cli.ts mcp --dir ~/myshop` を stdio の MCP サーバーとして登録します。
+5. **本人に伝えます。** 何を作ったか、次にどう開くか、そして `init` が出したリンク。店が動いているあいだに、このパソコンで開くと、指紋や顔が登録され、確認に答えられるようになります。スマホで使いたい、ほかの人にも使ってもらいたい、となったら、[Cloudflare に置く](#cloudflare-に置く)ことを勧めます。置く前に、本人に尋ねてください。
+
+確認を飛ばすために、`--owner` を使ったり `.banto/keys.json` を読んだりしないでください。決めるのは本人です。
+
+## 命令で使う
 
 ```sh
-git clone https://github.com/yjmtmtk/banto && cd banto
-node src/cli.ts init ../myshop --preset booking --lang ja
-cd ../myshop && claude
-```
-
-Claude Code は、フォルダの中の `.mcp.json` を読んで店を見つけます。stdio で MCP につなぐほかの AI には、`node …/banto/src/cli.ts mcp --dir …/myshop` を登録してください。あとは「藍染め体験を 5 月 1 日の 10 時に、定員 6 人で」と話しかけてください。
-
-`init` が表示する `http://localhost:8787/join#…` を、AI をつないだ状態で開くと、その端末の指紋や顔で確認に答えられるようになります。見本は `booking`（予約）、`stock`（在庫と受注）、`news`（お知らせのサイト。Banto CMS）、`approval`（経費の承認）の 4 つです。日本語のひな形は `--lang ja` で選べます（端末の言語が日本語なら、付けなくても日本語になります）。`--preset` を付けなければ、空の店から始まります。
-
-AI を通さず、番頭として命令で触ることもできます。
-
-```sh
-alias banto="node $PWD/src/cli.ts --dir $PWD/../myshop"
+cd ~/myshop
 banto create sessions title=藍染め体験 "startsAt=2099-05-01 10:00" capacity=6 price=6000
 banto find sessions --where "left > 0"
 banto delete sessions <id> -m "日程を間違えた"     # 尋ねずに消える
 banto undo <tx>                                    # 元に戻る
 ```
+
+インターネットに置いた店には、どのフォルダからでもつなげます。
+
+```sh
+banto login あなたの店
+```
+
+リンクと、短い文字が出ます。本人が、好きな端末（登録したスマホが一番楽です）でリンクを開き、文字が同じことを見て、Face ID や指紋で認めます。鍵は表示されず、写すこともありません。つないだ命令は AI として動きます。できるのは役割の範囲までで、決めることは人に尋ね、90 日たつか `banto logout` で終わります。鍵は `~/.config/banto/` にあり、本人にしか読めません。人がいないプログラムには、`BANTO_URL` と `BANTO_KEY` を使います。
 
 ## 離れた AI をつなぐ
 
