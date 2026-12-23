@@ -389,13 +389,15 @@ export class Shop {
     return params.values.length ? this.db.all(sql, params.json) : this.db.all(sql);
   }
 
-  /** Computes expressions for one record. No collection is needed when they do not look at a record. */
-  private evaluate(sources: string[], make: (params: Params) => Scope, record?: { collection: string; id: string }): SqlValue[] {
+  /** Computes expressions for one record, or for the data of one that is not stored yet. No record is needed when they do not look at one. */
+  private evaluate(sources: string[], make: (params: Params) => Scope, record?: { collection: string; id: string } | { data: Data; at: string; by: string }): SqlValue[] {
     if (!sources.length) return [];
     const params = new Params();
     const s = make(params);
     const values = sources.map((source, i) => `${compile(source, s)} AS v${i}`).join(", ");
-    const from = record ? ` FROM ${table(record.collection)} r WHERE r.id = ${params.add(record.id)}` : "";
+    const from = !record ? "" : "id" in record
+      ? ` FROM ${table(record.collection)} r WHERE r.id = ${params.add(record.id)}`
+      : ` FROM (SELECT NULL AS id, 1 AS version, ${params.add(record.at)} AS created_at, ${params.add(record.by)} AS created_by, ${params.add(record.at)} AS updated_at, ${params.add(record.by)} AS updated_by, NULL AS deleted_at, ${params.add(JSON.stringify(record.data))} AS data) r`;
     const row = this.query(`SELECT ${values}${from}`, params)[0];
     return sources.map((_, i) => row?.[`v${i}`] ?? null);
   }
@@ -853,16 +855,27 @@ export class Shop {
     return this.put(tx, collection, before.id, before, { ...before.data, ...clean });
   }
 
-  private withDefaults(tx: Tx, fields: Record<string, Field>, data: Data): Data {
+  /**
+   * Fills in what was left out. A default of a record may use its other fields, to keep a value as it was at that moment,
+   * such as the price on the day of the order. A default of an input may use the record the action is on.
+   */
+  private withDefaults(tx: Tx, fields: Record<string, Field>, data: Data, on: { collection: string; id?: string } | null): Data {
     const out = { ...data };
-    const make = (params: Params) =>
-      scope({ blueprint: this.blueprint, params, now: tx.now, vars: { actor: actorVar(tx.actor) } });
+    const vars = { actor: actorVar(tx.actor), ...(on?.id ? { target: { kind: "row", collection: on.collection, id: on.id } as Var } : {}) };
+    const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, vars, ...(on ? { row: { collection: on.collection, alias: "r" } } : {}) });
+    const later: [string, Field, string][] = [];
+    const own = on && !on.id ? Object.keys(this.collection(on.collection).fields) : [];
     for (const [name, field] of Object.entries(fields)) {
       if (out[name] !== undefined || field.default === undefined) continue;
-      out[name] = isExpression(field.default)
-        ? fromSql(field, this.evaluate([field.default.slice(1)], make)[0])
-        : field.default;
+      if (!isExpression(field.default)) out[name] = field.default;
+      else later.push([name, field, field.default.slice(1)]);
     }
+    const words = (source: string) => new Set(source.replace(/'[^']*'|"[^"]*"/g, "").match(/[A-Za-z_]\w*/g));
+    const [plain, needy] = [later.filter(([, , e]) => !own.some((f) => words(e).has(f))), later.filter(([, , e]) => own.some((f) => words(e).has(f)))];
+    const record = on?.id ? { collection: on.collection, id: on.id } : undefined;
+    this.evaluate(plain.map(([, , e]) => e), make, record).forEach((value, i) => (out[plain[i]![0]] = fromSql(plain[i]![1], value)));
+    // One after another, so that one can use the one above it.
+    for (const [name, field, source] of needy) out[name] = fromSql(field, this.evaluate([source], make, { data: out, at: tx.now.toISOString(), by: tx.actor.id })[0]);
     return out;
   }
 
@@ -909,7 +922,7 @@ export class Shop {
     const grant = this.need(tx.actor, collection, "create");
     this.writable(tx.actor, collection, grant, data);
     const fields = this.collection(collection).fields;
-    const clean = this.checked(fields, this.withDefaults(tx, fields, data), look, "notCreated");
+    const clean = this.checked(fields, this.withDefaults(tx, fields, data, { collection }), look, "notCreated");
     this.put(tx, collection, id, null, clean);
     this.enforce(tx, collection, id, "create", grant);
     return id;
@@ -989,7 +1002,7 @@ export class Shop {
     const action = this.action(name);
     tx.subjects.add(name);
     const fields = action.input ?? {};
-    const input = this.checked(fields, this.withDefaults(tx, fields, given), { ...this.lookup(tx.actor), record: this.lookup(null).record! }, "badInput");
+    const input = this.checked(fields, this.withDefaults(tx, fields, given, action.on && id ? { collection: action.on, id } : null), { ...this.lookup(tx.actor), record: this.lookup(null).record! }, "badInput");
     const vars: Record<string, Var> = {
       actor: actorVar(tx.actor),
       input: { kind: "value", value: input, fields },
@@ -1058,7 +1071,7 @@ export class Shop {
     const set = step.set ?? {};
     if (step.create) {
       const fields = this.collection(step.create).fields;
-      const data = this.checked(fields, this.withDefaults(tx, fields, values(step.create, set)), look, "notCreated");
+      const data = this.checked(fields, this.withDefaults(tx, fields, values(step.create, set), { collection: step.create }), look, "notCreated");
       const id = newId(step.create.slice(0, 4).replace(/_/g, ""), tx.now.getTime());
       this.put(tx, step.create, id, null, data);
       if (step.as) name(step.as, step.create, id);
@@ -2768,7 +2781,8 @@ export class Shop {
       })),
       ...(rows.length > limit && !input.largest ? { next: rows[limit - 1]!.id } : {}),
       total: { count: total.n, bytes: total.bytes, unusedBytes: total.unused },
-      ...(left && Number(left.n) ? { moving: { count: left.n, bytes: left.bytes, ...(this.filesError ? { problem: this.filesError } : {}) } } : {}),
+      ...(left && Number(left.n) ? { moving: { count: left.n, bytes: left.bytes, } } : {}),
+      ...(all && this.filesError ? { problem: this.filesError } : {}),
     };
   }
 
@@ -2846,6 +2860,22 @@ export class Shop {
 
   // Where contents are. The one in use comes first. Set by whoever runs the shop, never by the blueprint.
   stores: string[] = [];
+  /** What is wrong with the settings of the file store. */
+  storeProblem: string | null = null;
+  /** A store that has a check, and has not passed it yet. Until then files stay where they were going. */
+  unproven: string | null = null;
+
+  /** Says where files go. The shop itself never talks to a store. */
+  useStores({ blobs, others = [], problem }: { blobs: { name: string; check?: unknown } | null; others?: { name: string }[]; problem?: string }) {
+    this.stores = [blobs, ...others].filter((b) => b !== null).map((b) => b.name);
+    this.storeProblem = problem ?? null;
+    this.unproven = blobs?.check && this.db.all("SELECT value FROM meta WHERE key = 'files_store'")[0]?.value !== blobs.name ? blobs.name : null;
+  }
+  proven(name: string) {
+    this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('files_store',?)", name);
+    this.unproven = null;
+  }
+
 
   private get elsewhere() {
     return `coalesce(store, '${OWN}') IN (${this.stores.slice(1).map((n) => `'${n.replace(/'/g, "''")}'`).join(",") || "NULL"})`;
@@ -2885,7 +2915,7 @@ export class Shop {
     return row ? (JSON.parse(String(row.value)) as { until: number; problem: string }) : null;
   }
   get filesError() {
-    return this.filesMeta?.problem ?? null;
+    return this.storeProblem ?? this.filesMeta?.problem ?? null;
   }
   filesRest() {
     return (this.filesMeta?.until ?? 0) > this.clock().getTime();
@@ -3016,7 +3046,7 @@ export class Shop {
     )[0];
     const due = this.db.all("SELECT min(due_at) at FROM files WHERE gone = 0")[0]?.at;
     const parts = this.db.all("SELECT min(at) at FROM uploads WHERE kind != 'move'")[0]?.at;
-    const files = this.goneFiles().length > 0 || this.misplaced() !== null;
+    const files = this.goneFiles().length > 0 || this.misplaced() !== null || this.unproven !== null;
     const times = [...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(files ? [Math.max(this.clock().getTime(), this.filesMeta?.until ?? 0)] : []), ...(parts ? [Date.parse(String(parts)) + UPLOAD_MS + 1000] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...(due ? [Date.parse(String(due)) + 1000] : [])];
     return times.length ? Math.min(...times) : null;
   }
@@ -3059,7 +3089,7 @@ export class Shop {
       for (const row of tables.blueprints ?? []) validate(JSON.parse(String(row.body)), this.plugins);
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
       this.db.all("UPDATE files SET store = ''");
-      this.db.all("DELETE FROM meta WHERE key = 'files_rest' OR key LIKE 'search:%'");
+      this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store') OR key LIKE 'search:%'");
       this.forget();
       if (!(tables.meta ?? []).some((r) => r.key === "format")) this.db.all("DELETE FROM meta WHERE key = 'format'");
       createCollections(this.db, this.blueprint);

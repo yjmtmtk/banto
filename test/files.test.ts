@@ -315,7 +315,7 @@ test("moving to another store: files are served all along, and an outage only de
   await s.tidy();
   broken = false;
   console.error = log;
-  assert.match(s.do(banto, "files", {}).moving.problem, /503 SlowDown/);
+  assert.match(s.do(banto, "files", {}).problem, /503 SlowDown/);
   assert.ok(!JSON.stringify(s.do(banto, "files", {})).includes("secret"));
   assert.equal(String((await s.http("GET", `/files/${small}`, "boss")).bytes), "small");
   assert.ok(s.shop.nextWake()! > s.clock.now.getTime());
@@ -332,7 +332,16 @@ test("moving to another store: files are served all along, and an outage only de
   await s.tidy();
   assert.ok((await s.http("GET", `/files/${begun.upload}`, "boss")).bytes.equals(film));
   assert.equal([...bucket.keys()].some((k) => k.includes(small)), false, "no version is left behind");
-  assert.throws(() => places(disk, { BANTO_FILES: '{"endpoint":"https://x","bucket":"b","key":"hush"}' }), (e: Error) => /keyId/.test(e.message) && !/hush/.test(e.message));
+  // A mistake in the settings never closes the shop, and never shows a value.
+  const wrong = places(disk, { BANTO_FILES: '{"endpoint":"https://x","bucket":"b","key":"hush"}' });
+  assert.equal(wrong.blobs, disk);
+  assert.equal(wrong.problem, "BANTO_FILES needs keyId");
+  assert.match(places(disk, { BANTO_FILES: "endpoint: hush" }).problem!, /must be JSON/);
+  assert.doesNotMatch(places(disk, { BANTO_FILES: '{ "key": hush }' }).problem!, /hush/);
+  // As a phone types it, and with the names the store shows.
+  const typed = places(disk, { BANTO_FILES: "{ “endpoint”: “s3.eu-central-003.backblazeb2.com”, “bucketName”: “b”, “keyID”: “x”, “applicationKey”: “y”, }" });
+  assert.equal(typed.problem, undefined);
+  assert.equal(typed.blobs!.name, "s3.eu-central-003.backblazeb2.com/b");
 });
 
 test("a link for sending files opens nothing else", async () => {

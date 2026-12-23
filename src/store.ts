@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 
 /**
  * A place for file contents: a folder on Node, R2 on Cloudflare, or any S3-compatible store.
@@ -17,6 +17,8 @@ export interface Blobs {
   part(id: string, token: string, n: number, body: Content, size: number, from: number): Promise<string>;
   finish(id: string, token: string, tags: string[]): Promise<void>;
   abort(id: string, token: string): Promise<void>;
+  /** Tries everything the shop needs, before the first file goes there. Throws what does not work. */
+  check?(): Promise<void>;
 }
 
 /** The place that comes with the platform. */
@@ -33,27 +35,52 @@ export interface S3Settings {
   prefix?: string;
 }
 
+export interface Places {
+  blobs: Blobs | null;
+  others: Blobs[];
+  /** What is wrong with the settings, without any of their values. */
+  problem?: string;
+}
+
 /**
  * Reads where files go from the settings of the server. Never from the blueprint: these are the credentials of whoever runs it.
  * BANTO_FILES is the store in use, BANTO_FILES_FROM one whose files should move here. Both are the JSON of S3Settings.
+ * A mistake here must not close the shop. It goes on with the place it has, and says what is wrong.
  */
-export function places(own: Blobs | null, env: Record<string, unknown>, sized?: Sized): { blobs: Blobs | null; others: Blobs[] } {
+export function places(own: Blobs | null, env: Record<string, unknown>, sized?: Sized): Places {
+  const problems: string[] = [];
   const [to, from] = ["BANTO_FILES", "BANTO_FILES_FROM"].map((name) => {
     const text = env[name];
     if (typeof text !== "string" || !text.trim()) return null;
-    let settings: S3Settings;
-    try {
-      settings = JSON.parse(text) as S3Settings;
-    } catch {
-      throw new Error(`${name} must be JSON`);
-    }
-    // The values stay out of the message, because it goes to a log.
-    const missing = (["endpoint", "bucket", "keyId", "key"] as const).filter((k) => typeof settings[k] !== "string" || !settings[k]);
-    if (missing.length || !URL.canParse(settings.endpoint)) throw new Error(`${name} needs ${missing.join(", ") || "a URL as endpoint"}`);
-    return s3(settings, sized);
+    const settings = readSettings(text);
+    if (typeof settings !== "string") return s3(settings, sized);
+    problems.push(`${name} ${settings}`);
+    return null;
   });
   const blobs = to ?? own;
-  return { blobs, others: [own, from].filter((b): b is Blobs => !!b && b !== blobs) };
+  return { blobs, others: [own, from].filter((b): b is Blobs => !!b && b !== blobs), ...(problems.length ? { problem: problems.join(". ") } : {}) };
+}
+
+/** Phones and word processors turn straight quotes into curly ones, and stores show their names in their own way. Both are read as meant. */
+function readSettings(text: string): S3Settings | string {
+  const plain = text.trim().replace(/[\u201c\u201d\u201e\u201f\uff02]/g, '"').replace(/[\u00a0\u3000]/g, " ").replace(/,\s*}/g, "}");
+  let given: Record<string, unknown>;
+  try {
+    given = JSON.parse(plain) as Record<string, unknown>;
+    if (!given || typeof given !== "object" || Array.isArray(given)) return "must be one JSON object in { }";
+  } catch {
+    return !plain.startsWith("{") || !plain.endsWith("}") ? "must be JSON that starts with { and ends with }" : "is not valid JSON. Each name and each value stands in double quotes, with a comma between them";
+  }
+  const names = { endpoint: ["endpoint"], bucket: ["bucket", "bucketname"], keyId: ["keyid", "accesskeyid", "applicationkeyid"], key: ["key", "applicationkey", "secretaccesskey"], region: ["region"], prefix: ["prefix"] };
+  const found = Object.fromEntries(Object.entries(names).flatMap(([name, known]) => {
+    const value = Object.entries(given).find(([k]) => known.includes(k.toLowerCase().replace(/[^a-z]/g, "")))?.[1];
+    return typeof value === "string" && value.trim() ? [[name, value.trim()]] : [];
+  })) as unknown as S3Settings;
+  const missing = (["endpoint", "bucket", "keyId", "key"] as const).filter((k) => !found[k]);
+  if (missing.length) return `needs ${missing.join(", ")}`;
+  if (!/^https?:\/\//i.test(found.endpoint)) found.endpoint = `https://${found.endpoint}`;
+  if (!URL.canParse(found.endpoint)) return "needs a URL as endpoint, such as https://s3.us-west-004.backblazeb2.com";
+  return found;
 }
 
 /** Makes a stream carry its length, or fail when it is not exactly that long. Cloudflare has its own way. */
@@ -83,7 +110,7 @@ export function s3(settings: S3Settings, sized: Sized = counted): Blobs {
   const folder = settings.prefix ? `${settings.prefix.replace(/^\/|\/$/g, "")}/` : "";
 
   async function send(method: string, id: string, options: { query?: Record<string, string>; headers?: Record<string, string>; body?: Content | string; size?: number } = {}): Promise<Response> {
-    const path = `${base.pathname.replace(/\/$/, "")}/${[settings.bucket, ...`${folder}${id}`.split("/")].map(escape).join("/")}`;
+    const path = `${base.pathname.replace(/\/$/, "")}/${[settings.bucket, ...(id ? `${folder}${id}`.split("/") : [])].map(escape).join("/")}`;
     const query = Object.entries(options.query ?? {}).map(([k, v]) => `${escape(k)}=${escape(v)}`).sort().join("&");
     const at = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
     const scope = `${at.slice(0, 8)}/${region}/s3/aws4_request`;
@@ -114,7 +141,7 @@ export function s3(settings: S3Settings, sized: Sized = counted): Blobs {
   }
   const tag = (response: Response) => response.headers.get("ETag") ?? "";
 
-  return {
+  const store: Blobs = {
     name: `${base.host}/${settings.bucket}${folder ? `/${folder.slice(0, -1)}` : ""}`,
     async put(id, body, type, size) {
       await done(await send("PUT", id, { body, size, headers: { "Content-Type": type } }));
@@ -158,5 +185,42 @@ export function s3(settings: S3Settings, sized: Sized = counted): Blobs {
       if (response.status !== 404) await done(response);
       else await response.body?.cancel();
     },
+    async check() {
+      const id = `check_${randomBytes(8).toString("hex")}`;
+      const step = async <T>(what: string, run: () => Promise<T>): Promise<T> => {
+        try {
+          return await run();
+        } catch (e) {
+          throw new Error(`${what} does not work: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      };
+      const bytes = async (content: Content | null) => new Uint8Array(await new Response(content as BodyInit).arrayBuffer());
+      const size = 5 * 1024 * 1024;
+      const big = new Uint8Array(size + 10).fill(7);
+      big.set([1, 2, 3, 4], size - 2);
+      await step("Writing", () => store.put(id, new TextEncoder().encode("0123456789"), "text/plain", 10));
+      try {
+        await step("Reading", async () => {
+          if (new TextDecoder().decode(await bytes(await store.get(id, { from: 2, to: 4 }))) !== "234") throw new Error("other content came back");
+        });
+        await step("Writing in parts", async () => {
+          const token = await store.begin(id, "text/plain");
+          const tags = [await store.part(id, token, 1, big.subarray(0, size), size, 0), await store.part(id, token, 2, big.subarray(size), 10, size)];
+          await store.finish(id, token, tags);
+          if (String(await bytes(await store.get(id, { from: size - 2, to: size + 1 }))) !== "1,2,3,4") throw new Error("other content came back");
+          await store.abort(id, await store.begin(id, "text/plain"));
+        });
+      } finally {
+        await step("Deleting", async () => {
+          await store.delete(id);
+          if (await store.get(id)) throw new Error("the file is still there");
+          // Not every store can list versions. Where it can, nothing may be left behind.
+          const left = await send("GET", "", { query: { versions: "", prefix: `${folder}${id}` } });
+          const text = await left.text();
+          if (left.ok && /<Version>|<DeleteMarker>/.test(text)) throw new Error("an earlier version is still there");
+        });
+      }
+    },
   };
+  return store;
 }

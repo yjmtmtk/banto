@@ -664,3 +664,27 @@ test("time to answer in the conversation: only the person's answers extend it, a
   assert.ok(t.do(banto, "apply", { patch: { session: null } }).asked);
   assert.ok(t.do(banto, "apply", { patch: { sessionMax: "3d" } }).asked);
 });
+
+test("a default can keep a value of that moment, and an input can start from the record", () => {
+  const s = open({
+    name: "x",
+    collections: {
+      products: { fields: { name: { type: "text" }, price: { type: "number" } } },
+      orders: { fields: {
+        product: { type: "ref", to: "products", required: true }, qty: { type: "number", default: 1 },
+        price: { type: "number", default: "=product.price", locked: true }, total: { type: "number", default: "=qty * price" }, refunded: { type: "number" },
+      } },
+    },
+    actions: { refund: { on: "orders", input: { amount: { type: "number", default: "=total" } }, steps: [{ set: { refunded: "=input.amount" } }] }, order: { input: { product: { type: "ref", to: "products", required: true } }, steps: [{ create: "orders", set: { product: "=input.product", qty: 3 } }] } },
+  });
+  const product = s.do(owner, "create", { collection: "products", data: { name: "皿", price: 500 } }).record.id;
+  const { record } = s.do(owner, "create", { collection: "orders", data: { product, qty: 2 } });
+  assert.deepEqual([record.price, record.total], [500, 1000]);
+  s.do(owner, "update", { collection: "products", id: product, data: { price: 900 } });
+  assert.equal(s.do(owner, "get", { collection: "orders", id: record.id }).record.price, 500);
+  assert.equal(s.do(owner, "refund", { id: record.id }).record.refunded, 1000);
+  const made = s.do(owner, "order", { product }).made;
+  assert.equal(s.do(owner, "find", { collection: "orders", where: "qty == 3" }).records[0].total, 2700);
+  assert.ok(made === undefined);
+  refuses("invalid", () => s.do(owner, "apply", { patch: { collections: { orders: { fields: { x: { type: "number", default: "=nothing" } } } } } }));
+});

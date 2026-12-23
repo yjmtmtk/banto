@@ -340,7 +340,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
   for (const [name, c] of Object.entries(bp.collections)) {
     const at = `collections.${name}`;
     for (const [f, field] of Object.entries(c.fields)) {
-      if (isExpression(field.default)) attempt(`${at}.fields.${f}.default`, field.default.slice(1), { vars: { actor: someone } });
+      if (isExpression(field.default)) attempt(`${at}.fields.${f}.default`, field.default.slice(1), { vars: { actor: someone }, ...row(name) });
       if (field.type === "rollup") {
         const via = bp.collections[field.from]!.fields[field.via];
         if (via?.type !== "ref" || via.to !== name || via.multiple)
@@ -364,7 +364,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     a.require?.forEach((r, i) => attempt(`${at}.require[${i}].check`, r.check, { vars, ...own }));
     if (typeof a.ask === "string") attempt(`${at}.ask`, a.ask, { vars, ...own });
     for (const [f, field] of Object.entries(a.input ?? {}))
-      if (isExpression(field.default)) attempt(`${at}.input.${f}.default`, field.default.slice(1), { vars: { actor: someone } });
+      if (isExpression(field.default)) attempt(`${at}.input.${f}.default`, field.default.slice(1), { vars: { actor: someone, ...(vars.target ? { target: vars.target } : {}) }, ...own });
     a.steps.forEach((step, i) => {
       const path = `${at}.steps[${i}]`;
       const local = { ...vars };

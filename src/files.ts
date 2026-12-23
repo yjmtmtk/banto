@@ -179,12 +179,18 @@ function slice(header: string | null, size: number): { from: number; to: number 
  * Moves files that are still in another store to the one in use, a little at a time.
  * A file is served from where it is until the copy is complete, so nobody notices.
  */
-export async function tidy({ shop, blobs, others = [] }: Backend, budget = 15_000) {
-  shop.stores = [blobs, ...others].filter((b) => b !== null).map((b) => b.name);
+export async function tidy(backend: Backend, budget = 15_000) {
+  const { shop, blobs, others = [] } = backend;
+  shop.useStores(backend);
   const place = (name: string) => [blobs, ...others].find((b) => b?.name === name);
   if (shop.filesRest()) return;
   const until = Date.now() + budget;
   try {
+    if (blobs?.check && shop.unproven === blobs.name) {
+      await blobs.check();
+      shop.proven(blobs.name);
+      shop.restFiles(null);
+    }
     for (const { id, store } of shop.goneFiles()) {
       await place(store)?.delete(id);
       shop.forgetFile(id);

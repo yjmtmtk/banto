@@ -4,7 +4,7 @@ import { PAGES, type Pages } from "./pages.ts";
 import { PLUGINS } from "./plugins.ts";
 import { Shop } from "./shop.ts";
 import type { Db, SqlRow } from "./sql.ts";
-import { type Blobs, type Content, OWN, places, type Sized } from "./store.ts";
+import { type Blobs, type Content, OWN, type Places, places, type Sized } from "./store.ts";
 
 interface Env {
   SHOP: DurableObjectNamespace<BantoShop>;
@@ -39,8 +39,7 @@ export class BantoShop extends DurableObject<Env> {
   /** Extend this class to give one Worker its own look. */
   protected readonly pages: Pages = PAGES;
   private readonly shop: Shop;
-  private readonly blobs: Blobs | null;
-  private readonly others: Blobs[];
+  private readonly places: Places;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -51,16 +50,15 @@ export class BantoShop extends DurableObject<Env> {
     };
     this.shop = new Shop(db, undefined, PLUGINS);
     const sized: Sized = (body, size) => body.pipeThrough(new FixedLengthStream(size));
-    const { blobs, others } = places(env.FILES ? bucket(env.FILES, sized) : null, env as unknown as Record<string, unknown>, sized);
-    this.blobs = blobs;
-    this.others = others;
+    const found = places(env.FILES ? bucket(env.FILES, sized) : null, env as unknown as Record<string, unknown>, sized);
+    this.places = found;
+    this.shop.useStores(found);
   }
 
   override async fetch(request: Request): Promise<Response> {
     const response = await handle(request, {
       shop: this.shop,
-      blobs: this.blobs,
-      others: this.others,
+      ...this.places,
       pages: this.pages,
       origin: request.headers.get("CF-Connecting-IP") ?? "",
       ...(this.env.BANTO_SETUP ? { setup: this.env.BANTO_SETUP } : {}),
@@ -71,7 +69,7 @@ export class BantoShop extends DurableObject<Env> {
 
   /** Sends messages and runs jobs. Wakes only when needed, so an idle shop costs nothing. */
   override async alarm() {
-    await work({ shop: this.shop, blobs: this.blobs, others: this.others }, this.env as unknown as Record<string, string>);
+    await work({ shop: this.shop, ...this.places }, this.env as unknown as Record<string, string>);
     await this.wake();
   }
 

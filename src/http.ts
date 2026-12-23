@@ -9,7 +9,7 @@ import { PAGES, type Pages } from "./pages.ts";
 import { handlePreview } from "./preview.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
 import { PUBLIC, type Shop } from "./shop.ts";
-import type { Blobs } from "./store.ts";
+import { type Blobs, OWN } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
 
 export interface Backend {
@@ -18,6 +18,8 @@ export interface Backend {
   blobs: Blobs | null;
   /** Other stores that still hold files. Their files move to blobs, bit by bit. */
   others?: Blobs[];
+  /** What is wrong with the settings of the store. */
+  problem?: string;
   /** What visitors' writes are counted by. Only whoever runs it knows whether to trust a value set by a proxy. */
   origin?: string;
   /** A secret to open a new shop from afar, once. */
@@ -120,7 +122,15 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
   }
 }
 
-async function route(request: Request, url: URL, backend: Backend): Promise<Response> {
+/** Until a new store has passed its check, files go on to the place the platform gives. */
+function settled(backend: Backend): Backend {
+  const { shop, blobs, others = [] } = backend;
+  const own = others.find((b) => b.name === OWN);
+  return blobs && own && shop.unproven === blobs.name ? { ...backend, blobs: own, others: [blobs, ...others.filter((b) => b !== own)] } : backend;
+}
+
+async function route(request: Request, url: URL, given: Backend): Promise<Response> {
+  const backend = settled(given);
   const { shop, blobs, origin, setup, pages = PAGES } = backend;
   const path = url.pathname;
   const lang = request.headers.get("Accept-Language");
@@ -133,7 +143,8 @@ async function route(request: Request, url: URL, backend: Backend): Promise<Resp
     }
   if (path === "/" && request.method === "GET")
     return new Response(`${shop.blueprint.name}\n\nThis is a Banto shop. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
-  if (path === "/health") return json({ ok: true });
+  // Whoever sets the shop up can see here whether their file store works. Nothing about it that is secret.
+  if (path === "/health") return json({ ok: true, ...(shop.unproven || shop.filesError ? { files: shop.filesError ?? "checking the store" } : {}) });
   const preview = await handlePreview(request, url, backend, visitor, () => readJson(request, JSON_MAX), json);
   if (preview) return preview;
 
@@ -208,7 +219,8 @@ async function route(request: Request, url: URL, backend: Backend): Promise<Resp
 }
 
 /** Sends queued messages and clears files that can go. Whoever runs the shop calls it regularly. */
-export async function work({ shop, blobs, others = [] }: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
+export async function work(backend: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
+  const { shop } = backend;
   shop.tick();
   await Promise.all(
     shop.dueMessages().map(async (message) => {
@@ -232,7 +244,7 @@ export async function work({ shop, blobs, others = [] }: Backend, secrets: Recor
       shop.settleMessage(message.id, message.attempts, error);
     }),
   );
-  await tidy({ shop, blobs, others });
+  await tidy(backend);
 }
 
 async function sign(secret: string, text: string) {

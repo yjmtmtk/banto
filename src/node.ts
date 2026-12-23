@@ -138,7 +138,10 @@ export function openLocal(folder: string, create = false, plugins: readonly AnyP
   chmodSync(path, 0o600);
   const shop = new Shop(db, undefined, plugins);
   if (!shop.isOpen) writeFileSync(join(home, "keys.json"), `${JSON.stringify(shop.open(), null, 2)}\n`, { mode: 0o600 });
-  return { folder, shop, ...(places(fileBlobs(join(home, "files")), process.env) as { blobs: Blobs; others: Blobs[] }), created, close: () => db.close() };
+  const found = places(fileBlobs(join(home, "files")), process.env);
+  if (found.problem) console.error(`${found.problem}. Files stay in ${join(home, "files")} until this is right.`);
+  shop.useStores(found);
+  return { folder, shop, ...found, blobs: found.blobs!, created, close: () => db.close() };
 }
 
 export function localKeys(folder: string): { owner: string; banto: string; invite: string } {
