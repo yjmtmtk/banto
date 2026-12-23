@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.9.0
+
+2026-12-24
+
+- The owner and banto can try a write as someone else: `create`, `update`, `delete`, `restore` and every action take `as` with the id of a member, or `public`. It only tries, never saves, and says what they would hear.
+- A step of an action can repeat over the records that match: `"each": { "from": "members", "where": "active" }`. A month's bills for everyone are one action.
+- `approver` beside `ask` names who alone may approve a request, such as the head of whoever asks. The owner always can. Nobody approves their own.
+
 ## 0.8.23
 
 2026-12-24
