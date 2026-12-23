@@ -400,3 +400,25 @@ test("what was due while nothing ran is done in the order it was due", () => {
   assert.deepEqual(run(["11T09:30", "13T09:30"]), on);
   assert.deepEqual(run(["13T09:30"]), ["bill 1000", "bill 1200", "bill 1200"].concat(run(["13T09:30"]).filter((b: string) => b.startsWith("count"))));
 });
+
+test("when: the answer shows the record as it ends up, and the news tell what is new", () => {
+  const s = open({
+    name: "x",
+    collections: { sales: { fields: { grade: { type: "text" }, price: { type: "number", locked: true }, ten: { type: "formula", expr: "price * 10" } } } },
+    actions: {
+      priced: { on: "sales", steps: [{ set: { price: "=if(grade == 'A', 96, 73)" } }] },
+      regrade: { on: "sales", input: { to: { type: "text" } }, steps: [{ set: { grade: "=input.to" } }], answer: { price: "=target.price" } },
+    },
+    when: { price: { on: ["sales.create", "sales.update"], run: "priced" } },
+  });
+  const made = s.do(owner, "create", { collection: "sales", data: { grade: "A" } }).record;
+  assert.deepEqual([made.price, made.ten], [96, 960]);
+  const news = s.do(as("banto", "banto", "agent"), "catch_up", {}).changes.filter((c: any) => c.collection === "sales");
+  assert.deepEqual(news.map((c: any) => c.records), [[{ id: made.id, title: "A", new: true }]]);
+  const changed = s.do(owner, "update", { collection: "sales", id: made.id, data: { grade: "B" } }).record;
+  assert.deepEqual([changed.price, changed.version], [73, s.do(owner, "get", { collection: "sales", id: made.id }).record.version]);
+  const ran = s.do(owner, "regrade", { id: made.id, to: "A" });
+  assert.deepEqual([ran.record.price, ran.answer.price], [96, 96]);
+  const gone = s.do(owner, "delete", { collection: "sales", id: made.id });
+  assert.equal("record" in gone, false);
+});

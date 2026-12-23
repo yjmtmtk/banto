@@ -20,7 +20,16 @@ const english = voice("en");
 const typeName = (field: Field, { t }: Voice) => t(`type_${field.type}` as keyof Messages);
 const length = (text: string) => [...text].length;
 
-function one(field: Field, value: unknown, look: Lookup, path: string, out: Problem[]): unknown {
+/** A form can only send text. A number or a yes written in full means the same, and anything else is refused as before. */
+const meant = (field: Field, value: unknown) => {
+  if (typeof value !== "string") return value;
+  if (field.type === "number" && /^-?\d{1,15}(\.\d{1,10})?$/.test(value)) return Number(value);
+  if (field.type === "boolean" && (value === "true" || value === "false")) return value === "true";
+  return value;
+};
+
+function one(field: Field, given: unknown, look: Lookup, path: string, out: Problem[]): unknown {
+  const value = meant(field, given);
   const speak = look.speak ?? english;
   const { t } = speak;
   const bad = (message: string) => {

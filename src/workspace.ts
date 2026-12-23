@@ -104,6 +104,8 @@ interface Tx {
   /** Whom it tells what, for a preview. */
   told?: Data[];
   ran?: { names: Set<string>; done: Set<string>; from: number };
+  /** The part of the answer that shows records, read once more when something was set off. */
+  again?: () => Data;
   /** Nothing is set off: an undo takes back what was, and an import brings in what already exists. */
   quiet?: boolean;
   /** Changes that are not records (blueprint, members). The journal keeps a summary. */
@@ -774,8 +776,7 @@ export class Workspace {
     try {
       return this.db.tx(() => {
         const tx = this.begin(actor, op, options.reason, approver);
-        const result = fn(tx);
-        const around = this.settle(tx);
+        const { result, around } = this.concluded(tx, fn(tx));
         if (options.preview) {
           tx.answer = result.answer as Data | undefined;
           tx.around = { places: around, after: this.totalsOf(actor, around) };
@@ -1155,8 +1156,18 @@ export class Workspace {
     const [plain, needy] = [later.filter(([, , e]) => !own.some((f) => words(e).has(f))), later.filter(([, , e]) => own.some((f) => words(e).has(f)))];
     const record = on?.id ? { collection: on.collection, id: on.id } : undefined;
     this.evaluate(plain.map(([, , e]) => e), make, record).forEach((value, i) => (out[plain[i]![0]] = made(plain[i]![1], value)));
-    // One after another, so that one can use the one above it.
-    for (const [name, field, source] of needy) out[name] = made(field, this.evaluate([source], make, { data: out, at: tx.now.toISOString(), by: tx.actor.id })[0]);
+    // One after another, and first the ones that others use, wherever they stand in the blueprint.
+    const line: typeof needy = [];
+    const met = new Set<string>();
+    const visit = (one: (typeof needy)[number]) => {
+      if (met.has(one[0])) return;
+      met.add(one[0]);
+      const used = words(one[2]);
+      for (const other of needy) if (used.has(other[0])) visit(other);
+      line.push(one);
+    };
+    needy.forEach(visit);
+    for (const [name, field, source] of line) out[name] = made(field, this.evaluate([source], make, { data: out, at: tx.now.toISOString(), by: tx.actor.id })[0]);
     return out;
   }
 
@@ -1214,12 +1225,27 @@ export class Workspace {
     return this.visible(actor, collection, id) ?? { id };
   }
 
+  /** The same as the answer of a write. What the change sets off can still change the record, and the answer shows how it ends up. */
+  private showing(tx: Tx, collection: string, id: string): { record: Record_ } {
+    const read = () => ({ record: this.after(tx.actor, collection, id) });
+    tx.again = read;
+    return read();
+  }
+
+  /** Closes a write, with what it set off, and gives the answer as things are then. */
+  private concluded(tx: Tx, first: Data) {
+    // What is set off runs actions too, and theirs is not the answer.
+    const again = tx.again;
+    const around = this.settle(tx);
+    return { result: again && tx.ran?.names.size ? { ...first, ...again() } : first, around };
+  }
+
   create(actor: Actor, input: Data, options: WriteOptions) {
     const { collection, data, records } = input as { collection: string; data?: Data; records?: Data[] };
     if (!data === !records) fail("invalid", "Send either data or records");
     if (records && (!records.length || records.length > PAGE_MAX)) fail("invalid", `records takes 1 to ${PAGE_MAX} items`);
     return this.write(actor, "create", input, options, (tx) => {
-      if (data) return { record: this.after(actor, collection, this.createOne(tx, collection, data)) };
+      if (data) return this.showing(tx, collection, this.createOne(tx, collection, data));
       const look = this.lookup(actor);
       const ids = this.each(records!, (r) => this.createOne(tx, collection, r, look));
       return { created: ids.length, ids };
@@ -1261,7 +1287,7 @@ export class Workspace {
     if (!records === !id || !id !== !input.data) fail("invalid", "Send either id and data, or records");
     return this.write(actor, "update", input, options, (tx) => {
       const ids = this.change(tx, "update", input);
-      return records ? { updated: ids.length } : { record: this.after(actor, collection, id!) };
+      return records ? { updated: ids.length } : this.showing(tx, collection, id!);
     });
   }
 
@@ -1371,13 +1397,16 @@ export class Workspace {
         });
       }
     });
-    const answer = action.answer && this.answerOf(action.answer, make(), record, vars, on);
+    const shown = (): Data => {
+      const answer = action.answer && this.answerOf(action.answer, make(), record, vars, on);
+      return { ...(record ? { record: this.after(tx.actor, record.collection, record.id) } : {}), ...(answer ? { answer } : {}) };
+    };
+    tx.again = shown;
     tx.events.push({ event: `run.${name}`, ...(record ? { collection: record.collection, record: record.id } : {}) });
     return {
       done: name,
-      ...(record ? { record: this.after(tx.actor, record.collection, record.id) } : {}),
+      ...shown(),
       ...(Object.keys(made).length ? { made } : {}),
-      ...(answer ? { answer } : {}),
       ...(told.length && this.runsWorkspace(tx.actor) ? { told } : {}),
     };
   }
@@ -1413,6 +1442,11 @@ export class Workspace {
     return Array.from({ length: count }, (_, i) => ({ date: new Date(a + i * DAY).toISOString().slice(0, 10), number: i + 1 }));
   }
 
+  /** In the order asked for, then the oldest first. */
+  private orderBy(sort: string | undefined, s: Scope): string {
+    return [...sorted(sort).map((k) => `${compile(k.replace(/^-/, ""), s)}${k.startsWith("-") ? " DESC" : ""}`), "r.created_at", "r.id"].join(", ");
+  }
+
   private step(
     tx: Tx, step: Step, index: number, target: { collection: string; id: string } | undefined,
     make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope,
@@ -1446,8 +1480,10 @@ export class Workspace {
     }
     if (step.find) {
       const params = new Params();
-      const where = compile(step.where!, { ...make(extra, step.find)(params), few: this.few });
-      const there = this.query(`SELECT r.id FROM ${table(step.find)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY r.created_at, r.id LIMIT 1`, params)[0];
+      const s = make(extra, step.find)(params);
+      const where = compile(step.where!, { ...s, few: this.few });
+      const order = this.orderBy(this.collection(step.find).sort, s);
+      const there = this.query(`SELECT r.id FROM ${table(step.find)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${order} LIMIT 1`, params)[0];
       if (!there && step.message) fail("refused", step.message, `No record in ${step.find} where ${step.where}`);
       return name(step.as!, step.find, there ? String(there.id) : null);
     }
@@ -1484,7 +1520,7 @@ export class Workspace {
       const params = new Params();
       const s = make(extra, from)(params);
       const shown = isExpression(line) ? compile(line.slice(1), s) : params.add(line);
-      const order = [...sorted(sort).map((k) => `${compile(k.replace(/^-/, ""), s)}${k.startsWith("-") ? " DESC" : ""}`), "r.created_at", "r.id"].join(", ");
+      const order = this.orderBy(sort, s);
       const rows = this.query(`SELECT r.id AS id, ${shown} AS line, count(*) OVER () AS n FROM ${table(from)} r WHERE r.deleted_at IS NULL AND (${compile(where, { ...s, few: this.few })}) ORDER BY ${order} LIMIT ${LINES_MAX}`, params);
       // Nothing on the list is nothing to tell.
       if (!rows.length) return [];
@@ -1866,7 +1902,9 @@ export class Workspace {
     };
     const start = input.from === undefined ? (daily ? localDate(now, this.zone) : now.toISOString()) : read(input.from, "from");
     // A day without a time includes that day.
-    const end = !daily && isDate(String(input.to)) ? new Date(Date.parse(read(input.to, "to")) + DAY).toISOString() : read(input.to, "to");
+    const until = read(input.to, "to");
+    const through = isDate(String(input.to)) ? new Date(Date.parse(until) + DAY).toISOString() : until;
+    const end = daily ? through.slice(0, 10) : through;
     const [first, last] = [timeOf(start), timeOf(end)];
     if (!(last > first)) fail("invalid", "to must be after from");
     const days = actor.kind === "public" ? FREE_DAYS / 4 : FREE_DAYS;
@@ -2238,8 +2276,7 @@ export class Workspace {
       return this.db.tx(() => {
         const as = ask.actor.kind === "system" ? SYSTEM_ACTOR : this.asNow(ask.actor) ?? fail("refused", "The one who asked is no longer a member of this workspace");
         const tx: Tx = { ...this.begin(as, ask.op, ask.reason, actor.id), proof };
-        const result = this.replay(tx, ask);
-        this.settle(tx);
+        const { result } = this.concluded(tx, this.replay(tx, ask));
         this.assertSame(ask, tx);
         this.commit(tx);
         // A new key is shown to the approver once, and never kept where the AI that asked could read it.
@@ -2427,7 +2464,7 @@ export class Workspace {
       `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session')
         AND tx NOT IN (SELECT tx FROM imports UNION SELECT other FROM imports WHERE other IS NOT NULL) ORDER BY seq DESC LIMIT ${PAGE_MAX}`, seq, end, work);
     const keeper = this.runsWorkspace(actor);
-    const lines = new Map<string, Data & { records?: Data[]; count?: number }>();
+    const lines = new Map<string, Data & { records?: Data[]; seen?: Map<unknown, Data> }>();
     let setup = false;
     for (const r of rows) {
       const collection = r.collection as string | null;
@@ -2446,11 +2483,20 @@ export class Workspace {
       if (b && a && !fields.length) continue;
       const reason = keeper || (this.role(actor)?.journal && !this.hides(readable, b ?? null, a ?? null)) ? r.reason : null;
       const key = JSON.stringify([by, via, op, collection, reason]);
-      const line = lines.get(key) ?? { at: r.at, by, ...(via ? { via } : {}), op, ...(reason ? { reason: String(reason).slice(0, 200) } : {}), collection, records: [], count: 0 };
+      const line = lines.get(key) ?? { at: r.at, by, ...(via ? { via } : {}), op, ...(reason ? { reason: String(reason).slice(0, 200) } : {}), collection, records: [], seen: new Map<unknown, Data>() };
       const name = this.titleFor(actor, collection, a ?? b ?? {});
-      if (!line.records!.some((x) => x.id === r.record)) {
-        line.count!++;
-        if (line.records!.length < 3) line.records!.push({ id: r.record, ...(name ? { title: name } : {}), ...(!b ? { new: true } : !a ? { deleted: true } : { fields }) });
+      const known = line.seen!.get(r.record);
+      if (!known) {
+        const entry = { id: r.record, ...(name ? { title: name } : {}), ...(!b ? { new: true } : !a ? { deleted: true } : { fields }) };
+        line.seen!.set(r.record, entry);
+        if (line.records!.length < 3) line.records!.push(entry);
+      } else if (known.fields) {
+        // An action can go on with a record that was just made or changed. The rows come newest first.
+        if (b) known.fields = [...new Set([...fields, ...(known.fields as string[])])];
+        else {
+          delete known.fields;
+          known.new = true;
+        }
       }
       lines.set(key, line);
     }
@@ -2461,7 +2507,7 @@ export class Workspace {
       if (!grant || grant.where) continue;
       lines.set(job.id, { at: job.finishedAt, by: job.actor.id, ...(job.actor.app ? { via: job.actor.app } : {}), op: job.kind === "undo" ? "undo" : "import_csv", ...(job.reason && keeper ? { reason: job.reason } : {}), collection: job.collection, records: [], count: job.counts.created + job.counts.updated });
     }
-    const all = [...lines.values()].map(({ count, ...line }) => ({ ...line, ...(count && count > line.records!.length ? { count } : {}) }));
+    const all = [...lines.values()].map(({ seen, ...line }) => ({ ...line, ...(seen && seen.size > line.records!.length ? { count: seen.size } : {}) }));
     const decided = this.db.all("SELECT id FROM asks WHERE decided_at > ? AND json_extract(actor,'$.connection') = ? AND proof IS NOT 'chat' ORDER BY id DESC LIMIT 5", from, connection)
       .map((r) => this.readAsk(String(r.id))!)
       .map((ask) => ({ id: ask.id, request: this.opName(ask.op), state: ask.state, ...(ask.note ? { note: ask.note } : {}) }));
@@ -2753,7 +2799,7 @@ export class Workspace {
       ...(kept.length ? { kept, note: "The fields in kept stay as they are now, because only an action or someone else may change them." } : {}),
       ...(lost.length ? { lost } : {}),
     };
-    return { record: this.after(tx.actor, collection, id), restored: version, changed: Object.keys(changes), ...tx.more };
+    return { ...this.showing(tx, collection, id), restored: version, changed: Object.keys(changes), ...tx.more };
   }
 
   // ---- Prepared changes ----
@@ -3285,8 +3331,10 @@ export class Workspace {
     return [...open, ...changes.flatMap(({ kind, path }) => {
       const [, collection, field] = /^collections\.(\w+)\.fields\.(\w+)$/.exec(path) ?? [];
       if (kind !== "add" || !field || next.collections[collection!]!.fields[field]!.default === undefined || !this.blueprint.collections[collection!]) return [];
-      const count = Number(this.db.all(`SELECT count(*) n FROM ${table(collection!)} WHERE deleted_at IS NULL`)[0]!.n);
-      return count ? [`The default of ${collection}.${field} is only for new records. ${count} that exist are empty there. If they should have a value, fill them with update.`] : [];
+      const { locked } = next.collections[collection!]!.fields[field]!;
+      // A field that was there before and was taken out still has what it held.
+      const count = Number(this.db.all(`SELECT count(*) n FROM ${table(collection!)} WHERE deleted_at IS NULL AND data->>'$.${field}' IS NULL`)[0]!.n);
+      return count ? [`The default of ${collection}.${field} is only for new records. ${count} that exist are empty there. If they should have a value, ${locked ? "an action has to set it, because the field is locked" : "fill them with update"}.`] : [];
     })];
   }
 

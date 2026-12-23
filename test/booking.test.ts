@@ -106,10 +106,10 @@ test("free times come from the same rule, and tell nobody who is there", () => {
   s.add("stays", { kind, from: "2027-05-03", to: "2027-05-04" });
   s.add("stays", { kind: single, from: "2027-05-01", to: "2027-05-08" });
   const free = (input: Data, who = PUBLIC) => s.do(who, "free_time", { collection: "stays", from: "2027-05-01", to: "2027-05-08", ...input });
-  assert.deepEqual(free({ by: { kind } }).free.map((f: Data) => [f.from, f.to, f.left]), [["2027-05-01", "2027-05-03", 1], ["2027-05-04", "2027-05-08", 1]]);
-  assert.deepEqual(free({ by: { kind }, amount: 3 }).free.map((f: Data) => [f.from, f.to]), [["2027-05-01", "2027-05-02"], ["2027-05-05", "2027-05-08"]]);
+  assert.deepEqual(free({ by: { kind } }).free.map((f: Data) => [f.from, f.to, f.left]), [["2027-05-01", "2027-05-03", 1], ["2027-05-04", "2027-05-09", 1]]);
+  assert.deepEqual(free({ by: { kind }, amount: 3 }).free.map((f: Data) => [f.from, f.to]), [["2027-05-01", "2027-05-02"], ["2027-05-05", "2027-05-09"]]);
   assert.deepEqual(free({ by: { kind }, length: "4d" }).free.length, 1);
-  assert.deepEqual(free({}).free.map((f: Data) => f.name), ["和室", "和室"]);
+  assert.deepEqual(free({}).free.map((f: Data) => f.name), ["和室", "和室", "一人部屋"]);
   assert.deepEqual(free({ where: "beds == 1", to: "2027-05-10" }).free.map((f: Data) => [f.name, f.from]), [["一人部屋", "2027-05-08"]]);
 
   const staff = [s.add("staff", { name: "A" }), s.add("staff", { name: "B" })];

@@ -551,7 +551,7 @@ export function compile(source: string, s: Scope): string {
   function emit(n: Node): string {
     const sql = write(n);
     if (s.guard && s.state.lookups > (s.lookups ?? Infinity)) return broken(source.slice(0, 80), "it follows too many references or sums", "Ask for less at once.");
-    if (sql.length > MAX_SQL || (n.t === "path" && (s.state.size += sql.length) > MAX_SQL_ALL)) return broken(source.slice(0, 80), "it is too large to compute", "Split it, or keep a part of it in a field of its own.");
+    if (sql.length > MAX_SQL || (n.t === "path" && (s.state.size += sql.length) > MAX_SQL_ALL)) return broken(source.slice(0, 80), "it is too large to compute", "What a formula uses is written out in full each time it is named, so parts kept in other formulas do not make it smaller. Name each other formula once, or keep a part in a stored field that an action sets.");
     return sql;
   }
 

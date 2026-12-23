@@ -62,8 +62,8 @@ test("HTTP: keys, what is public, GET and POST", async () => {
   assert.equal((await post("/api/book", "{}", undefined, { "Content-Type": "text/plain" })).status, 422);
   assert.equal((await post("/api/book", { session, name: "x".repeat(3 * 1024 * 1024), seats: 1 })).status, 413);
   assert.equal((await post("/api/toString", {}, keys.owner)).status, 404);
-  assert.equal((await post("/api/book", { session, name: "山田", seats: "2" })).status, 422);
-  const booked = await post("/api/book", { session, name: "山田", seats: 2 });
+  assert.equal((await post("/api/book", { session, name: "山田", seats: "two" })).status, 422);
+  const booked = await post("/api/book", { session, name: "山田", seats: "2" });
   assert.equal(booked.status, 200);
   assert.equal("record" in booked.body, false);
 });

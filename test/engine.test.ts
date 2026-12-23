@@ -991,3 +991,42 @@ test("a step left out leaves its name empty, and dates do not take a minus", () 
   for (const bad of ["e - s", "s + 3", "today() - date(s)", "coalesce(e, now()) - s", "createdAt * 1"]) refuses("invalid", formula(bad));
   for (const good of ["days(s, e) * 24", "t - 1", "e > s", "days(s, e) - t"]) formula(good)();
 });
+
+test("defaults are worked out in the order they need each other", () => {
+  const fields: Data = { code: { type: "text", default: "='A' & no" }, no: { type: "number", default: "=base + 1" }, base: { type: "number", default: "=given * 2" }, given: { type: "number" } };
+  for (const names of [["given", "base", "no", "code"], ["code", "no", "base", "given"], ["no", "code", "given", "base"]]) {
+    const s = open({ name: "x", collections: { c: { fields: Object.fromEntries(names.map((n) => [n, fields[n]])) } } });
+    assert.equal(s.do(owner, "create", { collection: "c", data: { given: 5 } }).record.code, "A11", names.join());
+  }
+});
+
+test("find in a step goes by the usual order of the collection", () => {
+  const s = open({
+    name: "x",
+    collections: { prices: { sort: "-since", fields: { since: { type: "date" }, price: { type: "number" } } }, sales: { fields: { day: { type: "date" }, price: { type: "number" } } } },
+    actions: { sell: { input: { day: { type: "date" } }, steps: [{ find: "prices", where: "since <= input.day", as: "p" }, { create: "sales", set: { day: "=input.day", price: "=p.price" }, as: "sale" }] } },
+  });
+  s.do(owner, "create", { collection: "prices", records: [{ since: "2027-09-01", price: 136 }, { since: "2027-09-16", price: 144 }] });
+  assert.equal(s.do(owner, "sell", { day: "2027-09-20" }).tx !== undefined && s.do(owner, "find", { collection: "sales" }).records[0].price, 144);
+});
+
+test("the order of fields can change, and what is said about empty fields is true", () => {
+  const s = open({ name: "x", collections: { c: { fields: { name: { type: "text" }, code: { type: "text" } } } } });
+  const apply = (fields: Data) => s.do(owner, "apply", { blueprint: { name: "x", collections: { c: { fields } } } });
+  s.do(owner, "create", { collection: "c", data: { name: "a", code: "K1" } });
+  assert.deepEqual(apply({ code: { type: "text" }, name: { type: "text" } }).changes, [{ path: "collections.c.fields", kind: "change", careful: false }]);
+  assert.deepEqual(Object.keys(s.workspace.blueprint.collections.c!.fields), ["code", "name"]);
+  apply({ name: { type: "text" } });
+  const back = { name: { type: "text" }, code: { type: "text", default: "=name" } };
+  assert.equal(apply(back).notes, undefined);
+  assert.match(apply({ ...back, held: { type: "boolean", default: false, locked: true } }).notes[0], /1 that exist are empty there.*an action has to set it/);
+});
+
+test("a number or a yes that a form sent as text is taken for what it is", () => {
+  const s = open({ name: "x", collections: { c: { fields: { n: { type: "number", max: 9 }, yes: { type: "boolean" }, t: { type: "text" } } } } });
+  const add = (data: Data) => s.do(owner, "create", { collection: "c", data }).record;
+  const made = add({ n: "3", yes: "true", t: "5" });
+  assert.deepEqual([made.n, made.yes, made.t], [3, true, "5"]);
+  for (const n of ["3 pieces", "1,000", "0x3", "", "10"]) refuses("invalid", () => add({ n }));
+  refuses("invalid", () => add({ yes: "yes" }));
+});

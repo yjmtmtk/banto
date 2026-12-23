@@ -861,9 +861,8 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
       const path = `${at}.${name}`;
       if (!(name in a)) changes.push({ path, kind: "add", careful: careful("add", name, undefined, b[name]) || misled(path, name, a, b) });
       else if (!(name in b)) changes.push({ path, kind: "remove", careful: careful("remove", name, a[name], undefined) });
-      else if (same(a[name], b[name])) continue;
       else if (inner) inner(name, path, a[name] as Data, b[name] as Data);
-      else {
+      else if (!same(a[name], b[name])) {
         const wordsOnly = same(words(a[name] as Data), words(b[name] as Data));
         changes.push({ path, kind: "change", careful: (!wordsOnly && careful("change", name, a[name], b[name])) || misled(path, name, a, b) });
       }
@@ -901,6 +900,9 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
       // A choice more in a stored field shows nothing by itself. A new formula does.
       kind !== "add" && !same(plain(old), plain(now)) && guard.shows.has(`${collection}.${field}`) && (isComputed(old as Field) || !now || (old as Field).type !== (now as Field).type) ||
       kind !== "add" && guard.fields.has(`${collection}.${field}`) && !!(old as Field).locked && !(now as Field | undefined)?.locked);
+    // The order decides which field names a record, and in what order people read it.
+    const order = (these: unknown, those: unknown) => Object.keys(these as Data).filter((f) => Object.hasOwn(those as Data, f)).join();
+    if (order(a.fields, b.fields) !== order(b.fields, a.fields)) changes.push({ path: `${path}.fields`, kind: "change", careful: false });
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!same(a[key], b[key]))
