@@ -346,6 +346,19 @@ test("whatever comes out to someone and however a field gets into it, one they m
   assert.deepEqual([rules("n < room.secret"), rules("n >= 0", "from <= to"), rules("empty(room.name) or n > 1", "n >= 0"), rules("vip or empty(vip)")].map(change), [true, false, false, false]);
   assert.deepEqual([find("name == 'A' and secret > input.q"), find("name == 'A' and secret > 5"), find("name == input.q")].map(change), [true, false, false]);
 
+  // Someone who writes a field chooses what is compared as well, and whoever sees every booking may ask when something is free.
+  const member = made({ name: "x", collections: {
+    rooms: { fields: { secret: { type: "number" } } },
+    emp: { fields: { name: { type: "text" }, n: { type: "number" }, half: formula("n * 1"), salary: { type: "number" }, room: { type: "ref", to: "rooms" }, from: { type: "date" }, to: { type: "date" }, hired: { type: "date" }, left: { type: "date" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", message: "No" }] },
+    stays: { fields: { room: { type: "ref", to: "rooms" }, from: { type: "date" }, to: { type: "date" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", message: "No" }] } },
+    actions: { look: { on: "emp", steps: [{ find: "emp", as: "x", where: "name == 'A'", message: "No" }] } },
+    roles: { staff: { can: { emp: { read: { fields: ["name", "n", "from", "to"] }, free: true, update: { fields: ["n"] } }, stays: "read" }, run: { look: true } } } });
+  const says = (patch: Data) => !!member.do(banto, "plan", { patch }).needsApproval;
+  assert.deepEqual([{ require: [{ check: "n < salary", message: "No" }] }, { steps: [{ find: "emp", as: "x", where: "salary > n", message: "No" }] }, { require: [{ check: "salary > 0", message: "No" }] }].map((look) => says({ actions: { look } })), [true, true, false]);
+  assert.deepEqual(["coalesce(half, 0) < salary", "from <= to", "salary > 0"].map((check) => says({ collections: { emp: { rules: [{ check, message: "No" }] } } })), [true, false, false]);
+  assert.deepEqual([{ from: "hired", to: "left" }, { from: "from", to: "to", max: 2 }].map((o) => says({ collections: { emp: { noOverlap: [{ by: ["room"], message: "No", ...o }] } } })), [true, false]);
+  assert.ok(says({ collections: { stays: { noOverlap: [{ by: ["room"], from: "from", to: "to", max: "room.secret", message: "No" }] } } }));
+
   // Agreeing to one field is not agreeing to a second one beside it. Many together would give the value.
   const wide = made({ name: "x", collections: { teams: { fields: { name: { type: "text" }, rich: { type: "rollup", from: "staff", via: "team", op: "count", where: "pay > 5000" } } }, staff: { fields: { team: { type: "ref", to: "teams" }, pay: { type: "number" } } } },
     roles: { staff: { can: { teams: "read" } } } });

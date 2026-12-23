@@ -1,5 +1,5 @@
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, compile, daysOf, pathsOf, sentVar, type Scope, scope, computeAll, type Var } from "./expr.ts";
+import { actorVar, compile, daysOf, sentVar, type Scope, scope, computeAll, type Var } from "./expr.ts";
 import { SIGNATURES } from "./inbox.ts";
 import { scheduleProblems } from "./schedule.ts";
 import { type Problem, record } from "./fields.ts";
@@ -416,18 +416,19 @@ interface Use { at: string; collection: string; field: string; how: "own" | "oth
 function usesOf(bp: Blueprint) {
   const fields: Use[] = [];
   const zoned = new Set<string>();
+  const given = new Set<string>();
   const places = new Set<string>();
   expressions(bp, () => {}, (at) => {
     places.add(at);
     const chosen = /^actions\.\w+\.(require|steps\[\d+\]\.(if|where)$)|^collections\.\w+\.(rules|noOverlap)/.test(at);
-    return { chosen, reads: (collection, field, how, asked) => fields.push({ at, collection, field, how, asked }), zoned: () => zoned.add(at) };
+    return { chosen, reads: (collection, field, how, asked) => fields.push({ at, collection, field, how, asked }), zoned: () => zoned.add(at), given: () => given.add(at) };
   });
-  return { fields, zoned, places };
+  return { fields, zoned, given, places };
 }
 type Uses = ReturnType<typeof usesOf>;
 
 /** hears gives, for each place with an expression, what is to hear about it. */
-function expressions(bp: Blueprint, bad: (field: string, message: string) => void, hears?: (at: string) => Pick<Scope, "reads" | "zoned" | "chosen">) {
+function expressions(bp: Blueprint, bad: (field: string, message: string) => void, hears?: (at: string) => Pick<Scope, "reads" | "zoned" | "given" | "chosen">) {
   const now = new Date();
   const someone = actorVar({ id: "x", name: "x", role: "x", kind: "agent" });
   const trying = (at: string, run: () => unknown): boolean => {
@@ -486,6 +487,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     c.unique?.forEach((u, i) => { if (!Array.isArray(u) && u.where) attempt(`${at}.unique[${i}].where`, u.where, row(name)); });
     c.noOverlap?.forEach((rule, i) => { 
       if (rule.where) attempt(`${at}.noOverlap[${i}].where`, rule.where, row(name));
+      if (hears) for (const end of ["from", "to"] as const) if (rule[end]) attempt(`${at}.noOverlap[${i}].${end}`, rule[end], row(name));
       if (typeof rule.max !== "string") return;
       const others = new Set<string>();
       const place = `${at}.noOverlap[${i}].max`;
@@ -777,13 +779,34 @@ function guarded(bp: Blueprint, uses: Uses) {
 
 /** What a role may read of a field: in every record, in some only, or not at all. */
 function readable(role: Role, collection: string, field: string): "all" | "some" | null {
-  const can = role.can?.[collection] ?? role.can?.["*"];
-  const read = can === "read" ? {} : normalizePermission(typeof can === "object" ? can.read : can);
+  const read = grantOf(role, collection, "read");
   return !read || (read.fields && !read.fields.includes(field)) ? null : read.where ? "some" : "all";
 }
 
 /** What comes out to someone at one place of the blueprint: the stored fields they may not read, and the computed ones those come through. */
 interface Reach { hidden: Set<string>; between: { place: string; fields: Set<string> }[] }
+
+const allOf = (role: Role | null | undefined, collection: string) => (role?.can && Object.hasOwn(role.can, collection) ? role.can[collection] : role?.can?.["*"]);
+
+/** What a role may do with a collection. The one place that reads it from the blueprint. */
+export function grantOf(role: Role | null | undefined, collection: string, verb: Verb): Grant | null {
+  const can = allOf(role, collection);
+  if (can === "read") return verb === "read" ? {} : null;
+  return normalizePermission(typeof can === "object" ? can[verb] : can);
+}
+
+/** Whether a role may ask when something is free. Whoever sees every booking could work it out anyway. */
+export function asksFree(role: Role | null | undefined, collection: string): boolean {
+  const [can, read] = [allOf(role, collection), grantOf(role, collection, "read")];
+  return (!!read && !read.where && !read.fields) || (typeof can === "object" && can.free === true);
+}
+
+/** Whether a role may write a field directly, and so choose what is in it. */
+function writes(bp: Blueprint, role: Role, collection: string, name: string): boolean {
+  const field = bp.collections[collection]?.fields[name];
+  const grants = (["create", "update"] as const).map((verb) => grantOf(role, collection, verb));
+  return !!field && !field.locked && !isComputed(field) && grants.some((g) => g && (!g.fields || g.fields.includes(name)));
+}
 
 /**
  * The stored fields that reach people who may not read them. Expressions of a blueprint are computed with its own rights, so what comes out of them
@@ -819,6 +842,8 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
     }
     if (reach.hidden.size) found.get(to)!.set(name, reach);
   };
+  /** Whether they choose what is compared there: what they hand in, or a field they write. */
+  const chooses = (place: string, role: Role) => uses.given.has(place) || !!at.get(place)?.some((u) => writes(bp, role, u.collection, u.field));
   const actions = Object.entries(bp.actions ?? {});
   for (const [name, role] of Object.entries(roles)) {
     const to = `role ${name}`;
@@ -828,19 +853,13 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
     for (const [a, action] of actions) {
       if (!role.run || !(Object.hasOwn(role.run, a) ? role.run[a] : role.run["*"])) continue;
       for (const key of Object.keys(action.answer ?? {})) comes(to, `actions.${a}.answer.${key}`, [role]);
-      const refuses = (place: string, source: string | undefined) => {
-        if (source && (action.answer || pathsOf(source).some(([head]) => head === "input"))) comes(to, place, [role]);
-      };
-      action.require?.forEach((r, i) => refuses(`actions.${a}.require[${i}].check`, r.check));
-      action.steps.forEach((step, i) => { for (const key of ["if", "where"] as const) refuses(`actions.${a}.steps[${i}].${key}`, step[key]); });
+      const refuses = (place: string) => { if (action.answer || chooses(place, role)) comes(to, place, [role]); };
+      action.require?.forEach((_, i) => refuses(`actions.${a}.require[${i}].check`));
+      action.steps.forEach((_, i) => { for (const key of ["if", "where"]) refuses(`actions.${a}.steps[${i}].${key}`); });
     }
-    for (const [c, { fields, rules, noOverlap }] of Object.entries(bp.collections)) {
-      const can = role.can?.[c] ?? role.can?.["*"];
-      const grants = typeof can === "object" ? [can.create, can.update].map(normalizePermission) : [normalizePermission(can === "read" ? undefined : can)];
-      const writes = (f: string) => !!fields[f] && !fields[f].locked && !isComputed(fields[f]) && grants.some((g) => g && (!g.fields || g.fields.includes(f)));
-      rules?.forEach((r, i) => { if (pathsOf(r.check).some(([f]) => writes(f!))) comes(to, `collections.${c}.rules[${i}].check`, [role]); });
-      // What is still free is worked out from both.
-      if (typeof can === "object" && can.free) noOverlap?.forEach((_, i) => { for (const key of ["where", "max"]) comes(to, `collections.${c}.noOverlap[${i}].${key}`, [role]); });
+    for (const [c, { rules, noOverlap }] of Object.entries(bp.collections)) {
+      rules?.forEach((_, i) => { if (chooses(`collections.${c}.rules[${i}].check`, role)) comes(to, `collections.${c}.rules[${i}].check`, [role]); });
+      if (asksFree(role, c)) noOverlap?.forEach((_, i) => { for (const key of ["from", "to", "where", "max"]) comes(to, `collections.${c}.noOverlap[${i}].${key}`, [role]); });
     }
   }
   for (const [a, action] of actions)

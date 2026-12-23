@@ -26,6 +26,8 @@ import {
   parseLimit,
   validate,
   wellNamed,
+  asksFree,
+  grantOf,
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
@@ -478,11 +480,7 @@ export class Workspace {
   grant(actor: Actor, collection: string, verb: Verb): Grant | null {
     if (this.isOwner(actor)) return {};
     if (actor.role === "banto") return {};
-    const can = this.role(actor)?.can ?? {};
-    const grants = Object.hasOwn(can, collection) ? can[collection] : can["*"];
-    if (grants === undefined || typeof grants === "boolean") return grants ? {} : null;
-    if (grants === "read") return verb === "read" ? {} : null;
-    return normalizePermission(grants[verb]);
+    return grantOf(this.role(actor), collection, verb);
   }
 
   runGrant(actor: Actor, action: string): Grant | null {
@@ -1866,11 +1864,7 @@ export class Workspace {
   /** Whether they may ask when something is free: whoever sees all its records, and roles that say so. */
   private mayAskFree(actor: Actor, collection: string): boolean {
     if (!this.blueprint.collections[collection]?.noOverlap?.length) return false;
-    const read = this.grant(actor, collection, "read");
-    if (read && !read.where && !read.fields) return true;
-    const can = this.role(actor)?.can ?? {};
-    const grants = Object.hasOwn(can, collection) ? can[collection] : can["*"];
-    return typeof grants === "object" && grants.free === true;
+    return this.runsWorkspace(actor) || asksFree(this.role(actor), collection);
   }
   /** Collections with times to ask for. */
   bookable = (actor: Actor): string[] => Object.keys(this.blueprint.collections).filter((c) => this.mayAskFree(actor, c));

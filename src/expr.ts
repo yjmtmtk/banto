@@ -299,6 +299,8 @@ export interface Scope {
   chosen?: boolean;
   /** Hears when the outcome depends on the time zone. */
   zoned?: () => void;
+  /** Hears when it depends on what the caller hands in. */
+  given?: () => void;
   /**
    * Set when many stored records are looked through. Says whether few enough have a value in a field with several values, so that it is quicker
    * to begin with those than to go along the order of the list. Left out for a single record, and for one that is not stored yet.
@@ -484,6 +486,7 @@ export function compile(source: string, s: Scope, within = false): string {
     const [head, ...rest] = path as [string, ...string[]];
     const variable = Object.hasOwn(s.vars, head) ? s.vars[head] : undefined;
     if (variable && rest.length) {
+      if (head === "input" || head === "item") s.given?.();
       if (variable.kind === "row") return follow(variable.collection, s.params.add(variable.id), rest, within);
       if (variable.kind === "sent") return inside(variable.at, rest);
       const [name, ...deeper] = rest as [string, ...string[]];
