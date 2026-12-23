@@ -116,6 +116,24 @@ Run it in the folder of a workspace. It signs you in to Cloudflare, makes the Wo
 
 `banto export workspace.json --owner` and `import` move a workspace anywhere else, files included.
 
+## Take everything back
+
+One mistake is undone with `undo`, and an old version of a record comes back with `restore`. When a lot went wrong at once, the whole workspace can go back to any moment of the last 30 days, because Cloudflare keeps that history. Whoever holds the Cloudflare account runs it in the folder the workspace was deployed from, and nobody else can: neither a key of the workspace nor an AI connected to it. It also works when the workspace no longer opens.
+
+```sh
+banto rewind --to "2027-01-31 09:30"         # shows what would go away, and changes nothing
+banto rewind --to "2027-01-31 09:30" --yes   # does it
+banto rewind --back --yes                    # undoes that, within 30 days
+```
+
+- The records, the blueprint, the approvals and the journal go back. It stops exactly before the first change after that moment. Where Banto has no note of it, such as for changes made before version 0.13.0, Cloudflare goes by the clock and can be a minute off; the command says so first, and afterwards says which change is the last one still there.
+- Who may come in stays as it is now: members, keys, registered devices. A key that was stopped stays stopped. Everyone shows their device again for the dashboard.
+- What was erased for good with `purge` or `delete_file` is erased again.
+- Nothing is sent or done twice. Messages, notices, jobs and requests that waited at that moment do not go on by themselves.
+- What was already sent to others cannot be taken back. A workspace put online a minute ago has no history yet.
+- `--name` and `--url` choose a workspace that was not deployed from this folder.
+- On your own computer there is no such history. Keep copies of the folder `.banto`, or use `banto export`.
+
 ## Upgrade
 
 Tell your AI "bring Banto up to date". It runs one command in the folder of your workspace:

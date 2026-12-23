@@ -222,3 +222,29 @@ test("a CSV file goes in and out on workerd, in Shift_JIS too", async () => {
     await mf.dispose();
   }
 });
+
+test("only whoever holds the Cloudflare account can take a workspace back", async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, bindings: { BANTO_SETUP: "0123456789abcdef-setup", BANTO_REWIND: "0123456789abcdef-rewind" },
+  }));
+  try {
+    const post = async (path: string, body: unknown, key: string) => {
+      const res = await mf.dispatchFetch(`http://workspace.example${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const [secret, to] = ["0123456789abcdef-rewind", new Date().toISOString()];
+    assert.match((await post("/api/rewind", { to }, secret)).body.error.message, /no workspace here yet/);
+    const keys = (await post("/api/open", {}, "0123456789abcdef-setup")).body;
+    for (const key of [keys.owner, keys.banto, "wrong"]) assert.equal((await post("/api/rewind", { to }, key)).status, 401);
+    assert.deepEqual((await post("/api/rewind", {}, secret)).body, { last: null });
+    assert.match((await post("/api/rewind", { back: true }, secret)).body.error.message, /never went back/);
+    // workerd on a computer keeps no history. It says so, and the workspace goes on.
+    const now = new Date().toISOString();
+    assert.match((await post("/api/rewind", { to: now, token: "t" }, secret)).body.error.message, /no copy of that moment/);
+    await post("/api/apply", { blueprint: preset("booking") }, keys.owner);
+    assert.deepEqual((await post("/api/find", { collection: "sessions" }, keys.banto)).body.records, []);
+  } finally {
+    await mf.dispose();
+  }
+});

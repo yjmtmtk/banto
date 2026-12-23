@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS journal (
   approver TEXT, op TEXT NOT NULL, collection TEXT, record TEXT, version INTEGER,
   before TEXT, after TEXT, reason TEXT, agent INTEGER, proof TEXT, via TEXT, work TEXT
 );
+CREATE TABLE IF NOT EXISTS marks (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, mark TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS journal_tx ON journal(tx);
 CREATE INDEX IF NOT EXISTS journal_record ON journal(collection, record, seq);
 CREATE TABLE IF NOT EXISTS asks (
@@ -119,7 +120,7 @@ CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body 
 export const COPIES = ["asks", "imports", "outbox", "journal", "requests", "notes", "notices", "inbox", "prepared", "files"] as const;
 /** The others, and why nothing of a record gets there. A new table belongs in one of the two lists; a test asks for it. */
 export const NO_COPIES: Record<string, string> = {
-  meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
+  marks: "places in the history that Cloudflare keeps", meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
   uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read",
   shortcuts: "pages, which get their records when opened", shortcut_versions: "the same",
 };

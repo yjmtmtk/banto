@@ -42,6 +42,7 @@ import { BATCH, assertShape, EXPORT_PAGE, exportColumns, type Counts, type Impor
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
+import { type Kept, putBack } from "./rewind.ts";
 import { type Blobs, type Content, OWN } from "./store.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
@@ -405,6 +406,8 @@ const orderOf = (sort: string): { name: string; desc: boolean }[] => {
  */
 export class Workspace {
   readonly db: Db;
+  /** Where the store that keeps a history is in it, as long as nothing was written since. Whoever runs the workspace sets it. See rewind.ts. */
+  mark: string | null = null;
   /** Only peek() swaps it, for the time of one synchronous call. */
   private clock: () => Date;
   /** Plugins this workspace may use. Only those in the blueprint do anything. */
@@ -412,15 +415,19 @@ export class Workspace {
   private loaded: { rev: number; blueprint: Blueprint } | null = null;
 
   constructor(db: Db, clock: () => Date = () => new Date(), plugins: readonly AnyPlugin[] = []) {
+    let depth = 0;
     this.db = {
       ...db,
       tx: (fn) => {
+        depth++;
         try {
           return db.tx(fn);
         } catch (e) {
           // What was kept for a zone went back with everything else.
           this.zones.clear();
           throw e;
+        } finally {
+          if (!--depth) this.mark = null;
         }
       },
     };
@@ -2131,12 +2138,16 @@ export class Workspace {
     // Whoever commits has to have asked first. What only shows halfway through long work is not done without an answer.
     if (tx.asks.length && !tx.approver) fail("refused", `A person has to approve this first: ${reasons(tx.asks).join(", ")}`);
     const at = tx.now.toISOString();
-    const log = (e: Partial<Entry> & { after?: unknown }) =>
-      this.db.all(
-        "INSERT INTO journal(tx,at,actor,approver,op,collection,record,version,before,after,reason,agent,proof,via,work) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    let marked = !this.mark;
+    const log = (e: Partial<Entry> & { after?: unknown }) => {
+      const [row] = this.db.all(
+        "INSERT INTO journal(tx,at,actor,approver,op,collection,record,version,before,after,reason,agent,proof,via,work) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING seq",
         tx.id, at, tx.actor.id, tx.approver, tx.op, e.collection ?? null, e.record ?? null, e.version ?? null,
         e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null, tx.actor.kind === "agent" ? (tx.actor.app ?? null) : null, workOf(tx.actor),
       );
+      if (!marked) this.db.all("INSERT INTO marks(seq,at,mark) VALUES(?,?,?)", row!.seq!, at, this.mark);
+      [marked, this.mark] = [true, null];
+    };
     for (const note of tx.notes) log({ after: note });
     const entries = changesOf(tx);
     for (const entry of entries) log(entry);
@@ -3399,14 +3410,42 @@ export class Workspace {
     };
   }
 
-  private erase(tx: Tx, collection: string, id: string, sources: Set<string>): string {
-    this.collection(collection);
+  /** Called once after the whole database went back to an earlier moment, before anything else happens. See rewind.ts. */
+  returned(kept: Kept) {
+    this.db.tx(() => {
+      const last = this.db.all("SELECT at FROM journal ORDER BY seq DESC LIMIT 1")[0]?.at ?? null;
+      putBack(this.db, kept);
+      // As a change of its own, so that no number of a revision stands for two blueprints.
+      const at = this.clock().toISOString();
+      if (this.rev && kept.rev > this.rev) this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) SELECT ?,?,'system',?,body FROM blueprints WHERE rev = ?", kept.rev + 1, at, `As it was at ${kept.to}`, this.rev);
+      this.forget();
+      for (const file of kept.files) this.weigh(String(file.id), at);
+      if (this.rev) this.planJobs(this.blueprint, this.clock());
+      const tx = this.begin(SYSTEM_ACTOR, "rewind", `The workspace went back to ${kept.to}`);
+      tx.silent = true;
+      tx.notes.push({ rewound: kept.to });
+      const sources = new Set<string>();
+      for (const what of kept.erased) {
+        const [collection, id] = what.split("/") as [string, string];
+        if (this.db.all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", `c_${collection}`).length) this.erase(tx, collection, id, sources, true);
+      }
+      this.db.scrub?.();
+      this.commit(tx);
+      this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('rewound',?)", JSON.stringify({ token: kept.token, at: kept.at, to: kept.to, undo: kept.undo, last }));
+    });
+    this.forget();
+  }
+
+  /** again: it was erased before, and an older copy of the database brought it back, perhaps from when it was in use. */
+  private erase(tx: Tx, collection: string, id: string, sources: Set<string>, again = false): string {
+    if (!again) this.collection(collection);
     const row = this.raw(collection, id);
-    if (!row) return fail("not_found", `There is no "${id}" in ${collection}`);
-    if (!row.deletedAt) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
+    if (!row && !again) return fail("not_found", `There is no "${id}" in ${collection}`);
+    if (row && !row.deletedAt && !again) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
     // Earlier versions of the record may have used other files. They go too.
     this.db.all("DELETE FROM file_uses WHERE collection = ? AND record >= ? AND record < ?", `~${collection}`, `${id}/`, `${id}0`);
     const files = this.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ? RETURNING file", collection, id);
+    if (again) this.db.all("DELETE FROM links WHERE collection = ? AND record = ?", collection, id);
     this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
     // What a person approved ran again, with ids of its own. Such a request is known by the transaction it became, or the file it brought in.
     const made = JSON.stringify(this.db.all("SELECT DISTINCT tx FROM journal WHERE collection = ? AND record = ?", collection, id).map((r) => r.tx));
@@ -4588,6 +4627,8 @@ export class Workspace {
     this.db.all("DELETE FROM requests WHERE at < ?", old);
     this.db.all("DELETE FROM outbox WHERE state != 'waiting' AND at < ?", old);
     this.db.all("DELETE FROM oauth WHERE expires_at < ?", now.toISOString());
+    // The history itself ends after 30 days.
+    this.db.all("DELETE FROM marks WHERE seq IN (SELECT seq FROM (SELECT seq, at FROM marks ORDER BY seq LIMIT 1000) WHERE at < ?)", new Date(now.getTime() - 31 * 86_400_000).toISOString());
     this.db.all("DELETE FROM sessions WHERE proven_at < ?", new Date(now.getTime() - 7 * 86_400_000).toISOString());
     this.db.all("DELETE FROM rates WHERE since < ?", now.getTime() - 86_400_000);
     // That something was told stays, so that it is never told twice.

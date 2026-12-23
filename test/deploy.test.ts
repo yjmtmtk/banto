@@ -86,6 +86,8 @@ process.exit(answer.code);`);
     assert.match(second.text, /up to date/);
     assert.ok(!second.text.includes("bnt_"), "keys are shown once");
     assert.ok(!calls.at(-1)!.includes("--secrets-file"));
+    assert.match((await banto("rewind")).text, /Say where to/);
+    assert.match((await banto("rewind", "--to", "soon")).text, /not a moment/);
     assert.match((await banto("deploy", "--name", "other")).text, /already on Cloudflare as/);
   } finally {
     control.close();

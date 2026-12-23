@@ -198,12 +198,13 @@ HTTP    MCP    CLI
 
 - **One workspace is one database.** Writes go one after another in synchronous transactions, and nothing comes in between. The writes of one workspace cannot be spread out. For the work of a small business we chose being right.
 - **A record is one JSON column.** Adding a field does not rebuild a table.
+- **Going back as a whole is not an operation.** `banto rewind` takes the database back with the point in time recovery of Cloudflare. It undoes the work of everyone, so it belongs to whoever runs the installation, and it has to work when the workspace does not open and no passkey can be checked. The command puts a secret on the Worker, which only the holder of the account can do, and takes it away again. What must not come alive again (who may come in, what was erased, what was sent) is written down in a second object before, and applied when the database opens there, before anything else happens. See src/rewind.ts.
 - **Messages are queued in the same transaction as the change.** There is never one without the other. On rare occasions the receiver gets the same message twice. Each carries a signature in `Banto-Signature`.
 
 ## What it does not protect
 
 - Anyone who can touch the database file or `.banto/keys.json`.
-- What `purge` erased stays in earlier exports, and in the point in time history of Cloudflare for 30 days. The database file and its log on your own computer keep nothing.
+- What `purge` erased stays in earlier exports, and in the point in time history of Cloudflare for 30 days. `banto rewind` erases it again. The database file and its log on your own computer keep nothing.
 - Anyone who has the owner's key can do everything.
 - Adding `rules` does not fix older records. They are checked the next time they are written.
 - In places with daylight saving time, every date in an expression uses the offset of its own day. A time that is skipped counts on from before the change, and one that comes twice is the first.

@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
-import { deploy, onlineAt } from "./deploy.ts";
+import { deploy, onlineAt, rewind } from "./deploy.ts";
 import { BantoError, fail } from "./errors.ts";
 import { PART, partSize } from "./files.ts";
 import { handle } from "./http.ts";
@@ -39,6 +39,7 @@ Start
   banto mcp                                                                run it as tools for an AI (stdio)
   banto deploy [--name my-workspace] [--temporary]                         put it on Cloudflare
   banto upgrade [--look] [--to 0.2.1]                                      bring Banto and this workspace to the newest version
+  banto rewind --to "2027-01-31 09:30"                                     take the whole workspace on Cloudflare back, up to 30 days (--back undoes it)
 
 Use
   banto describe [collection]
@@ -93,7 +94,7 @@ interface Parsed {
 }
 
 /** Flags without a value. Any other --name takes the next word. */
-const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "here", "skip", "clear", "hooks", "leave-changed", "leaveChanged", "unused", "largest"]);
+const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "back", "here", "skip", "clear", "hooks", "leave-changed", "leaveChanged", "unused", "largest"]);
 
 function parseArgs(argv: string[]): Parsed {
   const out: Parsed = { words: [], flags: {}, pairs: [] };
@@ -399,6 +400,12 @@ The keys of the owner and banto are in .banto/keys.json (git ignores it).`);
       self: BANTO, look: flags.look === true, yes: flags.yes === true, ...(typeof flags.to === "string" ? { to: flags.to } : {}),
       ja: /^ja/i.test(process.env.LC_ALL || process.env.LANG || ""),
     }));
+
+  if (command === "rewind") {
+    const [to, name, url] = [flags.to, flags.name, flags.url].map((v) => (typeof v === "string" ? v : undefined));
+    const base = [BANTO, "rewind", ...(name ? ["--name", name] : []), ...(url ? ["--url", url] : []), ...(typeof flags.dir === "string" ? ["--dir", folder] : [])].join(" ");
+    return print(await rewind(folder, { back: flags.back === true, yes: flags.yes === true, base, ...(to ? { to } : {}), ...(name ? { name } : {}), ...(url ? { url } : {}) }));
+  }
 
   if (command === "deploy") {
     if (process.env.BANTO_URL || !hasLocal(folder)) fail("invalid", "deploy starts from the workspace in a folder", "Go to that folder and leave out BANTO_URL.");

@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fail } from "./errors.ts";
+import { type ErrorCode, fail } from "./errors.ts";
 import type { Data } from "./types.ts";
 import { compareVersions, VERSION } from "./version.ts";
 
@@ -197,4 +198,101 @@ async function openAt(url: string, setup: string): Promise<NonNullable<Place["ke
     }
   }
   return fail("internal", `The workspace at ${url} did not open: ${last}`, "Run banto deploy again in a minute. It goes on from here.");
+}
+
+interface Lost {
+  to: string;
+  /** Whether it stops at the very change. Otherwise the clock has to do, which Cloudflare reads only roughly. */
+  exact: boolean;
+  /** It went back before, and did not open there. */
+  unfinished: boolean;
+  changes: number;
+  people: { name: string; changes: number }[];
+  collections: { collection: string; records: number }[];
+  settings: number;
+  first: string | null;
+  last: string | null;
+}
+
+/**
+ * Takes the whole database of a workspace back to an earlier moment. A secret that is only there meanwhile shows the Worker that this is whoever
+ * holds the Cloudflare account, so it also works when the workspace no longer opens, and nobody who only has a key can do it.
+ */
+export async function rewind(folder: string, options: { to?: string; back: boolean; yes: boolean; name?: string; url?: string; base: string }): Promise<string> {
+  if (!options.to === !options.back) fail("invalid", "Say where to: banto rewind --to \"2027-01-31 09:30\", or --back for just before the last time it went back");
+  const moment = options.to === undefined ? null : new Date(options.to);
+  if (moment && Number.isNaN(moment.getTime())) fail("invalid", `"${options.to}" is not a moment`, "Write it like 2027-01-31 09:30. It is meant by the clock of this computer.");
+  const home = join(folder, ".banto", "cloudflare");
+  const note = join(home, "place.json");
+  const place = existsSync(note) ? (JSON.parse(readFileSync(note, "utf8")) as Place) : null;
+  const url = (options.url ?? place?.url)?.replace(/\/+$/, "");
+  const name = options.name ?? place?.name;
+  if (!url || !name) return fail("invalid", "This folder has no workspace on Cloudflare", "Only Cloudflare keeps what is needed to go back. Go to the folder it was deployed from, or say which: --name my-worker --url https://…. On your own computer, the workspace is the folder .banto: put back a copy of it.");
+  const own = join(home, "wrangler.json");
+  const which = ["--name", name, ...(existsSync(own) ? ["--config", own] : [])];
+
+  const secret = randomBytes(24).toString("base64url");
+  const drawer = mkdtempSync(join(tmpdir(), "banto-"));
+  say("Showing the Worker that this account may do it");
+  try {
+    const file = join(drawer, "secrets.json");
+    writeFileSync(file, JSON.stringify({ BANTO_REWIND: secret }), { mode: 0o600 });
+    const { code, text } = await wrangler(["secret", "bulk", file, ...which], {}, true);
+    if (code) fail("unauthorized", `Cloudflare did not take it: ${text.trim().slice(-400)}`, "Sign in with the account the Worker belongs to: npx wrangler login");
+  } finally {
+    rmSync(drawer, { recursive: true, force: true });
+  }
+
+  const ask = async (body: Data): Promise<Data> => {
+    const until = Date.now() + Number(process.env.BANTO_PATIENCE ?? 120_000);
+    for (;;) {
+      const answer = await fetch(`${url}/api/rewind`, { method: "POST", redirect: "error", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) })
+        .then(async (r) => ({ status: r.status, body: (await r.json()) as Data }), (e: Error) => ({ status: 0, body: { error: { message: e.message } } as Data }));
+      if (answer.status === 200) return answer.body;
+      if (answer.status === 404) return fail("refused", `${url} runs a version of Banto that cannot go back yet`, "Bring it up to date first: banto upgrade");
+      const error = answer.body.error as { code?: ErrorCode; message: string; hint?: string };
+      // It takes a few seconds until every place knows the secret, and until the workspace is there again.
+      if ((answer.status && ![401, 429, 503].includes(answer.status)) || Date.now() > until) return fail(error.code ?? "internal", error.message, error.hint);
+      await new Promise((next) => setTimeout(next, 2000));
+    }
+  };
+
+  let left = false;
+  try {
+    const where = moment ? { to: moment.toISOString() } : { back: true };
+    const lost = (await ask(where)) as unknown as Lost;
+    left = lost.unfinished;
+    const at = (iso: string) => new Date(iso).toLocaleString("sv-SE");
+    const what = `Back to ${at(lost.to)} (the clock of this computer).${lost.exact ? "" : " For this moment Cloudflare can be a minute off. Afterwards it says which change is the last one still there."}
+
+${lost.changes ? `This goes away: ${lost.changes} ${lost.changes === 1 ? "change" : "changes"}, from ${at(lost.first!)} to ${at(lost.last!)}
+  by ${lost.people.map((p) => `${p.name || "visitors"} (${p.changes})`).join(", ")}${lost.collections.length ? `
+  in ${lost.collections.map((c) => `${c.collection} (${c.records} records)`).join(", ")}` : ""}${lost.settings ? `
+  and ${lost.settings} ${lost.settings === 1 ? "change" : "changes"} to how the workspace works` : ""}` : "Nothing was changed since then."}
+
+Who may come in stays as it is now, what was erased for good stays erased, and nothing is sent twice.`;
+    if (!options.yes) return `${what}\n\nNothing has happened yet. Show this to the person, and if they want it: ${options.base} ${options.back ? "--back" : `--to ${JSON.stringify(options.to)}`} --yes`;
+
+    const token = randomBytes(12).toString("hex");
+    say(`Going back to ${at(lost.to)}`);
+    await ask({ ...where, token });
+    left = true;
+    const until = Date.now() + Number(process.env.BANTO_PATIENCE ?? 120_000);
+    let has: string | null;
+    for (;;) {
+      await new Promise((next) => setTimeout(next, Number(process.env.BANTO_PAUSE ?? 3000)));
+      const { last } = (await ask({})) as { last?: { token: string; last: string | null } };
+      has = last?.last ?? null;
+      if (last?.token === token) break;
+      if (Date.now() > until) fail("internal", `${url} did not go back in time`, "Look again in a minute with the same command, without --yes.");
+    }
+    left = false;
+    return `${url} is as it was at ${at(lost.to)}.${has ? ` The last change it still has is from ${at(has)}.` : ""} Everyone signs in to the dashboard again.${lost.changes ? `\nTo undo this, within 30 days: ${options.base} --back` : ""}`;
+  } catch (e) {
+    if (left) say(`It went back but has not opened yet. ${options.base} --back leads to just before`);
+    throw e;
+  } finally {
+    // As long as it is not in order there, the Worker has to know that something is still to do.
+    if (!left) await wrangler(["secret", "delete", "BANTO_REWIND", ...which], {}, true);
+  }
 }
