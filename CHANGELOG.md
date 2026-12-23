@@ -4,6 +4,16 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.16
+
+2026-12-24
+
+Security, a second part to 0.8.15.
+
+- **A condition of a sum shows as much as the value.** Counting the people with a salary above some amount, often enough, gives the salary. So a condition on a field someone may not read asks a person, like the field itself.
+- **Agreeing to one way of showing a hidden field is not agreeing to every way.** Where "high" or "low" was approved, the exact number asks again.
+- Simple questions of visitors that go through every record count in what all visitors may ask for in a minute.
+
 ## 0.8.15
 
 2026-12-23
