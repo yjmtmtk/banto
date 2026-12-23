@@ -350,7 +350,13 @@ test("前の版の店に、持ち主が Face ID でつないだ AI: 上限を超
     assert.equal((await tool("get", { collection: "bookings", id: big })).record.state, "requested", "まだ何も変わっていない");
     assert.ok((await tool("apply", { patch: { actions: { cancel_booking: { ask: null } } } })).asked, "確認を外すのも、持ち主に確かめる");
     const slip = await send(`/ask/${asked.id}`, {});
+    assert.equal((await tool("asks", { id: asked.id, wait: 1 })).asks[0].state, "waiting", "決まらなければ、時間で返る");
+    const waited = tool("asks", { id: asked.id, wait: 45 });
+    const started = Date.now();
     assert.equal((await send(`/ask/${asked.id}`, { answer: "approve", passkey: phone.get(slip.challenges.approve) })).state, "approved");
+    const [told] = (await waited).asks;
+    assert.equal(told.state, "approved", "人が決めたことに、AI が自分で気づく");
+    assert.ok(told.result && Date.now() - started < 3000);
     assert.equal((await tool("get", { collection: "bookings", id: big })).record.refund, 11000);
     const entry = (await tool("journal", { collection: "bookings", id: big })).entries[0];
     assert.deepEqual([entry.by, entry.viaAi, entry.approvedBy], ["owner", true, "owner"], "AI がしたことと、認めた人が分かる");

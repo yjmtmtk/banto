@@ -609,3 +609,32 @@ test("役割にだけ付いた確認は、番頭には効かないと知らせ�
   assert.match(notes[0], /番頭には効かない/);
   assert.equal(t.do(banto, "describe").attention.length, 1);
 });
+
+test("確認や役割は、きつくするだけなら尋ねず、緩めるときと、言い切れないときに尋ねる", () => {
+  const t = open(preset("booking"));
+  const asks = (patch: Data) => !!t.do(banto, "apply", { patch, preview: true }).needsApproval;
+  const ask = (value: unknown) => ({ actions: { cancel_booking: { ask: value } } });
+  // いまは input.refund > 5000
+  for (const value of ["input.refund > 3000", "input.refund > 5000 or input.refund == 1", "(input.refund > 5000) or id != ''", true])
+    assert.equal(asks(ask(value)), false, String(value));
+  for (const value of ["input.refund > 9000", "input.refund < 3000", "input.refund > 5000 and id != ''", "not (input.refund > 3000)", "input.refund >= 5000", null])
+    assert.equal(asks(ask(value)), true, String(value));
+  assert.equal(asks({ actions: { cancel_booking: { ask: true, require: null } } }), true, "きつくするふりをして、ほかも変えることはできない");
+  const staff = (role: Data) => ({ roles: { staff: role } });
+  assert.equal(asks(staff({ run: { cancel_booking: null } })), false);
+  assert.equal(asks(staff({ run: { confirm_booking: { ask: "seats > 5" } } })), false);
+  assert.equal(asks(staff({ can: { bookings: { update: { fields: ["note"] } } } })), false);
+  assert.equal(asks(staff({ can: { bookings: { delete: true } } })), true);
+  assert.equal(asks(staff({ can: { bookings: { update: { fields: ["note", "state"] } } } })), true);
+  assert.equal(asks(staff({ approve: true })), true);
+  assert.equal(asks({ roles: { manager: { run: { cancel_booking: false } } } }), false, "* から 1 つ除く");
+  assert.equal(asks({ roles: { manager: { run: { "*": null, book: true } } } }), false);
+});
+
+test("役割にだけ確認が付いた店でも、操作に確認を足すのは尋ねずに通る", () => {
+  const bp = preset("booking");
+  delete bp.actions!.cancel_booking!.ask;
+  bp.roles!.staff!.run!.cancel_booking = { ask: "input.refund > 5000" };
+  const t = open(bp);
+  assert.equal(t.do(banto, "apply", { patch: { actions: { cancel_booking: { ask: "input.refund > 5000" } } } }).revision, 2);
+});

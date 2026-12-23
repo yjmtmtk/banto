@@ -7,7 +7,7 @@ import { BantoError, fail } from "./errors.ts";
 import { handle } from "./http.ts";
 import { handleMcp } from "./mcp.ts";
 import { localKeys, openLocal, serve } from "./node.ts";
-import { STANDARD } from "./ops.ts";
+import { STANDARD, waits } from "./ops.ts";
 import type { Data, Field } from "./types.ts";
 
 const PRESETS = fileURLToPath(new URL("../blueprints/", import.meta.url));
@@ -213,28 +213,34 @@ async function main(argv: string[]) {
         console.log(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }));
         continue;
       }
-      try {
-        let body: unknown;
-        if (local) body = (await handleMcp(local.shop, actor!, message, { base: `http://localhost:${port}` })).body;
-        else {
-          const params = (message.params ?? {}) as Data;
-          const version = ((params._meta ?? {}) as Data)["io.modelcontextprotocol/protocolVersion"];
-          const response = await remote!.request("/mcp", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Mcp-Method": String(message.method),
-              ...(version ? { "MCP-Protocol-Version": String(version) } : {}), ...(typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),
-            },
-            body: line,
-          });
-          const text = await response.text();
-          body = text ? JSON.parse(text) : null;
+      const answer = async () => {
+        try {
+          let body: unknown;
+          if (local) body = (await handleMcp(local.shop, actor!, message, { base: `http://localhost:${port}` })).body;
+          else {
+            const params = (message.params ?? {}) as Data;
+            const version = ((params._meta ?? {}) as Data)["io.modelcontextprotocol/protocolVersion"];
+            const response = await remote!.request("/mcp", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Mcp-Method": String(message.method),
+                ...(version ? { "MCP-Protocol-Version": String(version) } : {}), ...(typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),
+              },
+              body: line,
+            });
+            const text = await response.text();
+            body = text ? JSON.parse(text) : null;
+          }
+          if (body) console.log(JSON.stringify(body));
+        } catch (e) {
+          console.error(e);
+          if (message.id != null) console.log(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "番頭につながりません" } }));
         }
-        if (body) console.log(JSON.stringify(body));
-      } catch (e) {
-        console.error(e);
-        if (message.id != null) console.log(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "番頭につながりません" } }));
-      }
+      };
+      // 人が決めるのを待つ間も、次の依頼に答える。
+      const { name, arguments: input } = (message.params ?? {}) as Data;
+      const done = answer();
+      if (!waits(name, input)) await done;
     }
     await window?.stop();
     return local?.close();

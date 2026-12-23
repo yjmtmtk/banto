@@ -2,7 +2,7 @@ import { BantoError, fail } from "./errors.ts";
 import { newId, sha256 } from "./ids.ts";
 import { type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
-import { available, call, linked } from "./ops.ts";
+import { available, call, callAndWait, linked } from "./ops.ts";
 import { handlePerson } from "./person.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
 import { PUBLIC, type Shop } from "./shop.ts";
@@ -220,7 +220,7 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup }:
   if (request.method === "GET" && !SAFE.has(op)) return json({ error: { code: "invalid", message: "この操作は POST で送ってください" } }, 405, { Allow: "POST" });
   if (request.method !== "GET" && request.method !== "POST") return json({ error: { code: "invalid", message: "GET か POST で送ってください" } }, 405, { Allow: "GET, POST" });
   const input = request.method === "GET" ? fromQuery(shop, actor, op, url.searchParams) : await readJson(request, op === "load" ? LOAD_MAX : JSON_MAX);
-  const result = call(shop, actor, op, input) as Data;
+  const result = (await callAndWait(shop, actor, op, input)) as Data;
   return json(linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
 }
 

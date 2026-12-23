@@ -28,6 +28,12 @@ const number = (description: string): Schema => ({ type: "integer", description 
 const object = (description: string): Schema => ({ type: "object", description });
 const strings = (description: string): Schema => ({ type: "array", items: { type: "string" }, description });
 
+/** AI の側は、応答が 60 秒ないと切ることが多い。その手前で返す。 */
+export const WAIT_MAX = 45;
+/** 1 つの店で同時に待てる数。超えたら、待たずにいまの状態を返す。 */
+const WAITERS = 20;
+const waiting = new WeakMap<Shop, number>();
+
 const WRITE: Record<string, Schema> = {
   reason: text("なぜ変えるのか。1 行。帳簿に残る"),
   requestId: text("送り直しても 1 回しか実行しないための、依頼ごとの目印"),
@@ -96,8 +102,8 @@ export const STANDARD: Op[] = [
   op("delete", "消す", "レコードを消す。undo で戻せる。", "danger", { collection, id, version }, ["collection", "id"],
     verb("delete"), (shop, actor, input, options) => shop.delete(actor, input, options)),
 
-  op("asks", "伺いを見る", "承認待ちの依頼と、その結果を返す。state は waiting, approved, declined, failed, all。", "read",
-    { id: text("伺いの id"), state: text("状態。既定は waiting") }, [], () => true,
+  op("asks", "伺いを見る", "承認待ちの依頼と、その結果を返す。state は waiting, approved, declined, failed, all。id と wait を渡すと、人が決めるまで待ち、決まったらすぐに返す。", "read",
+    { id: text("伺いの id"), state: text("状態。既定は waiting"), wait: number(`id の伺いが決まるのを待つ秒数。${WAIT_MAX} まで`) }, [], () => true,
     (shop, actor, input) => shop.asks(actor, input), { args: ["id"] }),
 
   op("decide", "伺いを決める", "伺いを認めるか、断る。人だけができる。", "read",
@@ -222,6 +228,31 @@ export function linked(result: Data, base: string): Data {
     return { ...rest, url: `${base}/join#${String(key)}` };
   }
   return result;
+}
+
+/** 人が決めるのを待つ依頼か。 */
+export const waits = (name: unknown, input: unknown) => name === "asks" && Number((input as Data | null)?.wait) > 0;
+
+/**
+ * call と同じ。ただし asks に wait があれば、決まるまで待ってから返す。
+ * 店の中で 1 行を見るだけなので、AI が何度も聞き直すより、ずっと軽い。
+ */
+export async function callAndWait(shop: Shop, actor: Actor, name: string, input: unknown, viaMcp = false): Promise<unknown> {
+  const until = Date.now() + Math.min(Number((input as Data | null)?.wait) || 0, WAIT_MAX) * 1000;
+  let result = call(shop, actor, name, input, viaMcp);
+  const open = () => (input as Data).id !== undefined && (result as { asks: { state: string }[] }).asks[0]?.state === "waiting";
+  const count = waiting.get(shop) ?? 0;
+  if (!waits(name, input) || !open() || count >= WAITERS) return result;
+  waiting.set(shop, count + 1);
+  try {
+    while (open() && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(0, until - Date.now()))));
+      result = call(shop, actor, name, input, viaMcp);
+    }
+    return result;
+  } finally {
+    waiting.set(shop, waiting.get(shop)! - 1);
+  }
 }
 
 /** すべての入口がここを通る。引数の形、見える操作か、の 2 つを確かめてから店に渡す。 */

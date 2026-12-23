@@ -538,6 +538,43 @@ function guarded(bp: Blueprint) {
   return { actions, written, touches, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
 }
 
+type Ask = true | string | undefined;
+/** 確認の条件を、きつくしただけか。言い切れるものだけを true にし、分からないものは緩めたとみなす。 */
+export function tighter(before: Ask, after: Ask): boolean {
+  if (same(before ?? null, after ?? null) || !before || after === true) return true;
+  if (before === true || !after) return false;
+  // or はいちばん弱く結び付くので、頭が同じなら、条件は増えただけ。
+  if (after.startsWith(`${before} or `) || after.startsWith(`(${before}) or `)) return true;
+  const [a, b] = [before, after].map((x) => /^([\w.]+)\s*([<>]=?)\s*(\d+(?:\.\d+)?)$/.exec(x.trim()));
+  if (!a || !b || a[1] !== b[1] || a[2] !== b[2]) return false;
+  return a[2]!.startsWith(">") ? Number(b[3]) <= Number(a[3]) : Number(b[3]) >= Number(a[3]);
+}
+
+function narrowerGrant(before: Grant | null, after: Grant | null): boolean {
+  if (!after) return true;
+  if (!before) return false;
+  const fields = !before.fields || (!!after.fields && after.fields.every((f) => before.fields!.includes(f)));
+  return fields && (!before.where || before.where === after.where) && tighter(before.ask, after.ask);
+}
+
+/** 役割にできることを、減らしただけか。 */
+function narrower(before: Role, after: Role): boolean {
+  const verbs = ["read", "create", "update", "delete"] as const;
+  const keys = (a: object = {}, b: object = {}) => new Set(["*", ...Object.keys(a), ...Object.keys(b)]);
+  const pick = <T>(map: Record<string, T> | undefined, key: string) => (map && Object.hasOwn(map, key) ? map[key] : map?.["*"]);
+  const can = (role: Role, key: string, verb: (typeof verbs)[number]) => {
+    const p = pick(role.can, key);
+    return p === "read" ? (verb === "read" ? {} : null) : normalizePermission(typeof p === "object" ? p[verb] : p);
+  };
+  const approve = !after.approve || before.approve === true
+    || (Array.isArray(before.approve) && Array.isArray(after.approve) && after.approve.every((x) => (before.approve as string[]).includes(x)));
+  return approve
+    && (["journal", "undo", "upload"] as const).every((k) => !after[k] || before[k])
+    && (before.limit === after.limit || (!!before.limit && !!after.limit && !looser(before.limit, after.limit)))
+    && [...keys(before.run, after.run)].every((k) => narrowerGrant(normalizePermission(pick(before.run, k)), normalizePermission(pick(after.run, k))))
+    && [...keys(before.can, after.can)].every((k) => verbs.every((v) => narrowerGrant(can(before, k, v), can(after, k, v))));
+}
+
 /**
  * careful は、人の承認が要る変更。元に戻せる変更は任せ、次の 2 つだけを止める。
  * 外へ出たら戻せないもの（公開の範囲、通知の宛先）と、AI が自分への歯止めを外すもの（役割、承認の条件）。
@@ -579,13 +616,16 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!same(a[key], b[key]))
-        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: key === "ask" && a.ask !== undefined });
+        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
   });
   // 定期実行は人に尋ねずに動くので、確認の付いた台帳に届く道を、黙って作らせない。
   const scheduled = new Set([before, after].flatMap((bp) => Object.values(bp.jobs ?? {}).map((j) => j.run)));
-  section("actions", before.actions as Data, after.actions as Data, (_, name, __, now) =>
-    guard.actions.has(name) || (scheduled.has(name) && guard.touches(now as Action | undefined)) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f))));
-  section("roles", before.roles as Data, after.roles as Data, (kind, name) => kind === "change" || (kind === "add" && name === "public"));
+  // 確認を足すだけ、きつくするだけなら、人を待たせない。
+  const onlyTighter = (old: unknown, now: unknown) =>
+    !!old && !!now && same({ ...words(old as Data), ask: null }, { ...words(now as Data), ask: null }) && tighter((old as Action).ask, (now as Action).ask);
+  section("actions", before.actions as Data, after.actions as Data, (_, name, old, now) => !onlyTighter(old, now) && (
+    guard.actions.has(name) || (scheduled.has(name) && guard.touches(now as Action | undefined)) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
+  section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower(old as Role, now as Role)) || (kind === "add" && name === "public"));
   section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");
   section("jobs", before.jobs as Data, after.jobs as Data, (kind, _, __, now) => kind !== "remove" && (guard.actions.has((now as Job).run) || guard.touches(after.actions?.[(now as Job).run])));
   const at = (bp: Blueprint, path: string) => path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);
