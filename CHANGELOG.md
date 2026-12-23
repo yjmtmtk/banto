@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.4.7
+
+2026-12-23
+
+- An approved CSV import is compared with the trial in every value, and with the blueprint. If anything changed in between, nothing is written.
+- Where a confirmation applies, any new name for a field or a choice asks a person, because that is what a person reads before saying yes.
+
 ## 0.4.6
 
 2026-12-23
