@@ -4,6 +4,19 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.6
+
+2026-12-23
+
+- **The answer of a write shows the record as it ends up**, with what `when` did to it. It used to show the price from before.
+- **`find` in a step takes the first record in the order of the collection's `sort`.** It always took the oldest, whatever `sort` said, so a price list could give an old price. If an action has a `find` where several records can match, look at the `sort` of that collection.
+- **Defaults are worked out in the order they need each other.** One that stood above the field it uses was computed as if that field were empty.
+- **`free_time` with dates includes the day given as `to`**, as its description said.
+- A number or a yes from a list or radio buttons on a page is accepted. It was refused as text.
+- A new order of fields is saved. It used to be dropped without a word.
+- The note about records that are empty in a new field counts only those that are, and says when only an action can fill them.
+- `catch_up` marks a new record as new also when an action went on with it.
+
 ## 0.8.5
 
 2026-12-23
