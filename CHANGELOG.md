@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.5.1
+
+2026-12-23
+
+- **Fields with several values are fast now**, such as the tags of an article. With 100,000 records, finding those with a rare tag, counting them, and checking that nothing uses a tag before it is deleted each take about a millisecond or less. They took up to a tenth of a second.
+- A `rollup` can count through such a field: how many articles each tag has.
+
 ## 0.5.0
 
 2026-12-23
