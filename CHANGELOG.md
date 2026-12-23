@@ -4,6 +4,19 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.4.5
+
+2026-12-23
+
+- **Please bring your workspace up to this version too.** It closes what a second round of the review found. We know of nobody who used it.
+- An approved CSV import writes exactly what was tried before. If the blueprint or the data has changed since, it writes nothing.
+- Exchanging the names of fields or choices where a confirmation applies asks a person, because that is what a person reads on the page.
+- The page that erases a record for good shows only its title until the person has shown who they are.
+- Stopping a lost device also ends the time in which confirmations could be answered in the conversation, and names the AI connections made since the device was registered.
+- With a registered device, what asks for the device (`faceId`) can no longer be approved with the owner's key.
+- The right to read the journal shows only collections, records and fields the member may read anyway.
+- `summarize` takes up to 20 measures and 5 groups, and one question follows a limited number of references and sums.
+
 ## 0.4.4
 
 2026-12-23
