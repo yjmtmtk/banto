@@ -9,6 +9,7 @@ export interface Desk {
   readonly db: Db;
   readonly blueprint: Blueprint;
   time(): Date;
+  member(id: string): Actor | null;
   role(actor: Actor): Role | null;
   /** The id of the person someone works for: their own, and for the AI of the workspace itself the owner. */
   personOf(actor: Actor): string;
@@ -18,6 +19,8 @@ export interface Desk {
   summarize(actor: Actor, input: Data, vars: Record<string, Var>): { rows: Data[] };
   /** Checks what someone typed against the types of the fields. */
   checked(actor: Actor, fields: Record<string, Field>, input: Data): Data;
+  /** The versions of one that somebody still has to agree to. */
+  awaited(id: string): number[];
 }
 
 /** One question a card asks. The page can only choose the values of input, never the question. */
@@ -151,8 +154,18 @@ export class Shortcuts {
     const version = Number(input.version ?? found.version);
     return {
       shortcut: { ...this.brief(found), version, ...this.card(found.id, version), ...this.trouble(found, actor) },
+      ...(input.as === undefined ? {} : { seen: this.seenBy(actor, String(input.as), this.card(found.id, version)) }),
       versions: this.on.db.all("SELECT version, at, by FROM shortcut_versions WHERE id = ? ORDER BY version DESC", found.id).map((r) => ({ version: r.version, at: r.at, by: r.by })),
     };
+  }
+
+  /** What a card shows somebody else, for whoever may read everything anyway. */
+  private seenBy(actor: Actor, id: string, card: Card): Data {
+    if (!this.keeps(actor)) return fail("forbidden", "Only the owner and banto can look as someone else");
+    const other = this.on.member(id) ?? fail("not_found", `There is no member "${id}"`, "members lists them.");
+    const { data, more } = this.answers(other, card);
+    const broken = this.wrongWith(card, [other]);
+    return { as: other.id, role: other.role, data, more, ...(broken.length ? { broken } : {}) };
   }
 
   private brief = (s: Shortcut): Data => ({ id: s.id, title: s.title, ...(s.roles ? { for: s.roles } : { own: true }), version: s.version, updatedAt: s.at, by: s.by });
@@ -181,7 +194,7 @@ export class Shortcuts {
     const at = this.on.time().toISOString();
     const version = Number(this.on.db.all("SELECT max(version) AS v FROM shortcut_versions WHERE id = ?", id)[0]?.v ?? 0) + 1;
     this.on.db.all("INSERT INTO shortcut_versions(id,version,at,by,body) VALUES(?,?,?,?,?)", id, version, at, actor.id, JSON.stringify(card));
-    this.on.db.all("DELETE FROM shortcut_versions WHERE id = ? AND version <= ?", id, version - VERSIONS);
+    this.on.db.all("DELETE FROM shortcut_versions WHERE id = ? AND version <= ? AND version NOT IN (SELECT value FROM json_each(?))", id, version - VERSIONS, JSON.stringify(this.on.awaited(id)));
     this.on.db.all(
       `INSERT INTO shortcuts(id,title,version,at,by,owner,roles,source,source_version,gone) VALUES(?,?,?,?,?,?,?,?,?,0)
        ON CONFLICT(id) DO UPDATE SET title=excluded.title, version=excluded.version, at=excluded.at, by=excluded.by, roles=excluded.roles, source=excluded.source, source_version=excluded.source_version, gone=0`,
@@ -235,11 +248,15 @@ export class Shortcuts {
     // One that was shared before may go to other roles as it is.
     const same = own && !own.owner;
     const card = own ? this.card(own.id, offer.version) : fail("conflict", "The shortcut was removed after this was asked");
+    const wrong = this.wrongWith(card, offer.for.map(asRole));
+    if (wrong.length) return fail("invalid", `The shortcut does not work for everyone who would get it: ${wrong.join(" / ")}`, "Nothing was shared. Change the shortcut or the role, or share it only with the roles it works for.");
     const kept = same ? { source: own.source, sourceVersion: own.sourceVersion } : { source: offer.source, sourceVersion: offer.version };
     const version = this.keep(actor, offer.id, card, { owner: null, roles: offer.for, ...kept });
-    if (!same) this.on.db.all("UPDATE shortcuts SET source = ? WHERE id = ?", offer.id, offer.source);
-    const wrong = this.wrongWith(card, offer.for.map(asRole));
-    return { shortcut: { id: offer.id, title: offer.title, for: offer.for, version }, ...(wrong.length ? { attention: wrong } : {}) };
+    // The copy a shared one was changed in has done its work, unless its owner would have none left.
+    const maker = own?.owner ? this.on.member(own.owner) : null;
+    const done = offer.again && maker && (offer.for.includes(maker.role) || this.mayPlace(maker, offer.for));
+    if (!same) this.on.db.all("UPDATE shortcuts SET source = ?, gone = ? WHERE id = ?", offer.id, done ? 1 : 0, offer.source);
+    return { shortcut: { id: offer.id, title: offer.title, for: offer.for, version } };
   }
 
   remove(actor: Actor, input: Data): Shortcut {
@@ -252,10 +269,10 @@ export class Shortcuts {
   // ---- Using ----
 
   /** The answers to every question that needs nothing typed first. One that does not work leaves the others alone. */
-  answers(actor: Actor, card: Card): { data: Record<string, Data[]>; more: string[]; problem?: string } {
+  answers(actor: Actor, card: Card): { data: Record<string, Data[]>; more: string[]; problem?: BantoError } {
     const data: Record<string, Data[]> = {};
     const more: string[] = [];
-    let problem: string | undefined;
+    let problem: BantoError | undefined;
     for (const name of Object.keys(card.data))
       try {
         const got = this.ask(actor, card, name, {});
@@ -264,7 +281,7 @@ export class Shortcuts {
       } catch (e) {
         if (!(e instanceof BantoError)) throw e;
         data[name] = [];
-        problem ??= e.message;
+        problem ??= e;
       }
     return { data, more, ...(problem ? { problem } : {}) };
   }

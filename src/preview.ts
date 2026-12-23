@@ -2,7 +2,7 @@ import { BantoError, fail } from "./errors.ts";
 import { handleFiles } from "./files.ts";
 import type { Backend } from "./http.ts";
 import { lines } from "./lines.ts";
-import { type Voice, voice } from "./messages.ts";
+import { heard, type Voice, voice } from "./messages.ts";
 import { call, linked } from "./ops.ts";
 import { PAGES } from "./pages.ts";
 import { escape, page } from "./person.ts";
@@ -48,7 +48,7 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
   } catch (e) {
     // A script gets the error as every other call does. A person gets a page.
     if (!(e instanceof BantoError) || api) throw e;
-    const own = e.say === "previewEnded" ? speak.t("error_previewEnded") : e.code === "not_found" ? speak.t("previewNothing") : speak.t("previewFailed", { reason: e.message });
+    const own = !e.say && e.code === "not_found" ? speak.t("previewNothing") : speak.t("previewFailed", { reason: heard(e, speak) });
     return note(own, e.status);
   }
 

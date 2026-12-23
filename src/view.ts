@@ -166,7 +166,7 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
     const s = c.shortcut as Offer;
     const does = s.does.map(({ op, what }) => (op === "run" ? safe(what) : t(op as Verb, { what: safe(what) })));
     return [{
-      title: "", note: t("shortcutNote"),
+      title: "", note: `${s.again ? `${t("shortcutAgain")} ` : ""}${t("shortcutNote")}`,
       rows: [only("memberName", s.title), only("shortcutFor", s.forNames.map((n, i) => (s.for[i] === "owner" ? t("owner") : safe(n))).join(t("comma"))),
         ...(s.losesNames?.length ? [only("shortcutLoses", s.losesNames.map((n) => (n === "owner" ? t("owner") : safe(n))).join(t("comma")))] : []),
         only("shortcutReads", s.reads.map(safe).join(t("comma")) || t("none")), only("shortcutDoes", does.join(t("comma")) || t("none"))],

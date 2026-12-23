@@ -1,3 +1,4 @@
+import type { BantoError, ErrorCode, Say } from "./errors.ts";
 import { duration } from "./time.ts";
 
 /**
@@ -266,7 +267,17 @@ const en = {
   error_noAsk: "This request can’t be found.",
   error_decided: "This has already been decided.",
   error_changed: "The data changed after this was asked, so the result would differ from what you approved. Nothing changed.",
-  error_failed: "This could not be done: {reason}",
+  error_inUse: "This can’t be deleted, because other records still refer to it.",
+  // What each kind of error means to a person, when nothing more was written for the case.
+  code_invalid: "This couldn’t be accepted as it was sent. Please tell the person who made it.",
+  code_unauthorized: "We don’t know who you are any more. Open this page again.",
+  code_forbidden: "Your role doesn’t allow this.",
+  code_not_found: "This is no longer here, or not for you to see.",
+  code_conflict: "This was changed in the meantime. Look at it again, then repeat what you wanted.",
+  code_refused: "This isn’t possible as things stand. Nothing was saved.",
+  code_too_many: "That was too much in a short time. Please wait a moment and try again.",
+  code_too_large: "This is too large.",
+  code_internal: "Something went wrong here. Please try again later.",
   error_badKey: "This key can’t be used. Check that it is right and hasn’t expired.",
   error_joinPerson: "Only a person’s key or an invitation can register a device.",
   error_joinedAlready: "This device is already registered.",
@@ -300,6 +311,7 @@ const en = {
   shortcutReads: "What it shows",
   shortcutLoses: "Who loses it",
   shortcutDoes: "What it can do",
+  shortcutAgain: "It takes the place of the one they have now.",
   shortcutNote: "It runs with the rights of whoever opens it, so nobody sees or does more than before. Later changes by the one who made it are not included.",
   owner: "Owner",
 
@@ -601,7 +613,16 @@ const ja: Messages = {
   error_noAsk: "この伺いは見つかりません。",
   error_decided: "この伺いは、もう決まっています。",
   error_changed: "頼まれた後にデータが変わり、認めた内容と違う結果になります。何も変えていません。",
-  error_failed: "実行できませんでした: {reason}",
+  error_inUse: "ほかの記録で使われているので、消せません。",
+  code_invalid: "送られた内容のままでは受け付けられません。これを作った人に伝えてください。",
+  code_unauthorized: "本人の確認が切れています。このページを開き直してください。",
+  code_forbidden: "あなたの役割では、これはできません。",
+  code_not_found: "もうここにはないか、あなたには見られないものです。",
+  code_conflict: "見ているあいだに、ほかで変更がありました。いまの内容を見てから、もう一度やり直してください。",
+  code_refused: "いまの状態では、これはできません。何も保存していません。",
+  code_too_many: "短い時間に操作が続きすぎました。少し待ってから、もう一度試してください。",
+  code_too_large: "大きすぎます。",
+  code_internal: "こちらで問題が起きました。少し待ってから、もう一度試してください。",
   error_badKey: "この鍵は使えません。鍵が正しいか、期限が切れていないかを確かめてください。",
   error_joinPerson: "端末を登録できるのは、人の鍵か招待だけです。",
   error_joinedAlready: "この端末は、もう登録されています。",
@@ -635,6 +656,7 @@ const ja: Messages = {
   shortcutReads: "見せるもの",
   shortcutLoses: "使えなくなる人",
   shortcutDoes: "できること",
+  shortcutAgain: "いま使われているカードと入れ替わります。",
   shortcutNote: "開いた人の権限で動くので、だれも今より多くは見られず、できることも増えません。作った人が後で直しても、共用のものは変わりません。",
   owner: "持ち主",
 
@@ -706,6 +728,19 @@ export function voice(accept: string | null | undefined, more: Readonly<Record<s
   }
   return speak("en", "en-US", have.en!);
 }
+
+/**
+ * What a person reads of an error. Only here: whatever happened, it is in their language or in the words the workspace wrote,
+ * and never the message meant for a program.
+ */
+export function heard({ code, say }: { code: ErrorCode; say?: Say | undefined }, speak: Voice): string {
+  if (say && "words" in say && (!say.lang || say.lang === speak.lang)) return say.words;
+  if (say && "entry" in say && Object.hasOwn(speak.all, say.entry)) return speak.t(say.entry as keyof Messages, say.values);
+  return speak.t(`code_${code}`);
+}
+
+/** What a page gets of an error: everything a program gets, and as text what to show. */
+export const spoken = (e: BantoError, speak: Voice) => ({ error: { ...e.toJSON().error, text: heard(e, speak) } });
 
 function speak(lang: string, tag: string, words: Language): Voice {
   const all = { ...en, ...words };

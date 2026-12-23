@@ -1,10 +1,10 @@
 import { CARD, DASHBOARD } from "./assets.gen.ts";
-import { BantoError, fail } from "./errors.ts";
+import { fail } from "./errors.ts";
 import { asAgent } from "./mcp.ts";
-import { type Messages, voice } from "./messages.ts";
+import { heard, type Messages, voice } from "./messages.ts";
 import { call } from "./ops.ts";
 import type { Pages } from "./pages.ts";
-import { challenge, deviceName, escape, page, proven, script } from "./person.ts";
+import { challenge, cookie, deviceName, escape, page, proven, script, signedIn } from "./person.ts";
 import { type Card, Shortcuts } from "./shortcuts.ts";
 import type { Actor, Data } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
@@ -17,12 +17,10 @@ import type { Workspace } from "./workspace.ts";
  * what the card said beforehand it reads and does. What is done is done as by an AI of whoever opened it, so confirmations hold here too.
  */
 const DAYS = 30;
-const COOKIE = "banto";
 const PATH = "/dashboard";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers } });
-const cookie = (url: URL, value: string, seconds: number) => `${COOKIE}=${value}; Path=${PATH}; Max-Age=${seconds}; HttpOnly; SameSite=Strict${url.protocol === "https:" ? "; Secure" : ""}`;
 
 /** The same for every card and nothing secret. The frame hands over the content once it is there. */
 const cardPage = (url: URL) =>
@@ -46,42 +44,26 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     return null;
   }
   if (path !== PATH || request.method !== "POST") return null;
-  try {
-    // A cookie goes along with whatever the browser sends, so only our own page may send here.
-    if (request.headers.get("Origin") !== url.origin) return fail("forbidden", "This only answers its own page");
-    const input = (await read()) as Data;
-    const token = new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(request.headers.get("Cookie") ?? "")?.[1];
-    if (input.passkey) {
-      const person = proven(workspace, url, "dashboard", input.passkey);
-      workspace.speaks(person.id, accept);
-      const { key } = workspace.newKey(person.id, deviceName(request.headers.get("User-Agent") ?? "", false), "dashboard", DAYS);
-      if (token) workspace.endKey(token);
-      return json(board({ ...person, ...seen }, input), 200, { "Set-Cookie": cookie(url, key, DAYS * 86_400) });
-    }
-    const person = known(token);
-    if (input.off === true) {
-      if (token) workspace.endKey(token);
-      return json({ signedOut: true }, 200, { "Set-Cookie": cookie(url, "", 0) });
-    }
-    if (!person) return json({ workspace: workspace.blueprint.name, registered: workspace.hasPasskeys(url.hostname), days: DAYS, challenge: challenge(workspace, "dashboard") });
-    return json(await answer(person, input));
-  } catch (e) {
-    if (!(e instanceof BantoError)) throw e;
-    const { error } = e.toJSON();
-    const own = e.say && speak.all[`error_${e.say}` as keyof Messages] ? speak.t(`error_${e.say}` as keyof Messages, { reason: error.message }) : error.message;
-    return json({ error: { ...error, message: own } }, e.status);
+  // A cookie goes along with whatever the browser sends, so only our own page may send here.
+  if (request.headers.get("Origin") !== url.origin) return fail("forbidden", "This only answers its own page");
+  const input = (await read()) as Data;
+  const here = signedIn(workspace, request, url);
+  if (input.passkey) {
+    const person = proven(workspace, url, "dashboard", input.passkey);
+    workspace.speaks(person.id, accept);
+    const { id, key } = workspace.newKey(person.id, deviceName(request.headers.get("User-Agent") ?? "", false), "dashboard", DAYS);
+    if (here) workspace.endKey(here.key);
+    // What waits here can then be answered with a press, for as long as an answer in the conversation would do.
+    workspace.startSession(person, id, person.id);
+    return json(board({ ...person, ...seen }, input), 200, { "Set-Cookie": cookie(url, key, DAYS * 86_400) });
   }
-
-  function known(token: string | undefined): Actor | null {
-    if (!token) return null;
-    try {
-      const { actor: { id, name, role, kind }, scope } = workspace.authenticate(token);
-      return scope === "dashboard" ? { id, name, role, kind, ...seen } : null;
-    } catch (e) {
-      if (e instanceof BantoError) return null;
-      throw e;
-    }
+  const person = here && { ...here.person, ...seen };
+  if (input.off === true) {
+    if (here) workspace.endKey(here.key);
+    return json({ signedOut: true }, 200, { "Set-Cookie": cookie(url, "", 0) });
   }
+  if (!person) return json({ workspace: workspace.blueprint.name, registered: workspace.hasPasskeys(url.hostname), days: DAYS, challenge: challenge(workspace, "dashboard") });
+  return json(await answer(person, input));
 
   /** The one card somebody is asked to agree to, or all of their own. */
   function cards(person: Actor, input: Data): { id: string; title: string; card: Card; shared: boolean }[] {
@@ -92,6 +74,11 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     return workspace.shortcuts.of(person).map((s) => ({ id: s.id, title: s.title, card: workspace.shortcuts.card(s.id, s.version), shared: !s.owner }));
   }
 
+  function answers(person: Actor, card: Card): Data {
+    const { problem, ...rest } = workspace.shortcuts.answers(person, card);
+    return problem ? { ...rest, problem: heard(problem, speak) } : rest;
+  }
+
   function board(person: Actor, input: Data): Data {
     const fresh = input.fresh === true;
     const { asks } = call(workspace, person, "asks", {}) as { asks: Data[] };
@@ -100,7 +87,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
       // Shown only while there are some. Each opens the page of that one request.
       waits: input.try ? [] : asks.filter((a) => a.youCanDecide).slice(0, 5).map((a) => ({ url: `/ask/${String(a.id)}?next=${PATH}`, what: speak.all[`op_${String(a.op)}` as keyof Messages] ?? workspace.opName(String(a.op)), from: (a.by as Data).name })),
       cards: cards(person, input).map(({ id, title, card, shared }) => ({
-        id, ...workspace.shortcuts.answers(person, card),
+        id, ...answers(person, card),
         // Only what may have changed since.
         ...(fresh ? {} : { title, shared, html: card.html, wide: card.wide }),
       })),
@@ -117,7 +104,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     if (typeof given !== "object" || Array.isArray(given)) return fail("invalid", "input is an object");
     if (typeof input.load === "string") return workspace.shortcuts.ask(person, card, input.load, given) as unknown as Data;
     if (typeof input.file === "string") return { url: url.origin + workspace.fileLink(person, input.file).path };
-    if (input.send === true && trying) return fail("refused", speak.t("dashboardTryFile"));
+    if (input.send === true && trying) return fail("refused", "A trial sends no files", undefined, undefined, { entry: "dashboardTryFile" });
     if (input.send === true) return { key: workspace.uploadLink(person).path.split("#")[1] };
     if (typeof input.do !== "string") return fail("invalid", "Send load, do, file or send");
     const write = Shortcuts.write(card, input.do, given);

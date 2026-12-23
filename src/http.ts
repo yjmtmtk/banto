@@ -1,4 +1,5 @@
 import { BantoError, fail } from "./errors.ts";
+import { spoken, voice } from "./messages.ts";
 import { handleFiles, keep, tidy } from "./files.ts";
 import { runImports } from "./imports.ts";
 import { contentOf, genuine, wayOf } from "./inbox.ts";
@@ -117,12 +118,15 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
   try {
     return await route(request, url, backend);
   } catch (e) {
-    if (!(e instanceof BantoError)) {
-      console.error(e);
-      return json({ error: { code: "internal", message: "Something went wrong inside Banto" } }, 500);
-    }
+    if (!(e instanceof BantoError)) console.error(e);
+    return refusal(e instanceof BantoError ? e : new BantoError("internal", "Something went wrong inside Banto"));
+  }
+
+  function refusal(e: BantoError) {
+    // Browsers say which language somebody reads. For them there is a text to show beside what programs read.
+    const lang = request.headers.get("Accept-Language");
     const wait = e.code === "too_many" ? /\d+/.exec(e.hint ?? "")?.[0] : undefined;
-    return json(e.toJSON(), e.status, {
+    return json(lang && lang !== "*" ? spoken(e, voice(lang, backend.pages?.languages)) : e.toJSON(), e.status, {
       ...(e.code === "unauthorized" ? { "WWW-Authenticate": `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource"` } : {}),
       ...(wait ? { "Retry-After": wait } : {}),
     });

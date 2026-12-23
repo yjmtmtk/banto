@@ -200,7 +200,7 @@ test("the page and the question follow the person's language, and fall back to E
   assert.equal(jp.sections[0].rows.some((r: any) => r.label === "返金額"), false, "what is shown large is not repeated");
   assert.equal(jp.stamps[0].label, "取消日時");
   const wrong = (await (await fetch(asked.url, { method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": "en" }, body: JSON.stringify({ answer: "approve", passkey: { id: "x" } }) })).json()) as any;
-  assert.deepEqual([wrong.error.code, wrong.error.message], ["unauthorized", "This device isn’t registered yet."]);
+  assert.deepEqual([wrong.error.code, wrong.error.text], ["unauthorized", "This device isn’t registered yet."]);
 }));
 
 test("whoever runs Banto can change how the pages look, replace them, and answer from their own site", async () => {

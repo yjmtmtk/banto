@@ -145,7 +145,7 @@
         el.dispatchEvent(new CustomEvent("banto:done", { bubbles: true, detail: result }));
       } catch (e) {
         if (e.code) request = crypto.randomUUID();
-        say(e.code ? e.message : words[2], "error");
+        say(e.code ? e.text ?? e.message : words[2], "error");
         el.dispatchEvent(new CustomEvent("banto:error", { bubbles: true, detail: e }));
       }
     });

@@ -2,7 +2,7 @@ import { createHash, createHmac, createPublicKey, createVerify, timingSafeEqual 
 import { CONFIRM, NOTIFY, PERSON } from "./assets.gen.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { newSecret, sha256 } from "./ids.ts";
-import { lasting, type Messages, type Voice, voice } from "./messages.ts";
+import { heard, lasting, spoken, type Voice, voice } from "./messages.ts";
 import { linked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
 import { type Device, pushKey, servesPush } from "./push.ts";
@@ -96,6 +96,20 @@ function register(workspace: Workspace, url: URL, secret: string, member: Actor,
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers } });
+const COOKIE = "banto-in";
+export const cookie = (url: URL, value: string, seconds: number) => `${COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${url.protocol === "https:" ? "; Secure" : ""}`;
+/** The key a browser keeps of somebody who opened the dashboard. A cookie goes along with whatever is sent, so only our own pages count. */
+export function signedIn(workspace: Workspace, request: Request, url: URL): { person: Actor; connection: string; key: string } | null {
+  const key = request.headers.get("Origin") === url.origin ? new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(request.headers.get("Cookie") ?? "")?.[1] : undefined;
+  if (!key) return null;
+  try {
+    const { actor: { id, name, role, kind, connection }, scope } = workspace.authenticate(key);
+    return scope === "dashboard" ? { person: { id, name, role, kind }, connection: connection!, key } : null;
+  } catch (e) {
+    if (e instanceof BantoError) return null;
+    throw e;
+  }
+}
 export const script = (body: string) =>
   new Response(body, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } });
 
@@ -115,7 +129,7 @@ function shown(workspace: Workspace, url: URL, id: string, person: Actor | null,
     session: slip.session ? lasting(slip.session, speak) : null,
     registered: workspace.hasPasskeys(url.hostname),
     ...(waiting ? { changes: slip.changes } : {}),
-    ...(slip.problem ? { problem: slip.problem } : {}),
+    ...(slip.problem ? { problem: heard(slip.problem, speak) } : {}),
     ...(waiting && slip.op === "share_shortcut" ? { tryAt: `/dashboard?try=${slip.id}` } : {}),
   };
 }
@@ -153,9 +167,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     return json(id ? await decide(id) : path === "/notify" ? await notify() : await join(), 200, cors);
   } catch (e) {
     if (!(e instanceof BantoError)) throw e;
-    const { error } = e.toJSON();
-    const own = e.say ? speak.all[`error_${e.say}` as keyof Messages] : undefined;
-    return json({ error: { ...error, message: own ? speak.t(`error_${e.say}` as keyof Messages, { reason: error.message }) : error.message } }, e.status, cors);
+    return json(spoken(e, speak), e.status, cors);
   }
 
   /** Turns notices on or off for one device, and shows one that came. Only to the person it is for. */
@@ -217,15 +229,22 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   async function decide(id: string) {
     const input = (await read()) as Data;
     const answer = input.answer;
+    const here = signedIn(workspace, request, url);
+    // The device showed them here lately, so a press is enough, as an answer in the conversation is.
+    const open = here && workspace.pressable(id, here.person, here.connection) ? here : null;
+    if (answer === undefined && open) return { ...shown(workspace, url, id, open.person, speak), session: null, open: true, full: true };
     if (answer === undefined)
       return { ...shown(workspace, url, id, null, speak), site: url.hostname, challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(workspace, `${id}:${a}`)])) };
     if (answer !== "view" && answer !== "approve" && answer !== "decline") return fail("invalid", "answer must be view, approve or decline");
-    const person = proven(workspace, url, `${id}:${answer}`, input.passkey, origins);
+    const pressed = input.open === true ? (answer !== "view" && open) || failTo("expired", "unauthorized", "The device has to show the person again") : null;
+    const person = pressed ? pressed.person : proven(workspace, url, `${id}:${answer}`, input.passkey, origins);
+    if (!pressed && here?.person.id === person.id) workspace.startSession(person, here.connection, person.id);
     workspace.speaks(person.id, accept);
     if (answer === "view") return { ...shown(workspace, url, id, person, speak), full: true };
     const note = typeof input.note === "string" && input.note ? { note: input.note.slice(0, 500) } : {};
-    const done = workspace.decide(person, { id, approve: answer === "approve", ...note }, "faceId");
-    if (answer === "approve") workspace.startAfter(id, person);
+    const done = workspace.decide(person, { id, approve: answer === "approve", ...note }, pressed ? "page" : "faceId");
+    if (pressed) workspace.answered(pressed.connection);
+    else if (answer === "approve") workspace.startAfter(id, person);
     return { state: done.state, ...(done.result ? { result: linked(done.result as Data, url.origin) } : {}) };
   }
 }

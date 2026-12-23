@@ -13,6 +13,12 @@ export const STATUS = {
 export type ErrorCode = keyof typeof STATUS;
 
 /**
+ * How a person hears an error: an entry of the message catalogue, or words that are written already,
+ * by the workspace itself or in one language. Without it they hear what the code means, and nothing of the inside.
+ */
+export type Say = { entry: string; values?: Record<string, string | number> } | { words: string; lang?: string };
+
+/**
  * The one error shape every entrance returns. code is for machines, message for people, hint says what to do next.
  * refused means a rule of the workspace says no, so trying again will not help. conflict means it changed after it was read.
  */
@@ -20,12 +26,12 @@ export class BantoError extends Error {
   readonly code: ErrorCode;
   readonly hint: string | undefined;
   readonly details: unknown;
-  /** Set when a person can meet this on a page: the entry of the message catalogue, without "error_". */
-  readonly say: string | undefined;
+  /** Goes along whenever an error is wrapped in another, so that it reaches the page. */
+  readonly say: Say | undefined;
   /** For a broken rule: the tables it added up or looked into. Rows that come before may change the answer. */
   tables?: string;
 
-  constructor(code: ErrorCode, message: string, hint?: string, details?: unknown, say?: string) {
+  constructor(code: ErrorCode, message: string, hint?: string, details?: unknown, say?: Say) {
     super(message);
     this.code = code;
     this.hint = hint;
@@ -49,11 +55,12 @@ export class BantoError extends Error {
   }
 }
 
-export const fail = (code: ErrorCode, message: string, hint?: string, details?: unknown): never => {
-  throw new BantoError(code, message, hint, details);
+export const fail = (code: ErrorCode, message: string, hint?: string, details?: unknown, say?: Say): never => {
+  throw new BantoError(code, message, hint, details, say);
 };
 
-/** An error a person can meet on a page. They read it in their own language; programs read this message. */
-export const failTo = (say: string, code: ErrorCode, message: string, hint?: string): never => {
-  throw new BantoError(code, message, hint, undefined, say);
-};
+/** A refusal in words the workspace itself wrote for this case, such as the message of a rule. */
+export const refuse = (message: string, hint?: string): never => fail("refused", message, hint, undefined, { words: message });
+
+/** An error a person can meet on a page, by its entry in the catalogue without "error_". Programs read this message. */
+export const failTo = (name: string, code: ErrorCode, message: string, hint?: string): never => fail(code, message, hint, undefined, { entry: `error_${name}` });

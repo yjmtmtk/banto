@@ -1,6 +1,6 @@
 import { canonical } from "./blueprint.ts";
 import { closedUntil, column, compile, pathsOf, type Scope, table, type Var } from "./expr.ts";
-import { fail } from "./errors.ts";
+import { refuse } from "./errors.ts";
 import { busiest, DAY, type Gap, gaps, type Span, timeOf } from "./spans.ts";
 import { Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { localTime, normalizeDateTime } from "./time.ts";
@@ -16,7 +16,8 @@ export interface Reader {
   over(collection: string, now: Date, vars?: Record<string, Var>, alias?: string): (params: Params) => Scope;
 }
 /** A record that is stored, or the data of one that is not. */
-export type Subject = { collection: string; id: string } | { data: Data; at: string; by: string };
+/** One on record, with was as it stood before this change, or one not saved yet. */
+export type Subject = { collection: string; id: string; was?: Data | null } | { data: Data; at: string; by: string };
 /** The change a record is judged in. */
 interface Moving {
   now: Date;
@@ -48,16 +49,16 @@ export class Overlaps {
     if (by.some((name) => (data[name] ?? null) === null)) return;
     if (start === null) {
       // Not planned yet is fine. An end alone would look taken and stop nobody.
-      if ((data[to] ?? null) !== null && (!where || this.on.holds(where, make, { collection, id }))) fail("refused", message, `${from} is empty, so ${to} says nothing. Fill in both or neither. Nothing was saved.`);
+      if ((data[to] ?? null) !== null && (!where || this.on.holds(where, make, { collection, id }))) refuse(message, `${from} is empty, so ${to} says nothing. Fill in both or neither. Nothing was saved.`);
       return;
     }
     if (where && !this.on.holds(where, make, { collection, id })) return;
-    if (end !== null && String(end) <= String(start)) fail("refused", message, `${to} must be after ${from}. Nothing was saved.`);
+    if (end !== null && String(end) <= String(start)) refuse(message, `${to} must be after ${from}. Nothing was saved.`);
     const held = this.heldBefore(change, collection, data, rule, start, end);
     if (rule.closed && !held && !change.undo) {
       const until = end === null ? Infinity : timeOf(end);
       const shut = this.closures(collection, rule, timeOf(start), until).find((c) => c.holds(data));
-      if (shut) fail("refused", rule.closed.message ?? message, `Closed${shut.to === Infinity ? "" : ` until ${this.clockOf(String(start).length === 10 ? new Date(shut.to).toISOString().slice(0, 10) : new Date(shut.to).toISOString())}`} by "${shut.id}" in ${rule.closed.in}. Nothing was saved.`);
+      if (shut) refuse(rule.closed.message ?? message, `Closed${shut.to === Infinity ? "" : ` until ${this.clockOf(String(start).length === 10 ? new Date(shut.to).toISOString().slice(0, 10) : new Date(shut.to).toISOString())}`} by "${shut.id}" in ${rule.closed.in}. Nothing was saved.`);
     }
     if (held && this.byItself(collection, rule)) return;
     if (rule.max !== undefined) return this.assertRoom(change.now, collection, id, data, rule);
@@ -72,7 +73,7 @@ export class Overlaps {
     const near = this.on.query(
       `SELECT r.id AS id, ${column("r", from)} AS start, ${compile(to, make(params))} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column("r", from)} DESC LIMIT 10`, params);
     const hit = near.find((n) => n.start !== null && (n.until === null || String(n.until) > String(start)));
-    if (hit) fail("refused", message, `Taken${change.inTheWay(String(hit.id))} from ${this.clockOf(hit.start)} to ${this.clockOf(hit.until)}. Nothing was saved.`);
+    if (hit) refuse(message, `Taken${change.inTheWay(String(hit.id))} from ${this.clockOf(hit.start)} to ${this.clockOf(hit.until)}. Nothing was saved.`);
   }
 
   /**
@@ -161,13 +162,13 @@ export class Overlaps {
     const [start, end] = [data[from], data[to] ?? null] as [string, string | null];
     const [most] = this.mostOf(collection, rule, now, [Object.fromEntries(by.map((name) => [name, data[name] ?? null]))]);
     const mine = amount ? Number(data[amount] ?? 1) : 1;
-    if (!(mine > 0)) fail("refused", message, `${amount} must be more than 0. Nothing was saved.`);
-    if (most === null || most === undefined) return fail("refused", message, `${rule.max} is empty, so nothing fits. Nothing was saved.`);
+    if (!(mine > 0)) refuse(message, `${amount} must be more than 0. Nothing was saved.`);
+    if (most === null || most === undefined) return refuse(message, `${rule.max} is empty, so nothing fits. Nothing was saved.`);
     const rows = this.taken(collection, rule, now, (add) => by.map((name) => `${column("r", name)} IS ${add(sqlScalar(data[name]))}`), start, end, id);
     const { used, at } = busiest(rows.map((r) => ({ from: timeOf(r.start), to: timeOf(r.until), amount: Number(r.amount) })), timeOf(start), timeOf(end));
     if (used + mine <= most) return;
     const when = start.length === 10 ? new Date(at).toISOString().slice(0, 10) : new Date(at).toISOString();
-    fail("refused", message, `At most ${most} at the same time. From ${this.clockOf(when)}, ${used} are taken and this needs ${mine}. Nothing was saved.`);
+    refuse(message, `At most ${most} at the same time. From ${this.clockOf(when)}, ${used} are taken and this needs ${mine}. Nothing was saved.`);
   }
 
   /** Where amount more fits, for each choice, the earliest first. */

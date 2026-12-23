@@ -76,12 +76,13 @@ export const PAGES: Pages = {
 | `changes` | The same changes as raw data |
 | `hidden` | `true` when part of it is not shown to the one who asked. Call `request.reveal()` first |
 | `session` | How long this approval lets the person answer in the conversation, or `null` |
+| `open` | `true` when the person opened the dashboard here with their device lately. `approve()` and `decline()` then need no passkey. Never on another site |
 | `registered` | Whether any device is registered here. If not, link to `/join?next=/ask/<id>` |
 | `result` | After approval. A new key or invitation is here, once |
 
 `approve({ note })`, `decline({ note })` and `reveal()` throw when refused. Show `error.message`, or for `NotAllowedError` (the person cancelled, or this device is not registered) a link to `/join`. Set your own security headers on the page, and do not let other sites frame it.
 
-What you cannot change: the workspace checks the passkey itself, ties it to this request and this answer, and refuses if the data has changed so that the result would differ. A page you build can show things badly, but it cannot approve on its own. The person decides from what it shows, so show all of `key`, `sections` and `hidden`.
+What you cannot change: the workspace checks the passkey itself, or that this browser was shown one lately, ties the answer to this request, and refuses if the data has changed so that the result would differ. A page you build can show things badly, but it cannot approve on its own. The person decides from what it shows, so show all of `key`, `sections` and `hidden`.
 
 ## Answer from your own app
 

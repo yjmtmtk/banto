@@ -6,7 +6,9 @@ You make the page, Banto keeps it. Make one when the person asks for it, not on 
 
 1. `describe`: the names of collections, fields and actions, and what this person may do.
 2. `save_shortcut`: only they see it. Give them the link and ask them to try it. Change it with its `id` until they like it.
-3. "Everyone in the shop should have this": `share_shortcut` with `for: ["staff"]`. When this person may not decide that, someone who may is asked and can try the card first.
+3. "Everyone in the shop should have this": `share_shortcut` with `for: ["staff"]`. When this person may not decide that, someone who may is asked and can try the card first. The card has to work for every role that gets it, so its conditions use only what that role may read.
+
+To see what the card reads for somebody else, the owner and banto pass `"as": "<member id>"` with the `id` to `shortcuts`. Whether they may do what it does, the actions themselves tell with `as` (see roles in [blueprint](../blueprint.md)).
 
 ```json
 {
@@ -17,7 +19,7 @@ You make the page, Banto keeps it. Make one when the person asks for it, not on 
 }
 ```
 
-- `data`: what the card reads. Each has a name and is a `find` (`where`, `sort`, `limit`, `fields`, `expand`) or, with `measures` or `group`, a `summarize`. 50 records unless `limit` says more, up to 200.
+- `data`: what the card reads. Each has a name and is a `find` (`where`, `sort`, `limit`, `fields`, `expand`) or, with `measures` or `group`, a `summarize`: `{ "collection": "orders", "group": ["month(day)"], "measures": { "sales": "sum(total)", "orders": "count()" } }` gives rows with `month(day)`, `sales` and `orders`. 50 records unless `limit` says more, up to 200.
 - `input` in one of `data` declares what the person can type or choose: `"input": { "day": { "type": "date" } }, "where": "day == input.day"`. Until they do, it is empty: `empty(input.day) or day == input.day` shows everything first. For words, `"search": "q"` names the input that holds them.
 - `does`: what the card may do: the name of an action, `create orders`, `update orders` or `delete orders`. Nothing else works, and whoever agrees to share it sees this list. Prefer an action: its rules hold however it is run.
 - `wide: true` takes the whole width.
@@ -35,7 +37,7 @@ You make the page, Banto keeps it. Make one when the person asks for it, not on 
 | `await banto.file(id)` | The address of a file in what the card read, for `<img>` |
 | `banto.me.name`, `banto.lang` | Who has it open, and their language |
 
-- When the workspace refuses, `do` and `load` throw, and `e.message` is what to show. When a person has to approve, `do` returns `{ asked: true }` and the dashboard says so by itself. Do not write "saved" then.
+- When the workspace refuses, `do` and `load` throw, and `e.message` is what to show, in the language of whoever reads it. When a person has to approve, `do` returns `{ asked: true }` and the dashboard says so by itself. Do not write "saved" then.
 - Put values in with `textContent`, never `innerHTML`. Records hold what strangers wrote.
 - `show` is called again while someone types. Keep what they type outside of what it draws, or leave a field that has the focus alone.
 - Turn a button off while it works, and say what happened afterwards.
@@ -116,8 +118,8 @@ document.querySelector("input").oninput = async (e) => {
 
 ## Afterwards
 
-- "Change the shared one": `save_shortcut` with its id changes a copy only this person sees. `share_shortcut` with the id of that copy puts it in place.
+- "Change the shared one": `save_shortcut` with its id changes a copy only this person sees. `share_shortcut` with the id of that copy puts it in place, and the copy is gone.
 - "It was better before": `shortcuts` with the id lists the versions. `save_shortcut` with `id` and `version` starts from one.
 - `broken` in `shortcuts` says what no longer fits the workspace. `plan` and `apply` name the shortcuts a change to the blueprint breaks. Repair them in the same go.
 - "The manager may decide what the staff get": `"shortcuts": ["staff"]` in the manager's role. Then nobody asks the owner.
-- A tablet everybody uses is a member of its own, such as "Shop tablet", with a role that does what is done there. Invite it like a person and open the link on the tablet. The journal then says the tablet did it. What must have a name, such as clocking in, people do on their own phone.
+- A tablet everybody uses is a member of its own, such as "Shop tablet", with a role that does what is done there. Invite it like a person and open the link on the tablet. The journal then says the tablet did it. Give it no right to approve, since nobody knows who presses there. What must have a name, such as clocking in, people do on their own phone.

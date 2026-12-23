@@ -31,7 +31,7 @@ import {
   BUILTIN_ROLES,
   grantOf,
 } from "./blueprint.ts";
-import { BantoError, fail, failTo } from "./errors.ts";
+import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
@@ -81,7 +81,10 @@ export interface Entry {
   after: Data | null;
 }
 /** A passkey on a device, an answer in the conversation, or a key. */
-export type Proof = "faceId" | "chat" | "key";
+/** How we know that a person decided: their device, an answer in the conversation or a press on the page after their device had shown them lately, or a key. */
+export type Proof = "faceId" | "chat" | "page" | "key";
+/** What nobody can take back once it is done, and what hands out a way in, which an AI would see in the conversation. An answer alone is not enough for these. */
+const FOR_GOOD = ["purge", "delete_file", "issue_key", "invite"];
 interface Tally {
   tries: number;
   done: number;
@@ -207,6 +210,8 @@ interface AskRow {
   proof: string | null;
   note: string | null;
   result: unknown;
+  /** Of one that failed: how a person hears why. */
+  say: Say | undefined;
 }
 
 /** One CSV import, or one undo of it, and how far it is. */
@@ -321,6 +326,8 @@ const RETRY_MS = [60_000, 600_000, 3_600_000, 6 * 3_600_000];
 const UNUSED_FILE_MS = 7 * 86_400_000;
 const PUBLIC_LIMIT = "30/minute";
 export const PUBLIC: Actor = { id: "public", name: "Visitor", role: "public", kind: "public" };
+/** The language an error is written in: that of whoever reads the answer themself, else English. */
+const voiceOf = (actor: Actor | null) => voice(actor?.kind === "public" || actor?.onPage ? actor.lang : "en");
 const SYSTEM_ACTOR: Actor = { id: "system", name: "Scheduled job", role: "system", kind: "system" };
 /** How far back the first look of a connection goes. */
 const FIRST_LOOK_MS = 3 * 86_400_000;
@@ -670,6 +677,7 @@ export class Workspace {
     get db() { return on.db; },
     get blueprint() { return on.blueprint; },
     time: () => on.time(),
+    member: (id) => on.member(id),
     role: (actor) => on.role(actor),
     personOf: (actor) => (actor.role === "banto" && on.member(actor.id)?.kind === "agent" ? on.head().id : actor.id),
     grant: (...given) => on.grant(...given),
@@ -677,6 +685,8 @@ export class Workspace {
     find: (actor, input, vars) => on.find(actor, input, undefined, vars),
     summarize: (actor, input, vars) => on.summarize(actor, input, vars),
     checked: (actor, fields, input) => on.checked(fields, input, on.lookup(actor), "badInput"),
+    awaited: (id) => on.db.all("SELECT preview FROM asks WHERE state = 'waiting' AND op = 'share_shortcut'")
+      .flatMap((r) => (JSON.parse(String(r.preview)) as { shortcut?: Offer }[]).flatMap(({ shortcut }) => (shortcut?.source === id ? [shortcut.version] : []))),
   }) satisfies Desk)(this));
 
   /** When the clocks of a zone change, for the expressions. Governments change their minds, so it is made anew every year. */
@@ -701,7 +711,7 @@ export class Workspace {
     const s = make(params);
     const { values, from } = computeAll(sources, s);
     const rows = !record ? "(SELECT 1)" : "id" in record
-      ? `(SELECT * FROM ${table(record.collection)} WHERE id = ${params.add(record.id)} LIMIT 1)`
+      ? `(SELECT ${record.was ? `id, version, created_at, created_by, updated_at, updated_by, deleted_at, ${params.add(JSON.stringify(record.was))} AS data` : "*"} FROM ${table(record.collection)} WHERE id = ${params.add(record.id)} LIMIT 1)`
       : `(SELECT NULL AS id, 1 AS version, ${params.add(record.at)} AS created_at, ${params.add(record.by)} AS created_by, ${params.add(record.at)} AS updated_at, ${params.add(record.by)} AS updated_by, NULL AS deleted_at, ${params.add(JSON.stringify(record.data))} AS data LIMIT 1)`;
     const row = this.query(`SELECT ${values.map((value, i) => `${value} AS v${i}`).join(", ")} FROM ${from(rows)} r`, params)[0];
     return sources.map((_, i) => row?.[`v${i}`] ?? null);
@@ -1078,8 +1088,9 @@ export class Workspace {
     if (Number(row.count) > rule.count) {
       const wait = Math.ceil((Number(row.since) + rule.ms - now) / 1000);
       // A visitor sees this on a form, so it says when to try again.
-      if (actor.kind === "public") fail("too_many", voice(actor.lang).t("tooOften", { n: wait }), `Try again in ${wait} seconds.`);
-      fail("too_many", `Writes are limited to ${limit}`, `Try again in ${wait} seconds.${agent ? " Check with the person whether you are repeating yourself. To create many records, send up to 500 at once in records." : ""}`);
+      const say = { entry: "tooOften", values: { n: wait } };
+      if (actor.kind === "public") fail("too_many", voice(actor.lang).t("tooOften", { n: wait }), `Try again in ${wait} seconds.`, undefined, say);
+      fail("too_many", `Writes are limited to ${limit}`, `Try again in ${wait} seconds.${agent ? " Check with the person whether you are repeating yourself. To create many records, send up to 500 at once in records." : ""}`, undefined, say);
     }
   }
 
@@ -1322,7 +1333,7 @@ export class Workspace {
     const exists = (sql: string, ...params: SqlValue[]) => this.db.all(sql, ...params).length > 0;
     // Hundreds of records often point at the same few.
     const found = new Set<string>();
-    const speak = voice(actor?.kind === "public" || actor?.onPage ? actor.lang : "en");
+    const speak = voiceOf(actor);
     return {
       zone: this.zone,
       speak,
@@ -1353,7 +1364,7 @@ export class Workspace {
     const clean = checkRecord(fields, data, look, problems, "", lookFor);
     if (problems.length) {
       const list = problems.slice(0, 3).map((p) => `${fields[p.field]?.label ?? p.field}: ${p.message}`).join(" / ");
-      fail("invalid", t("because", { what: t(what), problems: list }), "Fix the fields in details.", problems);
+      fail("invalid", t("because", { what: t(what), problems: list }), "Fix the fields in details.", problems, { words: t("because", { what: t(what), problems: list }), lang: look.speak!.lang });
     }
     return clean;
   }
@@ -1445,7 +1456,7 @@ export class Workspace {
       fail("not_found", `There is no "${id}" in ${collection}`);
     }
     // Something the change sets off can still fill in what the condition looks at. Of what is deleted, nothing is left to look at then.
-    const judge = () => this.maybeAsk(tx, { ...grant, approver: this.collection(collection).approver }, `${verb} in ${collection}`, make, { collection, id });
+    const judge = () => this.maybeAsk(tx, { ...grant, approver: this.collection(collection).approver }, `${verb} in ${collection}`, make, { collection, id, was: tx.entries.get(`${collection}/${id}`)?.before ?? null });
     if (verb === "delete") judge();
     else if (grant.ask)
       tx.last.push(() => {
@@ -1454,15 +1465,16 @@ export class Workspace {
       });
   }
 
-  private maybeAsk(tx: Tx, grant: { ask?: Grant["ask"]; approver?: string | undefined }, what: string, make: (p: Params) => Scope, record?: { collection: string; id: string }) {
+  private maybeAsk(tx: Tx, grant: { ask?: Grant["ask"]; approver?: string | undefined }, what: string, make: (p: Params) => Scope, record?: { collection: string; id: string; was?: Data | null }) {
     if (!grant.ask || tx.approver) return;
+    const { was: _, ...asItIs } = record ?? { collection: "", id: "" };
     // When the condition cannot be computed, ask a person.
-    if (typeof grant.ask === "string" && this.evaluate([grant.ask], make, record)[0] === 0) return;
+    if (typeof grant.ask === "string" && this.evaluate([grant.ask], make, record && asItIs)[0] === 0) return;
     tx.asks.push({ why: typeof grant.ask === "string" ? `${what} (${grant.ask})` : what, ...(grant.approver ? { by: this.approverOf(grant.approver, tx.actor, make, record) } : {}) });
   }
 
-  /** Who alone may approve besides the owner. null when nobody is there, or only the one who asks: nobody approves their own. */
-  private approverOf(approver: string, asker: Actor, make: (p: Params) => Scope, record?: { collection: string; id: string }): string | null {
+  /** Who alone may approve besides the owner, going by the record as it was: a change does not choose who decides about it. null when nobody is there, or only the one who asks: nobody approves their own. */
+  private approverOf(approver: string, asker: Actor, make: (p: Params) => Scope, record?: Subject): string | null {
     return this.unless(asker, isExpression(approver) ? this.evaluate([approver.slice(1)], make, record)[0] : roleOrMember(this.blueprint, approver));
   }
 
@@ -1532,7 +1544,7 @@ export class Workspace {
       try {
         return run(item);
       } catch (e) {
-        if (e instanceof BantoError && items.length > 1) return fail(e.code, `Item ${i + 1}: ${e.message}`, `${e.hint ? `${e.hint} ` : ""}Nothing was saved.`, e.details);
+        if (e instanceof BantoError && items.length > 1) return fail(e.code, `Item ${i + 1}: ${e.message}`, `${e.hint ? `${e.hint} ` : ""}Nothing was saved.`, e.details, e.say);
         throw e;
       }
     });
@@ -1657,7 +1669,7 @@ export class Workspace {
       return this.outOfReach(tx.actor, on!, id!, grant.where);
     if (record && version !== undefined) this.target(tx, record.collection, record.id, version, {});
     for (const rule of action.require ?? [])
-      if (!this.holds(rule.check, make(), record)) fail("refused", rule.message, `Condition: ${rule.check}`);
+      if (!this.holds(rule.check, make(), record)) refuse(rule.message, `Condition: ${rule.check}`);
     this.maybeAsk(tx, { ...grant, approver: action.approver }, action.label ?? name, make(), record);
     // A confirmation on the action itself applies to banto too. Someone who may approve it is not asked again.
     if (action.ask && !this.exempt(tx.actor, name, action.approver))
@@ -1765,7 +1777,7 @@ export class Workspace {
       const where = compile(step.where!, { ...s, few: this.few });
       const order = this.orderBy(step.find, s, step.sort);
       const there = this.query(`SELECT r.id FROM ${table(step.find)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${order} LIMIT 1`, params)[0];
-      if (!there && step.message) fail("refused", step.message, `No record in ${step.find} where ${step.where}`);
+      if (!there && step.message) refuse(step.message, `No record in ${step.find} where ${step.where}`);
       return name(step.as!, step.find, there ? String(there.id) : null);
     }
     const other = step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
@@ -1923,7 +1935,7 @@ export class Workspace {
     );
     answers.forEach((answer, n) => {
       if (answer === 1) return;
-      const broken = new BantoError("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`);
+      const broken = new BantoError("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`, undefined, { words: rules[n]!.message });
       broken.tables = compile(rules[n]!.check, this.over(collection, tx.now)(new Params()));
       throw broken;
     });
@@ -1941,9 +1953,9 @@ export class Workspace {
       const clash = this.query(
         `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where} AND r.id != ${params.add(id)}${only ? ` AND (${compile(only, make(params))})` : ""} LIMIT 1`, params);
       if (clash.length) {
-        const speak = voice(tx.actor.kind === "public" ? tx.actor.lang : "en");
-        const same = set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma"));
-        fail("refused", message ?? speak.t("taken", { what: def.label ?? collection, fields: same }), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`);
+        const speak = voiceOf(tx.actor);
+        const values = { what: def.label ?? collection, fields: set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma")) };
+        fail("refused", message ?? speak.t("taken", values), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`, undefined, message ? { words: message } : { entry: "taken", values });
       }
     }
     // A record nobody wrote still moves when its length is summed up from others.
@@ -2033,7 +2045,7 @@ export class Workspace {
         if (def.type !== "ref" || def.to !== collection) continue;
         const using = def.multiple ? `${valuesOf(name, field)} WHERE value = ?` : `${table(name)} r WHERE r.deleted_at IS NULL AND ${column("r", field)} = ?`;
         const count = Number(this.db.all(`SELECT count(*) n FROM ${using}`, id)[0]!.n);
-        if (count) fail("refused", `Cannot delete: ${count} in ${name} refer to it`, `Change ${field} in ${name} or delete those first.`);
+        if (count) fail("refused", `Cannot delete: ${count} in ${name} refer to it`, `Change ${field} in ${name} or delete those first.`, undefined, { entry: "error_inUse" });
       }
   }
 
@@ -2048,7 +2060,7 @@ export class Workspace {
       const ask = def.ask[verb];
       if (!ask || (!def.approver && asked.has(`${collection}.${verb}`)) || this.exempt(tx.actor, collection, def.approver)) continue;
       const count = tx.asks.length;
-      this.maybeAsk(tx, { ask, approver: def.approver }, `${verb} in ${collection}`, this.over(collection, tx.now, { actor: actorVar(tx.actor), before: beforeVar(def, before) }), { collection, id: record });
+      this.maybeAsk(tx, { ask, approver: def.approver }, `${verb} in ${collection}`, this.over(collection, tx.now, { actor: actorVar(tx.actor), before: beforeVar(def, before) }), { collection, id: record, was: before });
       if (tx.asks.length > count) asked.add(`${collection}.${verb}`);
     }
   }
@@ -2081,11 +2093,13 @@ export class Workspace {
     const r = this.db.all("SELECT * FROM asks WHERE id = ?", id)[0];
     if (!r) return null;
     const json = (v: SqlValue | undefined) => (v == null ? null : JSON.parse(String(v)));
+    const { say, ...rest } = (json(r.result) ?? {}) as Data & { say?: Say };
+    const result = r.result == null ? null : rest;
     return {
       id: String(r.id), at: String(r.at), actor: json(r.actor), op: String(r.op), subject: json(r.subject),
       input: json(r.input), reason: r.reason as string | null, why: json(r.why), named: json(r.named), preview: json(r.preview),
       basis: json(r.basis), state: String(r.state), decidedBy: r.decided_by as string | null,
-      decidedAt: r.decided_at as string | null, proof: r.proof as string | null, note: r.note as string | null, result: json(r.result),
+      decidedAt: r.decided_at as string | null, proof: r.proof as string | null, note: r.note as string | null, result, say,
     };
   }
 
@@ -2156,7 +2170,7 @@ export class Workspace {
       // Only who works with this AI goes on in its conversation, not another who decides. The page does not know yet who looks at it.
       ...(ask.state === "waiting" && (person ? person.id === ask.actor.id : this.forPerson(ask.actor, ask)) && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) && !this.keptInFile(ask.actor.connection) ? { session: this.sessionText } : {}),
       hidden,
-      ...(ask.state === "failed" ? { problem: ((ask.result as Data).error as Data).message } : {}),
+      ...(ask.state === "failed" ? { problem: { code: ((ask.result as Data).error as Data).code as ErrorCode, say: ask.say } } : {}),
     };
   }
 
@@ -2206,7 +2220,7 @@ export class Workspace {
       const [decides, person] = [this.mayDecide(actor, ask), this.forPerson(actor, ask)];
       const [all, own] = [decides || this.runsWorkspace(actor), ask.actor.id === actor.id];
       if (!all && !own && !person) return [];
-      const { basis: _, actor: by, preview, proof, input, ...rest } = ask;
+      const { basis: _, actor: by, preview, proof, input, say: __, ...rest } = ask;
       if (!all && !own) {
         // The AI of whoever decides sees of it what they may read elsewhere. All of it is on the page, where they decide.
         const { id, at, op, state } = rest;
@@ -2293,12 +2307,14 @@ export class Workspace {
 
   /** Whether this person may answer this request in the conversation of this connection. */
   chatty(id: string, person: Actor, connection: string | undefined): boolean {
+    return !!connection && this.readAsk(id)?.actor.connection === connection && this.pressable(id, person, connection);
+  }
+
+  /** Whether an answer is enough, without the device: it showed the person here lately, and this is nothing that asks for it every time. */
+  pressable(id: string, person: Actor, connection: string): boolean {
     const ask = this.readAsk(id);
-    if (!ask || ask.state !== "waiting" || !connection || ask.actor.connection !== connection || !this.mayDecide(person, ask)) return false;
-    if (this.sessionOf(connection)?.member !== person.id || !this.sessionMs) return false;
-    // Keys and invitations are for the approver only. In the conversation the AI would see them too.
-    if (ask.op === "issue_key" || ask.op === "invite") return false;
-    return !this.needsDevice(ask);
+    if (!ask || ask.state !== "waiting" || !this.mayDecide(person, ask)) return false;
+    return this.sessionMs > 0 && this.sessionOf(connection)?.member === person.id && !FOR_GOOD.includes(ask.op) && !this.needsDevice(ask);
   }
 
   /** Whether only a device proves the person here, however lately they answered. */
@@ -2360,7 +2376,7 @@ export class Workspace {
       this.forget();
       if (!(e instanceof BantoError) || e.code === "internal") throw e;
       // It cannot run as approved. Close the request and leave the reason for the one who asked.
-      this.db.tx(() => settle("failed", e.toJSON()));
+      this.db.tx(() => settle("failed", { ...e.toJSON(), say: e.say }));
       throw new BantoError(e.code, `It could not run: ${e.message}`, "Nothing changed. If it is still needed, ask again.", e.details, e.say);
     }
   }
@@ -3875,10 +3891,10 @@ export class Workspace {
   assertUpload(actor: Actor, size: number) {
     const max = this.uploadMax(actor);
     if (max === 0) this.mayNotUpload();
-    if (max !== null && size > max) fail("too_large", voice(actor.kind === "public" ? actor.lang : "en").t("fileTooLarge", { size: showSize(max) }));
+    if (max !== null && size > max) fail("too_large", voiceOf(actor).t("fileTooLarge", { size: showSize(max) }), undefined, undefined, { entry: "fileTooLarge", values: { size: showSize(max) } });
     if (actor.kind === "public") {
       const waiting = this.db.all("SELECT (SELECT coalesce(sum(size), 0) FROM files WHERE by = 'public' AND used IS NULL AND gone = 0) + (SELECT coalesce(sum(size), 0) FROM uploads WHERE by = 'public') n")[0]!.n;
-      if (Number(waiting) + size > PUBLIC_UNUSED) fail("too_many", voice(actor.lang).t("filesFull"), "Uploads by visitors that no record uses are cleared after 7 days.");
+      if (Number(waiting) + size > PUBLIC_UNUSED) fail("too_many", voice(actor.lang).t("filesFull"), "Uploads by visitors that no record uses are cleared after 7 days.", undefined, { entry: "filesFull" });
     }
     this.countWrite(actor);
   }

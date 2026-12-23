@@ -101,16 +101,19 @@ Opening a page for every confirmation would bring back a screen. So we split two
 
 It stays open for 8 hours after the person's last answer (`session`), and at most 24 hours after the device check (`sessionMax`). What the AI does never extends it. It only counts for that one connection, not for another AI of the same person. "Lock it now" ends it at once.
 
-The workspace writes the question from the recorded change. The reason an AI gave is marked as the AI's words, and line breaks and invisible characters in values are removed. A question that is too long to read there, or that contains something the one who asked may not see, goes to the page. An answer only counts for that connection, that call and that one request, and nothing runs if the data moved. The journal records whether it was approved on the device (`faceId`) or in the conversation (`chat`).
+The dashboard goes by the same rule. Opening it with a passkey counts as that once, so the page of a request then takes a press in that browser, for as long as an answer in the conversation would do. The dashboard itself stays signed in for 30 days, but that alone decides nothing. A card cannot press: it has no network, and the page of a request stands in no frame.
+
+The workspace writes the question from the recorded change. The reason an AI gave is marked as the AI's words, and line breaks and invisible characters in values are removed. A question that is too long to read there, or that contains something the one who asked may not see, goes to the page. An answer only counts for that connection, that call and that one request, and nothing runs if the data moved. The journal records whether it was approved on the device (`faceId`) in the conversation (`chat`) or with a press on the page (`page`).
 
 These need the device even while it is open:
 
+- what nobody can take back: erasing for good
 - making keys and invitations. Only the approver may see them, and in the conversation the AI would too
 - (While a workspace is being set up, the blueprint changes freely: until a record was ever written or a device registered, there is nothing to protect and nobody who could answer. The next line holds even then.)
 - loosening `session` `sessionMax` `faceId`. The weaker side of a protection must not remove it
 - actions and collections the workspace marked `faceId: true`
 
-**The weak spot.** Answers in the conversation come through the AI's app. We rely on the app honestly asking the person. An AI that can read the key of the connection and send requests by itself, such as one that controls your computer, could fake an answer while it is open, and the workspace could not tell. That is why it ends, belongs to one connection, is marked `chat` in the journal, and why changes to data can be undone. Where that is not enough, set `faceId: true`. An AI cannot fake a passkey.
+**The weak spot.** While it is open, a press on the page is made by whoever holds the unlocked device, or by an AI that controls its browser. And answers in the conversation come through the AI's app. We rely on the app honestly asking the person. An AI that can read the key of the connection and send requests by itself, such as one that controls your computer, could fake an answer while it is open, and the workspace could not tell. That is why it ends, belongs to one connection, is marked `chat` in the journal, and why changes to data can be undone. Where that is not enough, set `faceId: true`. An AI cannot fake a passkey.
 
 The command line keeps its key in a file such an AI can read. So `banto login` never opens the conversation: what needs a person always goes to the page.
 
@@ -118,7 +121,7 @@ Apps that cannot ask, and older versions of MCP, get a link, and the person deci
 
 ### On the device it is the person that counts, not a screen
 
-The page shows one request. It has no list, no menu and no login. Approving takes the passkey of a registered device.
+The page shows one request. It has no list, no menu and no login. Approving takes the passkey of a registered device, or a press where that device just showed the person.
 
 The AI that asked can see the link too. It can open the page, but without the owner's device and the owner it cannot make an answer. The signature is tied to that request and to approving or declining it, expires in 15 minutes and works once. If the change contains something the AI may not see, the page checks the person first and shows it after.
 

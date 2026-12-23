@@ -4,7 +4,7 @@
  *   import { open } from "https://your-workspace.example/confirm.js";
  *   const request = await open("https://your-workspace.example/ask/ask_…");
  *   request.view.title;            // what to show: see docs/pages.md
- *   await request.approve();       // the device checks the person, then answers
+ *   await request.approve();       // the device checks the person, unless it just did, then answers
  *
  * The workspace checks the passkey itself, and that the data still leads to the change that was shown,
  * so a page made with this can show things badly but cannot approve anything on its own.
@@ -15,7 +15,7 @@ const base64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).
 export async function post(url, body, lang) {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...(lang ? { "Accept-Language": lang } : {}) }, body: JSON.stringify(body) });
   const answer = await res.json();
-  if (answer.error) throw Object.assign(new Error(answer.error.message), answer.error);
+  if (answer.error) throw Object.assign(new Error(), answer.error, { message: answer.error.text ?? answer.error.message });
   return answer;
 }
 
@@ -39,12 +39,12 @@ export async function open(url, { lang } = {}) {
 
   async function answer(how, { note } = {}) {
     try {
-      const passkey = await prove(request.view.challenges[how], request.view.site);
-      return (request.view = { ...request.view, ...(await post(link, { answer: how, passkey, ...(note ? { note } : {}) }, lang)) });
+      const proof = request.view.open ? { open: true } : { passkey: await prove(request.view.challenges[how], request.view.site) };
+      return (request.view = { ...request.view, ...(await post(link, { answer: how, ...proof, ...(note ? { note } : {}) }, lang)) });
     } catch (e) {
       // A challenge works once, and the request may have changed meanwhile. Read it again before the next try.
       const fresh = await post(link, {}, lang).catch(() => null);
-      if (fresh) request.view = request.view.full && fresh.state === "waiting" ? { ...request.view, challenges: fresh.challenges } : fresh;
+      if (fresh) request.view = request.view.full && !fresh.open && fresh.state === "waiting" ? { ...request.view, open: false, site: fresh.site, challenges: fresh.challenges } : fresh;
       throw e;
     }
   }

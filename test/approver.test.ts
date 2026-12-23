@@ -197,3 +197,21 @@ test("whoever asks hears who decides, and that their AI has nothing to wait for"
   assert.equal(run(ann, "settle", { id: file() }).asked.yourPersonCanDecide, undefined);
   refuses("invalid", () => run(ann, "asks", { state: "bogus" }), /bogus/);
 });
+
+test("a change does not choose who decides about it", () => {
+  const t = open({
+    name: "x",
+    collections: {
+      vans: { fields: { driver: { type: "member" }, km: { type: "number" } }, ask: { update: "driver != before.driver", delete: true }, approver: "=driver" },
+    },
+    actions: { take_over: { on: "vans", steps: [{ set: { driver: "=actor.id" } }] }, scrap: { on: "vans", steps: [{ set: { driver: "=actor.id" } }, { delete: true }] } },
+    roles: { staff: { can: { vans: { read: true, create: true, update: true, delete: true } }, run: { take_over: true, scrap: true } } },
+  } as Data);
+  inUse(t.workspace);
+  const [ann, ben] = [t.member("ann", "staff"), t.member("ben", "staff")];
+  const van = t.do(owner, "create", { collection: "vans", data: { driver: "ben" } }).record.id;
+  for (const [op, input] of [["take_over", { id: van }], ["update", { collection: "vans", id: van, data: { driver: "ann" } }], ["scrap", { id: van }], ["delete", { collection: "vans", id: van }]] as const)
+    assert.equal(t.do(ann, op, input).asked.approver, "ben", op);
+  assert.equal(t.do(ben, "decide", { id: t.do(ann, "take_over", { id: van }).asked.id, approve: true }).state, "approved");
+  assert.equal(t.do(owner, "get", { collection: "vans", id: van }).record.driver, "ann");
+});

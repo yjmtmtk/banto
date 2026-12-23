@@ -3,7 +3,7 @@ async function sendFile(base, file, key, progress = () => {}) {
   const ask = async (path, init = {}) => {
     const res = await fetch(base + path, { ...init, headers: { "Accept-Language": document.documentElement.lang || navigator.language, ...(key ? { Authorization: `Bearer ${key}` } : {}), ...init.headers } });
     const body = await res.json();
-    if (body.error) throw Object.assign(new Error(body.error.message), body.error);
+    if (body.error) throw Object.assign(new Error(), body.error, { message: body.error.text ?? body.error.message });
     return body;
   };
   const type = file.type || "application/octet-stream";

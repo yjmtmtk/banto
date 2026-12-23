@@ -23,7 +23,7 @@ const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/
 const base64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const able = () => !!(window.PublicKeyCredential && navigator.credentials);
 /** Errors of the browser say nothing a person can use. Each becomes what to do next. */
-const excuse = (e) => (!able() ? t("joinNoBrowser") : e.name === "NotAllowedError" || e.name === "AbortError" ? t("notProven") : e instanceof DOMException ? t("joinBlocked") : e.message);
+const excuse = (e) => (!able() && typeof e.code !== "string" ? t("joinNoBrowser") : e.name === "NotAllowedError" || e.name === "AbortError" ? t("notProven") : e instanceof DOMException ? t("joinBlocked") : e.message);
 /** For browsers inside other apps, which often cannot do it: the same page somewhere else. */
 const elsewhere = (title, link = location.href) => [h("p.bad", { role: "alert" }, title), h("p", {}, t("joinElsewhere")), h("div.row", {}, copier(link, t("copyLink")))];
 const copier = (text, label) => {
@@ -59,14 +59,14 @@ async function ask() {
       v.stamps.length > 0 && h("p.sub.stamps", {}, t("stamps", { fields: v.stamps.map((r) => r.label).join(t("comma")) })),
       v.tryAt && h("div.row", {}, h("a.button", { href: v.tryAt }, t("tryShortcut"))),
       v.hidden ? h("p", {}, t("hidden")) : note,
-      able() && h("p.bad", { role: "alert" }, problem && excuse(problem)),
+      (v.open || able()) && h("p.bad", { role: "alert" }, problem && excuse(problem)),
       // Offered only when it is likely to help: nothing is registered here yet, or the check did not work.
-      !able() ? elsewhere(t("joinNoBrowser")) : !v.registered ? [h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: join().href }, t("register")))] : [
+      !v.open && !able() ? elsewhere(t("joinNoBrowser")) : !v.registered ? [h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: join().href }, t("register")))] : [
         v.hidden
           ? h("div.row", {}, h("button.go", { onclick: act("reveal") }, t("reveal")))
           : h("div.row", {}, h("button", { onclick: act("decline") }, t("decline")), h("button.go", { onclick: act("approve") }, t("approve"))),
         problem && ["NotAllowedError", "unauthorized"].includes(problem.code || problem.name) && h("div.row", {}, join()),
-        h("p.sub.after", {}, t("willProve")),
+        !v.open && h("p.sub.after", {}, t("willProve")),
         v.session && !v.hidden && h("p.sub.after", {}, t("willOpen", { time: v.session })),
       ]);
   }
@@ -168,7 +168,7 @@ async function upload() {
   const key = location.hash.slice(1);
   const res = await fetch("/api/uploads", { headers: { Authorization: `Bearer ${key}` } });
   const { workspace, error } = await res.json();
-  if (error) throw new Error(error.code === "unauthorized" ? t("error_linkEnded") : error.message);
+  if (error) throw new Error(error.code === "unauthorized" ? t("error_linkEnded") : error.text ?? error.message);
   const list = h("ul", { role: "status" });
   const end = h("p.done", {});
   const input = h("input", { type: "file", multiple: true, onchange: send });
