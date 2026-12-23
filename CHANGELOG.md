@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.4
+
+2026-12-23
+
+- **A request that waits for you rings your phone**, if you turned notices on at `/notify`, when a job, a visitor or somebody else made it. Those from your own conversation do not. Several come as one, at most every 10 minutes.
+- A notice whose record was purged before it went out no longer turns notices off on that phone. If a phone went quiet after a purge, turn them on again at `/notify`.
+
 ## 0.8.3
 
 2026-12-23
