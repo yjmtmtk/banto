@@ -381,6 +381,14 @@ export function compile(source: string, s: Scope): string {
     return `json_each(coalesce(${emit(arg)},'[]'))`;
   }
 
+  /** Whether something is known to be a day or a moment, before looking at any value. */
+  function kindOf(n: Node): "date" | "datetime" | null {
+    if (n.t === "call") return ["today", "date"].includes(n.name) ? "date" : n.name === "now" ? "datetime" : null;
+    if (n.t !== "path" || n.path.length !== 1 || !s.row) return null;
+    const type = s.blueprint.collections[s.row.collection]?.fields[n.path[0]!]?.type ?? (/^(created|updated)At$/.test(n.path[0]!) ? "datetime" : null);
+    return type === "date" || type === "datetime" ? type : null;
+  }
+
   /** A value as it is joined to text: 6, not 6.0. */
   function written(n: Node, sql: string): string {
     if (n.t === "lit" || (n.t === "binary" && n.op === "&") || (n.t === "call" && ["now", "today", "date", "month", "year", "add", "lower", "upper", "trim"].includes(n.name))) return sql;
@@ -432,17 +440,25 @@ export function compile(source: string, s: Scope): string {
       case "add": {
         arity(3);
         const unit = args[2]!;
+        // A day has no time of its own. With hours added it is a moment, counted from midnight where the workspace is.
+        const timed = unit.t === "lit" && (unit.v === "minutes" || unit.v === "hours");
+        const minutes = -offsetMinutes(s.now, zoneOf(s));
         if (unit.t !== "lit" || !["minutes", "hours", "days", "months"].includes(String(unit.v)))
           broken(source, "the unit of add(date, number, unit) is 'minutes', 'hours', 'days' or 'months'");
         return once(arg(1), (amount) => once(arg(0), (value) => {
           // A month after January 31 is the last day of February, as people count it.
           const step = `(${amount}) || ' ${(unit as { v: string }).v}'${unit.t === "lit" && unit.v === "months" ? ",'floor'" : ""}`;
-          return `CASE WHEN length(${value}) = 10 THEN date(${value},${step}) ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${value},${step}) END`;
+          return `CASE WHEN length(${value}) = 10 THEN ${timed ? `strftime('%Y-%m-%dT%H:%M:%fZ',${value},'${minutes} minutes',${step})` : `date(${value},${step})`} ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${value},${step}) END`;
         }));
       }
       case "days":
         arity(2);
-        return `(julianday(${arg(1)}) - julianday(${arg(0)}))`;
+        if (kindOf(args[0]!) && kindOf(args[0]!) === kindOf(args[1]!)) return `(julianday(${arg(1)}) - julianday(${arg(0)}))`;
+        // Between a day and a moment, the day begins at midnight where the workspace is.
+        return once(arg(0), (a) => once(arg(1), (b) => {
+          const from = (value: string) => `CASE WHEN length(${value}) = 10 THEN julianday(${value},'${-offsetMinutes(s.now, zoneOf(s))} minutes') ELSE julianday(${value}) END`;
+          return `CASE WHEN (length(${a}) = 10) = (length(${b}) = 10) THEN julianday(${b}) - julianday(${a}) ELSE ${from(b)} - ${from(a)} END`;
+        }));
       case "if":
         arity(3);
         return `(CASE WHEN ${arg(0)} THEN ${arg(1)} ELSE ${arg(2)} END)`;
@@ -475,6 +491,12 @@ export function compile(source: string, s: Scope): string {
       case "contains":
         arity(2);
         return `(instr(lower(${arg(0)}),lower(${arg(1)})) > 0)`;
+      case "replace":
+        arity(3);
+        // Texts that grow at every level would fill the memory.
+        if (args.slice(1).some((a) => a.t !== "lit" || typeof a.v !== "string") || String((args[1] as { v: unknown }).v).length < Math.max(1, String((args[2] as { v: unknown }).v).length))
+          broken(source, "replace(text, part, new) takes two texts in quotes, and the new one cannot be longer");
+        return `replace(${args.map(emit).join(",")})`;
       case "startsWith":
         arity(2);
         return `(instr(${arg(0)},${arg(1)}) = 1)`;
@@ -582,5 +604,6 @@ export const FUNCTIONS = [
   "floor(x)",
   "contains(text, part)",
   "startsWith(text, start)",
+  "replace(text, part, new) with two texts in quotes, the new one no longer than the part",
   "has(field with multiple values, value)",
 ];

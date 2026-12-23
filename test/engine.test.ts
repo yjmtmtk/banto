@@ -862,6 +862,31 @@ test("numbers and months come out as on paper", () => {
   for (const [what, expected] of cases) assert.deepEqual(s.do(owner, "summarize", { collection: "a", group: ["d"], measures: { v: `max(${what})` } }).rows[0].v, expected, what);
 });
 
+test("a day and a moment meet at midnight where the workspace is", () => {
+  const s = open({ name: "a", timezone: "Asia/Tokyo", collections: { a: { fields: { d: { type: "date" }, at: { type: "datetime" }, t: { type: "text" } } } } });
+  s.do(owner, "create", { collection: "a", data: { d: "2027-01-10", at: "2027-01-10T01:00:00Z", t: "a\u3000b\u3000c" } });
+  const cases: [string, unknown][] = [
+    ["add(d, 9, 'hours')", "2027-01-10T00:00:00.000Z"], ["add(d, 540, 'minutes')", "2027-01-10T00:00:00.000Z"], ["add(date(at), 9, 'hours') <= at", 1], ["add(d, 1, 'days')", "2027-01-11"],
+    ["round(days(d, at), 4)", 0.4167], ["round(days(at, d), 4)", -0.4167], ["round(days(date(at), at) * 24, 2)", 10], ["days(d, date(at))", 0], ["days(d, '2027-01-12')", 2],
+    ["replace(t, '\u3000', ' ')", "a b c"],
+  ];
+  for (const [what, expected] of cases) assert.deepEqual(s.do(owner, "summarize", { collection: "a", group: ["d"], measures: { v: `max(${what})` } }).rows[0].v, expected, what);
+  refuses("invalid", () => s.do(owner, "find", { collection: "a", where: "replace(t, 'a', 'aa') == 'x'" }), /cannot be longer/);
+});
+
+test("noOverlap: an end without a start is refused, and the plan says what is not held", () => {
+  const blueprint = { name: "a", collections: { shifts: { fields: { who: { type: "text" }, from: { type: "datetime" }, to: { type: "datetime" } }, noOverlap: [{ by: ["who"], from: "from", to: "to", message: "Taken" }] } } };
+  const s = open(blueprint);
+  const add = (data: object) => s.do(owner, "create", { collection: "shifts", data: { who: "A", ...data } });
+  add({});
+  add({});
+  add({ from: "2027-01-01T10:00:00Z", to: "2027-01-01T11:00:00Z" });
+  refuses("refused", () => add({ to: "2027-01-01T11:00:00Z" }), /Taken/);
+  const tables = (required: boolean) => s.do(owner, "plan", { patch: { collections: { rooms: { fields: { from: { type: "date", required }, to: { type: "date" } }, noOverlap: [{ from: "from", to: "to", message: "Taken" }] } } } }).notes ?? [];
+  assert.match(tables(false).join(), /rooms without from takes no time/);
+  assert.equal(tables(true).some((n: string) => /takes no time/.test(n)), false);
+});
+
 test("a time joined from empty parts is empty, and one with only a date is refused", () => {
   const s = open({ name: "a", collections: { a: { fields: { d: { type: "text" }, t: { type: "text" }, at: { type: "datetime", default: "=d & ' ' & t" } } } } });
   const make = (data: object) => s.do(owner, "create", { collection: "a", data }).record.at;

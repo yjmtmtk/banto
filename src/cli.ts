@@ -621,12 +621,15 @@ Ctrl+C stops it`);
       await pipeline(Readable.fromWeb(response.body as unknown as NodeStream), createWriteStream(out));
       return print({ saved: out, ...(result.rows === undefined ? {} : { rows: result.rows }), headings: result.headings });
     }
-    print(typeof result.guide === "string" ? result.guide : result);
-    if (workspace.local && result.asked && !workspace.local.workspace.hasPasskeys("localhost")) {
-      // Nobody could answer yet. One link does both: register this computer, then decide.
+    const unknown = workspace.local && result.asked && !workspace.local.workspace.hasPasskeys("localhost");
+    if (unknown) {
+      // Nobody could answer yet. One link does both: register this computer, then decide. It takes the place of the usual one.
       const { url } = await api(workspace.owner!, "invite", { member: "owner" }) as { url: string };
-      console.error(`No device is registered yet. Give the person this link instead; it registers this computer and goes on to the request:\n  ${url.replace("/join#", `/join?next=/ask/${String((result.asked as Data).id)}#`)}`);
+      const asked = result.asked as Data;
+      asked.url = url.replace("/join#", `/join?next=/ask/${String(asked.id)}#`);
     }
+    print(typeof result.guide === "string" ? result.guide : result);
+    if (unknown) console.error("No device is registered yet. The link in asked.url registers this computer and goes on to the request.");
     if (result.asked) {
       // Nothing happened yet, so whoever chains commands must not go on.
       process.exitCode = 2;

@@ -18,6 +18,7 @@ import {
   SESSION_MAX,
   beforeVar,
   liftAsks,
+  listOf,
   fileSize,
   keepMs,
   parseLimit,
@@ -1255,6 +1256,13 @@ export class Workspace {
     });
   }
 
+  private linesOf(each: string, input: Data, make: () => (params: Params) => Scope, record?: { collection: string; id: string }): Data[] {
+    const [from, name, further] = each.split(".");
+    if (from === "input" && !further) return (input[name!] as Data[] | null) ?? [];
+    const found = this.evaluate([each], make(), record)[0];
+    return found == null ? [] : (JSON.parse(String(found)) as Data[]);
+  }
+
   private perform(tx: Tx, name: string, grant: Grant, id: string | undefined, version: unknown, given: Data): Data {
     const action = this.action(name);
     tx.subjects.add(name);
@@ -1291,10 +1299,10 @@ export class Workspace {
     const made: Record<string, Data> = {};
     action.steps.forEach((step, i) => {
       const days = step.each ? daysOf(step.each) : null;
-      const items = days ? this.datesOf(this.evaluate(days, make(), record), step.each!) : step.each ? ((input[step.each.slice(6)] as Data[] | null) ?? []) : [null];
+      const items = days ? this.datesOf(this.evaluate(days, make(), record), step.each!) : step.each ? this.linesOf(step.each, input, make, record) : [null];
       for (const item of items) {
         const extra: Record<string, Var> = item
-          ? { item: { kind: "value", value: item, fields: days ? DAY_FIELDS : (fields[step.each!.slice(6)] as Field & { type: "list" }).fields } }
+          ? { item: { kind: "value", value: item, fields: days ? DAY_FIELDS : listOf(this.blueprint, action, step.each!)!.fields } }
           : {};
         if (step.if && this.evaluate([step.if], make(extra), record)[0] !== 1) continue;
         this.step(tx, step, i, record, make, extra, (as, collection, created) => {
@@ -1543,7 +1551,12 @@ export class Workspace {
     const start = data[from] ?? null;
     // A computed end, such as add(startsAt, minutes, 'minutes'), is not stored with the record.
     const end = isComputed(this.blueprint.collections[collection]!.fields[to]!) ? (this.evaluate([to], make, { collection, id })[0] ?? null) : (data[to] ?? null);
-    if (start === null || by.some((name) => (data[name] ?? null) === null)) return;
+    if (by.some((name) => (data[name] ?? null) === null)) return;
+    if (start === null) {
+      // Not planned yet is fine. An end alone would look taken and stop nobody.
+      if ((data[to] ?? null) !== null && (!where || this.evaluate([where], make, { collection, id })[0] === 1)) fail("refused", message, `${from} is empty, so ${to} says nothing. Fill in both or neither. Nothing was saved.`);
+      return;
+    }
     if (where && this.evaluate([where], make, { collection, id })[0] !== 1) return;
     if (end !== null && String(end) <= String(start)) fail("refused", message, `${to} must be after ${from}. Nothing was saved.`);
     if (rule.closed) {
@@ -3054,12 +3067,15 @@ export class Workspace {
 
   /** A default is for new records. Those that exist stay empty, and sums and conditions would quietly leave them out. */
   private unfilled(changes: Change[], next: Blueprint): string[] {
-    return changes.flatMap(({ kind, path }) => {
+    const touched = [...new Set(changes.map((c) => c.path.split(".")).filter(([part]) => part === "collections").map(([, name]) => name!))];
+    const open = touched.flatMap((name) => (next.collections[name]?.noOverlap ?? []).filter((r) => !next.collections[name]!.fields[r.from]!.required && !new RegExp(`\\b${r.from}\\b`).test(r.where ?? ""))
+      .map((r) => `A record of ${name} without ${r.from} takes no time, so noOverlap does not hold it. Make ${r.from} required if it should always.`));
+    return [...open, ...changes.flatMap(({ kind, path }) => {
       const [, collection, field] = /^collections\.(\w+)\.fields\.(\w+)$/.exec(path) ?? [];
       if (kind !== "add" || !field || next.collections[collection!]!.fields[field]!.default === undefined || !this.blueprint.collections[collection!]) return [];
       const count = Number(this.db.all(`SELECT count(*) n FROM ${table(collection!)} WHERE deleted_at IS NULL`)[0]!.n);
       return count ? [`The default of ${collection}.${field} is only for new records. ${count} that exist are empty there. If they should have a value, fill them with update.`] : [];
-    });
+    })];
   }
 
   plan(actor: Actor, input: Data) {
@@ -3852,6 +3868,7 @@ export class Workspace {
 
   /** Gives each job its next time. A job whose schedule is the same keeps the one it has. */
   private planJobs(bp: Blueprint, now: Date) {
+    this.onTime = 0;
     const zone = bp.timezone ?? "UTC";
     for (const [name, job] of Object.entries(bp.jobs ?? {})) {
       const schedule = canonical([job.every ?? null, job.at ?? null, job.days ?? null, job.every ? null : zone, ...(job.input ? ["input"] : [])]);
@@ -3979,6 +3996,18 @@ export class Workspace {
   private tidied = 0;
   /** true while an index is still being built. Call tick again soon. */
   busy = false;
+
+  private onTime = 0;
+
+  /** Jobs whose time has passed and that have not run yet, as in the first moments after a stop. Sums may still change until they have. */
+  overdue(): string[] {
+    const now = this.clock().getTime();
+    if (!this.blueprint.jobs || now < this.onTime) return [];
+    const late = this.db.all("SELECT name FROM jobs WHERE coalesce(own_at, next_at) <= ? ORDER BY name", new Date(now - 60_000).toISOString()).map((r) => String(r.name));
+    // Reads ask this every time, so that all is well is remembered for a minute.
+    if (!late.length) this.onTime = now + 60_000;
+    return late;
+  }
 
   /** When a tick or a delivery is next needed. On Cloudflare the workspace wakes itself then. */
   nextWake(): number | null {

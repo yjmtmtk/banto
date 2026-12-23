@@ -121,6 +121,8 @@ test("what runs by itself runs on workerd too", async () => {
     assert.deepEqual(await send("gh"), [200, { received: 1, again: 1 }]);
     const [news] = (await post("find", { collection: "news" }, keys.banto)).records;
     assert.deepEqual([news.text, news.seen], ["abc/main", 1]);
+    const sums = await post("summarize", { collection: "news", measures: { h: "max(round(days(date(createdAt), createdAt) * 24))", at: "max(add('2027-01-10', 9, 'hours'))", r: "max(replace(text, '/', ''))" } }, keys.banto);
+    assert.deepEqual([sums.rows[0].h < 25, sums.rows[0].at, sums.rows[0].r], [true, "2027-01-10T00:00:00.000Z", "abcmain"]);
     const { jobs, inbox } = await post("messages", {}, keys.banto);
     assert.match(jobs[0].nextAt, /T18:00:00.000Z$/);
     assert.deepEqual(inbox, [{ name: "push", url: `${url}/inbox/push` }]);

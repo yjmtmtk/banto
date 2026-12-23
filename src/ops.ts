@@ -456,6 +456,9 @@ function assertInput(found: Op, input: Data) {
     fail("invalid", `The input of ${found.name} is not right (${problems.map((p) => `${p.field}: ${p.message}`).join(" / ")})`, undefined, problems);
 }
 
+/** What shows records or adds them up. */
+const FIGURES = new Set(["find", "get", "summarize"]);
+
 /** Every entrance comes through here. Checks that the caller sees the operation and the shape of the input, then hands it to the workspace. */
 export function call(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp = false): unknown {
   const all = available(workspace, actor).filter((o) => o.mcp || !viaMcp);
@@ -472,7 +475,11 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
   if (deeper(input, DEEP)) return fail("invalid", `The input is nested more than ${DEEP} levels deep`);
   assertInput(found, input as Data);
   const { reason, requestId, preview, ...rest } = input as Data;
-  if (found.effect === "read") return found.run(workspace, actor, input as Data, {});
+  if (found.effect === "read") {
+    const late = FIGURES.has(name) && actor.kind !== "public" ? workspace.overdue() : [];
+    const result = found.run(workspace, actor, input as Data, {});
+    return late.length ? { ...(result as Data), overdue: `Scheduled work that was due has not run yet${keeper(workspace, actor) ? ` (${late.join(", ")})` : ""}, so this may still change. Ask again in a moment.` } : result;
+  }
   if (typeof reason === "string" && reason.length > 500) return fail("invalid", "reason can have at most 500 characters");
   if (requestId !== undefined && !/^[\w.:-]{1,128}$/.test(requestId as string)) return fail("invalid", "requestId uses letters, digits and . _ : -, up to 128 characters");
   return found.run(workspace, actor, rest, {

@@ -17,6 +17,8 @@ function dayOf(text: string): OnDay | null {
     if (from < 0 || to < 0) return null;
     return ({ weekday }) => (from <= to ? weekday >= from && weekday <= to : weekday >= from || weekday <= to);
   }
+  // The last day of the month that is not a Saturday or Sunday.
+  if (text === "last weekday") return ({ weekday, date, length }) => weekday < 5 && (date === length || (weekday === 4 && date > length - 3));
   if (text === "last") return ({ date, length }) => date === length;
   const nth = /^(1st|2nd|3rd|4th|last) ([a-z]{3})$/.exec(text);
   if (nth) {
@@ -43,7 +45,7 @@ export function scheduleProblems(job: Job): [string, string][] {
   if (job.at !== undefined && (!times.length || times.some((t) => typeof t !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))) found.push(["at", 'is a time of day such as "09:00", or several in a list']);
   const days = listOf(job.days);
   if (job.days !== undefined && job.at === undefined) found.push(["days", "only goes with at"]);
-  else if (job.days !== undefined && (!days.length || days.some((d) => typeof d !== "string" || !dayOf(d)))) found.push(["days", 'is made of "mon-fri", "sat", "25" (of the month), "last" (day of the month), "2nd tue", "last fri" and "04-01" (once a year)']);
+  else if (job.days !== undefined && (!days.length || days.some((d) => typeof d !== "string" || !dayOf(d)))) found.push(["days", 'is made of "mon-fri", "sat", "25" (of the month), "last" (day of the month), "last weekday", "2nd tue", "last fri" and "04-01" (once a year), or a list of these such as ["mon", "thu"]']);
   if (job.missed !== undefined && !["once", "each"].includes(job.missed) && !((duration(job.missed) ?? 0) > 0)) found.push(["missed", 'is "once", "each", or how late it may still run, such as "2h"']);
   return found;
 }

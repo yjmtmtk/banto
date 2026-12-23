@@ -470,13 +470,13 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       const path = `${at}.steps[${i}]`;
       const local = { ...vars };
       if (step.each) {
-        const m = /^input\.(\w+)$/.exec(step.each);
-        const field = m ? a.input?.[m[1]!] : undefined;
-        const days = m ? null : spanOf(step.each);
+        const field = listOf(bp, a, step.each);
+        const days = field ? null : spanOf(step.each);
+        if (field && !step.each.startsWith("input.")) attempt(`${path}.each`, step.each, { vars, ...own });
         for (const end of days ?? []) attempt(`${path}.each`, end, { vars, ...own });
-        if (field?.type === "list") local.item = { kind: "value", value: {}, fields: field.fields };
+        if (field) local.item = { kind: "value", value: {}, fields: field.fields };
         else if (days) local.item = { kind: "value", value: {}, fields: DAY_FIELDS };
-        else bad(`${path}.each`, "must be input. and the name of a list input, or days(from, to)");
+        else bad(`${path}.each`, "must be a list, such as input.lines, target.lines or input.product.parts, or days(from, to)");
       }
       if (step.if) attempt(`${path}.if`, step.if, { vars: local, ...own });
       if (step.unless && step.create) attempt(`${path}.unless`, step.unless, { vars: local, ...row(step.create) });
@@ -549,6 +549,19 @@ const JOB_VARS: Record<string, Var> = { job: { kind: "value", value: {}, fields:
 
 /** What item. is in a step that repeats over days: the date, and which one it is, from 1. */
 export const DAY_FIELDS: Record<string, Field> = { date: { type: "date" }, number: { type: "number" } };
+/** The list that "each" goes through: of the input, of the record, or of a record that one of them refers to. */
+export function listOf(bp: Blueprint, action: Action, each: string): (Field & { type: "list" }) | null {
+  const [from, ...names] = each.split(".");
+  let fields = from === "input" ? action.input : from === "target" && action.on ? bp.collections[action.on]?.fields : undefined;
+  let found: Field | undefined;
+  for (const [i, name] of names.entries()) {
+    found = fields && Object.hasOwn(fields, name) ? fields[name] : undefined;
+    fields = found?.type === "ref" && !found.multiple ? bp.collections[found.to]?.fields : undefined;
+    if (!found || (i < names.length - 1 && !fields)) return null;
+  }
+  return found?.type === "list" ? found : null;
+}
+
 const spanOf = (each: string) => {
   try {
     return daysOf(each);

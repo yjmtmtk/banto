@@ -43,6 +43,26 @@ const made = () => {
   return { ...s, add };
 };
 
+test("steps go through the lines of the record, and of what it refers to", () => {
+  const line = { type: "list", fields: { part: { type: "text" }, qty: { type: "number" } } };
+  const s = open({ name: "a", collections: { products: { fields: { parts: line } }, orders: { fields: { product: { type: "ref", to: "products" }, lines: line } }, moves: { fields: { part: { type: "text" }, qty: { type: "number" } } } },
+    actions: {
+      ship: { on: "orders", steps: [{ each: "target.lines", create: "moves", set: { part: "=item.part", qty: "=-item.qty" } }, { each: "target.product.parts", create: "moves", set: { part: "=item.part", qty: "=item.qty" } }] },
+      build: { input: { product: { type: "ref", to: "products" }, count: { type: "number" } }, steps: [{ each: "input.product.parts", create: "moves", set: { part: "=item.part", qty: "=item.qty * input.count" } }] },
+    } });
+  const product = s.do(owner, "create", { collection: "products", data: { parts: [{ part: "bolt", qty: 4 }, { part: "nut", qty: 2 }] } }).record.id;
+  const order = s.do(owner, "create", { collection: "orders", data: { product, lines: [{ part: "desk", qty: 1 }] } }).record.id;
+  const empty = s.do(owner, "create", { collection: "orders", data: {} }).record.id;
+  const moves = () => s.do(owner, "find", { collection: "moves" }).records.map((r: any) => `${r.part}${r.qty}`).sort();
+  s.do(owner, "ship", { id: order });
+  s.do(owner, "ship", { id: empty });
+  assert.deepEqual(moves(), ["bolt4", "desk-1", "nut2"]);
+  s.do(owner, "build", { product, count: 10 });
+  assert.deepEqual(moves(), ["bolt4", "bolt40", "desk-1", "nut2", "nut20"]);
+  for (const each of ["target.product", "target.nothing", "input.lines", "target.product.parts.part"])
+    refuses("invalid", () => s.do(owner, "plan", { patch: { actions: { ship: { on: "orders", steps: [{ each, create: "moves", set: {} }] } } } }));
+});
+
 test("as many at once as there are, counted at the busiest moment", () => {
   const s = made();
   const kind = s.add("kinds", { name: "和室", count: 2 });

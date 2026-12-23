@@ -59,7 +59,7 @@ Any field takes `label` `description` `required` `default` (a value or `"=expres
 - `ask`: when to ask a person. `"ask": { "delete": true, "update": "before.price != price" }` applies whichever action writes it, and to banto too. `before.field` is the value before the change.
 - **A `ref` with `multiple`** suits plain belonging, such as the tags of an article. `has(tags, 'tag_…')` finds them, and a `rollup` with `"via": "tags"` counts them for each tag. As soon as the pair itself has something to say, such as a quantity, a price or a date, make a collection in between with two refs, like the lines of an order.
 - `unique` also works for several fields together, on the collection. "The same person cannot book the same session twice": `"unique": [{ "fields": ["session", "person"], "where": "state != 'cancelled'", "message": "Already booked" }]`, or just `[["session", "person"]]`. Make the person a `ref` to a collection of people when they come back often: names typed twice are rarely the same. Text is compared as it is, and a record with one of the fields empty is not compared.
-- `noOverlap` keeps two records from taking the same time: `"noOverlap": [{ "by": ["room"], "from": "startsAt", "to": "endsAt", "where": "state != 'cancelled'", "message": "The room is taken" }]`. For rooms, equipment, vehicles, shifts, or a stylist's appointments. `to` may be a formula, so length works too: `"endsAt": { "type": "formula", "expr": "add(startsAt, minutes, 'minutes')" }`. One may start when another ends. An empty `to` has not ended yet and takes all time from its start, so a second open shift is refused too. Without `by`, it holds for the whole collection.
+- `noOverlap` keeps two records from taking the same time: `"noOverlap": [{ "by": ["room"], "from": "startsAt", "to": "endsAt", "where": "state != 'cancelled'", "message": "The room is taken" }]`. For rooms, equipment, vehicles, shifts, or a stylist's appointments. `to` may be a formula, so length works too: `"endsAt": { "type": "formula", "expr": "add(startsAt, minutes, 'minutes')" }`. One may start when another ends. An empty `to` has not ended yet and takes all time from its start, so a second open shift is refused too. A record without `from` takes no time at all, such as a visit that is not planned yet; make `from` `required` if every record should count. Without `by`, it holds for the whole collection.
 - **Several of the same kind**, such as 5 rooms of a type or 12 bicycles: add `"max"` to `noOverlap`, a number or an expression on the fields in `by`. `"noOverlap": [{ "by": ["kind"], "from": "arrives", "to": "leaves", "max": "kind.count", "amount": "rooms", "message": "Fully booked" }]`. It counts at the busiest moment. `amount` names the number field that says how many one record takes; one without it. With `max`, `to` must be a stored field: give it a default such as `"=add(startsAt, minutes, 'minutes')"`, and set it in the action that moves the start.
 - **Closed days**: keep them as records and name them in the rule, `"closed": { "in": "closures", "from": "first", "to": "last", "message": "We are closed" }`. Bookings then are refused, and `free_time` leaves these times out. With date fields both days are closed, and an empty `to` means that one day. A field in `closures` with the same name as one in `by`, such as `stylist`, says for whom it holds; empty means for all. Bookings that are there already stay, so look for them when someone adds a closure.
 - **When is something free?** `free_time` answers from the same rule: `{ "collection": "stays", "from": "2027-05-01", "to": "2027-05-31", "length": "2d" }`. `by` says whose time; leave one of its fields out to look at every room or person. `hours` keeps to opening hours. Never work it out from a list of bookings.
@@ -105,7 +105,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 | Delete | `{ "delete": true }` or `{ "delete": "moves", "where": "order == target.id" }` |
 | Create unless it is there | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }` creates nothing when one matches, and `customer` is the one that was there |
 | Look up | `{ "find": "repairs", "where": "code == input.code", "as": "repair", "message": "No repair with this number" }` takes the first that matches. Without `message` it goes on, and `repair.id` is empty |
-| Repeat for each line | Add `"each": "input.lines"` and read it with `item.` |
+| Repeat for each line | Add `"each": "input.lines"` and read it with `item.` A list on the record works too, `target.lines`, and one on what they refer to, such as the parts of a product: `input.product.parts` |
 | Repeat for each day | `"each": "days(input.from, input.to)"` gives `item.date` and `item.number` (from 1) for every day from the first up to, but not including, the last: the nights of a stay. For both ends, `days(input.from, add(input.to, 1, 'days'))` |
 
 - `answer`: what whoever runs it hears back, computed after the steps: `"answer": { "state": "=repair.state", "ready": "=repair.readyOn" }`. This is how visitors check something with a number they were given, without a right to read. It shows them whatever you name here, so name only that.
@@ -118,7 +118,9 @@ An action means something, like cancelling a booking. If any step is refused, no
 - Text goes in `'…'`. Empty is `null`.
 - References can be followed: `session.title`, `order.customer.name`
 - Names: fields, `actor.id` `actor.role`, `input.…`, `target.…` (the record of an action), `item.…` (one line of a repeat)
-- Functions: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `weekday(x)` (1 is Monday, 7 is Sunday) `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `has(field with multiple values, value)`
+- Functions: `now('-2d')` `today('+1d')` `date(x)` `month(x)` `year(x)` `weekday(x)` (1 is Monday, 7 is Sunday) `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `replace(x, '-', '')` `has(field with multiple values, value)`
+
+- A date with hours or minutes added becomes a moment, counted from midnight in the workspace: opening hours are `"rules": [{ "check": "startsAt >= add(date(startsAt), 9, 'hours') and endsAt <= add(date(startsAt), 18, 'hours')", "message": "We are open from 9 to 18" }]`.
 
 A simple condition in `ask`, such as `input.refund > 50`, is shown to people in words, using the labels of the fields. Others are shown as written, so prefer simple ones there.
 
@@ -192,10 +194,10 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 ```
 
 - Either `every` (`15m` `1h` `1d`, at least a minute) or `at`, one time of day or a list, in the time zone of the workspace.
-- `days` goes with `at`: `mon-fri`, `sat`, `25` (of the month; `31` is the last day of a shorter one), `last`, `2nd tue`, `last fri`, `04-01` (once a year), or a list of these. Every day without it.
+- `days` goes with `at`: `mon-fri`, `sat`, `25` (of the month; `31` is the last day of a shorter one), `last`, `last weekday` (Monday to Friday), `2nd tue`, `last fri`, `04-01` (once a year), or a list of these. Every day without it.
 - With `where`, the action runs on every record that matches, each on its own, so one refusal does not stop the rest. An action without `on` runs once and takes no `where`.
 - `job.due` is the time it was due, also when it runs later. Use it rather than `today()` for what belongs to a period.
-- `missed` says what happens with times that passed while Banto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, and a note says how many there were. `"each"`: one run for each, oldest first. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder.
+- `missed` says what happens with times that passed while Banto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, with the latest of the times as `job.due`, and a note says how many there were. `"each"`: one run for each, oldest first. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder.
 - A job due once a day or less often does not give up at once. When it worked for no record, or something other than a rule stopped it, it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later, and with `"missed": "each"` every 6 hours until the cause is gone. What already went through is not done twice. A note says so, and `retry` with the name of the job runs it at once.
 - Nothing looks at the clock every minute. The workspace knows its next time and sleeps until then. On your own computer, jobs run while an AI is connected through `banto mcp`, or while `banto serve` runs.
 
@@ -210,6 +212,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 - It is part of the same change. Both are saved or neither, `undo` takes both back, and `preview` shows both. If the action is refused or waits for a person, so does the change.
 - The action runs on the record that changed. `id` names another. After `delete`, `id` is needed, or an action without `on`.
 - It runs whoever made the change, whatever they may do themselves, and however it was written: by hand, by an action or by a job. Only an undo and an import set nothing off (`hooks: true` on an import does).
+- It hears of what is written to a record. A `rollup` or `formula` moves without the record being written, so watch the collection it is computed from.
 - For one record it runs once per change. Two that set each other off come to an end.
 
 ### inbox: another service sends a notice
@@ -231,6 +234,7 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 - `each` runs the action for every item of a list, whose names then go without a prefix; `sent.` has the whole. LINE needs nothing here: `events` is known.
 - The same notice twice runs once. It is known by the id the service gives, by `once` (such as `"once": "order.id"`), or else by its content.
 - A notice is kept before the action runs. If the action is refused, it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later. Then a note says so, and `retry` runs it once the cause is gone. What was in it is deleted as soon as it is dealt with.
+- After a long stop, jobs run before the other service has sent its notices again. A job that cancels what is unpaid should leave time for that, such as `createdAt < now('-2d')`, or `"missed": "1h"`, so that it skips the times it slept through.
 - Adding or changing an inbox asks a person.
 
 `messages` shows when each job runs next, what went wrong, and what came in.

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { handle } from "../src/http.ts";
+import { openLocal, serve } from "../src/node.ts";
+import { call } from "../src/ops.ts";
 import { nextRun, passed } from "../src/schedule.ts";
 import type { Data, Job } from "../src/types.ts";
 import { as, banto, inUse, open, owner, refuses } from "./helpers.ts";
@@ -21,6 +26,7 @@ test("schedules: times of day, weekdays, month ends and the clocks changing", ()
   assert.deepEqual(list({ at: "00:00", days: "last" }, "2027-01-01T00:00:00Z", "UTC", 3), ["2027-01-31T00:00", "2027-02-28T00:00", "2027-03-31T00:00"]);
   assert.deepEqual(list({ at: "00:00", days: "31" }, "2027-01-31T00:00:00Z", "UTC", 2), ["2027-02-28T00:00", "2027-03-31T00:00"], "a short month ends earlier");
   assert.deepEqual(list({ at: "12:00", days: ["2nd tue", "last fri"] }, "2027-01-01T00:00:00Z", "UTC", 3), ["2027-01-12T12:00", "2027-01-29T12:00", "2027-02-09T12:00"]);
+  assert.deepEqual(list({ at: "00:00", days: "last weekday" }, "2027-01-01T00:00:00Z", "UTC", 5).map((d) => d.slice(5, 10)), ["01-29", "02-26", "03-31", "04-30", "05-31"]);
   assert.deepEqual(list({ at: "12:00", days: "04-01" }, "2027-04-01T12:00:00Z", "UTC", 1), ["2028-04-01T12:00"]);
   assert.deepEqual(list({ at: "12:00", days: "fri-mon" }, "2027-01-01T13:00:00Z", "UTC", 4).map((d) => d.slice(8, 10)), ["02", "03", "04", "08"]);
   // 2:30 does not exist on 14 March 2027 in New York, and comes twice on 7 November.
@@ -136,6 +142,27 @@ test("jobs: a time when nothing worked is tried again, without doing twice what 
   assert.equal(months(t).filter((m) => m === "2027-03").length, 2);
   assert.equal(t.do(banto, "catch_up").notes, undefined);
   assert.equal(t.do(banto, "messages").jobs[0].nextAt, "2027-04-01T00:00:00.000Z");
+});
+
+test("jobs: figures say when work that was due has not run yet", () => {
+  const t = open(club(), "2026-12-23T00:00:00Z");
+  t.do(owner, "create", { collection: "members", data: { name: "a" } });
+  assert.equal(t.do(banto, "summarize", { collection: "fees" }).overdue, undefined);
+  t.clock.now = new Date("2027-01-01T00:02:00Z");
+  assert.match(t.do(banto, "summarize", { collection: "fees" }).overdue, /\(fees\)/);
+  round(t);
+  assert.deepEqual(t.do(banto, "summarize", { collection: "fees" }), { rows: [{ count: 1 }] });
+});
+
+test("jobs: what was due while nothing ran is done before the first answer", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "banto-late-"));
+  const local = openLocal(folder, true);
+  call(local.workspace, owner, "apply", { blueprint: club() });
+  call(local.workspace, owner, "create", { collection: "members", records: Array.from({ length: 450 }, () => ({ name: "a" })) });
+  local.workspace.db.all("UPDATE jobs SET own_at = '2026-01-01T00:00:00.000Z'");
+  const { stop } = await serve(local, { port: 0 });
+  assert.deepEqual(call(local.workspace, owner, "summarize", { collection: "fees" }), { rows: [{ count: 450 }] });
+  await stop();
 });
 
 test("computed fields: however many there are, a blueprint that was accepted can be read", () => {
