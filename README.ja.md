@@ -128,5 +128,9 @@ banto deploy
 npm install
 npm test          # Node、HTTP、MCP、OAuth、CLI、workerd
 npm run check     # 型
-npm run assets    # web/、docs/blueprint.md、docs/plugins/ を直したら
+npm run assets    # web/、docs/blueprint.md、docs/rest.md、docs/guides/、docs/plugins/ を直したら
 ```
+
+## ライセンス
+
+[MIT](LICENSE) です。

@@ -7,7 +7,7 @@
 - To add an operation, add one entry to the table in src/ops.ts. HTTP, MCP and the CLI pick it up.
 - The core (files directly in src/) knows no particular use, such as websites. Uses live in src/plugins/, and only src/plugins.ts imports them.
 - src/shop.ts must not import node: modules that Workers lacks.
-- After changing web/, docs/blueprint.md or docs/plugins/, run `npm run assets`.
+- After changing web/, docs/blueprint.md, docs/rest.md, docs/guides/ or docs/plugins/, run `npm run assets`.
 - Keep it fast. One operation asks the database few times, never once per row, and reads no growing table from end to end. test/speed.test.ts checks this with query plans; add new operations there. Measure at 100,000 rows. Add an index only when a measurement shows it pays. Background work goes in small batches. Never trade permission checks or the journal for speed.
 - Check with `npm run check` and `npm test`.
 

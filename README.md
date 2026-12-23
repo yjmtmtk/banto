@@ -128,5 +128,9 @@ Sorting by a field without an index and summarizing everything grow with the num
 npm install
 npm test          # Node, HTTP, MCP, OAuth, CLI, workerd
 npm run check     # types
-npm run assets    # after changing web/, docs/blueprint.md or docs/plugins/
+npm run assets    # after changing web/, docs/blueprint.md, docs/rest.md, docs/guides/ or docs/plugins/
 ```
+
+## Licence
+
+[MIT](LICENSE).
