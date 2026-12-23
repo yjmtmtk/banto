@@ -282,3 +282,95 @@ test("one question cannot cost more than a few would, and the journal shows no m
   const big = await handle(new Request("https://x.example/api/load", { method: "POST", headers: { "Content-Type": "application/json" }, body: new Uint8Array(3 * 1024 * 1024) }), { workspace: t.workspace, blobs: null } as never);
   assert.equal(big.status, 413, "nobody without the right gets 64 MB read");
 });
+
+test("whatever comes out to someone and however a field gets into it, one they may not read asks a person", () => {
+  const read = { read: { fields: ["name", "info", "boss"] } };
+  /** Where the field info comes out, each to people who may not read salary. */
+  const places: Record<string, Data> = {
+    members: { roles: { staff: { can: { staff: read } } } },
+    visitors: { roles: { public: { can: { staff: read } } } },
+    answers: { roles: { public: { can: { staff: { read: { fields: ["name", "boss"] } } }, run: { say: true } } }, actions: { say: { on: "staff", steps: [{ set: { n: 1 } }], answer: { x: "=target.info" } } } },
+    refusals: { roles: { public: { can: { staff: { read: { fields: ["name", "boss"] } } }, run: { say: true } } }, actions: { say: { on: "staff", require: [{ check: "info != '1'", message: "No" }], steps: [{ set: { n: 1 } }] } } },
+    titles: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { on: "staff", steps: [{ tell: "clerk", title: "=info" }] } } },
+    texts: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { on: "staff", steps: [{ tell: "=boss", title: "A", text: "=target.info" }] } } },
+    lists: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { steps: [{ tell: "clerk", title: "A", list: { from: "staff", where: "true", line: "=info" } }] } } },
+    hooks: { hooks: { out: { on: "staff.update", url: "https://out.example/x", body: { deep: [{ i: "=info" }] } } } },
+  };
+  const formula = (expr: string) => ({ type: "formula", expr });
+  /** How salary gets into info. The second field is one between. */
+  const ways: Record<string, Data> = {
+    itself: { info: formula("name & salary") },
+    between: { inner: formula("name & salary") },
+    condition: { info: formula("if(salary > 10, name, '')") },
+    another: { info: formula("name & boss.salary") },
+    sum: { info: { type: "rollup", from: "staff", via: "boss", op: "sum", field: "salary", expr: null } },
+    max: { info: { type: "rollup", from: "staff", via: "boss", op: "max", field: "inner", expr: null }, inner: formula("salary") },
+    fresh: { more: formula("salary"), info: formula("more") },
+    swapped: { extra: formula("salary") },
+  };
+  const harmless: Data[] = [{ info: formula("lower(name)") }, { inner: formula("upper(name) & name") }, { info: { type: "rollup", from: "staff", via: "boss", op: "count", expr: null } }, { apart: formula("salary") }, { salary: { label: "Pay" } }];
+  for (const [place, more] of Object.entries(places)) {
+    const t = made({ name: "x", collections: { staff: { fields: {
+      name: { type: "text" }, n: { type: "number" }, salary: { type: "number" }, boss: { type: "ref", to: "staff" }, extra: formula("name"), inner: formula("name & extra"), info: formula("inner"),
+    } } }, ...more });
+    const plan = (fields: Data) => t.do(banto, "plan", { patch: { collections: { staff: { fields } } } });
+    for (const [way, fields] of Object.entries(ways)) assert.equal(plan(fields).needsApproval, true, `${way} to ${place}`);
+    for (const fields of harmless) assert.ok(!plan(fields).needsApproval, `${JSON.stringify(fields)} to ${place}`);
+  }
+
+  // Someone who reads only their own records does not get those of others.
+  const own = made({ name: "x", collections: { teams: { fields: { name: { type: "text" } } }, staff: { fields: { team: { type: "ref", to: "teams" }, pay: { type: "number" }, twice: formula("pay") } } },
+    roles: { staff: { can: { teams: "read", staff: { read: { where: "id == actor.id" } } } } } });
+  const asks = (patch: Data) => !!own.do(banto, "plan", { patch }).needsApproval;
+  assert.ok(!asks({ collections: { staff: { fields: { twice: { expr: "pay * 2" } } } } }));
+  assert.ok(!asks({ collections: { teams: { fields: { people: { type: "rollup", from: "staff", via: "team", op: "count" } } } } }));
+  assert.ok(asks({ collections: { teams: { fields: { most: { type: "rollup", from: "staff", via: "team", op: "max", field: "twice" } } } } }));
+  assert.ok(!asks({ collections: { teams: { fields: { code: { type: "text" } } } } }));
+
+  // What is created without the field gets the default, and with it who sees it.
+  const sees = made({ name: "x", collections: { posts: { fields: { state: { type: "select", options: ["draft", "out"], default: "draft" }, text: { type: "text" } } } }, roles: { public: { can: { posts: { read: { where: "state == 'out'" } } } } } });
+  assert.ok(sees.do(banto, "plan", { patch: { collections: { posts: { fields: { state: { default: "out" } } } } } }).needsApproval);
+  assert.ok(!sees.do(banto, "plan", { patch: { collections: { posts: { fields: { text: { default: "out" } } } } } }).needsApproval);
+});
+
+test("the time zone does not change by itself when any confirmation goes by the clock, however it says so", () => {
+  for (const ask of ["time(at) > '18:00'", "weekday(at) > 5", "days(at, today()) > 3", "year(now()) > '2000'", "at < '2027-01-01'", "today() > '2020-01-01'", "late", "month(at) == '2027-01'"]) {
+    const t = made({ name: "x", collections: { p: { fields: { at: { type: "datetime" }, ...(ask === "late" ? { late: { type: "formula", expr: "time(at) > '20:00'" } } : {}) }, ask: { update: ask } } } });
+    assert.ok(t.do(banto, "plan", { patch: { timezone: "Asia/Tokyo" } }).needsApproval, ask);
+  }
+  for (const [ask, more] of [["n > 3", "n"], ["days(at, now()) > 3", "len(name)"]] as const) {
+    const t = made({ name: "x", collections: { p: { fields: { n: { type: "number" }, at: { type: "datetime" }, name: { type: "text" }, more: { type: "formula", expr: more } }, ask: { update: ask } } } });
+    assert.ok(!t.do(banto, "plan", { patch: { timezone: "Asia/Tokyo" } }).needsApproval, more);
+  }
+});
+
+test("a question that would keep everyone waiting is turned away before it begins", () => {
+  const t = made({ name: "x", collections: {
+    pages: { fields: { text: { type: "markdown" } } },
+    posts: { fields: { name: { type: "text" }, text: { type: "text" }, at: { type: "datetime" }, n: { type: "number" }, page: { type: "ref", to: "pages" } } },
+  }, roles: { public: { can: { posts: "read", pages: "read" }, limit: "1000/minute" }, staff: { can: { posts: "read" } } } });
+  const page = t.do(owner, "create", { collection: "pages", data: { text: "word ".repeat(3000) } }).record.id;
+  t.do(owner, "create", { collection: "posts", data: { name: "a", text: "lorem ".repeat(300), at: "2027-01-01T00:00:00Z", n: 1, page } });
+  const several = (n: number, one: (i: number) => string) => Array.from({ length: n }, (_, i) => one(i)).join(" or ");
+  const heavy: Data[] = [
+    { where: several(40, (i) => `contains(text, '#${i}')`) },
+    { where: several(40, (i) => `weekday(add(at, ${i}, 'days')) == 9`) },
+    { where: several(8, (i) => `contains(page.text, '#${i}')`) },
+    { where: several(40, (i) => `(name & text) == '${i}'`) },
+  ];
+  const spread = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`m${i}`, `sum(if(contains(text, '#${i}') or contains(text, '%${i}'), 1, 0))`]));
+  // With few records nothing of this takes long.
+  for (const q of heavy) t.do(PUBLIC, "find", { collection: "posts", ...q });
+  t.do(PUBLIC, "summarize", { collection: "posts", measures: spread });
+  const columns = t.db.all("SELECT name FROM pragma_table_info('c_posts')").map((c) => (c.name === "id" ? "'p'||i" : `"${String(c.name)}"`));
+  t.db.all(`WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM k WHERE i<20000) INSERT INTO c_posts SELECT ${columns.join()} FROM c_posts, k`);
+  const some = { collection: "posts", where: several(10, (i) => `contains(text, '#${i}')`) };
+  refuses("too_many", () => { for (let i = 0; i < 40; i++) t.do(PUBLIC, "find", some); });
+  assert.equal(t.do(PUBLIC, "find", { collection: "posts", limit: 1 }).records.length, 1, "what is quick goes on");
+  t.advance(61_000);
+  t.do(PUBLIC, "find", some);
+  for (const q of heavy) refuses("too_large", () => t.do(PUBLIC, "find", { collection: "posts", ...q }), /seconds/);
+  refuses("too_large", () => t.do(PUBLIC, "summarize", { collection: "posts", measures: spread }), /seconds/);
+  assert.equal(t.do(PUBLIC, "find", { collection: "posts", where: "contains(text, 'zzz') or page.id == 'x'" }).records.length, 0);
+  assert.equal(t.do(PUBLIC, "find", { collection: "posts", where: `name in [${Array.from({ length: 200 }, (_, i) => `'${i}'`).join()}]` }).records.length, 0);
+});

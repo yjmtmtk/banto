@@ -59,6 +59,7 @@ Only these ask from the start. Without them the other protections mean nothing.
 |---|---|
 | Deleting without a trace (`purge`) | Cannot be undone |
 | Giving a role more, opening `public` | An AI could give itself or others more power |
+| A formula, sum, answer or notice that shows someone what they may not read | It gives the right to read by another way |
 | Loosening the write limit of AIs | An AI could remove its own stop |
 | Adding or changing people, invitations, making and stopping keys | Changes who can enter the workspace |
 | Changing what a confirmation or a condition of a role is computed from | The confirmation would stay, and never come |

@@ -86,8 +86,8 @@ test("a purge leaves the words of a record nowhere", async () => {
   await new Promise((r) => setTimeout(r, 50));
   await go("read_csv", { file: "file_c" });
   // From another service: done, and one that cannot be dealt with.
-  s.workspace.receive("made", { n: 1, who: `${WORD} sent` }, null);
-  s.workspace.receive("late", { n: 2, who: `${WORD} sent`, person: first }, null);
+  s.workspace.receive("made", { n: 1, who: `${WORD} sent` }, { id: null, proof: null });
+  s.workspace.receive("late", { n: 2, who: `${WORD} sent`, person: first }, { id: null, proof: null });
   s.advance(2 * 3_600_000);
   s.workspace.tick();
   s.do(as("banto", "banto", "agent"), "catch_up");

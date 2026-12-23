@@ -306,11 +306,12 @@ const pay = {
     line: { verify: "line", secret: "$LINE_SECRET", if: "type == 'message'", run: "hear", input: { text: "=message.text & ' to ' & sent.destination" } },
     github: { verify: "github", secret: "$GITHUB_SECRET", run: "hear", input: { text: "=commits.0.id" } },
     slack: { verify: "slack", secret: "$SLACK_SECRET", run: "hear", input: { text: "=event.text" } },
+    other: { verify: "banto", secret: "$OTHER_SECRET", run: "hear", input: { text: "=a" } },
     standard: { verify: "standard", secret: "$STANDARD_SECRET", run: "hear", input: { text: "=a" } },
     own: { verify: { header: "X-Token", token: true }, secret: "$OWN_SECRET", once: "n", run: "hear", input: { text: "=n" } },
   },
 };
-const secrets = { STRIPE_SECRET: "whsec_a", LINE_SECRET: "line", GITHUB_SECRET: "gh", SLACK_SECRET: "sl", STANDARD_SECRET: `whsec_${Buffer.from("standard").toString("base64")}`, OWN_SECRET: "open sesame" };
+const secrets = { STRIPE_SECRET: "whsec_a", LINE_SECRET: "line", GITHUB_SECRET: "gh", SLACK_SECRET: "sl", OTHER_SECRET: "bt", STANDARD_SECRET: `whsec_${Buffer.from("standard").toString("base64")}`, OWN_SECRET: "open sesame" };
 
 test("inbox: only what is genuine comes in, once, and what cannot be dealt with is kept and tried again", async () => {
   const t = open(pay);
@@ -359,13 +360,19 @@ test("inbox: only what is genuine comes in, once, and what cannot be dealt with 
   assert.equal((await post("line", empty, { "x-line-signature": mac("line", empty, "base64") })).status, 200, "the check of the console");
   const push = JSON.stringify({ commits: [{ id: "c1" }] });
   assert.equal((await post("github", push, { "X-Hub-Signature-256": `sha256=${mac("gh", push)}`, "X-GitHub-Delivery": "d1" })).body.done, 1);
+  // GitHub does not sign the id. The same under another one is a copy, whoever sends it.
+  const copy = (id?: string) => post("github", push, { "X-Hub-Signature-256": `sha256=${mac("gh", push)}`, ...(id ? { "X-GitHub-Delivery": id } : {}) });
+  assert.deepEqual([(await copy("d1")).body.again, (await copy("d2")).status, (await copy()).status], [1, 409, 409]);
+  assert.equal((await post("github", `${"[".repeat(3000)}${"]".repeat(3000)}`, { "X-Hub-Signature-256": `sha256=${mac("gh", `${"[".repeat(3000)}${"]".repeat(3000)}`)}` })).status, 422);
+  const other = (id: string, at = seconds()) => post("other", '{"a":"same"}', { "Banto-Signature": `t=${at},v1=${mac("bt", `${at}.{"a":"same"}`)}`, "Banto-Message": id });
+  assert.deepEqual([(await other("m1")).body.done, (await other("m1")).body.again, (await other("m2")).status, (await other("m2", seconds() - 1)).body.done], [1, 1, 409, 1]);
   const slack = (body: string) => post("slack", body, { "X-Slack-Request-Timestamp": String(seconds()), "X-Slack-Signature": `v0=${mac("sl", `v0:${seconds()}:${body}`)}` });
   assert.deepEqual((await slack('{"type":"url_verification","challenge":"abc"}')).body, { challenge: "abc" });
   assert.equal((await slack('{"event_id":"E1","event":{"text":"hi"}}')).body.done, 1);
   assert.equal((await post("standard", '{"a":"s"}', { "webhook-id": "m1", "webhook-timestamp": String(seconds()), "webhook-signature": `v1,AAAA v1,${mac(Buffer.from("standard"), `m1.${seconds()}.{"a":"s"}`, "base64")}` })).body.done, 1);
   assert.equal((await post("own", "n=form", { "Content-Type": "application/x-www-form-urlencoded", "X-Token": "open sesame" })).body.done, 1);
   assert.equal((await post("own", "n=form", { "X-Token": "open" })).status, 401);
-  assert.deepEqual(t.do(owner, "find", { collection: "bookings", where: "createdBy == 'system'", sort: "id" }).records.map((r: Data) => r.code).sort(), ["c1", "form", "hi", "s", "やあ to U1"].sort());
+  assert.deepEqual(t.do(owner, "find", { collection: "bookings", where: "createdBy == 'system'", sort: "id" }).records.map((r: Data) => r.code).sort(), ["c1", "form", "hi", "s", "same", "same", "やあ to U1"].sort());
 });
 
 test("inbox: opening one takes a person, and mistakes in it are found before it is used", () => {

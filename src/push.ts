@@ -12,7 +12,7 @@ export interface Device {
 }
 
 /** Where browsers have their messages sent. A device cannot make the server write to anywhere else. */
-const SERVICES = /(^|\.)(push\.apple\.com|googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
+const SERVICES = /^(fcm\.googleapis\.com|([\w-]+\.)+(push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com))$/;
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 /** How long the service keeps it for a phone that is off. */
 const KEEP_S = 3 * 86_400;
@@ -20,8 +20,8 @@ const HOUR = 3_600_000;
 
 export const servesPush = (endpoint: unknown, site: string): boolean => {
   if (typeof endpoint !== "string" || endpoint.length > 2000 || !URL.canParse(endpoint)) return false;
-  const { protocol, hostname, username } = new URL(endpoint);
-  return !username && ((protocol === "https:" && SERVICES.test(hostname)) || (LOCAL.test(site) && LOCAL.test(hostname)));
+  const { protocol, hostname, port, username } = new URL(endpoint);
+  return !username && ((protocol === "https:" && !port && SERVICES.test(hostname)) || (LOCAL.test(site) && LOCAL.test(hostname)));
 };
 
 const utf8 = new TextEncoder();

@@ -5,7 +5,7 @@ import { contentOf, genuine, wayOf } from "./inbox.ts";
 import { sha256 } from "./ids.ts";
 import { asAgent, type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
-import { available, call, callAndWait, linked, SAFE } from "./ops.ts";
+import { available, call, callAndWait, DEEP, deeper, linked, SAFE } from "./ops.ts";
 import { handlePerson } from "./person.ts";
 import { push } from "./push.ts";
 import { PAGES, type Pages } from "./pages.ts";
@@ -238,14 +238,16 @@ async function receive(request: Request, name: string, { workspace, secrets = {}
   const secret = secrets[inbox.secret.slice(1)];
   if (!secret) return json({ error: { code: "refused", message: "This inbox is not ready yet: its secret is not set" } }, 503);
   const way = wayOf(inbox);
-  if (!genuine(way, secret, request.headers, body, workspace.time())) {
+  const mark = genuine(way, secret, request.headers, body, workspace.time());
+  if (!mark) {
     workspace.turnedAway.set(name, { at: workspace.time().toISOString(), because: request.headers.has(way.header) ? "The signature was not right, or too old" : `The header ${way.header} was not there` });
     return json({ error: { code: "unauthorized", message: "The signature is not right, or too old" } }, 401);
   }
   const sent = contentOf(request.headers.get("Content-Type") ?? "", body);
+  if (deeper(sent, DEEP)) return fail("invalid", `What was sent is nested more than ${DEEP} levels deep`);
   // Slack asks once whether the address is ours.
   if (inbox.verify === "slack" && sent.type === "url_verification") return json({ challenge: sent.challenge });
-  return json(workspace.receive(name, sent, way.id ? request.headers.get(way.id) : null));
+  return json(workspace.receive(name, sent, mark));
 }
 
 /** Why a message was not sent, in words of our own. */
@@ -255,6 +257,7 @@ class Unsent extends Error {}
 export async function work(backend: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
   const { workspace } = backend;
   workspace.tick();
+  const twins = new Map<string, number>();
   await Promise.all(
     workspace.dueMessages().map(async (message) => {
       let error: string | null = null;
@@ -270,7 +273,11 @@ export async function work(backend: Backend, secrets: Record<string, string | un
         const url = message.url.startsWith("$") ? secrets[message.url.slice(1)] : message.url;
         if (!url) throw new Unsent(`The environment variable ${message.url.slice(1)} is not set`);
         if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) throw new Unsent("The address is not an http(s) URL");
-        const at = Math.floor(Date.now() / 1000);
+        // The same words twice at once get different times, and so different signatures. Otherwise the second would look like a copy.
+        const words = `${message.hook} ${message.body}`;
+        const before = twins.get(words) ?? 0;
+        twins.set(words, before + 1);
+        const at = Math.floor(Date.now() / 1000) - before;
         const response = await send(url, {
           method: "POST",
           headers: { "Content-Type": "application/json", "Banto-Message": message.id, "Banto-Signature": `t=${at},v1=${await sign(workspace.secretOf(message.hook), `${at}.${message.body}`)}` },

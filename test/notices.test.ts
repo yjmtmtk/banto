@@ -243,7 +243,7 @@ test("notices for others ask a person, and mistakes are found early", () => {
   for (const step of [{ tell: "owner", title: "=nothing" }, { tell: "owner", set: { paid: true } }, { tell: "owner", list: { from: "visits", where: "x == 1", line: "a" } }, { tell: "owner", list: { from: "none", where: "true", line: "a" } }, { once: "a" }, { tell: "owner", text: 5 }])
     refuses("invalid", () => t.do(banto, "plan", tell(step)));
   assert.equal(servesPush("https://fcm.googleapis.com/fcm/send/x", "w.example"), true);
-  for (const bad of ["http://fcm.googleapis.com/x", "https://googleapis.com.evil.example/x", "https://evilpush.apple.com/x", "http://127.0.0.1/x", 5]) assert.equal(servesPush(bad, "w.example"), false, String(bad));
+  for (const bad of ["http://fcm.googleapis.com/x", "https://googleapis.com.evil.example/x", "https://evilpush.apple.com/x", "https://storage.googleapis.com/bucket/x", "https://fcm.googleapis.com:8443/x", "http://127.0.0.1/x", 5]) assert.equal(servesPush(bad, "w.example"), false, String(bad));
   assert.equal(servesPush("http://127.0.0.1:9/x", "localhost"), true);
 });
 

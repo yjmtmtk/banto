@@ -29,7 +29,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, daysOf, isCondition, listed, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Var } from "./expr.ts";
+import { actorVar, column, compile, daysOf, isCondition, isLong, listed, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -45,7 +45,7 @@ import { COPIES, createCollections, createSystem, SYSTEM_TABLES } from "./schema
 import { type Db, Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { DAY, lengthOf, openHours, timeOf } from "./spans.ts";
 import { nextRun, noticed, passed } from "./schedule.ts";
-import { wayOf } from "./inbox.ts";
+import { type Mark, wayOf } from "./inbox.ts";
 import { clockChanges, duration, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
   type Action,
@@ -259,6 +259,13 @@ const TOTALS_MAX = 50;
 const SORT_MAX = 9;
 const GROUP_MAX = 5;
 const MEASURE_MAX = 20;
+/** A question with no more than this is answered at any size. */
+const SIMPLE: Work = { steps: 30, walks: 3 };
+/** How long one question may take. The estimate was measured with 60,000 records of 180 to 18,000 characters. */
+const VISITOR_S = 1;
+const MEMBER_S = 10;
+/** All visitors together, in a minute. Simple questions go on. */
+const VISITORS_S = 15;
 /** Only the owner decides these, whatever else a role may approve. */
 const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
 const STEP_MAX = 1000;
@@ -505,12 +512,15 @@ export class Workspace {
 
   /** The scope for expressions a caller wrote. Fields they cannot read do not work, and permissions apply to references too. */
   private userScope(actor: Actor, collection: string, alias: string, params: Params, now: Date): Scope {
+    const others = new Set<string>();
+    let counted = 0;
     const s: Scope = scope({
       blueprint: this.blueprint,
       params,
       now,
       row: { collection, alias },
       vars: { actor: actorVar(actor) },
+      ...(this.runsWorkspace(actor) ? {} : { reads: (c, _, how) => { if (how === "other" || c !== collection) others.add(c); }, weighs: (work) => { counted = this.limitWork(actor, collection, others, work, counted); } }),
       guard: (c, field) => {
         if (!this.readable(actor, c).has(field))
           fail("invalid", `${c}.${field} cannot be used`, "Call describe to see the fields you can read.");
@@ -520,6 +530,29 @@ export class Workspace {
     });
     return s;
   }
+
+  /**
+   * One database answers one question after the other, so nobody may hold it for long. How long a question takes is estimated from what it does for
+   * each record, how much is in one, and how many there are. A simple question is not weighed: an index finds its records, or they are gone through quickly.
+   */
+  private limitWork(actor: Actor, collection: string, others: ReadonlySet<string>, { steps, walks }: Work, counted: number): number {
+    if (steps <= SIMPLE.steps && walks <= SIMPLE.walks) return 0;
+    const lengthOf = (c: string) => Number(this.db.all(`SELECT avg(length(data)) n FROM (SELECT data FROM ${table(c)} ORDER BY rowid DESC LIMIT 20)`)[0]!.n);
+    const records = Number(this.db.all(`SELECT max(rowid) n FROM ${table(collection)}`)[0]!.n);
+    const long = [collection, ...others].reduce((sum, c) => sum + lengthOf(c), 0);
+    const seconds = (records * (steps * 0.1 + walks * (0.7 + long * 0.0016))) / 1e6;
+    if (seconds > (actor.kind === "public" ? VISITOR_S : MEMBER_S))
+      fail("too_large", `This would take about ${Math.ceil(seconds)} seconds with the records in ${collection}, and everyone else would wait`, "Ask for less at once: fewer functions, or one part after the other. To find words, use search.");
+    if (actor.kind === "public") {
+      const now = this.clock().getTime();
+      if (now - this.visitors.since >= 60_000) this.visitors = { since: now, seconds: 0 };
+      if ((this.visitors.seconds += seconds - counted) > VISITORS_S) fail("too_many", "Visitors have asked for a lot at once", "Try again in a minute, or ask for less.");
+    }
+    return seconds;
+  }
+
+  /** What questions of all visitors together took within the minute, as estimated. It is not worth a write. */
+  private visitors = { since: 0, seconds: 0 };
 
   /** Whether few enough records have a value to begin with them. Popular ones are found soon along the order of the list. */
   private few = (collection: string, field: string, value: string | number) =>
@@ -639,7 +672,7 @@ export class Workspace {
     const { guard: _, ...own } = s;
     const computed = visible.filter(([, f]) => isComputed(f)).map(([name]) => name);
     const { values, from } = computeAll(computed, own);
-    Object.assign(s.state, { lookups: 0, size: 0, length: 0 });
+    Object.assign(s.state, { lookups: 0, size: 0, length: 0, steps: 0, walks: 0 });
     const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
     const { where, extra = "", order = "" } = clause(params, s);
     const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr, this.blueprint, collection)).map(([name]) => name));
@@ -791,7 +824,7 @@ export class Workspace {
       const known = seen.get(source);
       if (known) return known;
       const sql = compile(source, s);
-      const name = sql.includes("SELECT") ? `"$m${shared.push(sql) - 1}"` : sql;
+      const name = sql.includes("SELECT") || isLong(sql) ? `"$m${shared.push(sql) - 1}"` : sql;
       seen.set(source, name);
       return name;
     };
@@ -4043,7 +4076,7 @@ export class Workspace {
    * Takes in a notice that was proven to be genuine. It is kept before its action runs, so whatever goes wrong with the action, nothing is lost,
    * and the sender need not send it again. The same notice twice runs once.
    */
-  receive(name: string, sent: Data, mark: string | null): Data {
+  receive(name: string, sent: Data, mark: Mark): Data {
     const inbox = this.blueprint.inbox?.[name] ?? fail("not_found", "There is nothing here");
     const way = wayOf(inbox);
     const list = way.each ? way.each.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], sent) : [sent];
@@ -4051,7 +4084,14 @@ export class Workspace {
     if (list.length > PAGE_MAX) return fail("too_large", `One notice can hold up to ${PAGE_MAX}`);
     const now = this.clock();
     const count: Record<string, number> = {};
-    const found = mark ?? sha256(canonical(sent));
+    const found = mark.id ?? sha256(canonical(sent));
+    if (mark.proof) {
+      const proof = `${name}:${mark.proof}`;
+      this.db.all("INSERT OR IGNORE INTO proofs(id,notice,at) VALUES(?,?,?)", proof, found, now.toISOString());
+      // Another Banto that did send the same twice in one second sends it again, and signs the new time. Whoever only has a copy cannot.
+      if (this.db.all("SELECT notice FROM proofs WHERE id = ?", proof)[0]!.notice !== found)
+        return fail("conflict", "Exactly this was already sent under another id", "If it is new, sign and send it again.");
+    }
     list.forEach((item: unknown, i) => {
       const make = this.sees(item, sent, now);
       const [fits, own] = this.evaluate([inbox.if ?? "true", way.once ?? "null"], make);
@@ -4275,7 +4315,7 @@ export class Workspace {
     this.db.all("UPDATE imports SET problems = '[]' WHERE finished_at < ? AND problems != '[]'", new Date(now.getTime() - 7 * 86_400_000).toISOString());
     this.db.all("DELETE FROM imports WHERE state != 'done' AND at < ?", old);
     // Long enough to know a copy that comes late. Stripe sends again for 30 days.
-    this.db.all("DELETE FROM inbox WHERE at < ? AND next_at IS NULL", new Date(now.getTime() - 90 * 86_400_000).toISOString());
+    for (const what of ["inbox WHERE next_at IS NULL AND", "proofs WHERE"]) this.db.all(`DELETE FROM ${what} at < ?`, new Date(now.getTime() - 90 * 86_400_000).toISOString());
     this.db.all("DELETE FROM seen WHERE at < ?", new Date(now.getTime() - 90 * 86_400_000).toISOString());
     this.sweepFiles(now);
   }

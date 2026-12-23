@@ -36,11 +36,15 @@ const same = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-/** Whether the service sent exactly this, just now. */
-export function genuine(way: Known, secret: string, headers: Headers, body: Uint8Array, now: Date): boolean {
-  let given = headers.get(way.header) ?? "";
-  if (!given || !secret) return false;
-  if (way.token) return same(sha256(given.replace(/^Bearer /i, "")), sha256(secret));
+/** The id of a notice. When the signature says nothing about the id, anyone could send a copy under another one, so proof is what the signature is of. */
+export interface Mark { id: string | null; proof: string | null }
+
+/** Whether the service sent exactly this, just now. If so, what the notice is known by. */
+export function genuine(way: Known, secret: string, headers: Headers, body: Uint8Array, now: Date): Mark | null {
+  const given = headers.get(way.header) ?? "";
+  if (!given || !secret) return null;
+  const id = way.id ? headers.get(way.id) : null;
+  if (way.token) return same(sha256(given.replace(/^Bearer /i, "")), sha256(secret)) ? { id, proof: null } : null;
   let time = way.timestamp ? (headers.get(way.timestamp) ?? "") : "";
   let marks = [given];
   if (way.form === "pairs") {
@@ -49,22 +53,23 @@ export function genuine(way: Known, secret: string, headers: Headers, body: Uint
     marks = parts.filter(([k]) => k === "v1").map(([, v]) => v);
   } else if (way.form === "listed") marks = given.split(" ").filter((m) => m.startsWith("v1,")).map((m) => m.slice(3));
   else if (way.prefix) {
-    if (!given.startsWith(way.prefix)) return false;
+    if (!given.startsWith(way.prefix)) return null;
     marks = [given.slice(way.prefix.length)];
   }
   if (way.signed?.includes("{timestamp}")) {
     const number = Number(time);
     const at = !time ? NaN : Number.isNaN(number) ? Date.parse(time) : number > 1e11 ? number : number * 1000;
-    if (!(Math.abs(now.getTime() - at) <= LATE)) return false;
+    if (!(Math.abs(now.getTime() - at) <= LATE)) return null;
   }
   const key = way.form === "listed" ? Buffer.from(secret.replace(/^whsec_/, ""), "base64") : secret;
   const mac = createHmac(way.algorithm ?? "sha256", key);
   // The body goes in as the bytes that came. Turned into text and back, some would differ.
   for (const part of (way.signed ?? "{body}").split(/(\{body\}|\{timestamp\}|\{id\})/))
-    mac.update(part === "{body}" ? body : part === "{timestamp}" ? time : part === "{id}" ? (headers.get(way.id ?? "") ?? "") : part);
+    mac.update(part === "{body}" ? body : part === "{timestamp}" ? time : part === "{id}" ? (id ?? "") : part);
   const encoding = way.encoding ?? "hex";
   const right = mac.digest(encoding);
-  return marks.some((mark) => same(encoding === "hex" ? mark.toLowerCase() : mark, right));
+  if (!marks.some((mark) => same(encoding === "hex" ? mark.toLowerCase() : mark, right))) return null;
+  return { id, proof: way.id && !way.signed?.includes("{id}") ? right : null };
 }
 
 /** JSON, or what a form sends. */

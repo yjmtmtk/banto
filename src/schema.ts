@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS inbox (
 );
 CREATE INDEX IF NOT EXISTS inbox_due ON inbox(next_at) WHERE next_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS inbox_at ON inbox(at);
+CREATE TABLE IF NOT EXISTS proofs (id TEXT PRIMARY KEY, notice TEXT NOT NULL, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS proofs_at ON proofs(at);
 CREATE TABLE IF NOT EXISTS notices (
   id TEXT PRIMARY KEY, at TEXT NOT NULL, member TEXT NOT NULL, title TEXT, text TEXT, hidden INTEGER NOT NULL DEFAULT 0,
   once TEXT, records TEXT, state TEXT NOT NULL
@@ -111,7 +113,7 @@ CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body 
 export const COPIES = ["asks", "imports", "outbox", "journal", "requests", "notes", "notices", "inbox", "prepared", "files"] as const;
 /** The others, and why nothing of a record gets there. A new table belongs in one of the two lists; a test asks for it. */
 export const NO_COPIES: Record<string, string> = {
-  meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts",
+  meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
   uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read",
 };
 

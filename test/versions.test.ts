@@ -330,7 +330,7 @@ test("a formula that shows visitors what they may not read asks a person", () =>
   assert.equal(asks({ inner: { expr: "name & phone" } }), true, "also through another formula");
   assert.equal(asks({ shown: { expr: "upper(name)" } }), false);
   assert.equal(asks({ own: { type: "formula", expr: "phone" } }), false, "visitors do not see this one");
-  assert.equal(asks({ seats: { type: "rollup", from: "d", via: "c", op: "sum", field: "n" } }), false);
+  assert.equal(asks({ seats: { type: "rollup", from: "d", via: "c", op: "sum", field: "n" } }), true, "of a single record, the sum is the value");
   assert.equal(asks({ seats: { type: "rollup", from: "d", via: "c", op: "max", field: "n" } }), true);
 
   // The preview of going back says what stays.

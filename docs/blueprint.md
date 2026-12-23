@@ -165,7 +165,7 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 - `"free": true` in a collection with `noOverlap` lets a role ask `free_time` without reading the bookings: `"can": { "stays": { "free": true } }` for visitors who book. Only times and numbers come back.
 - To check what a role shows, the owner and banto can pass `"as": "<member id>"`, or `"as": "public"` for visitors, to `describe` `find` `get` `summarize` `free_time` `history` and `journal`. The answer is what they would get.
 - `journal`: may read the journal, of the collections, records and fields they may read anyway. The reason given for a change shows only when no hidden field changed with it. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
-- A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise.
+- A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise. A question that would keep everyone waiting, such as many `contains()` over a large collection, is turned away; `search` finds words at any size.
 - `owner` and `banto`, the AI that runs the workspace, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
 
 **Confirming in the conversation** works on a connection where the person has shown once, on their device, that it is them. It ends `"session": "8h"` after their last answer, and at most `"sessionMax": "24h"` after the device check. Both go at the top of the blueprint, and these are the defaults. `"session": "0m"` means the device every time. Making them longer needs the device.
@@ -268,7 +268,7 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 - `secret` is the name of an environment variable, never the value. Set it with `npx wrangler secret put STRIPE_SECRET` on Cloudflare, or in the environment of `banto serve`. The person does this, so that the secret is in no conversation.
 - Expressions use the names in what was sent: `data.object.id`, `items.0.price` for the first of a list. Nobody can check these names beforehand; one that is not there is empty. Look at a real notice in the documentation of the service first.
 - `each` runs the action for every item of a list, whose names then go without a prefix; `sent.` has the whole. LINE needs nothing here: `events` is known.
-- The same notice twice runs once. It is known by the id the service gives, by `once` (such as `"once": "order.id"`), or else by its content.
+- The same notice twice runs once. It is known by the id the service gives, by `once` (such as `"once": "order.id"`), or else by its content. Where the service does not sign its id, as with GitHub, the same content under another id is turned away with 409.
 - A notice is kept before the action runs. If the action is refused, it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later. Then a note says so, and `retry` runs it once the cause is gone. What was in it is deleted as soon as it is dealt with.
 - After a long stop, jobs run before the other service has sent its notices again. A job that cancels what is unpaid should leave time for that, such as `createdAt < now('-2d')`, or `"missed": "1h"`, so that it skips the times it slept through.
 - Adding or changing an inbox asks a person.
@@ -295,6 +295,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
 2. `misfits` counts existing records that do not fit. That does not stop the change. A value of another kind, or in another form, such as a day in a field that now takes a moment, stays as it is, and conditions and sums miss it, until someone writes it again. A record that breaks a new rule or `unique` is refused the next time it is written, until it fits; one that breaks a new `noOverlap`, when its time changes. In a collection of more than 5,000 records, the newest are looked at.
 3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
    - giving a role more, or opening `public`. Adding any other new role goes through
+   - a formula, sum, answer or notice that shows someone a stored field they may not read. Computed fields are worked out with the rights of the blueprint, so this shows as much as the right to read it
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
    - adding or changing `hooks` or `inbox`
    - changes that a plugin wants confirmed

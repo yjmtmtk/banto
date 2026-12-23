@@ -87,7 +87,7 @@ const single = (value: string, from: string) => {
   return isLow(sql) ? sql : `(SELECT "#0" FROM (SELECT ${value} AS "#0" FROM ${from}))`;
 };
 /** Worth a column when it is needed twice. */
-const isLong = (sql: string) => sql.length > 80 || sql.includes("SELECT");
+export const isLong = (sql: string) => sql.length > 80 || sql.includes("SELECT");
 
 /** Puts back what is named only once, so SQLite computes it only when it gets there. The rest comes in layers, each above those it names. */
 function settle({ columns }: Frame, tops: string[]): { tops: string[]; layers: string[][] } {
@@ -269,6 +269,8 @@ export type Var =
   /** What another service sent. Nobody here knows its fields, so what is not there is empty. */
   | { kind: "sent"; at: string };
 
+/** What is done for each record: comparing and calculating in steps, and going through a text or a date, or to another record, in walks. */
+export interface Work { steps: number; walks: number }
 export interface Scope {
   blueprint: Blueprint;
   params: Params;
@@ -283,8 +285,13 @@ export interface Scope {
   strict?: boolean;
   /** When a caller's expression follows a reference, row permissions apply to where it leads too. */
   policy?: (collection: string, alias: string) => string | null;
-  /** Hears of every field an expression reads, those behind computed fields and references included. */
-  reads?: (collection: string, field: string) => void;
+  /**
+   * Hears of every field an expression reads, those behind computed fields and references included. How says whether its value can be told from
+   * what comes out: "own" in the record itself, "other" in another one, "used" when it only finds or chooses records.
+   */
+  reads?: (collection: string, field: string, how: "own" | "other" | "used") => void;
+  /** Hears when the outcome depends on the time zone. */
+  zoned?: () => void;
   /**
    * Set when many stored records are looked through. Says whether few enough have a value in a field with several values, so that it is quicker
    * to begin with those than to go along the order of the list. Left out for a single record, and for one that is not stored yet.
@@ -292,8 +299,10 @@ export interface Scope {
   few?: (collection: string, field: string, value: string | number) => boolean;
   /** How many references and sums the caller may ask for. Each is looked up again for every record. */
   lookups?: number;
+  /** Hears of the work a caller has asked for so far. */
+  weighs?: (work: Work) => void;
   /** lookups counts the references and sums, size all that was put together on the way, length what came out. */
-  state: { lookups: number; size: number; length: number };
+  state: { lookups: number; size: number; length: number } & Work;
   /** The computed fields this one is inside of, from the outside in. */
   inside?: string[];
   /** For a computed field, that of the expression naming it. */
@@ -303,7 +312,7 @@ export interface Scope {
 export function scope(
   base: Pick<Scope, "blueprint" | "params" | "now"> & Partial<Scope>,
 ): Scope {
-  return { vars: {}, state: { lookups: 0, size: 0, length: 0 }, ...base };
+  return { vars: {}, state: { lookups: 0, size: 0, length: 0, steps: 0, walks: 0 }, ...base };
 }
 
 export function actorVar(actor: Actor): Var {
@@ -354,7 +363,10 @@ const DIGITS = (value: string) => `CAST(printf('%.15g',${value}) AS REAL)`;
 export const tidy = (sql: string, sum: boolean) => `CAST(nullif(printf('%.15g',coalesce(${sum ? `round(${sql},8)` : sql},9e999)),'Inf') AS NUMERIC)`;
 export const tidied = (sum: number) => Number(Number(sum.toFixed(8)).toPrecision(15));
 
-const zoneOf = (s: Scope) => s.blueprint.timezone ?? "UTC";
+const zoneOf = (s: Scope) => {
+  s.zoned?.();
+  return s.blueprint.timezone ?? "UTC";
+};
 /**
  * The step from UTC to the clock on the wall, or back, at the time in value. Where the clocks change it depends on the date, so SQLite looks it up;
  * the workspace fills that table when a query needs it.
@@ -406,13 +418,14 @@ export function compile(source: string, s: Scope, within = false): string {
     let sql: string;
     if (field.type === "formula") sql = `(${compile(field.expr, { ...inner({ collection, alias }), ...(frame ? { frame } : {}) }, within)})`;
     else if (field.type === "rollup") {
-      s.reads?.(field.from, field.via);
+      s.reads?.(field.from, field.via, "used");
       s.state.lookups++;
       const child = `t${depth + 1}`;
       const childScope = inner({ collection: field.from, alias: child });
       const value = field.field ? compile(field.field, childScope, field.op === "sum") : "1";
       const total = field.op === "count" ? "count(*)" : `${field.op}(${value})`;
-      const where = field.where ? ` AND (${compile(field.where, childScope)})` : "";
+      const reads: Scope["reads"] = s.reads && ((c, f) => s.reads!(c, f, "used"));
+      const where = field.where ? ` AND (${compile(field.where, { ...childScope, ...(reads ? { reads } : {}) })})` : "";
       const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
       // Deleted records are not in there, so counting needs nothing else.
       if (several && field.op === "count" && !where) sql = `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
@@ -434,7 +447,7 @@ export function compile(source: string, s: Scope, within = false): string {
     if (!field && !isSystemField(name))
       return unknown(`${collection} has no field ${name}`, Object.keys(fields));
     s.guard?.(collection, name);
-    s.reads?.(collection, name);
+    s.reads?.(collection, name, rest.length ? "used" : /^t\d/.test(alias) ? "other" : "own");
     const value = field && isComputed(field) ? computed(collection, alias, name, field, within) : column(alias, name);
     if (!rest.length) return value;
     if (field?.type !== "ref" || field.multiple)
@@ -461,7 +474,7 @@ export function compile(source: string, s: Scope, within = false): string {
       const field = variable.fields?.[name];
       if (variable.fields && !field)
         return unknown(`${head} has no ${name}`, Object.keys(variable.fields).map((n) => `${head}.${n}`));
-      if (head === "before" && s.row) s.reads?.(s.row.collection, name);
+      if (head === "before" && s.row) s.reads?.(s.row.collection, name, deeper.length ? "used" : "own");
       const value = Object.hasOwn(variable.value, name) ? variable.value[name] : null;
       if (!deeper.length) return s.params.add(value);
       if (field?.type === "ref" && !field.multiple) return follow(field.to, s.params.add(value), deeper, within);
@@ -762,10 +775,27 @@ export function compile(source: string, s: Scope, within = false): string {
   }
   const sql = emit(node, within);
   if (s.inside || s.frame) return sql;
+  if (s.weighs) {
+    addWork(node, s.state);
+    s.weighs(s.state);
+  }
   s.state.length += sql.length;
   if (s.state.length > (s.guard ? MAX_ASKED : !s.strict ? Infinity : s.row && node.t === "path" ? MAX_FIELD : MAX_COMPUTED)) return tooLarge();
   if ((s.strict || s.guard) && height(sql) > (s.guard ? ASKED_HIGH : HIGH)) return broken(source.slice(0, 80), "it is computed over too many steps inside each other", "Keep one of those between in a stored field that an action sets.");
   return sql;
+}
+
+function addWork(n: Node, work: Work) {
+  if (n.t === "path") work.walks += n.path.length > 1 && n.path[0] !== "actor" ? 1 : 0;
+  else if (n.t === "call") {
+    work.walks++;
+    for (const arg of n.args) addWork(arg, work);
+  } else if (n.t === "unary") addWork(n.arg, work);
+  else if (n.t === "binary") {
+    work[n.op === "&" ? "walks" : "steps"]++;
+    addWork(n.left, work);
+    addWork(n.right, work);
+  }
 }
 
 /** either is a day for one record and a moment for another. */

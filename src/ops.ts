@@ -40,7 +40,7 @@ const WAITERS = 20;
 /** Visitors have places of their own, so that they cannot take those of the AIs. */
 const VISITORS = 10;
 /** How deep an input may be nested. */
-const DEEP = 64;
+export const DEEP = 64;
 /** How long an import is waited for before the answer says that it goes on. */
 const PATIENCE = 20;
 const waiting = { visitors: new WeakMap<Workspace, number>(), known: new WeakMap<Workspace, number>() };
@@ -442,7 +442,7 @@ export async function callAndWait(workspace: Workspace, actor: Actor, name: stri
   }
 }
 
-const deeper = (value: unknown, levels: number): boolean =>
+export const deeper = (value: unknown, levels: number): boolean =>
   value !== null && typeof value === "object" && (levels === 0 || Object.values(value).some((v) => deeper(v, levels - 1)));
 
 /** How a value differs from its schema, or null. These are the only words of JSON Schema the table uses. */
