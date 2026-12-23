@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.22
+
+2026-12-24
+
+- The preview of undoing an import now tries it, so it says how many records come back, how many stay and why. A person who is asked sees the same numbers. Until now it only counted the records nobody had changed.
+
 ## 0.8.21
 
 2026-12-24
