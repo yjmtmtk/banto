@@ -112,6 +112,17 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   const { code: ended, out } = await outcome;
   assert.deepEqual([ended, JSON.parse(out).state], [0, "approved"]);
 
+  // An import begins with the yes, and what is chained behind it counts on all rows.
+  call(local.workspace, owner, "apply", { patch: { collections: { sessions: { ask: { create: true } } } } });
+  writeFileSync(join(away, "many.csv"), `title,startsAt,capacity,price\n${Array.from({ length: 6000 }, (_, i) => `S${i},2099-01-01,4,30`).join("\n")}\n`);
+  const { file } = JSON.parse((await run("upload", join(away, "many.csv"))).out);
+  const large = JSON.parse((await run("import_csv", file.id ?? file, "sessions")).out);
+  const both = run("wait", large.asked.id);
+  const third = (await send(`/ask/${large.asked.id}`, {})).body;
+  await send(`/ask/${large.asked.id}`, { answer: "approve", passkey: phone.get(third.challenges.approve) });
+  const whole = JSON.parse((await both).out);
+  assert.deepEqual([whole.state, whole.result.state, whole.result.created], ["approved", "done", 6000]);
+
   // Logging in again leaves no old key behind, and logging out ends it at the workspace.
   await approve(/Code: (\S+)/.exec((await run("login", web.url)).out)![1]!);
   await run("login", web.url);

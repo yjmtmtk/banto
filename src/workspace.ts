@@ -1290,10 +1290,10 @@ export class Workspace {
     };
   }
 
-  private checked(fields: Record<string, Field>, data: Data, look: Lookup, what: "notCreated" | "notChanged" | "badInput"): Data {
+  private checked(fields: Record<string, Field>, data: Data, look: Lookup, what: "notCreated" | "notChanged" | "badInput", lookFor?: (name: string) => Lookup): Data {
     const { t } = look.speak!;
     const problems: Problem[] = [];
-    const clean = checkRecord(fields, data, look, problems);
+    const clean = checkRecord(fields, data, look, problems, "", lookFor);
     if (problems.length) {
       const list = problems.slice(0, 3).map((p) => `${fields[p.field]?.label ?? p.field}: ${p.message}`).join(" / ");
       fail("invalid", t("because", { what: t(what), problems: list }), "Fix the fields in details.", problems);
@@ -1314,6 +1314,16 @@ export class Workspace {
       Object.entries(this.collection(collection).fields).map(([name, f]) => [name, name in changes ? f : ({ ...f, required: false } as Field)]),
     );
     return this.checked(fields, changes, look, "notChanged");
+  }
+
+  /**
+   * What was sent, checked with the rights of the one who sent it, and the defaults for the rest. Those the workspace chose itself, so a default
+   * may point to what this person cannot see, such as the series their number comes from.
+   */
+  private filled(tx: Tx, fields: Record<string, Field>, data: Data, on: { collection: string; id?: string } | null, look: Lookup, what: "notCreated" | "badInput"): Data {
+    const all = this.withDefaults(tx, fields, data, on);
+    const own = { ...this.lookup(null), speak: look.speak! };
+    return this.checked(fields, all, look, what, (name) => (data[name] === undefined ? own : look));
   }
 
   /**
@@ -1398,7 +1408,7 @@ export class Workspace {
     const grant = this.need(tx.actor, collection, "create");
     this.writable(tx.actor, collection, grant, tx.fills?.length ? Object.fromEntries(Object.entries(data).filter(([n]) => !tx.fills!.includes(n))) : data);
     const fields = this.collection(collection).fields;
-    const clean = this.checked(fields, this.withDefaults(tx, fields, data, { collection }), look, "notCreated");
+    const clean = this.filled(tx, fields, data, { collection }, look, "notCreated");
     this.put(tx, collection, id, null, clean);
     this.enforce(tx, collection, id, "create", grant);
     return id;
@@ -1519,7 +1529,7 @@ export class Workspace {
     const action = this.action(name);
     tx.subjects.add(name);
     const fields = action.input ?? {};
-    const input = this.checked(fields, this.withDefaults(tx, fields, given, action.on && id ? { collection: action.on, id } : null), { ...this.lookup(tx.actor), record: this.lookup(null).record! }, "badInput");
+    const input = this.filled(tx, fields, given, action.on && id ? { collection: action.on, id } : null, { ...this.lookup(tx.actor), record: this.lookup(null).record! }, "badInput");
     const vars: Record<string, Var> = {
       actor: actorVar(tx.actor),
       input: { kind: "value", value: input, fields },
@@ -1653,7 +1663,7 @@ export class Workspace {
         if (there) return void (step.as && name(step.as, step.create, String(there.id)));
       }
       const fields = this.collection(step.create).fields;
-      const data = this.checked(fields, this.withDefaults(tx, fields, values(step.create, set), { collection: step.create }), look, "notCreated");
+      const data = this.filled(tx, fields, values(step.create, set), { collection: step.create }, look, "notCreated");
       const id = newId(step.create.slice(0, 4).replace(/_/g, ""), tx.now.getTime());
       this.put(tx, step.create, id, null, data);
       if (step.as) name(step.as, step.create, id);
@@ -2732,7 +2742,8 @@ export class Workspace {
       }
     }
     if (Object.keys(changes).length) {
-      this.store(tx, collection, row, changes, this.lookup(tx.actor));
+      // They point to records it pointed to before, which this person need not see.
+      this.store(tx, collection, row, changes, { ...this.lookup(tx.actor), record: this.lookup(null).record! });
       this.enforce(tx, collection, id, "update", grant);
     }
     tx.more = {

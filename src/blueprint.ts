@@ -1,5 +1,5 @@
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, compile, daysOf, sentVar, type Scope, scope, computeAll, type Var } from "./expr.ts";
+import { actorVar, compile, daysOf, type Node, parse, sentVar, type Scope, scope, computeAll, type Var } from "./expr.ts";
 import { SIGNATURES } from "./inbox.ts";
 import { scheduleProblems } from "./schedule.ts";
 import { type Problem, record } from "./fields.ts";
@@ -923,19 +923,42 @@ type Ask = true | string | undefined;
 /** Whether a confirmation only got stricter. True only when certain; anything else counts as looser. */
 export function tighter(before: Ask, after: Ask): boolean {
   if (same(before ?? null, after ?? null) || !before || after === true) return true;
-  if (before === true || !after) return false;
-  // or binds loosest, so with the same beginning a condition was only added.
-  if (after.startsWith(`${before} or `) || after.startsWith(`(${before}) or `)) return true;
-  const [a, b] = [before, after].map((x) => /^([\w.]+)\s*([<>]=?)\s*(\d+(?:\.\d+)?)$/.exec(x.trim()));
-  if (!a || !b || a[1] !== b[1] || a[2] !== b[2]) return false;
-  return a[2]!.startsWith(">") ? Number(b[3]) <= Number(a[3]) : Number(b[3]) >= Number(a[3]);
+  return before !== true && !!after && follows(before, after);
+}
+
+/** Whether the second condition holds wherever the first does. True only when that shows from how they are written. */
+function follows(first: string, second: string): boolean {
+  let nodes: Node[];
+  try {
+    nodes = [parse(first), parse(second)];
+  } catch {
+    return false;
+  }
+  const known = new Map<Node, Map<Node, boolean>>();
+  const judge = (a: Node, b: Node): boolean => {
+    if (same(a, b)) return true;
+    if (a.t === "binary" && a.op === "or") return holds(a.left, b) && holds(a.right, b);
+    if (b.t === "binary" && b.op === "and") return holds(a, b.left) && holds(a, b.right);
+    if (b.t === "binary" && b.op === "or" && (holds(a, b.left) || holds(a, b.right))) return true;
+    if (a.t === "binary" && a.op === "and") return holds(a.left, b) || holds(a.right, b);
+    if (a.t !== "binary" || b.t !== "binary" || a.op !== b.op || !/^[<>]/.test(a.op) || !same(a.left, b.left)) return false;
+    const [x, y] = [a.right, b.right].map((n) => (n.t === "lit" && typeof n.v === "number" ? n.v : NaN)) as [number, number];
+    return a.op.startsWith(">") ? x >= y : x <= y;
+  };
+  const holds = (a: Node, b: Node): boolean => {
+    const of = known.get(a) ?? new Map<Node, boolean>();
+    known.set(a, of);
+    if (!of.has(b)) of.set(b, judge(a, b));
+    return of.get(b)!;
+  };
+  return holds(nodes[0]!, nodes[1]!);
 }
 
 function narrowerGrant(before: Grant | null, after: Grant | null): boolean {
   if (!after) return true;
   if (!before) return false;
   const fields = !before.fields || (!!after.fields && after.fields.every((f) => before.fields!.includes(f)));
-  return fields && (!before.where || before.where === after.where) && tighter(before.ask, after.ask);
+  return fields && (!before.where || (!!after.where && follows(after.where, before.where))) && tighter(before.ask, after.ask);
 }
 
 /** How long the content of a file stays after its last use ends. */

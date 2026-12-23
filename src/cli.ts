@@ -21,6 +21,8 @@ import type { Data, Field } from "./types.ts";
 import { follow, upgrade } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
 
+/** The states of an import that has not ended. */
+const ON_THE_WAY = ["checking", "running", "taking back"];
 const SELF = fileURLToPath(import.meta.url);
 /** From npm it has a name. From a copy of the repository it is found by its path. */
 const NAMED = /[\\/]node_modules[\\/]/.test(SELF);
@@ -544,12 +546,17 @@ Ctrl+C stops it`);
       try {
         do ask = ((await api(workspace.request, "asks", { id, wait: Math.max(1, Math.min(WAIT_MAX, Math.ceil((until - Date.now()) / 1000))) })) as { asks: Data[] }).asks[0]!;
         while (ask.state === "waiting" && Date.now() < until);
+        // An import begins with the yes. What comes next counts on all of its rows.
+        const begun = (ask.result as Data | undefined)?.import;
+        if (ask.state === "approved" && begun)
+          do ask.result = await api(workspace.request, "import_status", { id: begun, wait: WAIT_MAX });
+          while (ON_THE_WAY.includes(String((ask.result as Data).state)) && Date.now() < until);
       } finally {
         await window?.stop();
       }
       process.exitCode = ask.state === "approved" ? 0 : ask.state === "waiting" ? 2 : 1;
       return print({ id, state: ask.state, ...(ask.note ? { note: ask.note } : {}), ...(ask.result ? { result: ask.result } : {}),
-        message: ask.state === "approved" ? "It has run. Go on with the work." : ask.state === "waiting" ? "Nobody has decided yet. The link still works. Run it again." : "Nothing changed." });
+        message: ask.state === "approved" && ON_THE_WAY.includes(String((ask.result as Data | undefined)?.state)) ? "It is approved and still runs. Call import_status to hear how it ends." : ask.state === "approved" ? "It has run. Go on with the work." : ask.state === "waiting" ? "Nobody has decided yet. The link still works. Run it again." : "Nothing changed." });
     }
     if (command === "export") {
       const path = rest[0] ?? "banto-export.json";

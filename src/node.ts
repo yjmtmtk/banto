@@ -8,6 +8,7 @@ import type { ReadableStream as NodeStream } from "node:stream/web";
 import { createRequire } from "node:module";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { handle, work } from "./http.ts";
+import { underWay } from "./imports.ts";
 import { useMarkdown } from "./markdown.ts";
 import { type Blobs, type Content, counted, OWN, places } from "./store.ts";
 import type { AnyPlugin } from "./plugin.ts";
@@ -223,17 +224,13 @@ export async function serve(
     server.listen(options.port ?? 0, host, resolve);
   });
   local.workspace.hasSecret = (name) => !!process.env[name];
-  let working = false;
+  let working: Promise<void> | null = null;
+  let stopped = false;
   const round = async () => {
-    if (working) return;
-    working = true;
-    try {
-      await work(local, process.env);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      working = false;
-    }
+    if (working || stopped) return;
+    working = work(local, process.env).catch((e) => console.error(e));
+    await working;
+    working = null;
     if (local.workspace.busy) setTimeout(round, 200).unref();
   };
   // Jobs that were due while nothing ran come first, so that the first answers already count them. A very long list goes on behind.
@@ -251,11 +248,16 @@ export async function serve(
   return {
     url,
     server,
-    stop: () =>
-      new Promise((resolve) => {
-        clearInterval(timer);
+    // Whoever stops it closes the database next, so nothing may be in the middle of something.
+    stop: async () => {
+      stopped = true;
+      clearInterval(timer);
+      await new Promise<void>((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections();
-      }),
+      });
+      await working;
+      await underWay(local.workspace);
+    },
   };
 }

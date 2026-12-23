@@ -282,6 +282,9 @@ export function runImports(workspace: Workspace, budget = 10_000): Promise<void>
   return work;
 }
 
+/** The work going on, which has to end before the database closes. */
+export const underWay = (workspace: Workspace) => running.get(workspace);
+
 /** Waits for one import or undo that just began, as long as the caller has patience. Anything else goes straight through. */
 export async function finished(workspace: Workspace, actor: Actor, result: unknown, seconds: number): Promise<unknown> {
   const id = (result as Data | null)?.import;

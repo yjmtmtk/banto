@@ -381,6 +381,43 @@ test("whatever comes out to someone and however a field gets into it, one they m
   assert.ok(!sees.do(banto, "plan", { patch: { collections: { posts: { fields: { text: { default: "out" } } } } } }).needsApproval);
 });
 
+test("a default may point to what its writer cannot see, and what they send may not", () => {
+  const t = made({ name: "x", collections: {
+    series: { fields: { name: { type: "text" }, last: { type: "rollup", from: "req", via: "series", op: "max", field: "no" } } },
+    people: { fields: { name: { type: "text" }, sec: { type: "ref", to: "series" }, photo: { type: "file" } } },
+    req: { fields: { p: { type: "ref", to: "people" }, open: { type: "ref", to: "series" }, series: { type: "ref", to: "series", locked: true, default: "=p.sec" }, photo: { type: "file", default: "=p.photo" }, no: { type: "number", locked: true, default: "=coalesce(series.last, 0) + 1" } } },
+  }, actions: { file: { input: { p: { type: "ref", to: "people" } }, steps: [{ create: "req", set: { p: "=input.p" } }] } },
+  roles: { staff: { undo: true, can: { req: true, people: { read: { fields: ["name"] } } }, run: { file: true } } } });
+  const staff = { id: "s", name: "s", role: "staff", kind: "person" as const };
+  const series = t.do(owner, "create", { collection: "series", data: { name: "A" } }).record.id;
+  const photo = "0".repeat(32);
+  t.workspace.addFile(owner, { id: photo, name: "a.png", type: "image/png", size: 1 }, "own");
+  const p = t.do(owner, "create", { collection: "people", data: { name: "P", sec: series, photo } }).record.id;
+  const id = t.do(staff, "create", { collection: "req", data: { p } }).record.id;
+  t.do(staff, "file", { p });
+  assert.deepEqual(t.do(owner, "find", { collection: "req", sort: "no" }).records.map((r: Data) => [r.series, r.no]), [[series, 1], [series, 2]]);
+  refuses("invalid", () => t.do(staff, "create", { collection: "req", data: { p, open: series } }), /there is no/i);
+  t.do(owner, "update", { collection: "req", id, data: { open: series } });
+  t.do(owner, "update", { collection: "req", id, data: { open: null } });
+  assert.equal(t.do(staff, "restore", { collection: "req", id, version: 2 }).record.open, series, "it pointed there before");
+});
+
+test("a condition of a role that lets in less goes through, anything uncertain asks", () => {
+  const roles = (where: string) => ({ staff: { can: { p: { read: { where } } } } });
+  const goes = (from: string, to: string) => {
+    const t = made({ name: "x", collections: { p: { fields: { a: { type: "text" }, b: { type: "boolean" }, n: { type: "number" } } } }, roles: roles(from) });
+    return !t.do(banto, "plan", { patch: { roles: roles(to) } }).needsApproval;
+  };
+  for (const [from, to] of [["(a == actor.id or b) and n > 1", "a == actor.id and n > 1"], ["a == actor.id", "n > 1 and a == actor.id"], ["n > 1", "n > 5 and b"], ["a == 'x' or b", "b"]] as const) {
+    assert.ok(goes(from, to), `${from} to ${to}`);
+    assert.ok(!goes(to, from), `${to} to ${from}`);
+  }
+  for (const [from, to] of [["a == actor.id", "a == 'x'"], ["not (a == 'x' or b)", "not b"], ["a == actor.id and b", "a == actor.id or b"], ["n > 1", "n >= 1"], ["n < 5", "n < 6"]] as const) assert.ok(!goes(from, to), `${from} to ${to}`);
+  // Chains as long as they may be are looked at quickly.
+  const chain = (op: string) => Array.from({ length: 120 }, (_, i) => `n == ${i}`).join(` ${op} `);
+  assert.ok(!goes(chain("and"), `${chain("or")} and b`));
+});
+
 test("a patch cannot reach behind the blueprint", () => {
   for (const name of ["__proto__", "constructor", "prototype"]) {
     const made = mergePatch({ roles: {} }, JSON.parse(`{ "${name}": { "ask": 1 }, "roles": { "${name}": { "ask": 1 } } }`)) as { roles: object };

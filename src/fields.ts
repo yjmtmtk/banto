@@ -123,6 +123,7 @@ export function record(
   look: Lookup,
   out: Problem[],
   prefix = "",
+  lookFor = (_name: string): Lookup => look,
 ): Data {
   const { t } = look.speak ?? english;
   const clean: Data = {};
@@ -133,7 +134,7 @@ export function record(
         field: prefix + name,
         message: t("noField", { fields: Object.keys(fields).join(", ") || t("none") }),
       });
-    else clean[name] = fieldValue(field, value, look, prefix + name, out);
+    else clean[name] = fieldValue(field, value, lookFor(name), prefix + name, out);
   }
   for (const [name, field] of Object.entries(fields)) {
     if (field.required && isEmpty(clean[name]) && !out.some((p) => p.field === prefix + name))
