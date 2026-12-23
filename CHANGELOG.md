@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.5
+
+2026-12-23
+
+- **What became due while Banto was not running is done in the order it was due**, planned releases, jobs and the inbox together. Until now, a bill of 9:00 could go out with the old price although a new one was planned for midnight. Where a computer was off over a planned change, look at what the jobs did afterwards.
+- **A formula that newly shows visitors a field they may not read asks a person**, as adding the field to the `public` role does. Counts and sums do not ask.
+- The preview of `restore` names what stays as it is.
+- The help of `check` says that it is for pages of other websites. `plan` and `apply` check the workspace.
+
 ## 0.8.4
 
 2026-12-23
