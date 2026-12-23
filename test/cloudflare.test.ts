@@ -147,6 +147,15 @@ test("what runs by itself runs on workerd too", async () => {
     assert.equal(on.on, true, JSON.stringify(on));
     for (let i = 0; i < 50 && !pushed.length; i++) await new Promise((next) => setTimeout(next, 100));
     assert.deepEqual([pushed[0]!.url, pushed[0]!.length > 150, pushed[0]!.signed], ["https://web.push.apple.com/abc", true, true]);
+    // A request of somebody else rings by itself, seconds later.
+    await post("apply", { patch: { roles: { clerk: { can: { news: { read: true, create: { ask: true } } } } } } }, keys.owner);
+    await post("save_member", { id: "zoe", role: "clerk" }, keys.owner);
+    const { key: zoe } = await post("issue_key", { member: "zoe" }, keys.owner);
+    pushed.length = 0;
+    assert.ok((await post("create", { collection: "news", data: { text: "q" } }, zoe)).asked);
+    for (let i = 0; i < 200 && !pushed.length; i++) await new Promise((next) => setTimeout(next, 100));
+    assert.equal(pushed.length, 1);
+    assert.equal((await post("messages", {}, keys.banto)).notices[0].title, "Please decide: Create records");
     const { jobs, inbox } = await post("messages", {}, keys.banto);
     assert.match(jobs[0].nextAt, /T18:00:00.000Z$/);
     assert.deepEqual(inbox, [{ name: "push", url: `${url}/inbox/push` }]);

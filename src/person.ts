@@ -174,7 +174,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
       const notice = workspace.notice(input.id);
       if (!reader || (notice?.hidden && !input.passkey)) return { ...site, challenge: challenge(workspace, purpose) };
       if (!notice || notice.member !== reader.id) return failTo("noticeGone", "not_found", "There is no such notice for this person");
-      return { ...site, notice: { title: notice.title, text: notice.text, time: moment(notice.at, workspace.blueprint.timezone ?? "UTC", speak) } };
+      return { ...site, notice: { title: notice.title, text: notice.text, time: moment(notice.at, workspace.blueprint.timezone ?? "UTC", speak), ...(notice.asks.length ? { asks: notice.asks } : {}) } };
     }
     if (device && input.off === true) {
       workspace.dropDevice(device.id);

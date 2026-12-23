@@ -246,3 +246,62 @@ test("notices for others ask a person, and mistakes are found early", () => {
   for (const bad of ["http://fcm.googleapis.com/x", "https://googleapis.com.evil.example/x", "https://evilpush.apple.com/x", "http://127.0.0.1/x", 5]) assert.equal(servesPush(bad, "w.example"), false, String(bad));
   assert.equal(servesPush("http://127.0.0.1:9/x", "localhost"), true);
 });
+
+test("a request from outside the conversation rings those who may approve it, and several come as one", async () => {
+  const t = started({
+    name: "Works", collections: { bills: { fields: { tenant: { type: "text" }, sent: { type: "boolean" } } } },
+    actions: { send: { label: "督促", on: "bills", ask: true, steps: [{ set: { sent: true } }] } },
+    jobs: { send: { every: "1h", run: "send", where: "sent == null" } },
+    roles: { clerk: { can: { bills: true }, run: { send: true } }, chief: { can: { bills: "read" }, approve: ["send", "bills"] } },
+  });
+  const [ann, bob] = [t.member("ann", "clerk"), t.member("bob", "chief")];
+  // Time goes on while a request is being written, as it does outside of tests.
+  const inner = t.workspace as unknown as { clock: () => Date };
+  const real = inner.clock;
+  inner.clock = () => { const now = real(); t.advance(1); return now; };
+  const [mine, bobs, anns] = [await t.on(await t.register()), await t.on(await t.register("bob")), await t.on(await t.register("ann"))];
+  await t.round();
+  const add = (tenant: string) => t.do(owner, "create", { collection: "bills", data: { tenant, sent: tenant === "job" ? null : false } }).record.id;
+  const heard = async (ms: number) => {
+    t.advance(ms);
+    await t.round();
+    return t.sent.map((s) => [mine, bobs, anns].flatMap((p, i) => { try { const n = p.read(s.body); return [[i, n.title, n.body, n.navigate]]; } catch { return []; } })[0]!).sort();
+  };
+  t.do(banto, "send", { id: add("a") });
+  assert.deepEqual(await heard(11_000), [], "their own conversation");
+  const { asked } = t.do(ann, "send", { id: add("b") });
+  assert.deepEqual(await heard(1_000), []);
+  const link = `${site}/ask/${asked.id}`;
+  assert.deepEqual(await heard(10_000), [[0, "確認のお願い: 督促", "ann", link], [1, "確認のお願い: 督促", "ann", link]]);
+
+  // Answered before it goes out: nothing to say, and the phones stay on.
+  const early = t.do(ann, "send", { id: add("c") }).asked.id;
+  assert.deepEqual(await heard(60_000), [], "not again so soon");
+  t.do(bob, "decide", { id: early, approve: true });
+  assert.deepEqual(await heard(600_000), []);
+  assert.equal(t.do(banto, "messages").phones.on.length, 3);
+
+  add("job");
+  t.do(ann, "send", { id: add("d") });
+  assert.equal(t.do(owner, "asks", {}).asks.length >= 2, true);
+  t.advance(3_600_000);
+  t.workspace.tick();
+  const rung = await heard(700_000);
+  assert.deepEqual(rung.map((r) => r[0]), [0, 1]);
+  assert.match(String(rung[0]![1]), /確認を待つ依頼が 2 件/);
+  const id = new URL(String(rung[0]![3])).searchParams.get("id");
+  assert.equal((await t.ask({ id, device: mine.secret })).notice.asks.length, 2);
+});
+
+test("a purge before a notice goes out does not turn the phone off", async () => {
+  const t = started(shop);
+  await t.on(await t.register());
+  await t.round();
+  const oven = t.do(owner, "create", { collection: "ovens", data: { name: "A", temp: 100 } }).record.id;
+  t.do(owner, "hot", { id: oven });
+  t.do(owner, "delete", { collection: "ovens", id: oven });
+  t.workspace.db.all("UPDATE notices SET title = NULL, text = NULL WHERE instr(records, ?) > 0", oven);
+  await t.round();
+  assert.equal(t.sent.length, 0);
+  assert.equal(t.do(banto, "messages").phones.on.length, 1);
+});

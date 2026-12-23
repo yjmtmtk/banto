@@ -260,7 +260,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
       try {
         if (notice) {
           const to = workspace.toDevice(message);
-          if (!to) return workspace.settleNotice(message, "The device or the notice is gone", true);
+          if (!to) return workspace.dropMessage(message.id);
           ({ error, gone = false } = await push(workspace, to.device, to.message, send));
           return workspace.settleNotice(message, error, gone);
         }

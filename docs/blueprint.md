@@ -157,7 +157,7 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 | `{ "fields": [...] }` | Only these fields |
 
 - A collection also takes `true` (everything) or `"read"`. `"*"` stands for everything not named.
-- `approve`: may approve requests (`true`, or an array of collection and action names). Only works for people. People, keys and changes to the blueprint are for the owner alone, whatever is written here.
+- `approve`: may approve requests (`true`, or an array of collection and action names). The array must name everything a request touches: for an action, its own name and every collection it changes. Only works for people. People, keys and changes to the blueprint are for the owner alone, whatever is written here.
 - `"free": true` in a collection with `noOverlap` lets a role ask `free_time` without reading the bookings: `"can": { "stays": { "free": true } }` for visitors who book. Only times and numbers come back.
 - To check what a role shows, the owner and banto can pass `"as": "<member id>"`, or `"as": "public"` for visitors, to `describe` `find` `get` `summarize` `free_time` `history` and `journal`. The answer is what they would get.
 - `journal`: may read the journal, of the collections, records and fields they may read anyway. The reason given for a change shows only when no hidden field changed with it. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
@@ -208,6 +208,7 @@ When someone says "let me know when …", a `tell` step sends a notice to the ph
 - A notice is part of the change: when that is refused or only tried, nobody is told. An undo cannot take back what the phone already showed.
 - **On the phone, once:** the person opens `/notify` of the workspace and turns notices on. `messages` has the link in `phones.turnOn`. An iPhone or iPad needs iOS 16.4 and the page on the home screen; the page shows how. The phone must be able to open the workspace, so one that runs only on a computer can tell only that computer.
 - A phone that is off gets the notice when it is back, within 3 days. When a notice reaches no phone, the AI finds a note about it, and `messages` shows the text. `retry` sends it again. After 30 in an hour for one person, the rest come as one notice with their titles, at most once an hour.
+- A request that waits for a person rings the phones of those who may approve it, without any setup, once they turned notices on. One made in their own conversation, by them or by banto, does not. Several come as one, at most every 10 minutes.
 - `preview` lists in `notices` whom an action, or what it sets off, would tell what.
 
 ## What runs by itself

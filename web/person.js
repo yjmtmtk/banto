@@ -209,7 +209,9 @@ async function notify() {
 
   if (id) {
     const draw = (v) => v.notice
-      ? show(head(v, v.notice.title), v.notice.text && h("p.text", {}, v.notice.text), h("p.sub", {}, v.notice.time))
+      ? show(head(v, v.notice.title), v.notice.asks
+        ? v.notice.text.split("\n").map((line, i) => (v.notice.asks[i] ? h("div.row", {}, h("a.button", { href: `/ask/${v.notice.asks[i]}` }, line || t("noticeOpen"))) : h("p", {}, line)))
+        : v.notice.text && h("p.text", {}, v.notice.text), h("p.sub", {}, v.notice.time))
       : show(head(v, t("noticeTitle")), h("p", {}, t("noticeLocked")), bad, button(t("noticeOpen"), async () => {
         try { draw(await say({ id, passkey: await prove(v.challenge) })); } catch (e) { v = await say({ id }); throw e; }
       }, true));
