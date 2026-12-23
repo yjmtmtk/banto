@@ -174,7 +174,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", sort: "string", ask: "object", faceId: "boolean", keepFiles: "string", search: "boolean",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", ask: "object", faceId: "boolean", keepFiles: "string", search: "boolean",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
@@ -184,6 +184,13 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     c.unique?.forEach((set, i) => {
       if (!Array.isArray(set) || !set.length || set.some((f) => !c.fields[f] || isComputed(c.fields[f]!)))
         bad(`${at}.unique[${i}]`, "must be an array of this collection's field names");
+    });
+    if (Array.isArray(c.noOverlap)) c.noOverlap.forEach((rule, i) => {
+      const path = `${at}.noOverlap[${i}]`;
+      if (!shape(path, rule, { by: "array", from: "string", to: "string", where: "string", message: "string" }, ["from", "to", "message"])) return;
+      if (rule.by?.some((f) => !c.fields[f] || isComputed(c.fields[f]!) || "multiple" in c.fields[f]! && c.fields[f].multiple)) bad(`${path}.by`, "must be an array of this collection's field names, with one value each");
+      const [from, to] = [c.fields[rule.from]?.type, c.fields[rule.to]?.type];
+      if (from !== to || (from !== "date" && from !== "datetime")) bad(path, "from and to must both be date fields, or both datetime fields");
     });
     for (const key of (c.sort ?? "").split(",").filter(Boolean)) {
       const field = key.trim().replace(/^-/, "");
@@ -352,6 +359,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (isComputed(field)) attempt(`${at}.fields.${f}`, f, row(name));
     }
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
+    c.noOverlap?.forEach((rule, i) => { if (rule.where) attempt(`${at}.noOverlap[${i}].where`, rule.where, row(name)); });
     for (const [verb, ask] of Object.entries(c.ask ?? {}))
       if (typeof ask === "string") attempt(`${at}.ask.${verb}`, ask, { vars: { actor: someone, before: beforeVar(c, null) }, ...row(name) });
   }

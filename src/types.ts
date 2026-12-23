@@ -45,11 +45,20 @@ export interface Collection {
   fields: Record<string, Field>;
   rules?: Check[];
   unique?: string[][];
+  /** Two records with the same values in by may not take the same time. */
+  noOverlap?: NoOverlap[];
   sort?: string;
   /** When a person must approve. Applies to every way of writing, and to everyone, banto included, except people who may approve it themselves. */
   ask?: Partial<Record<"create" | "update" | "delete", true | string>>;
   /** true asks for the person's device at every confirmation. */
   faceId?: boolean;
+}
+export interface NoOverlap {
+  by?: string[];
+  from: string;
+  to: string;
+  where?: string;
+  message: string;
 }
 export interface Step {
   if?: string;

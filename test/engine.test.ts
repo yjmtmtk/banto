@@ -688,3 +688,48 @@ test("a default can keep a value of that moment, and an input can start from the
   assert.ok(made === undefined);
   refuses("invalid", () => s.do(owner, "apply", { patch: { collections: { orders: { fields: { x: { type: "number", default: "=nothing" } } } } } }));
 });
+
+test("two records cannot take the same time, whichever way they are written", () => {
+  const s = open({
+    name: "x",
+    collections: { uses: { fields: { room: { type: "text", required: true }, from: { type: "datetime", required: true }, to: { type: "datetime" }, off: { type: "boolean", default: false }, tags: { type: "select", options: ["a", "b"], multiple: true } },
+      noOverlap: [{ by: ["room"], from: "from", to: "to", where: "not off", message: "The room is taken" }] } },
+  });
+  const at = (hour: number) => `2026-12-23T${String(hour).padStart(2, "0")}:00:00Z`;
+  const use = (room: string, from: number, to: number | null, more: Data = {}) => s.do(owner, "create", { collection: "uses", data: { room, from: at(from), to: to === null ? null : at(to), ...more } }).record?.id as string;
+  const first = use("A", 9, 12, { tags: ["a", "b"] });
+  use("A", 12, 13);
+  use("B", 9, 12, { tags: ["b"] });
+  for (const [from, to] of [[8, 10], [10, 11], [8, 20], [11, null], [9, 12]] as const) refuses("refused", () => use("A", from, to), /taken/);
+  refuses("refused", () => use("A", 20, 19), /taken/);
+  use("A", 8, 9);
+  const off = use("A", 10, 11, { off: true });
+  refuses("refused", () => s.do(owner, "update", { collection: "uses", id: off, data: { off: false } }), /taken/);
+  use("A", 15, null);
+  refuses("refused", () => use("A", 18, 19), /taken/);
+  refuses("refused", () => s.do(owner, "create", { collection: "uses", records: [{ room: "C", from: at(1), to: at(3) }, { room: "C", from: at(2), to: at(4) }] }), /taken/);
+  // Swapping two of them in one go is fine, because only the outcome counts.
+  const [c, d] = [use("C", 1, 2), use("C", 2, 3)];
+  assert.equal(s.do(owner, "update", { collection: "uses", records: [{ id: c, data: { from: at(2), to: at(3) } }, { id: d, data: { from: at(1), to: at(2) } }] }).updated, 2);
+  const undone = s.do(owner, "delete", { collection: "uses", id: first }).tx;
+  use("A", 10, 11);
+  refuses("refused", () => s.do(owner, "undo", { tx: undone }), /taken/);
+  assert.deepEqual(s.do(owner, "summarize", { collection: "uses", group: ["tags"], where: "room == 'B' or room == 'A'" }).rows, [{ tags: null, count: 5 }, { tags: "b", count: 1 }]);
+  refuses("invalid", () => s.do(owner, "apply", { patch: { collections: { uses: { noOverlap: [{ from: "from", to: "room", message: "x" }] } } } }));
+});
+
+test("several records change in one call, all or none, also when a person has to approve it", () => {
+  const s = open({ name: "x", collections: { items: { ask: { delete: true }, fields: { n: { type: "number", max: 9 }, ok: { type: "formula", expr: "n > 1" } } } } });
+  const ids = s.do(banto, "create", { collection: "items", records: [{ n: 1 }, { n: 2 }, { n: 3 }] }).ids as string[];
+  refuses("invalid", () => s.do(banto, "update", { collection: "items", records: [{ id: ids[0], data: { n: 5 } }, { id: ids[1], data: { n: 50 } }] }), /^Item 2/);
+  refuses("conflict", () => s.do(banto, "update", { collection: "items", records: [{ id: ids[0], version: 4, data: { n: 5 } }] }));
+  refuses("invalid", () => s.do(banto, "update", { collection: "items", id: ids[0] }), /either/);
+  refuses("invalid", () => s.do(banto, "delete", { collection: "items" }), /either/);
+  const { tx } = s.do(banto, "update", { collection: "items", records: ids.map((id, i) => ({ id, data: { n: i } })) });
+  assert.deepEqual(s.do(banto, "summarize", { collection: "items", group: ["ok"] }).rows, [{ ok: false, count: 2 }, { ok: true, count: 1 }]);
+  s.do(banto, "undo", { tx });
+  const { asked } = s.do(banto, "delete", { collection: "items", ids: ids.slice(1) });
+  assert.ok(asked);
+  s.do(as("owner"), "decide", { id: asked.id, approve: true });
+  assert.deepEqual(s.do(owner, "find", { collection: "items" }).records.map((r: Data) => [r.n, r.ok]), [[1, false]]);
+});

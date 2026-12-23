@@ -57,6 +57,7 @@ Any field takes `label` `description` `required` `default` (a value or `"=expres
 - A comparison with an empty field is not true, so it is refused. To allow empty, write `end == null or end > start`.
 - `ask`: when to ask a person. `"ask": { "delete": true, "update": "before.price != price" }` applies whichever action writes it, and to banto too. `before.field` is the value before the change.
 - `unique` also works for several fields together: `"unique": [["session", "email"]]` on the collection.
+- `noOverlap` keeps two records from taking the same time: `"noOverlap": [{ "by": ["room"], "from": "startsAt", "to": "endsAt", "where": "state != 'cancelled'", "message": "The room is taken" }]`. For rooms, equipment, vehicles, shifts. One may start when another ends. An empty `to` has not ended yet and takes all time from its start, so a second open shift is refused too. Without `by`, it holds for the whole collection.
 - `sort` is the usual order of a list, and gets an index. Write `-startsAt` for newest first.
 - `search` in `find` looks for a piece of text in every text field the reader may see. Collections with a `markdown` field have an index for it, which works for short Japanese words too. `"search": true` adds it to a collection with very many short records, and `false` leaves it out.
 - Every record has `id` `version` `createdAt` `createdBy` `updatedAt` `updatedBy`.

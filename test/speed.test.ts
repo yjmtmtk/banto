@@ -95,6 +95,10 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     const count = await s.watch(what, run);
     assert.ok(count <= most, `${what} took ${count} statements, more than ${most}`);
   }
+  s.do(owner, "apply", { patch: { collections: { uses: { fields: { room: { type: "text" }, from: { type: "datetime" }, to: { type: "datetime" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", message: "taken" }] } } } });
+  const hour = (n: number) => new Date(1.8e12 + n * 3_600_000).toISOString();
+  s.do(owner, "create", { collection: "uses", records: Array.from({ length: 300 }, (_, i) => ({ room: `r${i % 3}`, from: hour(i), to: hour(i + 3) })) });
+  assert.ok(await s.watch("taking a room", () => s.do(ai, "create", { collection: "uses", data: { room: "r1", from: hour(400), to: hour(401) } })) <= 12);
   const many = await s.watch("create 100", () => s.do(ai, "create", { collection: "bookings", records: Array.from({ length: 100 }, (_, i) => ({ session: sessions[i % 3], name: "x", seats: 1 })) }));
   assert.ok(many <= 3 * 100 + 20, `creating 100 records took ${many} statements`);
 });

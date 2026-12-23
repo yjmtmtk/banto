@@ -73,6 +73,8 @@ function planned(shop: Shop, actor: Actor, change: Data, i: number): Data {
   if (!found) return fail("invalid", `Change ${i + 1}: op must be create, update, delete or an action you can run`);
   for (const key of Object.keys(WRITE)) if (key in input) fail("invalid", `Change ${i + 1}: ${key} goes with prepare, not with one change`);
   assertInput(found, input);
+  if ((name === "update" || name === "delete") && typeof input.id !== "string") fail("invalid", `Change ${i + 1}: ${name} needs one id here`);
+  if (name === "update" && !input.data) fail("invalid", `Change ${i + 1}: data is required`);
   if (STANDARD.includes(found)) return { op: name, input };
   const { id, version, ...given } = input;
   return { op: `run.${name}`, input: { ...(id === undefined ? {} : { id }), ...(version === undefined ? {} : { version }), input: given } };
@@ -131,12 +133,13 @@ export const STANDARD: Op[] = [
     { collection, data: object("Fields and values"), records: { type: "array", items: { type: "object" }, description: "A list of fields and values" } },
     ["collection"], verb("create"), (shop, actor, input, options) => shop.create(actor, input, options)),
 
-  op("update", "Update", "Changes only the fields you send. null empties a field.", "write",
-    { collection, id, version, data: object("Fields to change and their values") }, ["collection", "id", "data"], verb("update"),
+  op("update", "Update", "Changes only the fields you send. null empties a field. One record with id and data, or up to 500 with records (all of them or none).", "write",
+    { collection, id, version, data: object("Fields to change and their values"), records: { type: "array", items: { type: "object" }, description: 'Each is { "id": "…", "data": {…} }' } }, ["collection"], verb("update"),
     (shop, actor, input, options) => shop.update(actor, input, options), { args: ["collection", "id"] }),
 
-  op("delete", "Delete", "Deletes a record. undo brings it back.", "danger", { collection, id, version }, ["collection", "id"],
-    verb("delete"), (shop, actor, input, options) => shop.delete(actor, input, options)),
+  op("delete", "Delete", "Deletes a record, or up to 500 with ids (all of them or none). undo brings them back.", "danger",
+    { collection, id, version, ids: { type: "array", items: { type: "string" }, description: "Ids of several records" } }, ["collection"],
+    verb("delete"), (shop, actor, input, options) => shop.delete(actor, input, options), { args: ["collection", "id"] }),
 
   op("asks", "See requests", "Returns the requests waiting for a person, and how they ended. state is waiting, approved, declined, failed or all. With id and wait, waits for the person and returns as soon as they decide.", "read",
     { id: text("id of the request"), state: text("State. waiting unless set"), wait: number(`Seconds to wait for the request in id. ${WAIT_MAX} at most`) }, [], () => true,

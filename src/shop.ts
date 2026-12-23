@@ -42,6 +42,7 @@ import {
   type Grant,
   isComputed,
   type Kind,
+  type NoOverlap,
   type Role,
   type Row,
   type Step,
@@ -564,8 +565,13 @@ export class Shop {
     const now = this.clock();
     const s = this.userScope(actor, collection, "r", params, now);
     const names = [...groups, ...Object.keys(measures)];
+    const fields = this.collection(collection).fields;
+    // A field with several values counts once in the group of each value.
+    const several = groups.map((g) => { const f = fields[g.trim()]; return !!f && "multiple" in f && !!f.multiple; });
+    const keys = groups.map((g) => compile(g, s));
+    const yesNo = groups.map((g) => { const f = fields[g.trim()]; return f?.type === "boolean" || isCondition(f?.type === "formula" ? f.expr : g); });
     const columns = [
-      ...groups.map((g, i) => `${compile(g, s)} AS g${i}`),
+      ...keys.map((g, i) => `${several[i] ? `e${i}.value` : g} AS g${i}`),
       ...Object.values(measures).map((m, i) => {
         const call = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/.exec(String(m));
         if (!call || (!call[2]!.trim() && call[1] !== "count"))
@@ -580,13 +586,13 @@ export class Shop {
     const wanted = names.indexOf(sort.replace(/^-/, ""));
     if (sort && wanted < 0) fail("invalid", `You can sort by ${names.join(", ")}`);
     const rows = this.query(
-      `SELECT ${columns.join(", ")} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}` +
+      `SELECT ${columns.join(", ")} FROM ${table(collection)} r${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")} WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}` +
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
         ` LIMIT 1000`,
       params,
     );
-    return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, v]))) };
+    return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, yesNo[i] && v !== null ? v === 1 : v]))) };
   }
 
   // ---- Writing: the transaction ----
@@ -941,15 +947,20 @@ export class Shop {
     return this.write(actor, "create", input, options, (tx) => {
       if (data) return { record: this.after(actor, collection, this.createOne(tx, collection, data)) };
       const look = this.lookup(actor);
-      const ids = records!.map((r, i) => {
-        try {
-          return this.createOne(tx, collection, r, look);
-        } catch (e) {
-          if (e instanceof BantoError) return fail(e.code, `Item ${i + 1}: ${e.message}`, `${e.hint ? `${e.hint} ` : ""}Nothing was saved.`, e.details);
-          throw e;
-        }
-      });
+      const ids = this.each(records!, (r) => this.createOne(tx, collection, r, look));
       return { created: ids.length, ids };
+    });
+  }
+
+  /** All of them or none. A refusal says which one it was. */
+  private each<T, R>(items: T[], run: (item: T) => R): R[] {
+    return items.map((item, i) => {
+      try {
+        return run(item);
+      } catch (e) {
+        if (e instanceof BantoError && items.length > 1) return fail(e.code, `Item ${i + 1}: ${e.message}`, `${e.hint ? `${e.hint} ` : ""}Nothing was saved.`, e.details);
+        throw e;
+      }
     });
   }
 
@@ -972,25 +983,39 @@ export class Shop {
   }
 
   update(actor: Actor, input: Data, options: WriteOptions) {
-    const { collection, id, version, data } = input as { collection: string; id: string; version?: number; data: Data };
+    const { collection, id, records } = input as { collection: string; id?: string; records?: unknown };
+    if (!records === !id || !id !== !input.data) fail("invalid", "Send either id and data, or records");
     return this.write(actor, "update", input, options, (tx) => {
-      const grant = this.need(actor, collection, "update");
-      const row = this.target(tx, collection, id, version, grant);
-      this.writable(actor, collection, grant, data);
-      this.store(tx, collection, row, data, this.lookup(actor));
-      this.enforce(tx, collection, id, "update", grant);
-      return { record: this.after(actor, collection, id) };
+      const ids = this.change(tx, "update", input);
+      return records ? { updated: ids.length } : { record: this.after(actor, collection, id!) };
     });
   }
 
   delete(actor: Actor, input: Data, options: WriteOptions) {
-    const { collection, id, version } = input as { collection: string; id: string; version?: number };
+    if (!input.ids === !input.id) fail("invalid", "Send either id or ids");
     return this.write(actor, "delete", input, options, (tx) => {
-      const grant = this.need(actor, collection, "delete");
+      const ids = this.change(tx, "delete", input);
+      return { deleted: input.ids ? ids.length : ids[0]! };
+    });
+  }
+
+  /** Updates or deletes one record or several. Also how an approved request is carried out. */
+  private change(tx: Tx, op: "update" | "delete", input: Data): string[] {
+    const collection = input.collection as string;
+    const grant = this.need(tx.actor, collection, op);
+    const items = ((input.records ?? (input.ids as string[] | undefined)?.map((id) => ({ id })) ?? [input]) as { id: string; version?: number; data?: Data }[]);
+    if (!items.length || items.length > PAGE_MAX) fail("invalid", `One call takes 1 to ${PAGE_MAX} records`);
+    const look = this.lookup(tx.actor);
+    return this.each(items, ({ id, version, data, ...rest }) => {
+      if (input.records && (typeof id !== "string" || !data || typeof data !== "object" || Array.isArray(data) || Object.keys(rest).length)) fail("invalid", "Each of records is { id, data } and may have version");
       const row = this.target(tx, collection, id, version, grant);
-      this.enforce(tx, collection, id, "delete", grant);
-      this.put(tx, collection, id, row, null);
-      return { deleted: id };
+      if (op === "update") {
+        this.writable(tx.actor, collection, grant, data!);
+        this.store(tx, collection, row, data!, look);
+      }
+      this.enforce(tx, collection, id, op, grant);
+      if (op === "delete") this.put(tx, collection, id, row, null);
+      return id;
     });
   }
 
@@ -1170,7 +1195,33 @@ export class Shop {
           `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where} AND r.id != ${params.add(id)} LIMIT 1`, params);
         if (clash.length) fail("refused", `${collection} already has a record with ${set.map((name, n) => `${name} ${JSON.stringify(values[n])}`).join(" and ")}`, "Use another value.");
       }
+      if (written.has(key)) for (const rule of def.noOverlap ?? []) this.assertApart(tx, collection, id, row.data, rule);
     }
+  }
+
+  /**
+   * Two records may not take the same time. Those stored are apart from each other, so the last ones to start before
+   * this one ends are the only ones that can be in the way, and an index finds them.
+   */
+  private assertApart(tx: Tx, collection: string, id: string, data: Data, rule: NoOverlap) {
+    const { by = [], from, to, where, message } = rule;
+    const [start, end] = [data[from] ?? null, data[to] ?? null];
+    const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" } });
+    if (start === null || by.some((name) => (data[name] ?? null) === null)) return;
+    if (where && this.evaluate([where], make, { collection, id })[0] !== 1) return;
+    if (end !== null && String(end) <= String(start)) fail("refused", message, `${to} must be after ${from}. Nothing was saved.`);
+    const params = new Params();
+    const conditions = [
+      "r.deleted_at IS NULL",
+      ...by.map((name) => `${column("r", name)} IS ${params.add(sqlScalar(data[name]))}`),
+      ...(end === null ? [] : [`${column("r", from)} < ${params.add(sqlScalar(end))}`]),
+      ...(where ? [`(${compile(where, make(params))})`] : []),
+      `r.id != ${params.add(id)}`,
+    ];
+    const near = this.query(
+      `SELECT ${column("r", from)} AS start, ${column("r", to)} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column("r", from)} DESC LIMIT 10`, params);
+    const hit = near.find((n) => n.start !== null && (n.until === null || String(n.until) > String(start)));
+    if (hit) fail("refused", message, `Taken from ${hit.start} to ${hit.until ?? "no end yet"}. Nothing was saved.`);
   }
 
   private assertUnreferenced(collection: string, id: string) {
@@ -1490,17 +1541,8 @@ export class Shop {
       const look = this.lookup(tx.actor);
       return { ids: ((input.records as Data[] | undefined) ?? [input.data as Data]).map((d) => this.createOne(tx, collection, d, look, made)) };
     }
-    const grant = this.need(tx.actor, collection, op as Verb);
-    const row = this.target(tx, collection, input.id as string, input.version, grant);
-    if (op === "update") {
-      this.writable(tx.actor, collection, grant, input.data as Data);
-      this.store(tx, collection, row, input.data as Data, this.lookup(tx.actor));
-      this.enforce(tx, collection, row.id, "update", grant);
-      return { id: row.id };
-    }
-    this.enforce(tx, collection, row.id, "delete", grant);
-    this.put(tx, collection, row.id, row, null);
-    return { deleted: row.id };
+    const ids = this.change(tx, op as "update" | "delete", input);
+    return op === "delete" ? { deleted: ids.length > 1 ? ids.length : ids[0]! } : { id: ids[0]! };
   }
 
   /** Whether what happens now is what the person saw. Only times and new ids may differ. */

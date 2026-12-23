@@ -141,6 +141,7 @@ export function createCollections(db: Db, bp: Blueprint) {
       if (rollups.some((r) => r.from === name && r.via === field) && !def.unique) continue;
       else if ((def.type === "ref" && !def.multiple) || def.type === "member" || def.type === "select" && !def.multiple || def.unique)
         index(`i_${name}_${field}`, target, at(field));
+    collection.noOverlap?.forEach(({ by = [], from }) => index(`i_${name}_o_${[...by, from].join("_")}`, target, [...by, from].map(at).join(",")));
     collection.unique?.forEach((set) => index(`i_${name}_u_${set.join("_")}`, target, set.map(at).join(",")));
   }
   for (const { from, via, columns } of rollups) {

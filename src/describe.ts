@@ -26,7 +26,7 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
       fields,
       can: Object.fromEntries(verbs.map(([v, g]) => [v, allowance(g!)])),
       ...(c.ask ? { ask: c.ask } : {}),
-      ...(writes && c.rules?.length ? { rules: c.rules.map((r) => r.message) } : {}),
+      ...(writes && (c.rules?.length || c.noOverlap?.length) ? { rules: [...(c.rules ?? []), ...(c.noOverlap ?? [])].map((r) => r.message) } : {}),
     };
   }
   if (only && !collections[only]) fail("not_found", `There is no collection "${only}"`, `You can use: ${Object.keys(describe(shop, actor).collections).join(", ")}`);

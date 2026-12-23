@@ -168,3 +168,14 @@ HTTP    MCP    CLI
 - Anyone who has the owner's key can do everything.
 - Adding `rules` does not fix older records. They are checked the next time they are written.
 - In places with daylight saving time, `date()` in an expression uses the current offset. Times around a change can fall on the wrong day.
+
+## What it leaves out
+
+Besides bookings, we ran seven kinds of work through the blueprint alone: stock, claims, a website, film projects with review of drawings and films, attendance, customer support and inspections of equipment. What was missing for several of them went into the core, such as `noOverlap` and changing many records in one call. These stay outside, on purpose:
+
+- **Opening the content of files.** Banto keeps films and drawings, streams them, and holds remarks with a time in them. It does not convert films, show CAD drawings, or read what is on a picture. The AI, or a service that a webhook tells, does that.
+- **Sending mail or messages itself.** A webhook hands over each event once it is stored, and the service of your choice sends it.
+- **Rules within the rows of a `list`.** A list belongs to its record and is not summed or checked row by row. What needs that, such as a measured value against its limit, gets its own collection.
+- **Holidays and wage law.** Hours, breaks and overtime above a number are expressions. Premiums for nights and public holidays differ by country and change, so they are computed outside from `summarize`, or go into a collection of the shop's own.
+- **Repeating appointments.** The AI creates the coming ones as records, up to 500 in one call. Each can then change on its own.
+- **Several shops in one query.** One shop is one database.
