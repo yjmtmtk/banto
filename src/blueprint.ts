@@ -492,8 +492,16 @@ export function diff(before: Blueprint, after: Blueprint): Change[] {
       changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful });
     }
   });
-  const deletes = (action: unknown) => (action as Action | undefined)?.steps.some((s) => s.delete) ?? false;
-  section("actions", before.actions as Data, after.actions as Data, (kind, _, b) => kind !== "add" || deletes(b));
+  // 新しい操作でも、消すものと、いま守られている locked の項目を書くものは、抜け道になるので人に見せる。
+  const risky = (action: unknown) => {
+    const { on, steps } = action as Action;
+    return steps.some((s) => {
+      if (s.delete) return true;
+      const fields = before.collections[s.create ?? s.update ?? on ?? ""]?.fields ?? {};
+      return Object.keys(s.set ?? {}).some((name) => fields[name]?.locked);
+    });
+  };
+  section("actions", before.actions as Data, after.actions as Data, (kind, _, b) => kind !== "add" || risky(b));
   for (const key of ["roles", "hooks", "jobs"] as const) section(key, before[key] as Data, after[key] as Data, () => true);
   const at = (bp: Blueprint, path: string) => path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);
   return changes.map((c) => (c.careful ? { ...c, before: at(before, c.path) ?? null, after: at(after, c.path) ?? null } : c));

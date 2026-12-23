@@ -354,6 +354,7 @@ test("設計図: 番頭は形を足せるが、権限や決まりを緩めるに
     { actions: { cancel_booking: { require: [] } } },
     { hooks: { leak: { on: "bookings.create", url: "https://example.com" } } },
     { actions: { wipe: { on: "bookings", steps: [{ delete: true }] } } },
+    { actions: { force: { on: "bookings", steps: [{ set: { state: "confirmed" } }] } } },
   ];
   for (const patch of risky) {
     assert.equal(t.do(banto, "plan", { patch }).needsApproval, true, JSON.stringify(patch));

@@ -627,7 +627,7 @@ export class Shop {
     const problems: Problem[] = [];
     const clean = checkRecord(fields, data, look, problems);
     if (problems.length)
-      fail("invalid", `${what}（${problems.slice(0, 3).map((p) => `${p.field}: ${p.message}`).join(" / ")}）`, "details の項目を直してください。", problems);
+      fail("invalid", `${what}（${problems.slice(0, 3).map((p) => `${fields[p.field]?.label ?? p.field}: ${p.message}`).join(" / ")}）`, "details の項目を直してください。", problems);
     return clean;
   }
 
@@ -1204,7 +1204,8 @@ export class Shop {
       .filter(([, f]) => f.type === "file").flatMap(([n]) => [row.data[n] ?? []].flat() as string[]);
     this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
     this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id);
-    this.db.all("DELETE FROM asks WHERE state != 'waiting' AND instr(basis, ?) > 0", id);
+    // いま認められようとしている purge の伺いだけは、結果を書き込むので残す。
+    this.db.all("DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND instr(basis, ?) > 0", id);
     this.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id);
     this.db.all("DELETE FROM outbox WHERE instr(body, ?) > 0", id);
     for (const file of files)
@@ -1576,8 +1577,9 @@ export class Shop {
           errors.push(`${id ?? job.run}: ${e.message}`);
         }
       }
-      // 200 件で切れたときは、次の周期を待たずに続ける。
-      const wait = ids.length === 200 && !errors.length ? 0 : duration(job.every)!;
+      // 200 件で切れたときは、次の周期を待たずに続ける。条件が変わらない操作でも、休みなく回り続けないよう 1 分は空ける。
+      const every = duration(job.every)!;
+      const wait = ids.length === 200 && !errors.length ? Math.min(every, 60_000) : every;
       this.db.all("UPDATE jobs SET next_at = ?, error = ? WHERE name = ?", new Date(now.getTime() + wait).toISOString(), errors.slice(0, 5).join(" / ") || null, name);
     }
     const old = new Date(now.getTime() - KEEP_REQUESTS_MS).toISOString();

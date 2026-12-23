@@ -46,7 +46,7 @@ function one(field: Field, value: unknown, look: Lookup, path: string, out: Prob
       const max = field.maxLength ?? (field.type === "text" ? 2000 : 200_000);
       if (length(value) > max) return bad(`${max} 文字までです（${length(value)} 文字）`);
       if (field.pattern && value && !new RegExp(`^(?:${field.pattern})$`, "u").test(value))
-        return bad(`決められた形（${field.pattern}）に合いません`);
+        return bad("形が正しくありません");
       return value;
     }
     case "number":

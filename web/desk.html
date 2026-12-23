@@ -36,7 +36,7 @@ main{max-width:1120px;margin:0 auto;padding:22px 20px 80px}
 .change{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
 .change h3{font-size:14px;font-weight:700}
 .diff{display:grid;grid-template-columns:minmax(80px,max-content) 1fr;gap:3px 16px;font-size:15px}
-.diff dt{color:var(--dim)}.diff del{color:var(--dim);margin-right:8px}.diff ins{text-decoration:none;font-weight:600}
+.diff dt{color:var(--dim)}.diff del{color:var(--dim);margin-right:8px}.diff ins{text-decoration:none;font-weight:600;white-space:pre-wrap}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:16px}.row.end{justify-content:flex-end}
 .tools{display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap}.tools input{flex:1 1 200px;width:auto}
 .chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:14px;padding:3px}.chips button{white-space:nowrap}
@@ -184,13 +184,21 @@ function diff(c, before, after) {
       after ? h("ins", {}, value(f, after[n])) : h("del", {}, value(f, before[n])))];
   }));
 }
+/** 2 つの JSON の、違うところだけを、いちばん細かい単位で並べる。 */
+function leaves(a, b, path = "") {
+  if (JSON.stringify(a) === JSON.stringify(b)) return [];
+  const isMap = (v) => v && typeof v === "object" && !Array.isArray(v);
+  if (!isMap(a) || !isMap(b)) return [[path, a ?? undefined, b ?? undefined]];
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => leaves(a[k], b[k], path ? `${path}.${k}` : k));
+}
+const words = (v) => v === true ? "許す" : v === false ? "許さない" : v === "ask" ? "人に伺う" : typeof v === "object" ? JSON.stringify(v, null, 1) : String(v);
 function change(c) {
   if (c.blueprint || c.changes) return h("div.change", {}, h("h3", {}, "設計図の変更"), h("ul", {}, (c.changes || []).map((x) => h("li", {}, x.careful && h("span.waits", {}, "要確認 "), h("code", {}, x.path), " を", { add: "追加", change: "変更", remove: "削除" }[x.kind],
-    x.careful && "after" in x && h("details", {}, h("summary", {}, "中身を見る"), x.before !== null && [h("p.meta", {}, "いま"), h("pre", {}, JSON.stringify(x.before, null, 2))], x.after !== null && [h("p.meta", {}, "変更後"), h("pre", {}, JSON.stringify(x.after, null, 2))])))));
+    x.careful && "after" in x && h("dl.diff", {}, leaves(x.before, x.after).map(([path, a, b]) => [h("dt", {}, h("code", {}, path || "全体")), h("dd", {}, a !== undefined && h("del", {}, words(a)), b === undefined ? h("ins", {}, "なし") : h("ins", {}, words(b)))]))))));
   if (!c.collection) return h("p.meta", {}, noteText(c));
   return h("div.change", {},
     h("h3", {}, `${collName(c.collection)}「${c.title || c.record || c.id}」を${{ create: "作成", update: "変更", delete: "削除" }[c.kind]}`),
-    c.kind !== "delete" && diff(c.collection, c.before, c.after));
+    diff(c.collection, c.before, c.after));
 }
 
 const noteText = (n) => n.member?.id ? `${n.member.name}（${n.member.id}）を ${n.member.role} に${n.member.disabled ? "したまま停止" : ""}`
@@ -375,7 +383,7 @@ function control(f, start) {
   else if (f.type === "json") { el = h("textarea", { value: v === undefined || v === null ? "" : JSON.stringify(v, null, 2) }); read = () => (el.value ? JSON.parse(el.value) : null); }
   else { el = h(f.type === "markdown" || (f.maxLength || 0) > 300 ? "textarea" : "input", { value: v ?? "" }); read = () => el.value || null; }
   const first = f.type === "file" ? undefined : JSON.stringify(read());
-  return { el, read: async () => { const now = await read(); return start === undefined ? (now === null || (Array.isArray(now) && !now.length) ? undefined : now) : first !== undefined && JSON.stringify(now) === first ? undefined : now; } };
+  return { el, read: async () => { const now = await read(); return start === undefined ? (now === null || (Array.isArray(now) && !now.length) ? undefined : now) : (first !== undefined && JSON.stringify(now) === first) || JSON.stringify(now) === JSON.stringify(start) ? undefined : now; } };
 }
 function labelled(name, f, el) {
   const id = "f" + Math.random().toString(36).slice(2);
