@@ -26,6 +26,8 @@ export interface Plugin<C = Data> {
   describe?(config: C): Data;
   /** Whether the plugin shows this file to everyone. */
   shows?(config: C, file: string): boolean;
+  /** The path where visitors see this record. null when they cannot see it, undefined when no page is for it. */
+  page?(host: Host<C>, collection: string, id: string): string | null | undefined;
   /** Answers HTTP. Returns null when the path is not its own. */
   fetch?(host: Host<C>, request: Request, url: URL): Response | null | Promise<Response | null>;
 }
@@ -47,7 +49,7 @@ export interface Host<C = Data> {
 }
 
 /** Paths of the core. Plugins cannot have them. */
-export const CORE_PATH = /^\/(api|mcp|ask|join|upload|oauth|files|health|person\.js|confirm\.js|\.well-known)(\/|$)/;
+export const CORE_PATH = /^\/(api|mcp|ask|join|upload|oauth|files|preview|health|person\.js|confirm\.js|\.well-known)(\/|$)/;
 
 /** The plugins this shop uses, with their settings. */
 export const active = (plugins: readonly AnyPlugin[], bp: Blueprint) =>

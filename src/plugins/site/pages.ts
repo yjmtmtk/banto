@@ -52,6 +52,13 @@ function match(pages: Record<string, Page>, path: string): { route: string; page
 const address = (route: string, record: Data) =>
   route.split("/").map((s) => (s.startsWith("{") ? encodeURIComponent(String(record[s.slice(1, -1)] ?? "")) : encodeURI(s))).join("/");
 
+/** Where visitors find one record. */
+export function pageOf(shop: Host<Site>, collection: string, id: string): string | null | undefined {
+  const route = Object.entries(shop.config.pages ?? {}).find(([, p]) => p.of === collection)?.[0];
+  if (!route) return undefined;
+  return quietly(() => address(route, (shop.visit("get", { collection, id }) as { record: Data }).record), null);
+}
+
 const send = (body: string, type: string, request: Request, status = 200, more: Record<string, string> = {}) => {
   const etag = `"${sha256(body).slice(0, 24)}"`;
   const headers = { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "public, max-age=60", ETag: etag, "Referrer-Policy": "strict-origin-when-cross-origin", ...more };
@@ -73,7 +80,7 @@ export function handlePages(shop: Host<Site>, request: Request, url: URL): Respo
   }
   const zone = shop.blueprint.timezone ?? "UTC";
   if (path === "/robots.txt")
-    return send(`User-agent: *\nDisallow: /ask/\nDisallow: /join\nDisallow: /oauth/\nDisallow: /api/\n\nSitemap: ${url.origin}/sitemap.xml\n`, "text/plain", request);
+    return send(`User-agent: *\nDisallow: /ask/\nDisallow: /join\nDisallow: /oauth/\nDisallow: /api/\nDisallow: /preview/\n\nSitemap: ${url.origin}/sitemap.xml\n`, "text/plain", request);
   if (path === "/sitemap.xml") return send(sitemap(shop, pages, url.origin), "application/xml", request);
 
   const found = match(pages, path);

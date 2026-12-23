@@ -47,6 +47,7 @@ Add it to the array in `src/plugins.ts`. The types, and what each part is for, a
 | `notes` | Points out what is not a mistake but will not work as meant |
 | `changes` | Says what changed and whether to ask a person. Without it, every change asks |
 | `describe` | A summary of the settings for AIs |
+| `page` | The path where visitors find one record. Preview links open it |
 | `shows` | Files it shows to everyone |
 | `fetch` | Answers HTTP |
 

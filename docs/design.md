@@ -116,6 +116,14 @@ Websites are the first [plugin](plugins.md). Its settings are in the blueprint, 
 
 The core draws the line for plugins. They read data only as a visitor without a key, so the `public` role applies as it is. Their pages always run with `sandbox`, in an origin of their own. If a page an AI wrote ran in the same place as the confirmation page, it could pose as a login and use the person's Face ID to approve.
 
+### Versions and what comes next
+
+The journal keeps every version of every record, in any collection, so going back needs no extra tables. `restore` puts one record back to the version you choose, even when others changed it since. It writes a new version by the usual rules, so it can be undone, and a state or an approval stays as it is, because only an action may change those. Whoever may change a record may read its history, in the fields they may read. The whole journal is a separate permission.
+
+The next version is not a second copy with a draft flag. `prepare` keeps a list of changes: edits, new records, deletions, actions. They are tried at once and rolled back, so a mistake shows now. The live records stay as they are for everyone. `release` does the whole list in one transaction, by the same rules, permissions and approvals as if someone did it now, or at a time that was set. This fits an article, but as well a price list or terms that must switch together at midnight. If someone changed the same field meanwhile, the release stops instead of overwriting it. Undoing a release puts the list back, ready to be corrected.
+
+A preview works the same way. Every request through a preview link does the changes, answers as a visitor would see it at that time, and rolls back. Lists, sums, search and forms need no special case, and what is typed into a form there is not kept. The link is signed, ends by itself, and ends with the release. Without a page to show, it compares before and after.
+
 ### Several AIs at once
 
 Writes go one after another, and `version` catches a change made on top of an old reading. That keeps the data right, but not the work: two AIs could still both rewrite the same text. Three small things in the core cover that.

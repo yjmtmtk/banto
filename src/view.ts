@@ -157,6 +157,7 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
   if (c.invited) return [{ title: t("invited"), rows: [only("memberName", c.name), only("role", c.role)], note: t("invitedNote") }];
   if (c.issuedKey) return [{ title: t("newKey"), rows: [only("keyFor", c.member)], note: t("newKeyNote") }];
   if (c.revokedKey) return [{ title: t("oldKey"), rows: [only("keyFor", c.member), only("key", c.revokedKey)] }];
+  if (c.scheduled) return [{ title: t("scheduled"), rows: [...((c.scheduled as Data).name ? [only("memberName", (c.scheduled as Data).name)] : []), { label: t("scheduledAt"), before: null, after: moment(String((c.scheduled as Data).at), slip.shop.timezone, speak) }] }];
   if (c.deletedFile) return [{ title: t("fileDeleted"), rows: [only("file", c.size ? `${String(c.name)} (${String(c.size)})` : c.deletedFile), ...(c.stillNamed ? [only("content", t("fileStillNamed", { n: Number(c.stillNamed) }))] : [])], note: t("fileDeletedNote") }];
   if (c.purged) return [{ title: t("purged"), rows: [only("content", c.purged)], note: t("purgedNote") }];
   return [{ title: t("content"), rows: [only("content", JSON.stringify(c))] }];

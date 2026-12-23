@@ -69,11 +69,15 @@ CREATE TABLE IF NOT EXISTS notes (
 );
 CREATE INDEX IF NOT EXISTS notes_open ON notes(held_until) WHERE done_at IS NULL;
 CREATE INDEX IF NOT EXISTS notes_record ON notes(collection, record);
+CREATE TABLE IF NOT EXISTS prepared (
+  id TEXT PRIMARY KEY, name TEXT, at TEXT NOT NULL, updated_at TEXT NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, via TEXT,
+  changes TEXT NOT NULL, release_at TEXT, releaser TEXT, error TEXT, done_at TEXT, tx TEXT
+);
 CREATE TABLE IF NOT EXISTS seen (work TEXT PRIMARY KEY, connection TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "file_uses", "notes"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "file_uses", "notes", "prepared"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {

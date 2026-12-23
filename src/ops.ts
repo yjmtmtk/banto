@@ -2,7 +2,8 @@ import { describe } from "./describe.ts";
 import { fail } from "./errors.ts";
 import { jsonSchema } from "./fields.ts";
 import { GUIDE } from "./assets.gen.ts";
-import type { Shop, WriteOptions } from "./shop.ts";
+import { active } from "./plugin.ts";
+import { PUBLIC, type Shop, type WriteOptions } from "./shop.ts";
 import type { Actor, Data } from "./types.ts";
 
 type Schema = Record<string, unknown>;
@@ -59,6 +60,41 @@ function op(
     name, title, description, effect, required, open, run,
     input: effect === "read" ? input : { ...input, ...WRITE },
     args: required, mcp: true, ...more,
+  };
+}
+
+/** Whether they write at all, directly or through actions. */
+const writes = (shop: Shop, actor: Actor) => actor.kind !== "public" && (verb("create", "update", "delete")(shop, actor) || Object.keys(shop.blueprint.actions ?? {}).some((a) => shop.runGrant(actor, a)));
+
+/** Reads one change of prepare the way the operation itself would. */
+function planned(shop: Shop, actor: Actor, change: Data, i: number): Data {
+  const { op: name, ...input } = change;
+  const found = [...STANDARD.filter((o) => ["create", "update", "delete"].includes(o.name) && o.open(shop, actor)), ...custom(shop, actor)].find((o) => o.name === name);
+  if (!found) return fail("invalid", `Change ${i + 1}: op must be create, update, delete or an action you can run`);
+  for (const key of Object.keys(WRITE)) if (key in input) fail("invalid", `Change ${i + 1}: ${key} goes with prepare, not with one change`);
+  assertInput(found, input);
+  if (STANDARD.includes(found)) return { op: name, input };
+  const { id, version, ...given } = input;
+  return { op: `run.${name}`, input: { ...(id === undefined ? {} : { id }), ...(version === undefined ? {} : { version }), input: given } };
+}
+
+function previewLink(shop: Shop, actor: Actor, input: Data): Data {
+  if (input.path !== undefined && !/^\/(?![/\\])/.test(String(input.path))) fail("invalid", "path starts with /");
+  const { look, until } = shop.lookLink(actor, input);
+  const end = { until, message: "Give this link to the person. Whoever has it can open it, so it is only for those who may see it. It ends with the release." };
+  if (look.list) return { path: `/preview/${look.token}`, shows: "every change, before and after", ...end };
+  const pages = active(shop.plugins, shop.blueprint).filter(({ plugin }) => plugin.fetch);
+  const visit = (op: string, given: Data) => call(shop, PUBLIC, op, given) as Data;
+  const found = shop.inside(look, (records) => records.flatMap(({ collection, id }) => pages.flatMap(({ plugin, config }) => {
+    const at = plugin.page?.({ config, blueprint: shop.blueprint, visit }, collection, id);
+    return at === undefined ? [] : [{ collection, id, at }];
+  })));
+  const path = (input.path as string | undefined) ?? found.find((f) => f.at)?.at;
+  if (!path && look.set && !pages.length) return previewLink(shop, actor, { ...input, changes: true });
+  const hidden = found.filter((f) => f.at === null).map(({ collection, id }) => ({ collection, id }));
+  return {
+    path: `/preview/${look.token}${path ?? "/"}`, at: look.at.toISOString(), ...end,
+    ...(hidden.length ? { hidden, note: "Visitors will not see the records in hidden, even after the release. If they should, prepare what is missing too, such as the action that publishes them." } : {}),
   };
 }
 
@@ -130,6 +166,31 @@ export const STANDARD: Op[] = [
   op("journal", "Read the journal", "Returns who changed what, when and why, newest first.", "read", {
     collection, id, tx: text("id of the transaction"), by: text("id of the member"), before: number("next from the last answer"), limit: number("How many. 50 unless set"),
   }, [], has("journal"), (shop, actor, input) => shop.journal(actor, input), { args: ["collection", "id"] }),
+
+  op("history", "See the versions of a record", "Returns who changed one record, when and what, newest first. With version, returns the record as it was then. With version and compare, returns only what differs between the two.", "read", {
+    collection, id, version: number("Return this version"), compare: number("Compare version with this one. 0 is the current one"), before: number("next from the last answer"), limit: number("How many. 20 unless set"),
+  }, ["collection", "id"], verb("update"), (shop, actor, input) => shop.history(actor, input)),
+
+  op("restore", "Go back to an earlier version", "Puts one record back to an earlier version, even when it changed several times since. It becomes a new version, so nothing is lost and undo works. States and other locked fields stay as they are now.", "write",
+    { collection, id, version: number("The version to go back to, from history") }, ["collection", "id", "version"], verb("update"), (shop, actor, input, options) => shop.restore(actor, input, options)),
+
+  op("prepare", "Prepare changes for later", "Puts changes aside without doing them: the next version of a page, new prices, new terms. Everyone keeps seeing the current state until release does them all at once. The changes are tried right away, and problems come back.", "write", {
+    id: text("id of prepared changes, to add to them. Left out, starts new ones"), name: text("What they are for, such as Spring prices"),
+    changes: { type: "array", items: { type: "object" }, description: 'Each is an operation with its input: { "op": "update", "collection": "…", "id": "…", "data": {…} }. op is create, update, delete, or an action of this shop. The id of a create comes back, and later changes can use it. Sending a field again replaces it' },
+    drop: { type: "array", items: { type: "integer" }, description: "Numbers (n) of changes to take out" }, discard: flag("true throws all of them away"),
+  }, [], writes, (shop, actor, input, options) => shop.prepare(actor, input.changes ? { ...input, changes: (input.changes as Data[]).map((c, i) => planned(shop, actor, c, i)) } : input, options)),
+
+  op("prepared", "See prepared changes", "Returns the changes that wait for their release. With id, returns each change, whether a person must approve, and what stands in the way.", "read",
+    { id: text("id of the prepared changes") }, [], writes, (shop, actor, input) => shop.prepared(actor, input), { args: ["id"] }),
+
+  op("preview_link", "Show how it will look", "Makes a link where a person sees the shop as a visitor will after prepared changes, at a time, or both. Only whoever has the link sees it. Forms work there, but nothing is kept. Without a page to show, or with changes: true, the link compares before and after.", "read", {
+    id: text("id of the prepared changes"), at: text("The time to look at. Left out, the planned time, or now"), path: text("The page to open. Left out, the page of the first change"),
+    changes: flag("true shows a comparison of every change instead of the page"), days: number("How long the link works. 7 unless set, 30 at most"),
+  }, [], writes, previewLink, { args: ["id"] }),
+
+  op("release", "Release prepared changes", "Does all prepared changes in one go, now or at a time. The usual rules, permissions and approvals apply. If someone changed the same field meanwhile, you get conflict. undo takes the release back and the changes are prepared again.", "write", {
+    id: text("id of the prepared changes"), at: text("When, such as 2027-04-01T00:00. Left out, now"), cancel: flag("true takes back the planned time"),
+  }, ["id"], writes, (shop, actor, input, options) => shop.release(actor, input, options)),
 
   op("catch_up", "See what others did", "Returns what other AIs and people changed since this connection last looked, what was decided about its requests, open notes, and work that is taken. The shop remembers the place. describe includes the same at the start.", "read",
     {}, [], (_, actor) => actor.kind !== "public", (shop, actor) => shop.catchUp(actor)),
@@ -276,6 +337,23 @@ export async function callAndWait(shop: Shop, actor: Actor, name: string, input:
   }
 }
 
+function assertInput(found: Op, input: Data) {
+  const problems: { field: string; message: string }[] = [];
+  const standard = STANDARD.includes(found);
+  for (const [key, value] of Object.entries(input)) {
+    const schema = Object.hasOwn(found.input, key) ? found.input[key]! : undefined;
+    if (!schema) problems.push({ field: key, message: `there is no such argument (you can use: ${Object.keys(found.input).join(", ")})` });
+    // The shop checks the input of blueprint actions by field type. Only the common arguments are checked here.
+    else if ((standard || key in WRITE || key === "id" || key === "version") && !TYPES[String(schema.type)]?.(value))
+      problems.push({ field: key, message: `must be ${String(schema.type)}` });
+    else if (schema.items && standard && (value as unknown[]).some((v) => !TYPES[(schema.items as Schema).type as string]!(v)))
+      problems.push({ field: key, message: `must be an array of ${(schema.items as Schema).type as string}` });
+  }
+  for (const key of found.required) if (input[key] === undefined && (standard || key === "id")) problems.push({ field: key, message: "is required" });
+  if (problems.length)
+    fail("invalid", `The input of ${found.name} is not right (${problems.map((p) => `${p.field}: ${p.message}`).join(" / ")})`, undefined, problems);
+}
+
 /** Every entrance comes through here. Checks that the caller sees the operation and the shape of the input, then hands it to the shop. */
 export function call(shop: Shop, actor: Actor, name: string, input: unknown, viaMcp = false): unknown {
   const all = available(shop, actor).filter((o) => o.mcp || !viaMcp);
@@ -285,20 +363,7 @@ export function call(shop: Shop, actor: Actor, name: string, input: unknown, via
     return fail("not_found", `There is no operation "${name}"`, `You can use: ${all.map((o) => o.name).join(", ")}`);
   }
   if (!TYPES.object!(input)) return fail("invalid", "The input must be an object");
-  const problems: { field: string; message: string }[] = [];
-  const standard = STANDARD.includes(found);
-  for (const [key, value] of Object.entries(input as Data)) {
-    const schema = Object.hasOwn(found.input, key) ? found.input[key]! : undefined;
-    if (!schema) problems.push({ field: key, message: `there is no such argument (you can use: ${Object.keys(found.input).join(", ")})` });
-    // The shop checks the input of blueprint actions by field type. Only the common arguments are checked here.
-    else if ((standard || key in WRITE || key === "id" || key === "version") && !TYPES[String(schema.type)]?.(value))
-      problems.push({ field: key, message: `must be ${String(schema.type)}` });
-    else if (schema.items && standard && (value as unknown[]).some((v) => !TYPES[(schema.items as Schema).type as string]!(v)))
-      problems.push({ field: key, message: `must be an array of ${(schema.items as Schema).type as string}` });
-  }
-  for (const key of found.required) if ((input as Data)[key] === undefined && (standard || key === "id")) problems.push({ field: key, message: "is required" });
-  if (problems.length)
-    return fail("invalid", `The input of ${name} is not right (${problems.map((p) => `${p.field}: ${p.message}`).join(" / ")})`, undefined, problems);
+  assertInput(found, input as Data);
   const { reason, requestId, preview, ...rest } = input as Data;
   if (found.effect === "read") return found.run(shop, actor, input as Data, {});
   if (typeof reason === "string" && reason.length > 500) return fail("invalid", "reason can have at most 500 characters");

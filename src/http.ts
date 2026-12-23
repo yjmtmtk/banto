@@ -6,6 +6,7 @@ import { handleOauth } from "./oauth.ts";
 import { available, call, callAndWait, linked } from "./ops.ts";
 import { handlePerson } from "./person.ts";
 import { PAGES, type Pages } from "./pages.ts";
+import { handlePreview } from "./preview.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
 import { PUBLIC, type Shop } from "./shop.ts";
 import type { Blobs } from "./store.ts";
@@ -28,7 +29,7 @@ export interface Backend {
 const JSON_MAX = 2 * 1024 * 1024;
 const LOAD_MAX = 64 * 1024 * 1024;
 /** Operations that work with GET. None of them changes anything. */
-const SAFE = new Set(["describe", "find", "get", "summarize", "asks", "journal", "blueprint", "members", "messages", "file_link", "files"]);
+const SAFE = new Set(["describe", "find", "get", "summarize", "asks", "journal", "blueprint", "members", "messages", "file_link", "files", "history", "prepared"]);
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS",
@@ -133,6 +134,8 @@ async function route(request: Request, url: URL, backend: Backend): Promise<Resp
   if (path === "/" && request.method === "GET")
     return new Response(`${shop.blueprint.name}\n\nThis is a Banto shop. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   if (path === "/health") return json({ ok: true });
+  const preview = await handlePreview(request, url, backend, visitor, () => readJson(request, JSON_MAX), json);
+  if (preview) return preview;
 
   const person = await handlePerson(shop, request, url, () => readJson(request, 64 * 1024), pages);
   if (person) return person;

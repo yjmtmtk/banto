@@ -7,7 +7,7 @@ export type SqlRow = Record<string, SqlValue>;
  */
 export interface Db {
   all(sql: string, ...params: SqlValue[]): SqlRow[];
-  /** If fn throws, rolls everything back and throws again. Never nested. */
+  /** If fn throws, rolls back what fn did and throws again. One inside another rolls back alone. */
   tx<T>(fn: () => T): T;
 }
 

@@ -33,6 +33,7 @@ export function openDb(path: string): Db & { close(): void } {
   const db: DatabaseSync = new Database(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
   const statements = new Map<string, StatementSync>();
+  let depth = 0;
   return {
     all(sql: string, ...params: SqlValue[]) {
       let statement = statements.get(sql);
@@ -45,14 +46,18 @@ export function openDb(path: string): Db & { close(): void } {
       return statement.all(...params) as SqlRow[];
     },
     tx(fn) {
-      db.exec("BEGIN IMMEDIATE");
+      const name = `t${depth}`;
+      db.exec(depth ? `SAVEPOINT ${name}` : "BEGIN IMMEDIATE");
+      depth++;
       try {
         const result = fn();
-        db.exec("COMMIT");
+        db.exec(depth > 1 ? `RELEASE ${name}` : "COMMIT");
         return result;
       } catch (e) {
-        db.exec("ROLLBACK");
+        db.exec(depth > 1 ? `ROLLBACK TO ${name}; RELEASE ${name}` : "ROLLBACK");
         throw e;
+      } finally {
+        depth--;
       }
     },
     close: () => db.close(),

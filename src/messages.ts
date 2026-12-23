@@ -55,6 +55,8 @@ const en = {
   op_undo: "Undo a transaction",
   op_purge: "Erase for good",
   op_delete_file: "Delete a file for good",
+  op_restore: "Go back to an earlier version",
+  op_release: "Release prepared changes",
   op_apply: "Change how the shop works",
   op_save_member: "Save a member",
   op_invite: "Invite a person",
@@ -81,6 +83,8 @@ const en = {
   file: "File",
   fileDeletedNote: "It goes from earlier versions too. This cannot be undone.",
   fileStillNamed: "{n} texts or pages still mention it",
+  scheduled: "Will happen at a set time",
+  scheduledAt: "When",
   content: "Content",
 
   // Parts of the blueprint
@@ -172,6 +176,15 @@ const en = {
   uploadAll: "Everything has arrived. Go back to the conversation and say so.",
   uploadKeep: "Keep this page open until it is done. If it stops, choose the same file again and it goes on from there.",
 
+  // Looking before the release
+  previewTitle: "Preview",
+  previewBar: "Preview. Not public yet",
+  previewNotYet: "Prepared, and not in use yet",
+  previewPlanned: "Planned for {time}",
+  previewOnly: "This is a preview, so nothing can be sent here.",
+  previewNothing: "There is nothing to see here in the preview.",
+  previewFailed: "This cannot be shown: {reason}",
+
   // Connecting an AI
   connectTitle: "Connect an AI",
   connectAsk: "{app} wants to connect to {shop}.",
@@ -190,6 +203,7 @@ const en = {
 
   // Problems a person can meet on these pages
   error_linkEnded: "This link no longer works. Ask for a new one.",
+  error_previewEnded: "This preview has ended.",
   error_expired: "Too much time has passed. Please try again.",
   error_used: "This check has already been used. Please try again.",
   error_unproven: "We couldn’t confirm it’s you.",
@@ -298,6 +312,8 @@ const ja: Messages = {
   op_undo: "取引を元に戻す",
   op_purge: "完全に消す",
   op_delete_file: "ファイルを完全に消す",
+  op_restore: "前の版に戻す",
+  op_release: "準備した変更を反映する",
   op_apply: "店の設定を変える",
   op_save_member: "メンバーを登録する",
   op_invite: "人を招く",
@@ -324,6 +340,8 @@ const ja: Messages = {
   file: "ファイル",
   fileDeletedNote: "前の版からも消えます。元には戻せません。",
   fileStillNamed: "{n} 件の文章やページに、まだ名前が残ります",
+  scheduled: "決めた日時に反映します",
+  scheduledAt: "日時",
   content: "内容",
 
   part_collections: "台帳",
@@ -410,6 +428,14 @@ const ja: Messages = {
   uploadAll: "すべて届きました。会話に戻って、送ったと伝えてください。",
   uploadKeep: "終わるまで、このページを開いたままにしてください。途中で止まったら、同じファイルをもう一度選ぶと続きから送ります。",
 
+  previewTitle: "公開前の確認",
+  previewBar: "公開前の確認です。まだ公開していません",
+  previewNotYet: "準備した変更です。まだ反映していません",
+  previewPlanned: "{time} に反映する予定",
+  previewOnly: "公開前の確認用のページなので、ここからは送れません。",
+  previewNothing: "このページで見られるものはありません。",
+  previewFailed: "表示できません: {reason}",
+
   connectTitle: "AI をつなぐ",
   connectAsk: "{app} が {shop} につなごうとしています。",
   connectBack: "戻り先: {host}",
@@ -426,6 +452,7 @@ const ja: Messages = {
   connectMethod: "アプリの接続の方式（PKCE S256）が合いません。",
 
   error_linkEnded: "このリンクはもう使えません。新しいリンクを頼んでください。",
+  error_previewEnded: "この確認用リンクは、もう使えません。",
   error_expired: "時間が経ったため、もう一度やり直してください。",
   error_used: "この確認は、もう使われています。もう一度やり直してください。",
   error_unproven: "本人の確認ができませんでした。",

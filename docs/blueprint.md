@@ -169,6 +169,8 @@ Field names work when every event in `on` is about the same collection. A failed
 
 Runs the action on every record that matches, one at a time. Intervals are written `15m` `1h` `1d`.
 
+**Drafts of what is live** need no extra collection or state. `prepare` holds the next version of any record while the current one stays in use, `preview_link` shows it, and `release` switches, also at a set time. A state such as `draft` is for records that nobody has seen yet.
+
 **Files** stay for 90 days after the last use, so that undo works, and then go by themselves. `"keepFiles": "30d"` or `"forever"`, at the top or on a collection, changes that.
 
 ## plugins: more uses

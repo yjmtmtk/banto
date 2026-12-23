@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { handle } from "../src/http.ts";
+import { lines } from "../src/lines.ts";
+import { work } from "../src/http.ts";
+import type { Blobs } from "../src/store.ts";
+import type { Data } from "../src/types.ts";
+import { as, banto, open, owner, preset, refuses } from "./helpers.ts";
+
+const news = () => {
+  const s = open(preset("news"));
+  const make = (data: Data) => s.do(banto, "create", { collection: "news", data }).record.id as string;
+  const live = (data: Data) => {
+    const id = make(data);
+    s.do(owner, "publish", { id });
+    return id;
+  };
+  const web = (path: string, init?: RequestInit & { blobs?: Blobs }) => handle(new Request(`https://shop.test${path}`, init), { shop: s.shop, blobs: init?.blobs ?? null });
+  const page = async (path: string) => (await web(path)).text();
+  return { ...s, make, live, web, page };
+};
+
+test("history, comparing and going back to a chosen version", () => {
+  const s = news();
+  const long = Array.from({ length: 30 }, (_, i) => `${i} 行目の文章です。これはとても長い記事です。`);
+  const id = s.live({ title: "夏祭り", body: long.join("\n") });
+  s.do(banto, "update", { collection: "news", id, data: { title: "夏まつり", body: long.with(10, "書き直した行").join("\n") }, reason: "表記" });
+  s.do(banto, "update", { collection: "news", id, data: { category: "催し" } });
+
+  const { versions, current } = s.do(owner, "history", { collection: "news", id });
+  assert.equal(current, 4);
+  assert.deepEqual(versions.map((v: Data) => v.version), [4, 3, 2, 1]);
+  assert.equal(versions[1].reason, "表記");
+  assert.deepEqual(versions[1].changed.title, { before: "夏祭り", after: "夏まつり" });
+  assert.ok(versions[1].changed.body.after.length < 130);
+  assert.equal(s.do(owner, "history", { collection: "news", id, limit: 2 }).next, 3);
+  assert.deepEqual(s.do(owner, "history", { collection: "news", id, limit: 2, before: 3 }).versions.map((v: Data) => v.version), [2, 1]);
+  assert.equal(s.do(owner, "history", { collection: "news", id, version: 1 }).record.title, "夏祭り");
+  const { changed } = s.do(owner, "history", { collection: "news", id, version: 2, compare: 0 });
+  assert.deepEqual(Object.keys(changed).sort(), ["body", "category", "title"]);
+  assert.match(changed.body.lines, /^ {2}…\n {2}9 .*\n- 10 .*\n\+ 書き直した行\n {2}11 .*\n {2}…$/);
+
+  // The text goes back. The state stays published, though version 1 was a draft.
+  const back = s.do(banto, "restore", { collection: "news", id, version: 1 });
+  assert.equal(back.record.title, "夏祭り");
+  assert.equal(back.record.state, "published");
+  assert.ok(back.kept.includes("state"));
+  assert.equal(back.record.version, 5);
+  s.do(owner, "undo", { tx: back.tx });
+  assert.equal(s.do(owner, "get", { collection: "news", id }).record.title, "夏まつり");
+  refuses("not_found", () => s.do(owner, "restore", { collection: "news", id, version: 99 }));
+});
+
+test("only whoever may change a record reads its history, and only the fields they may read", () => {
+  const s = open({
+    name: "x", collections: { docs: { fields: { title: { type: "text" }, secret: { type: "text" }, owner: { type: "text" } } } },
+    roles: {
+      editor: { can: { docs: { read: { fields: ["title", "owner"] }, update: { where: "owner == actor.id" } } } },
+      reader: { can: { docs: { read: true } } },
+    },
+  });
+  const [mine, other] = ["ann", "bob"].map((o) => s.do(owner, "create", { collection: "docs", data: { title: "a", secret: "s", owner: o } }).record.id);
+  s.do(owner, "update", { collection: "docs", id: mine, data: { title: "b", secret: "t" } });
+  const ann = s.member("ann", "editor");
+  const { versions } = s.do(ann, "history", { collection: "docs", id: mine });
+  assert.deepEqual(versions[0].changed, { title: { before: "a", after: "b" } });
+  assert.equal(JSON.stringify(s.do(ann, "history", { collection: "docs", id: mine, version: 1 })).includes("secret"), false);
+  refuses("not_found", () => s.do(ann, "history", { collection: "docs", id: other }));
+  refuses("not_found", () => s.do(as("reader"), "history", { collection: "docs", id: mine }));
+  // Going back leaves alone what they cannot read or write.
+  const back = s.do(ann, "restore", { collection: "docs", id: mine, version: 1 });
+  assert.deepEqual(back.kept, ["secret"]);
+  assert.equal(s.do(owner, "get", { collection: "docs", id: mine }).record.secret, "t");
+});
+
+test("a text differs line by line", () => {
+  assert.deepEqual(lines("a\nb\nc", "a\nx\nc").map((l) => l.kind + l.text), [" a", "-b", "+x", " c"]);
+  assert.deepEqual(lines("a", "a\nb").map((l) => l.kind + l.text), [" a", "+b"]);
+  assert.equal(lines("x\n".repeat(5000), "y\n".repeat(5000)).length, 10_001);
+});
+
+test("prepared changes wait, are seen through the link, and are released together", async () => {
+  const s = news();
+  const id = s.live({ title: "夏祭り", body: "7月20日です" });
+  const made = s.do(banto, "prepare", { name: "延期", changes: [
+    { op: "update", collection: "news", id, data: { title: "夏祭り（延期）", body: "8月3日に延期します" } },
+    { op: "create", collection: "news", data: { title: "お詫び", body: "ごめんなさい" } },
+  ] });
+  const extra = made.changes[1].id;
+  // Nothing changed for anybody else.
+  assert.equal(s.do(owner, "get", { collection: "news", id }).record.title, "夏祭り");
+  assert.equal(s.do(owner, "journal", {}).entries.some((e: Data) => e.op === "prepare"), false);
+  const early = s.do(banto, "preview_link", { id: made.prepared });
+  assert.deepEqual(early.hidden, [{ collection: "news", id: extra }], "a draft would stay invisible");
+  s.do(banto, "prepare", { id: made.prepared, changes: [{ op: "publish", id: extra }, { op: "update", collection: "news", id, data: { title: "夏祭りは延期" } }] });
+  const set = s.do(owner, "prepared", { id: made.prepared });
+  assert.equal(set.changes.length, 3, "the same record is changed once");
+  assert.deepEqual(set.changes[0].before, { title: "夏祭り", body: "7月20日です" });
+
+  const { path } = s.do(banto, "preview_link", { id: made.prepared }) as { path: string };
+  assert.match(path, new RegExp(`/news/${id}$`));
+  const shown = await s.web(path);
+  const html = await shown.text();
+  assert.match(html, /夏祭りは延期/);
+  assert.match(html, /公開前|Preview/);
+  assert.match(shown.headers.get("Content-Security-Policy")!, /sandbox/);
+  assert.equal(shown.headers.get("Cache-Control"), "private, no-store");
+  const base = path.replace(/\/news.*/, "");
+  // Links stay inside, and lists show the new article too.
+  const top = await s.page(`${base}/`);
+  assert.match(top, new RegExp(`href="${base}/news/${extra}"`));
+  assert.doesNotMatch(await s.page("/"), /お詫び|延期/);
+  // A form can be tried, and nothing is kept.
+  const sent = await s.web(`${base}/api/create`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collection: "inquiries", data: { name: "客", email: "a@example.com", message: "テスト" } }) });
+  assert.equal(sent.status, 200);
+  assert.equal(s.do(owner, "find", { collection: "inquiries" }).records.length, 0);
+  // It is a visitor's view, whatever is asked.
+  assert.notEqual((await s.web(`${base}/api/members`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 200);
+  assert.equal((await s.web(`${base.slice(0, -1)}x/`)).status, 404);
+  // Side by side.
+  const list = s.do(banto, "preview_link", { id: made.prepared, changes: true });
+  assert.match(await s.page(list.path), /<del>夏祭り<\/del> <ins>夏祭りは延期<\/ins>/);
+
+  const done = s.do(owner, "release", { id: made.prepared });
+  assert.equal(done.records, 2);
+  assert.match(await s.page("/"), /お詫び/);
+  assert.equal((await s.web(path)).status, 404, "the link ends with the release");
+  // Undoing it brings the prepared changes back too.
+  assert.equal(s.do(owner, "undo", { tx: done.tx }).prepared, made.prepared);
+  assert.doesNotMatch(await s.page("/"), /お詫び/);
+  s.do(owner, "release", { id: made.prepared });
+  assert.match(await s.page("/"), /お詫び/);
+});
+
+test("a change made meanwhile is not overwritten without knowing", () => {
+  const s = news();
+  const id = s.live({ title: "a", body: "b" });
+  const { prepared } = s.do(banto, "prepare", { changes: [{ op: "update", collection: "news", id, data: { title: "c" } }] });
+  s.do(owner, "update", { collection: "news", id, data: { category: "催し" } });
+  assert.equal(s.do(owner, "prepared", { id: prepared }).conflicts, undefined, "another field does not matter");
+  s.do(owner, "update", { collection: "news", id, data: { title: "z" } });
+  assert.match(s.do(owner, "prepared", { id: prepared }).conflicts[0], /title/);
+  refuses("conflict", () => s.do(owner, "release", { id: prepared }), /title .*changed/);
+  s.do(banto, "prepare", { id: prepared, changes: [{ op: "update", collection: "news", id, data: { title: "c" } }] });
+  s.do(owner, "release", { id: prepared });
+  assert.deepEqual([s.do(owner, "get", { collection: "news", id }).record].map((r: Data) => [r.title, r.category]), [["c", "催し"]]);
+  refuses("invalid", () => s.do(banto, "prepare", { changes: [{ op: "update", collection: "news", id, data: { nothing: 1 } }] }));
+  refuses("invalid", () => s.do(banto, "prepare", { changes: [{ op: "undo", tx: "x" }] }));
+});
+
+test("a price list switches at midnight, with the approval given beforehand", async () => {
+  const s = open({
+    name: "p", timezone: "Asia/Tokyo",
+    collections: { prices: { ask: { update: "before.yen != yen" }, fields: { name: { type: "text" }, yen: { type: "number", label: "価格（円）" } } } },
+    roles: { staff: { can: { prices: true } } },
+  });
+  const ids = ["並", "上"].map((name, i) => s.do(owner, "create", { collection: "prices", data: { name, yen: 1000 * (i + 1) } }).record.id);
+  const staff = s.member("jiro", "staff");
+  const { prepared, needsApproval } = s.do(staff, "prepare", { name: "春の価格", changes: ids.map((id, i) => ({ op: "update", collection: "prices", id, data: { yen: 1100 * (i + 1) } })) });
+  assert.ok(needsApproval.length);
+  const { asked } = s.do(staff, "release", { id: prepared, at: "2027-04-01T00:00", reason: "値上げ" });
+  assert.ok(asked.id);
+  const slip = s.shop.slip(asked.id, owner);
+  assert.equal(slip.changes!.filter((c: Data) => c.collection === "prices").length, 2, "the person sees the prices");
+  assert.equal(s.shop.nextWake(), null);
+  s.do(owner, "decide", { id: asked.id, approve: true });
+  assert.equal(s.do(staff, "prepared", { id: prepared }).releaseAt, "2027-03-31T15:00:00.000Z");
+  assert.equal(s.shop.nextWake(), Date.parse("2027-03-31T15:00:00Z"));
+  const yen = () => s.do(staff, "find", { collection: "prices", sort: "yen" }).records.map((r: Data) => r.yen);
+  assert.deepEqual(yen(), [1000, 2000]);
+  s.clock.now = new Date("2027-03-31T14:59:00Z");
+  s.shop.tick();
+  assert.deepEqual(yen(), [1000, 2000]);
+  s.clock.now = new Date("2027-03-31T15:00:01Z");
+  await work({ shop: s.shop, blobs: null }, {});
+  assert.deepEqual(yen(), [1100, 2200]);
+  const [entry] = s.do(owner, "journal", { limit: 1 }).entries;
+  assert.equal(entry.by, "jiro");
+  assert.equal(entry.approvedBy, "owner");
+  assert.equal(entry.reason, "値上げ");
+  assert.equal(s.shop.nextWake(), null);
+
+  // What was approved is what happens. A change after the plan needs a new one, and a clash leaves a note.
+  const again = s.do(staff, "prepare", { changes: [{ op: "update", collection: "prices", id: ids[0], data: { yen: 1 } }] }).prepared;
+  const ask = s.do(staff, "release", { id: again, at: "2027-05-01" }).asked.id;
+  s.do(staff, "prepare", { id: again, changes: [{ op: "update", collection: "prices", id: ids[0], data: { yen: 2 } }] });
+  refuses("conflict", () => s.do(owner, "decide", { id: ask, approve: true }));
+  s.do(owner, "release", { id: again, at: "2027-05-01" });
+  s.do(owner, "update", { collection: "prices", id: ids[0], data: { yen: 5 } });
+  s.clock.now = new Date("2027-05-02T00:00:00Z");
+  s.shop.tick();
+  assert.deepEqual(yen(), [5, 2200]);
+  assert.match(s.do(staff, "catch_up").notes[0].text, /could not be released.*yen/);
+});
+
+test("who sees prepared changes, and that a prepared file stays", async () => {
+  const s = open({
+    name: "p",
+    collections: { items: { fields: { name: { type: "text" }, photo: { type: "file" }, openAt: { type: "datetime" }, who: { type: "text" } } } },
+    roles: {
+      public: { can: { items: { read: { where: "openAt <= now()", fields: ["name", "photo"] } } } },
+      staff: { can: { items: true }, upload: true },
+      partner: { can: { items: { read: { where: "who == actor.id" }, create: true, update: true } } },
+    },
+    plugins: { site: { pages: { "/": { html: "<ul data-banto='items'><template><li>{name}<img src='{photo|file}'></li></template></ul>" } } } },
+  });
+  const [a, b, c, d] = [s.member("a", "staff"), s.member("b", "staff"), s.member("c", "partner"), s.member("d", "partner")];
+  s.shop.addFile(a, { id: "file_pic", name: "p.png", type: "image/png", size: 3 });
+  const { prepared } = s.do(a, "prepare", { changes: [{ op: "create", collection: "items", data: { name: "新", photo: "file_pic", openAt: "2027-01-10" } }] });
+  s.advance(30 * 86_400_000);
+  s.shop.tick();
+  assert.equal(s.db.all("SELECT gone FROM files")[0]!.gone, 0);
+  assert.equal(s.do(b, "prepared", {}).prepared.length, 1, "a colleague sees it");
+  assert.equal(s.shop.canOpen(b, "file_pic"), true);
+  assert.equal(s.do(c, "prepared", {}).prepared.length, 0);
+  refuses("not_found", () => s.do(c, "release", { id: prepared }));
+  const own = s.do(c, "prepare", { changes: [{ op: "create", collection: "items", data: { name: "x", who: "c" } }] }).prepared;
+  refuses("not_found", () => s.do(d, "prepared", { id: own }), /no prepared/);
+  // Another time shows what is planned, so it is only for those who may read it all.
+  refuses("forbidden", () => s.do(c, "preview_link", { at: "2030-01-01" }));
+  s.clock.now = new Date("2026-12-24T00:00:00Z");
+  const blobs = { name: "own", get: async () => new Uint8Array([1, 2, 3]) } as unknown as Blobs;
+  const now = s.do(b, "preview_link", { id: prepared });
+  assert.doesNotMatch(await (await handle(new Request(`https://x.test${now.path}`), { shop: s.shop, blobs })).text(), /新/);
+  const later = s.do(b, "preview_link", { id: prepared, at: "2027-01-11" });
+  const html = await (await handle(new Request(`https://x.test${later.path}`), { shop: s.shop, blobs })).text();
+  assert.match(html, /新/);
+  const src = /src="([^"]+file_pic)"/.exec(html)![1]!;
+  assert.match(src, /^\/preview\//);
+  const picture = await handle(new Request(`https://x.test${src}`), { shop: s.shop, blobs });
+  assert.equal(picture.status, 200);
+  assert.equal((await handle(new Request("https://x.test/files/file_pic"), { shop: s.shop, blobs })).status, 404);
+  s.do(b, "release", { id: prepared });
+  s.do(a, "prepare", { id: s.do(a, "prepare", { changes: [{ op: "create", collection: "items", data: { name: "y" } }] }).prepared, discard: true });
+  // Erasing a record erases it here too.
+  const id = s.do(a, "find", { collection: "items" }).records[0].id;
+  s.do(a, "prepare", { changes: [{ op: "update", collection: "items", id, data: { name: "個人名" } }] });
+  s.do(owner, "delete", { collection: "items", id });
+  s.do(owner, "purge", { collection: "items", id });
+  assert.equal(JSON.stringify(s.db.all("SELECT * FROM prepared")).includes("個人名"), false);
+});

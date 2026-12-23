@@ -31,7 +31,7 @@ const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 export const RESERVED = new Set([
   "describe", "find", "get", "summarize", "create", "update", "delete", "run", "journal", "undo",
   "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
-  "purge", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "help", "invite", "join", "ask", "open",
+  "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "help", "invite", "join", "ask", "open",
 ]);
 
 type Shape = Record<string, "string" | "boolean" | "number" | "object" | "array" | "any">;

@@ -49,6 +49,15 @@ test("the same shop runs on workerd, the Cloudflare runtime", async () => {
     await post("create", { collection: "articles", records: [{ title: "a", body: "冬の温泉まつり" }, { title: "b", body: "花火" }] }, keys.banto);
     const hit = (await post("find", { collection: "articles", search: "温泉" }, keys.banto)).body;
     assert.deepEqual(hit.records?.map((r: any) => r.title), ["a"], JSON.stringify(hit));
+    // Trying prepared changes nests one transaction in another, which workerd must take back alone.
+    const art = hit.records[0].id;
+    const { prepared } = (await post("prepare", { changes: [{ op: "update", collection: "articles", id: art, data: { title: "later" } }] }, keys.banto)).body as any;
+    assert.equal((await post("get", { collection: "articles", id: art }, keys.banto)).body.record.title, "a");
+    assert.equal((await post("prepared", { id: prepared }, keys.banto)).body.changes[0].before.title, "a");
+    const link = (await post("preview_link", { id: prepared }, keys.banto)).body;
+    assert.match(await (await mf.dispatchFetch(link.url)).text(), /later/);
+    await post("release", { id: prepared }, keys.banto);
+    assert.equal((await post("get", { collection: "articles", id: art }, keys.banto)).body.record.title, "later");
     // Large files go to R2 in parts and play from the middle.
     const film = new Uint8Array(16 * 1024 * 1024 + 5).map((_, i) => i % 251);
     const files = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>

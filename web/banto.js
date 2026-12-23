@@ -14,7 +14,8 @@
   const words = /^ja\b/i.test(document.documentElement.lang || navigator.language)
     ? ["送信しています…", "受け付けました。", "送信できませんでした。もう一度お試しください。"]
     : ["Sending…", "Received. Thank you.", "It could not be sent. Please try again."];
-  const base = new URL(document.currentScript.src).origin;
+  // In a preview the script comes from under the link, and so does the data.
+  const base = document.currentScript.src.replace(/\/banto\.js([?#].*)?$/, "");
   const at = (record, path) => path.split(".").reduce((v, k) => (v == null ? v : v[k]), record);
 
   function show(value, style) {

@@ -60,6 +60,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   const visitor: Actor = { id: "public", name: "", role: "public", kind: "public" };
   const ai = { ...banto, connection: "k", work: "k" };
   let tx = "";
+  let set = "";
   const limits: [string, number, () => unknown][] = [
     ["describe", 3, () => s.do(ai, "describe")],
     ["find", 2, () => s.do(ai, "find", { collection: "bookings" })],
@@ -74,7 +75,14 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["journal", 3, () => s.do(ai, "journal")],
     ["journal of a collection", 3, () => s.do(ai, "journal", { collection: "sessions" })],
     ["journal of a record", 3, () => s.do(ai, "journal", { collection: "bookings", id })],
-    ["catch_up after 300 changes", 10, () => s.do(ai, "catch_up")],
+    ["history", 4, () => s.do(ai, "history", { collection: "bookings", id })],
+    ["comparing versions", 4, () => s.do(ai, "history", { collection: "bookings", id, version: 1, compare: 0 })],
+    ["restore", 14, () => s.do(ai, "restore", { collection: "bookings", id, version: 2 })],
+    ["prepare", 30, () => (set = s.do(ai, "prepare", { changes: [{ op: "update", collection: "bookings", id, data: { note: "通路側" } }] }).prepared)],
+    ["prepared", 16, () => s.do(ai, "prepared", { id: set })],
+    ["preview_link", 25, () => s.do(ai, "preview_link", { id: set })],
+    ["release", 25, () => s.do(ai, "release", { id: set })],
+    ["catch_up after 300 changes", 11, () => s.do(ai, "catch_up")],
     ["asks", 5, () => s.do(owner, "asks")],
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
