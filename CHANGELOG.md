@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.4.6
+
+2026-12-23
+
+- **The Banto on your computer follows your workspace.** When a command or an AI speaks to a workspace with a newer version, the copy here moves up to the same one by itself. The files come only from where the copy came from. A copy with changes of its own stays as it is, and a workspace never changes its version unasked.
+
 ## 0.4.5
 
 2026-12-23
