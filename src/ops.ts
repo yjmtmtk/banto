@@ -311,7 +311,7 @@ export const STANDARD: Op[] = [
   op("messages", "See jobs and messages", "Returns when each job runs next and what went wrong with it, the messages waiting to be sent or that failed, and what other services sent in.", "read", {}, [], keeper,
     (workspace, actor) => workspace.messages(actor)),
 
-  op("retry", "Try again", "Tries at once what failed: a message to another service, or a notice from one.", "write", { id: text("id from messages") }, ["id"], keeper,
+  op("retry", "Try again", "Tries at once what failed: a message to another service, or a notice from one.", "write", { id: text("id from messages, or the name of a job that did not work") }, ["id"], keeper,
     (workspace, actor, input, options) => (options.preview ? { preview: true } : workspace.retry(actor, String(input.id))), { args: ["id"] }),
 
   op("hook_secret", "Secret of a hook", "Returns the secret with which the receiver of a hook checks Banto-Signature.", "read", { hook: text("Name of the hook") }, ["hook"], owner,

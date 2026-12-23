@@ -390,12 +390,14 @@ export const isExpression = (value: unknown): value is string =>
 function expressions(bp: Blueprint, bad: (field: string, message: string) => void, reads?: (at: string, collection: string, field: string) => void) {
   const now = new Date();
   const someone = actorVar({ id: "x", name: "x", role: "x", kind: "agent" });
-  const attempt = (at: string, source: string, make: Partial<Scope>) => {
+  const attempt = (at: string, source: string, make: Partial<Scope>): boolean => {
     try {
       compile(source, scope({ blueprint: bp, params: new Params(), now, ...(reads ? { reads: (c: string, f: string) => reads(at, c, f) } : {}), ...make }));
+      return true;
     } catch (e) {
       if (!(e instanceof BantoError)) throw e;
       bad(at, e.hint ? `${e.message}（${e.hint}）` : e.message);
+      return false;
     }
   };
   const row = (collection: string) => ({ row: { collection, alias: "r" } });
@@ -423,6 +425,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
 
   for (const [name, c] of Object.entries(bp.collections)) {
     const at = `collections.${name}`;
+    const computed: string[] = [];
     for (const [f, field] of Object.entries(c.fields)) {
       if (isExpression(field.default)) attempt(`${at}.fields.${f}.default`, field.default.slice(1), { vars: { actor: someone }, ...row(name) });
       if (field.type === "rollup") {
@@ -433,8 +436,11 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
         else if ((field.op !== "count") !== (field.field !== undefined))
           bad(`${at}.fields.${f}.field`, "is required for sum, min and max, and not allowed for count");
       }
-      if (isComputed(field)) attempt(`${at}.fields.${f}`, f, row(name));
+      if (isComputed(field) && attempt(`${at}.fields.${f}`, f, row(name))) computed.push(f);
     }
+    // Reading a record computes all of them at once, so together they have to fit too.
+    const own = { ...row(name), state: { aliases: 0, lookups: 0, depth: 0, size: 0 } };
+    if (!reads) computed.every((f) => attempt(`${at}.fields.${f}`, f, own));
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
     c.unique?.forEach((u, i) => { if (!Array.isArray(u) && u.where) attempt(`${at}.unique[${i}].where`, u.where, row(name)); });
     c.noOverlap?.forEach((rule, i) => { 

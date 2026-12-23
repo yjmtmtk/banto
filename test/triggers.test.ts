@@ -95,7 +95,7 @@ test("jobs: a new schedule counts at once, the same one keeps its time, and one 
   for (let i = 0; i < 3; i++) (t.advance(2 * HOUR), round(t));
   const notes = t.do(banto, "catch_up").notes;
   assert.equal(notes.length, 1);
-  assert.match(notes[0].text, /fees ran at .*Too much/);
+  assert.match(notes[0].text, /fees for .* 2 of 2 did not go through: .*Too much/);
   t.do(owner, "apply", { patch: { collections: { fees: { rules: null } } } });
   t.advance(2 * HOUR);
   round(t);
@@ -104,6 +104,49 @@ test("jobs: a new schedule counts at once, the same one keeps its time, and one 
   refuses("invalid", () => t.do(owner, "apply", { patch: { jobs: { fees: { at: "09:00" } } } }));
   for (const bad of [{ days: "mon" }, { every: null, at: "9:00" }, { every: null, at: "09:00", days: "tues" }, { every: null, at: "09:00", days: "32" }, { missed: "never" }, { input: {} }, { input: { month: "=job.when" } }])
     refuses("invalid", () => t.do(owner, "apply", { patch: { jobs: { fees: { ...bad, ...("input" in bad ? { input: { month: null, ...bad.input } } : {}) } } } }));
+});
+
+test("jobs: a time when nothing worked is tried again, without doing twice what did work", () => {
+  const t = open(club({ missed: "each" }, { collections: { ...club().collections, rates: { fields: { amount: { type: "number" } } } } }), "2026-12-23T00:00:00Z");
+  const [a] = t.do(owner, "create", { collection: "members", records: [{ name: "a" }, { name: "b" }] }).ids;
+  const rule = (check: string | null) => t.do(owner, "apply", { patch: { collections: { fees: { rules: check && [{ check, message: "No rate yet" }] } } } });
+  rule("amount < 1000");
+  t.clock.now = new Date("2027-02-02T00:00:00Z");
+  round(t);
+  assert.match(t.do(banto, "catch_up").notes[0].text, /fees for 2027-01-01 09:00 did not work and is tried again at 2027-02-02 09:01.*No rate yet/);
+  // Only one of the two is refused now, which is everyday life: the next month follows, and nobody pays twice.
+  rule(`member != '${a}'`);
+  t.advance(60_000);
+  round(t);
+  assert.deepEqual(months(t), ["2027-01", "2027-02"]);
+  assert.match(t.do(banto, "catch_up").notes[0].text, /1 of 2 did not go through/);
+  refuses("not_found", () => t.do(banto, "retry", { id: "fees" }));
+
+  // Not the fault of a record: held for as long as it takes, and the part that worked is not repeated.
+  rule(null);
+  t.do(owner, "apply", { patch: { actions: { charge: { steps: [{ create: "fees", set: { member: "=target.id", month: "=input.month", amount: "=if(target.name == 'b' and input.month == '2027-03', null, 1)" } }] } } } });
+  t.clock.now = new Date("2027-03-01T00:00:00Z");
+  round(t);
+  assert.equal(months(t).filter((m) => m === "2027-03").length, 1);
+  for (let i = 0; i < 12; i++) (t.advance(7 * HOUR), round(t));
+  assert.equal(months(t).filter((m) => m === "2027-03").length, 1);
+  t.do(owner, "apply", { patch: { actions: { charge: { steps: [{ create: "fees", set: { member: "=target.id", month: "=input.month", amount: 2 } }] } } } });
+  t.do(banto, "retry", { id: "fees" });
+  round(t);
+  assert.equal(months(t).filter((m) => m === "2027-03").length, 2);
+  assert.equal(t.do(banto, "catch_up").notes, undefined);
+  assert.equal(t.do(banto, "messages").jobs[0].nextAt, "2027-04-01T00:00:00.000Z");
+});
+
+test("computed fields: however many there are, a blueprint that was accepted can be read", () => {
+  const sums = Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`c${i}`, { type: "formula", expr: `owner.n + round(floor(round(n * 1.123456 + n * 2.123456 + n * 3.123456 + n * ${i}.55555))) + len(month(add(coalesce(day, today()), 1, 'months')))` }]));
+  const t = open({ name: "a", collections: { p: { fields: { n: { type: "number" }, day: { type: "date" }, owner: { type: "ref", to: "p" }, ...sums } } } });
+  t.do(owner, "create", { collection: "p", data: { n: 1 } });
+  assert.equal(t.do(banto, "find", { collection: "p", where: "c1 == null or c2 > 0", sort: "c3" }).records.length, 1);
+  refuses("invalid", () => t.do(banto, "find", { collection: "p", where: Array(61).fill("owner.n == 1").join(" or ") }), /too many/);
+  // Each fits by itself, but a record needs them all.
+  const heavy = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`h${i}`, { type: "formula", expr: Array.from({ length: 90 }, () => `owner.owner.owner.n`).join(" + ") }]));
+  refuses("invalid", () => t.do(owner, "apply", { patch: { collections: { p: { fields: heavy } } } }));
 });
 
 test("jobs: an action that asks waits for a person, is not asked twice, and a no is respected", () => {

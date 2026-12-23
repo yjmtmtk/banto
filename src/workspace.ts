@@ -72,6 +72,12 @@ export interface Entry {
 }
 /** A passkey on a device, an answer in the conversation, or a key. */
 export type Proof = "faceId" | "chat" | "key";
+interface Tally {
+  tries: number;
+  done: number;
+  failed: number;
+  broken: boolean;
+}
 interface Tx {
   id: string;
   now: Date;
@@ -243,6 +249,8 @@ const KEEP_REQUESTS_MS = 30 * 86_400_000;
 const JOB_BATCH = 200;
 /** How often changes can set off further changes, one after the other. */
 const ROUNDS_MAX = 10;
+/** After about 25 days of every six hours a job gives up, before what it already did for that time is forgotten. */
+const TRIES_MAX = 100;
 /** When a notice that was refused is tried again: seven hours in all. */
 const RETRY_MS = [60_000, 600_000, 3_600_000, 6 * 3_600_000];
 const UNUSED_FILE_MS = 7 * 86_400_000;
@@ -519,10 +527,13 @@ export class Workspace {
     if (options.list) s.few = this.few;
     const system = Object.keys(SYSTEM_FIELDS).filter((f) => readable.has(f));
     const visible = Object.entries(fields).filter(([name]) => readable.has(name));
+    // The limit is for what a caller writes. The computed fields are the workspace's own, and a record always has to be readable.
+    const own = { ...s, lookups: Infinity };
     const columns = [
       ...system.map((f) => `${column("r", f)} AS "${f}"`),
-      ...visible.filter(([, f]) => isComputed(f)).map(([name]) => `${compile(name, s)} AS "x_${name}"`),
+      ...visible.filter(([, f]) => isComputed(f)).map(([name]) => `${compile(name, own)} AS "x_${name}"`),
     ];
+    Object.assign(s.state, { lookups: 0, size: 0 });
     const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
     const { where, extra = "", order = "" } = clause(params, s);
     const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr)).map(([name]) => name));
@@ -3755,6 +3766,12 @@ export class Workspace {
     const now = this.clock().toISOString();
     if (this.db.all("UPDATE outbox SET state = 'waiting', attempts = 0, next_at = ? WHERE id = ? AND state != 'sent' RETURNING id", now, id).length) return { id, message: "It goes out again now." };
     const notice = this.db.all("UPDATE inbox SET state = 'waiting', attempts = 0, next_at = ? WHERE id = ? AND body IS NOT NULL RETURNING id", now, id)[0];
+    const job = notice ? undefined : this.blueprint.jobs?.[id];
+    if (job && this.db.all("SELECT 1 FROM jobs WHERE name = ? AND due IS NOT NULL", id).length) {
+      this.wait(id, job, this.clock());
+      this.wake?.();
+      return { id, message: "It runs again within seconds. messages shows how it went." };
+    }
     if (!notice) return fail("not_found", `Nothing that failed has the id "${id}"`, "messages lists what did.");
     return { id, ...this.take(id) };
   }
@@ -3860,9 +3877,11 @@ export class Workspace {
   private work(name: string, job: Job, row: SqlRow, now: Date) {
     const zone = this.zone;
     let due = new Date(String(row.due ?? row.own_at ?? row.next_at));
+    // tries is how often this time was tried before. The rest adds up over the rounds of one try.
+    const tally = row.tally ? (JSON.parse(String(row.tally)) as Tally) : { tries: 0, done: 0, failed: 0, broken: false };
+    const late = job.missed && !["once", "each"].includes(job.missed) ? duration(job.missed)! : Infinity;
     if (!row.due && job.missed !== "each") {
       const { last, before } = passed(job, due, now, zone);
-      const late = job.missed && job.missed !== "once" ? duration(job.missed)! : Infinity;
       if (now.getTime() - last.getTime() > late) return this.wait(name, job, nextRun(job, last, zone));
       if (before && noticed(job) && late === Infinity)
         this.tell(`missed_${name}`, `The job ${name} should have run ${before + 1} times since ${localTime(due, zone)}, while Banto was not running. It ran once, for ${localTime(last, zone)}. If each time counts, such as a monthly fee, do what is missing by hand and set missed to "each".`);
@@ -3884,29 +3903,45 @@ export class Workspace {
       `SELECT json_extract(input,'$.id') id, json_extract(input,'$.input') input, state, decided_at FROM asks WHERE state = 'waiting' AND op = ?1 AND json_extract(actor,'$.kind') = 'system'
         UNION ALL SELECT json_extract(input,'$.id'), json_extract(input,'$.input'), state, decided_at FROM asks WHERE decided_at > ?2 AND state = 'declined' AND op = ?1 AND json_extract(actor,'$.kind') = 'system'`,
       `run.${job.run}`, new Date(now.getTime() - KEEP_REQUESTS_MS).toISOString());
-    const errors: string[] = (row.due && row.error ? [String(row.error)] : []);
+    const errors: string[] = (row.after && row.error ? [String(row.error)] : []);
     for (const { id, updated_at } of found) {
       try {
         const { input } = this.handed(job, make, id === null ? undefined : { collection: on!, id: String(id) });
         const same = held.length && held.some((h) => h.id === id && canonical(JSON.parse(String(h.input ?? "{}"))) === canonical(input) && (h.state === "waiting" || (id !== null && String(h.decided_at) > String(updated_at))));
         if (same) continue;
-        this.run(SYSTEM_ACTOR, { action: job.run, ...(id === null ? {} : { id }), input }, { reason: `Job ${name}`, requestId: `job:${name}:${at}:${String(id ?? "")}` });
+        const requestId = `job:${name}:${at}:${String(id ?? "")}`;
+        // Done in an earlier try.
+        if (!this.db.all("SELECT 1 FROM requests WHERE actor = ? AND id = ?", SYSTEM_ACTOR.id, requestId).length)
+          this.run(SYSTEM_ACTOR, { action: job.run, ...(id === null ? {} : { id }), input }, { reason: `Job ${name}`, requestId });
+        tally.done++;
       } catch (e) {
         if (!(e instanceof BantoError)) throw e;
+        tally.failed++;
+        // A rule that says no to one record is everyday life. Anything else is not about the record.
+        tally.broken ||= e.code !== "refused";
         if (errors.length < 5) errors.push(`${String(id ?? job.run)}: ${e.message}`);
       }
     }
     const error = errors.join(" / ") || null;
     if (on && found.length === JOB_BATCH) {
       this.busy = true;
-      this.db.all("UPDATE jobs SET due = ?, after = ?, error = ? WHERE name = ?", at, found.at(-1)!.id!, error, name);
+      this.db.all("UPDATE jobs SET due = ?, after = ?, error = ?, tally = ? WHERE name = ?", at, found.at(-1)!.id!, error, JSON.stringify(tally), name);
       return this.wait(name, job, now);
+    }
+    // When nothing worked or something is broken, this time is not given up. What did work is not done again.
+    if (noticed(job) && error && (tally.broken || !tally.done)) {
+      const wait = RETRY_MS[tally.tries] ?? (job.missed === "each" && tally.broken && tally.tries < TRIES_MAX ? RETRY_MS.at(-1) : undefined);
+      if (wait && now.getTime() + wait - due.getTime() <= late) {
+        this.db.all("UPDATE jobs SET due = ?, after = NULL, error = ?, tally = ? WHERE name = ?", at, error, JSON.stringify({ tries: tally.tries + 1, done: 0, failed: 0, broken: false }), name);
+        this.tell(`job_${name}`, `The job ${name} for ${localTime(due, zone)} did not work and is tried again at ${localTime(new Date(now.getTime() + wait), zone)}. Once the cause is gone, retry with the id ${name} runs it at once. ${error}`);
+        return this.wait(name, job, new Date(now.getTime() + wait));
+      }
     }
     const next = nextRun(job, due, zone);
     if (next <= now) this.busy = true;
-    this.db.all("UPDATE jobs SET last_at = ?, due = NULL, after = NULL, error = ? WHERE name = ?", now.toISOString(), error, name);
+    this.db.all("UPDATE jobs SET last_at = ?, due = NULL, after = NULL, tally = NULL, error = ? WHERE name = ?", now.toISOString(), error, name);
     this.wait(name, job, next);
-    if (error) this.tell(`job_${name}`, `The job ${name} ran at ${localTime(now, zone)}, but not everything went through: ${error}`);
+    if (error) this.tell(`job_${name}`, `The job ${name} for ${localTime(due, zone)} ran, but ${tally.failed} of ${tally.done + tally.failed} did not go through${noticed(job) && !tally.done ? ", and it is not tried again" : ""}: ${error}`);
     else if (row.error || row.last_at === null) this.settled(`job_${name}`);
   }
 

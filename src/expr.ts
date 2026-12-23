@@ -208,13 +208,14 @@ export interface Scope {
   few?: (collection: string, field: string, value: string | number) => boolean;
   /** How many references and sums the caller may ask for. Each is looked up again for every record. */
   lookups?: number;
-  state: { aliases: number; depth: number; size: number };
+  /** aliases only makes names. lookups counts the references and sums. */
+  state: { aliases: number; lookups: number; depth: number; size: number };
 }
 
 export function scope(
   base: Pick<Scope, "blueprint" | "params" | "now"> & Partial<Scope>,
 ): Scope {
-  return { vars: {}, state: { aliases: 0, depth: 0, size: 0 }, ...base };
+  return { vars: {}, state: { aliases: 0, lookups: 0, depth: 0, size: 0 }, ...base };
 }
 
 export function actorVar(actor: Actor): Var {
@@ -279,6 +280,7 @@ export function compile(source: string, s: Scope): string {
     if (field.type === "formula") sql = `(${compile(field.expr, inner({ collection, alias }))})`;
     else if (field.type === "rollup") {
       s.reads?.(field.from, field.via);
+      s.state.lookups++;
       const child = `t${++s.state.aliases}`;
       const childScope = inner({ collection: field.from, alias: child });
       const value = field.field ? compile(field.field, childScope) : "1";
@@ -318,6 +320,7 @@ export function compile(source: string, s: Scope): string {
   }
 
   function follow(collection: string, id: string, rest: string[]): string {
+    s.state.lookups++;
     const alias = `t${++s.state.aliases}`;
     const policy = s.policy?.(collection, alias);
     return (
@@ -485,7 +488,7 @@ export function compile(source: string, s: Scope): string {
 
   function emit(n: Node): string {
     const sql = write(n);
-    if (s.guard && s.state.aliases > (s.lookups ?? Infinity)) return broken(source.slice(0, 80), "it follows too many references or sums", "Ask for less at once.");
+    if (s.guard && s.state.lookups > (s.lookups ?? Infinity)) return broken(source.slice(0, 80), "it follows too many references or sums", "Ask for less at once.");
     if (sql.length > MAX_SQL || (n.t === "path" && (s.state.size += sql.length) > MAX_SQL_ALL)) return broken(source.slice(0, 80), "it is too large to compute", "Split it, or keep a part of it in a field of its own.");
     return sql;
   }

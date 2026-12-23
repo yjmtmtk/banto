@@ -196,6 +196,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 - With `where`, the action runs on every record that matches, each on its own, so one refusal does not stop the rest. An action without `on` runs once and takes no `where`.
 - `job.due` is the time it was due, also when it runs later. Use it rather than `today()` for what belongs to a period.
 - `missed` says what happens with times that passed while Banto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, and a note says how many there were. `"each"`: one run for each, oldest first. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder.
+- A job due once a day or less often does not give up at once. When it worked for no record, or something other than a rule stopped it, it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later, and with `"missed": "each"` every 6 hours until the cause is gone. What already went through is not done twice. A note says so, and `retry` with the name of the job runs it at once.
 - Nothing looks at the clock every minute. The workspace knows its next time and sleeps until then. On your own computer, jobs run while an AI is connected through `banto mcp`, or while `banto serve` runs.
 
 ### when: a record changes
