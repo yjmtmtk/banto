@@ -114,8 +114,9 @@
 | 人に知らせる | `{ "tell": "owner", "title": "='家賃の遅れ: ' & target.tenant.name", "once": "=target.id" }` で、その人の携帯に知らせが届く。「人に知らせる」を参照 |
 | 明細の数だけ繰り返す | `"each": "input.lines"` を足し、`item.` で読む。レコードが持つ明細 `target.lines` や、参照先の明細（商品の部品表など）`input.product.parts` でもよい |
 | 日の数だけ繰り返す | `"each": "days(input.from, input.to)"`。最初の日から、最後の日の前日まで（宿泊の各泊）、`item.date` と `item.number`（1 から）で読む。最後の日も含めるなら `days(input.from, add(input.to, 1, 'days'))` |
+| 条件に合うレコードの数だけ繰り返す | `{ "each": { "from": "members", "where": "active" }, "create": "bills", "unless": "member == item.id and month == input.month", "set": { "member": "=item.id", "month": "=input.month", "amount": "=item.fee" } }` で、全員分の請求を一度に作る。`item.` では、計算項目もふくめてどの項目も読め、参照もたどれる。順番はここに書いた `sort`、なければコレクションの `sort`。`unless` を付けておけば、もう一度動かしても二重にならない |
 
-- 入力の名前に `id` `version` `reason` `requestId` `preview` は使えない。どの操作も、初めからこれを受け取るため。操作の名前にも、`find` や `update` のような標準の操作の名前は使えない。1 つの手順で変えられるほかのレコードは 1,000 件まで。
+- 入力の名前に `id` `version` `reason` `requestId` `preview` は使えない。どの操作も、初めからこれを受け取るため。操作の名前にも、`find` や `update` のような標準の操作の名前は使えない。1 つの手順で扱えるほかのレコードは 1,000 件まで。超えるときは断り、一部だけを行うことはない。
 - レコード自身を削除した手順の後では、`target.` は空になる。後で使う値は、削除より前の手順で使う。
 - `answer`: 実行した人に返す答え。手順の後で計算する。`"answer": { "state": "=repair.state", "ready": "=repair.readyOn" }`。読む権限のない訪問者が、受け取った番号で状態を確かめる、といったことに使う。ここに書いたものは相手に見えるので、見せるものだけを書く。
 

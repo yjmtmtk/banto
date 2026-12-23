@@ -28,6 +28,8 @@ function company(d: Dice): Data {
     { update: "lines", where: "of == target.id", set: { qty: d.one(["=qty + 1", "=qty * 0.5", "=target.n"]) } },
     { delete: "lines", where: `of == target.id and qty > ${d.upTo(6)}` },
     { update: "items", where: "id == target.item", set: { count: "=count + 1" } },
+    { each: { from: "lines", where: `of == target.id and qty < ${d.upTo(9)}`, sort: d.one(["qty", "-createdAt"]) }, update: "items", where: "id == item.item", set: { count: "=count + item.qty" } },
+    { each: { from: "orders", where: condition(["n", "total"]) }, create: "log", set: { of: "=item.id", line: "=item.state & item.total" } },
   ]);
   const steps = () => Array.from({ length: 1 + d.upTo(3) }, step);
   const when = Object.fromEntries(Array.from({ length: d.upTo(4) }, (_, i) => [`w${i}`, {

@@ -1042,3 +1042,39 @@ test("a number or a yes that a form sent as text is taken for what it is", () =>
   for (const n of ["3 pieces", "1,000", "0x3", "", "10"]) refuses("invalid", () => add({ n }));
   refuses("invalid", () => add({ yes: "yes" }));
 });
+
+test("a step repeats over the records that match", () => {
+  const s = open({ name: "a", timezone: "Asia/Tokyo", collections: {
+    members: { sort: "name", fields: { name: { type: "text" }, fee: { type: "number", default: 10 }, off: { type: "number", default: 0 }, due: { type: "formula", expr: "fee - off" }, left: { type: "date" }, last: { type: "text" } } },
+    bills: { fields: { member: { type: "ref", to: "members" }, month: { type: "text" }, amount: { type: "number", min: 1 }, no: { type: "number" }, note: { type: "text" } } },
+  }, actions: {
+    bill: { input: { month: { type: "text", required: true } }, steps: [
+      { each: { from: "members", where: "left == null", sort: "-fee,name" }, if: "item.due > 0", create: "bills", unless: "member == item.id and month == input.month", set: { member: "=item.id", month: "=input.month", amount: "=item.due", note: "=item.name & ' ' & item.createdBy" } },
+      { each: { from: "bills", where: "month == input.month" }, update: "members", where: "id == item.member", set: { last: "=item.month" } },
+      { each: { from: "members", where: "left == null" }, tell: "owner", title: "=item.name", text: "=item.last" },
+    ] },
+    gone: { on: "members", steps: [{ each: { from: "bills", where: "member == target.id" }, delete: "bills", where: "id == item.id" }] },
+    all: { steps: [{ each: { from: "bills" }, update: "bills", where: "id == item.id", set: { no: "=coalesce(item.no, 0) + 1" } }] },
+  } });
+  s.do(owner, "create", { collection: "members", records: [{ name: "b" }, { name: "a" }, { name: "c", fee: 50, off: 5 }, { name: "free", off: 10 }, { name: "z", left: "2026-01-01" }] });
+  const bills = () => s.do(owner, "find", { collection: "bills", sort: "createdAt" }).records.map((r: Data) => [r.note, r.month, r.amount]);
+  const { notices } = s.do(owner, "bill", { month: "2027-01", preview: true });
+  assert.deepEqual(notices.map((n: Data) => [n.title, n.text]), [["a", "2027-01"], ["b", "2027-01"], ["c", "2027-01"], ["free", undefined]], "a notice at the end tells how things ended up");
+  assert.deepEqual(bills(), []);
+  const { tx } = s.do(owner, "bill", { month: "2027-01" });
+  assert.deepEqual(bills(), [["c owner", "2027-01", 45], ["a owner", "2027-01", 10], ["b owner", "2027-01", 10]]);
+  s.do(owner, "bill", { month: "2027-01" });
+  assert.equal(bills().length, 3, "whoever has one gets none twice");
+  s.do(owner, "bill", { month: "2027-02" });
+  s.do(owner, "gone", { id: s.do(owner, "find", { collection: "members", where: "name == 'c'" }).records[0].id });
+  assert.equal(bills().length, 4);
+  s.do(owner, "all");
+  assert.deepEqual(s.do(owner, "find", { collection: "bills" }).records.map((r: Data) => r.no), [1, 1, 1, 1]);
+  refuses("conflict", () => s.do(owner, "undo", { tx }));
+
+  // Never only a part of them.
+  for (let i = 0; i < 3; i++) s.do(owner, "create", { collection: "bills", records: Array.from({ length: 400 }, () => ({ month: "x", amount: 1 })) });
+  refuses("too_large", () => s.do(owner, "all"));
+  for (const each of [{ from: "none" }, { where: "true" }, { from: "bills", where: "nothing == 1" }, { from: "bills", limit: 3 }, 5, "bills"])
+    refuses("invalid", () => s.do(owner, "plan", { patch: { actions: { all: { steps: [{ each, create: "bills", set: {} }] } } } }));
+});

@@ -299,6 +299,8 @@ test("whatever comes out to someone and however a field gets into it, one they m
     texts: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { on: "staff", steps: [{ tell: "=boss", title: "A", text: "=target.info" }] } } },
     lists: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { steps: [{ tell: "clerk", title: "A", list: { from: "staff", where: "true", line: "=info" } }] } } },
     chosen: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { steps: [{ tell: "clerk", title: "A", list: { from: "staff", where: "info == 'x'", line: "=name" } }] } } },
+    repeats: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { steps: [{ each: { from: "staff" }, tell: "clerk", title: "=item.info" }] } } },
+    chosenEach: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { steps: [{ each: { from: "staff", where: "info == 'x'" }, tell: "clerk", title: "=item.name" }] } } },
     hooks: { hooks: { out: { on: "staff.update", url: "https://out.example/x", body: { deep: [{ i: "=info" }] } } } },
   };
   const formula = (expr: string) => ({ type: "formula", expr });
@@ -325,8 +327,8 @@ test("whatever comes out to someone and however a field gets into it, one they m
     for (const fields of harmless) assert.ok(!plan(fields).needsApproval, `${JSON.stringify(fields)} to ${place}`);
     // A person agreed to show which side of a line it is on. Moving the line is daily work. The value itself is something else, except where it is only compared with 'x'.
     t.do(owner, "apply", { patch: { collections: { staff: { fields: { inner: formula("if(salary > 5000, 'high', 'low')") } } } } });
-    assert.equal(plan({ inner: formula("'' & salary") }).needsApproval ?? false, place !== "chosen", `more to ${place}`);
-    assert.equal(plan({ inner: formula("if(salary > 0, extra, '') & salary") }).needsApproval ?? false, place !== "chosen", `both to ${place}`);
+    assert.equal(plan({ inner: formula("'' & salary") }).needsApproval ?? false, !place.startsWith("chosen"), `more to ${place}`);
+    assert.equal(plan({ inner: formula("if(salary > 0, extra, '') & salary") }).needsApproval ?? false, !place.startsWith("chosen"), `both to ${place}`);
     assert.ok(!plan({ inner: formula("if(salary > 6000, 'very high', if(salary > 3000, 'high', 'low'))") }).needsApproval, `another line to ${place}`);
     assert.ok(!plan({ info: formula("inner & inner") }).needsApproval, `around it to ${place}`);
     assert.ok(!plan({ inner: { label: "Range" }, extra: formula("name & name") }).needsApproval, `beside it to ${place}`);

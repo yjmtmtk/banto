@@ -112,8 +112,9 @@ An action means something, like cancelling a booking. If any step is refused, no
 | Tell a person | `{ "tell": "owner", "title": "='Rent late: ' & target.tenant.name", "once": "=target.id" }` sends a notice to their phone. See "Telling a person" |
 | Repeat for each line | Add `"each": "input.lines"` and read it with `item.` A list on the record works too, `target.lines`, and one on what they refer to, such as the parts of a product: `input.product.parts` |
 | Repeat for each day | `"each": "days(input.from, input.to)"` gives `item.date` and `item.number` (from 1) for every day from the first up to, but not including, the last: the nights of a stay. For both ends, `days(input.from, add(input.to, 1, 'days'))` |
+| Repeat for each record that matches | `{ "each": { "from": "members", "where": "active" }, "create": "bills", "unless": "member == item.id and month == input.month", "set": { "member": "=item.id", "month": "=input.month", "amount": "=item.fee" } }` bills everyone at once. `item.` reads any field, computed ones too, and follows references. The order is that of `sort` here, or else of the collection. Use `unless` so that running it again bills nobody twice |
 
-- An input cannot be called `id` `version` `reason` `requestId` or `preview`, because every action takes these already, and an action cannot have the name of a standard operation, such as `find` or `update`. One step changes at most 1,000 other records.
+- An input cannot be called `id` `version` `reason` `requestId` or `preview`, because every action takes these already, and an action cannot have the name of a standard operation, such as `find` or `update`. One step works on at most 1,000 other records. With more it refuses, and never does only a part.
 - After a step that deletes the record itself, `target.` is empty. Put what later steps need from it before the delete.
 - `answer`: what whoever runs it hears back, computed after the steps: `"answer": { "state": "=repair.state", "ready": "=repair.readyOn" }`. This is how visitors check something with a number they were given, without a right to read. It shows them whatever you name here, so name only that.
 

@@ -1529,6 +1529,26 @@ export class Workspace {
     });
   }
 
+  /** What a step repeats over, each as what item. stands for. Without each, once. */
+  private itemsOf(each: Step["each"], action: Action, input: Data, make: (extra?: Record<string, Var>, row?: string) => (params: Params) => Scope, record?: { collection: string; id: string }): (Var | null)[] {
+    if (!each) return [null];
+    if (typeof each === "object") return this.matching(each.from, each.where, make({}, each.from), each.sort).map((id) => ({ kind: "row", collection: each.from, id }));
+    const days = daysOf(each);
+    const items = days ? this.datesOf(this.evaluate(days, make(), record), each) : this.linesOf(each, input, make, record);
+    const fields = days ? DAY_FIELDS : listOf(this.blueprint, action, each)!.fields;
+    return items.map((value) => ({ kind: "value", value, fields }));
+  }
+
+  /** The records a step works on. Never only a part of them. */
+  private matching(collection: string, where: string | undefined, make: (params: Params) => Scope, sort?: string): string[] {
+    const params = new Params();
+    const s = make(params);
+    const chosen = where ? ` AND (${compile(where, { ...s, few: this.few })})` : "";
+    const ids = this.query(`SELECT r.id FROM ${table(collection)} r WHERE r.deleted_at IS NULL${chosen} ORDER BY ${this.orderBy(collection, s, sort)} LIMIT ${STEP_MAX + 1}`, params);
+    if (ids.length > STEP_MAX) fail("too_large", `One step can work on at most ${STEP_MAX} records of ${collection}`, "Do a part at a time, with a narrower where. What is already done should no longer match.");
+    return ids.map((r) => String(r.id));
+  }
+
   private linesOf(each: string, input: Data, make: () => (params: Params) => Scope, record?: { collection: string; id: string }): Data[] {
     const [from, name, further] = each.split(".");
     if (from === "input" && !further) return (input[name!] as Data[] | null) ?? [];
@@ -1572,12 +1592,8 @@ export class Workspace {
     const made: Record<string, Data> = {};
     const steps = action.steps;
     const work = (step: Step, i: number) => {
-      const days = step.each ? daysOf(step.each) : null;
-      const items = days ? this.datesOf(this.evaluate(days, make(), record), step.each!) : step.each ? this.linesOf(step.each, input, make, record) : [null];
-      for (const item of items) {
-        const extra: Record<string, Var> = item
-          ? { item: { kind: "value", value: item, fields: days ? DAY_FIELDS : listOf(this.blueprint, action, step.each!)!.fields } }
-          : {};
+      for (const item of this.itemsOf(step.each, action, input, make, record)) {
+        const extra: Record<string, Var> = item ? { item } : {};
         if (step.if && !this.holds(step.if, make(extra), record)) {
           // Later steps find its name empty, as after a find without a result.
           if (step.as && !Object.hasOwn(vars, step.as)) vars[step.as] = { kind: "row", collection: (step.create ?? step.find)!, id: null };
@@ -1691,16 +1707,7 @@ export class Workspace {
     }
     const other = step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
     let targets = target ? [target] : [];
-    if (other) {
-      const params = new Params();
-      const where = compile(step.where!, { ...make(extra, other)(params), few: this.few });
-      const ids = this.query(
-        `SELECT r.id FROM ${table(other)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY r.created_at, r.id LIMIT ${STEP_MAX + 1}`,
-        params,
-      );
-      if (ids.length > STEP_MAX) fail("too_large", `One step can change at most ${STEP_MAX} records`);
-      targets = ids.map((r) => ({ collection: other, id: String(r.id) }));
-    }
+    if (other) targets = this.matching(other, step.where, make(extra, other), "createdAt").map((id) => ({ collection: other, id }));
     for (const t of targets) {
       const row = this.raw(t.collection, t.id);
       if (!row || row.deletedAt) continue;

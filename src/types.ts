@@ -74,7 +74,8 @@ export interface NoOverlap {
 }
 export interface Step {
   if?: string;
-  each?: string;
+  /** A list or days to repeat over, or the records that match. */
+  each?: string | { from: string; where?: string; sort?: string };
   set?: Data;
   create?: string;
   /** Creates nothing when a record of that collection matches, and goes on with the first that does. */

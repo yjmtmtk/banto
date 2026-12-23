@@ -236,11 +236,15 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     a.steps.forEach((step, i) => {
       const path = `${at}.steps[${i}]`;
       if (!shape(path, step, {
-        if: "string", each: "string", set: "object", create: "string", unless: "string", as: "string", update: "string",
+        if: "string", each: "any", set: "object", create: "string", unless: "string", as: "string", update: "string",
         delete: "any", where: "string", find: "string", sort: "string", message: "string",
         tell: "string", title: "string", text: "string", list: "object", once: "string", hidden: "boolean",
       })) return;
       const s = step as Step;
+      if (s.each !== undefined && typeof s.each !== "string") {
+        if (!shape(`${path}.each`, s.each, { from: "string", where: "string", sort: "string" }, ["from"])) return;
+        if (!bp.collections[s.each.from]) return bad(`${path}.each.from`, `there is no collection "${s.each.from}"`);
+      }
       if (s.tell !== undefined) {
         for (const key of ["set", "create", "unless", "as", "update", "delete", "where", "find", "sort", "message"] as const)
           if (s[key] !== undefined) bad(`${path}.${key}`, "does not go with tell. Write another step");
@@ -513,14 +517,19 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     a.steps.forEach((step, i) => {
       const path = `${at}.steps[${i}]`;
       const local = { ...vars };
-      if (step.each) {
+      if (typeof step.each === "object") {
+        const { from, where, sort } = step.each;
+        if (where) attempt(`${path}.each.where`, where, { vars, ...row(from) });
+        for (const key of sorted(sort)) attempt(`${path}.each.sort`, key.replace(/^-/, ""), row(from));
+        local.item = { kind: "row", collection: from, id: null };
+      } else if (step.each) {
         const field = listOf(bp, a, step.each);
         const days = field ? null : spanOf(step.each);
         if (field && !step.each.startsWith("input.")) attempt(`${path}.each`, step.each, { vars, ...own });
         for (const end of days ?? []) attempt(`${path}.each`, end, { vars, ...own });
         if (field) local.item = { kind: "value", value: {}, fields: field.fields };
         else if (days) local.item = { kind: "value", value: {}, fields: DAY_FIELDS };
-        else bad(`${path}.each`, "must be a list, such as input.lines, target.lines or input.product.parts, or days(from, to)");
+        else bad(`${path}.each`, "must be a list, such as input.lines, target.lines or input.product.parts, or days(from, to), or records, such as { \"from\": \"members\", \"where\": \"active\" }");
       }
       if (step.if) attempt(`${path}.if`, step.if, { vars: local, ...own });
       if (step.unless && step.create) attempt(`${path}.unless`, step.unless, { vars: local, ...row(step.create) });
@@ -867,7 +876,7 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
       for (const key of Object.keys(action.answer ?? {})) comes(to, `actions.${a}.answer.${key}`, [role]);
       const refuses = (place: string) => { if (action.answer || chooses(place, role)) comes(to, place, [role]); };
       action.require?.forEach((_, i) => refuses(`actions.${a}.require[${i}].check`));
-      action.steps.forEach((_, i) => { for (const key of ["if", "where"]) refuses(`actions.${a}.steps[${i}].${key}`); });
+      action.steps.forEach((_, i) => { for (const key of ["if", "where", "each.where"]) refuses(`actions.${a}.steps[${i}].${key}`); });
     }
     for (const [c, { rules, noOverlap }] of Object.entries(bp.collections)) {
       rules?.forEach((_, i) => { if (chooses(`collections.${c}.rules[${i}].check`, role)) comes(to, `collections.${c}.rules[${i}].check`, [role]); });
@@ -878,7 +887,7 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
     action.steps.forEach((step, i) => {
       if (!step.tell || step.tell === "owner") return;
       const to = Object.hasOwn(roles, step.tell) ? [roles[step.tell]!] : Object.values(roles);
-      for (const key of ["if", "title", "text", "list.where", "list.line"]) comes(`notice to ${step.tell}`, `actions.${a}.steps[${i}].${key}`, to);
+      for (const key of ["if", "title", "text", "each.where", "list.where", "list.line"]) comes(`notice to ${step.tell}`, `actions.${a}.steps[${i}].${key}`, to);
     });
   for (const name of Object.keys(bp.hooks ?? {})) comes(`hook ${name}`, `hooks.${name}.body`, []);
   return found;
