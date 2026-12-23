@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.7.1
+
+2026-12-23
+
+- **A collection with many computed fields can be read again.** Since 0.5.3, rounding, adding months and joining text counted as references, and such a collection could be refused as "too many references or sums". The limit now only holds for what a caller writes.
+- **A daily or monthly job that did not work is tried again** instead of waiting for its next time, and a note says so. What already went through is not done twice. `retry` with its name runs it at once.
+
 ## 0.7.0
 
 2026-12-23
