@@ -1732,7 +1732,7 @@ export class Workspace {
     const people = this.db.all("SELECT id FROM members WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) ORDER BY created_at LIMIT 100", to!);
     const body = [text, lines.join("\n")].filter(Boolean).join("\n").slice(0, NOTICE_MAX);
     for (const { id } of people) {
-      const state = this.phones.leave({ member: String(id), title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records });
+      const state = this.phones.leave({ member: String(id), title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records, tx: tx.id });
       tx.told.push({ member: id, title, ...(body ? { text: body } : {}), ...(step.hidden ? { hidden: true } : {}), state: state ?? "told before, so not again", sent: state !== null });
     }
   }
@@ -2590,7 +2590,10 @@ export class Workspace {
       if (!first || (!own && !this.runsWorkspace(actor))) return fail("not_found", `There is no transaction "${id}"`);
       // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
       if (!this.isOwner(actor) && first.approver) tx.asks.push("undoing what a person approved");
-      return this.revert(tx, id, input.leaveChanged === true);
+      // What people have read does not come back with the records, and they may act on it.
+      const told = this.runsWorkspace(actor) ? this.db.all("SELECT member, title, state FROM notices WHERE tx = ? AND title IS NOT NULL ORDER BY at LIMIT 20", id) : [];
+      if (told.length) tx.more = { alreadyTold: told, aboutTold: "These notices went out with it and cannot be taken back. Tell the person, so that nobody acts on them." };
+      return { ...this.revert(tx, id, input.leaveChanged === true), ...tx.more };
     });
   }
 
@@ -4044,14 +4047,11 @@ export class Workspace {
   messages(actor: Actor) {
     if (!this.runsWorkspace(actor)) fail("forbidden", "You may not see the messages");
     const { jobs = {}, inbox = {} } = this.blueprint;
-    const tells = Object.values(this.blueprint.actions ?? {}).some((a) => a.steps.some((s) => s.tell)) || this.db.all("SELECT 1 FROM notices LIMIT 1").length > 0;
     const bare = (row: Data) => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null));
     return {
       messages: this.named(this.db.all("SELECT id, at, hook, record, state, attempts, next_at AS nextAt, error FROM outbox WHERE hook != '' ORDER BY id DESC LIMIT 100")),
-      ...(tells ? {
-        notices: this.db.all("SELECT id, at, member, title, text, state FROM notices WHERE title IS NOT NULL ORDER BY at DESC LIMIT 50"),
-        phones: { turnOn: `${this.base}/notify`, on: this.db.all("SELECT member, label, at FROM devices ORDER BY at LIMIT 100") },
-      } : {}),
+      notices: this.db.all("SELECT id, at, member, title, text, state FROM notices WHERE title IS NOT NULL ORDER BY at DESC LIMIT 50"),
+      phones: { turnOn: `${this.base}/notify`, on: this.db.all("SELECT member, label, at FROM devices ORDER BY at LIMIT 100") },
       ...(Object.keys(jobs).length ? { jobs: this.db.all("SELECT name, coalesce(own_at, next_at) AS nextAt, last_at AS lastAt, error FROM jobs ORDER BY name").map(bare) } : {}),
       ...(Object.keys(inbox).length ? {
         inbox: Object.entries(inbox).map(([name, { secret }]) => ({ name, url: `${this.base}/inbox/${name}`, ...(this.turnedAway.has(name) ? { lastRefused: this.turnedAway.get(name) } : {}), ...(this.hasSecret?.(secret.slice(1)) === false ? { missing: `The environment variable ${secret.slice(1)} is not set, so everything is refused` } : {}) })),

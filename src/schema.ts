@@ -122,10 +122,11 @@ export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys
 export function createSystem(db: Db) {
   db.tx(() => {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
-    for (const [name, column, type] of [["files", "used", "INTEGER"], ["files", "store", "TEXT"], ["files", "free_at", "TEXT"], ["files", "due_at", "TEXT"], ["files", "gone_at", "TEXT"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["asks", "proof", "TEXT"], ["members", "lang", "TEXT"], ["jobs", "due", "TEXT"], ["jobs", "after", "TEXT"], ["jobs", "last_at", "TEXT"], ["jobs", "schedule", "TEXT"], ["jobs", "own_at", "TEXT"], ["jobs", "tally", "TEXT"], ["outbox", "record", "TEXT"]] as const)
+    for (const [name, column, type] of [["files", "used", "INTEGER"], ["files", "store", "TEXT"], ["files", "free_at", "TEXT"], ["files", "due_at", "TEXT"], ["files", "gone_at", "TEXT"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["asks", "proof", "TEXT"], ["members", "lang", "TEXT"], ["jobs", "due", "TEXT"], ["jobs", "after", "TEXT"], ["jobs", "last_at", "TEXT"], ["jobs", "schedule", "TEXT"], ["jobs", "own_at", "TEXT"], ["jobs", "tally", "TEXT"], ["outbox", "record", "TEXT"], ["notices", "tx", "TEXT"]] as const)
       if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} ${type}`);
     // After the columns they need. These serve what runs all the time: looking for work, and the journal of one collection.
     for (const index of [
+      "notices_tx ON notices(tx) WHERE title IS NOT NULL",
       "journal_collection ON journal(collection)",
       "asks_decided ON asks(decided_at) WHERE decided_at IS NOT NULL",
       "files_due ON files(due_at) WHERE gone = 0 AND due_at IS NOT NULL",

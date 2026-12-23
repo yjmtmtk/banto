@@ -124,6 +124,14 @@ test("a phone is turned on with its passkey, hears once per oven and bill, and g
   assert.deepEqual(t.do(owner, "hot", { id: oven, preview: true }).notices, [{ member: "owner", title: "A is at 205", state: "waiting" }]);
   assert.equal(t.do(banto, "create", { collection: "ovens", data: { name: "B", temp: 300 }, preview: true }).notices[0].title, "B is at 300");
   assert.equal(t.do(banto, "messages").notices.length, before, "a try tells nobody");
+  // Taking back a change does not take back what people have read.
+  const { tx } = t.do(owner, "update", { collection: "ovens", id: oven, data: { temp: 190 } });
+  assert.equal(t.do(banto, "undo", { tx, preview: true }).alreadyTold, undefined);
+  t.do(banto, "undo", { tx });
+  t.do(owner, "update", { collection: "ovens", id: oven, data: { temp: 190 } });
+  const hot = t.do(owner, "update", { collection: "ovens", id: oven, data: { temp: 230 } }).tx;
+  await t.round();
+  for (const preview of [true, false]) assert.deepEqual(t.do(banto, "undo", { tx: hot, preview }).alreadyTold.map((n: Data) => ({ ...n })), [{ member: "owner", title: "A is at 230", state: "sent" }]);
 
   // Rent: one for each tenant, never again the next day.
   t.do(owner, "create", { collection: "bills", records: [{ tenant: "Sato", due: "2027-01-10" }, { tenant: "Abe", due: "2027-01-12" }, { tenant: "Ito", due: "2027-01-01", paid: true }] });

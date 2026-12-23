@@ -42,12 +42,12 @@ export class Phones {
     this.home = home;
   }
 
-  leave(n: { member: string; title: string; text: string; hidden: boolean; once: string | null; records: string[] }): string | null {
+  leave(n: { member: string; title: string; text: string; hidden: boolean; once: string | null; records: string[]; tx: string | null }): string | null {
     const now = this.home.time();
     const at = now.toISOString();
     const recent = Number(this.home.db.all("SELECT count(*) n FROM notices WHERE member = ? AND at > ?", n.member, new Date(now.getTime() - 3_600_000).toISOString())[0]!.n);
     const id = newSecret("ntc");
-    if (!this.home.db.all("INSERT OR IGNORE INTO notices(id,at,member,title,text,hidden,once,records,state) VALUES(?,?,?,?,?,?,?,?,'waiting') RETURNING id", id, at, n.member, n.title, n.text, n.hidden ? 1 : 0, n.once, n.records.length ? JSON.stringify(n.records) : null).length) return null;
+    if (!this.home.db.all("INSERT OR IGNORE INTO notices(id,at,member,title,text,hidden,once,records,tx,state) VALUES(?,?,?,?,?,?,?,?,?,'waiting') RETURNING id", id, at, n.member, n.title, n.text, n.hidden ? 1 : 0, n.once, n.records.length ? JSON.stringify(n.records) : null, n.tx).length) return null;
     // A mistake in a condition should not ring a phone all night.
     if (recent >= NOTICES_AN_HOUR) {
       this.home.db.all("UPDATE notices SET state = 'held' WHERE id = ?", id);
@@ -156,7 +156,7 @@ export class Phones {
 
   /** The first notice, so that the person sees at once that it works. */
   greet(member: string, title: string) {
-    this.home.db.tx(() => this.leave({ member, title, text: "", hidden: false, once: null, records: [] }));
+    this.home.db.tx(() => this.leave({ member, title, text: "", hidden: false, once: null, records: [], tx: null }));
   }
 
   /** about: it tells of several others, and asks are the requests it names. */
