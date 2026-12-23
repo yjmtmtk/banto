@@ -549,10 +549,13 @@ export class Workspace {
 
   /** The one place that reads with permissions. Lists, single records, expanded references and the answer after a write all come through here. */
   private select(
-    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean; list?: boolean } = {},
+    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean; list?: boolean; only?: string[] | undefined } = {},
   ): (Record_ & { $sort?: SqlValue[] })[] {
     const fields = this.collection(collection).fields;
-    const readable = this.readable(actor, collection);
+    const all = this.readable(actor, collection);
+    const { only } = options;
+    for (const name of only ?? []) if (!all.has(name)) fail("invalid", `There is no field "${name}" in ${collection}`, `You can use: ${[...all].join(", ")}`);
+    const readable = only ? new Set(["id", ...only]) : all;
     const params = new Params();
     const now = this.clock();
     const s = this.userScope(actor, collection, "r", params, now);
@@ -588,7 +591,7 @@ export class Workspace {
     });
   }
 
-  private visible(actor: Actor, collection: string, id: string, options: { html?: boolean } = {}): Record_ | null {
+  private visible(actor: Actor, collection: string, id: string, options: { html?: boolean; only?: string[] | undefined } = {}): Record_ | null {
     if (!this.grant(actor, collection, "read")) return null;
     return this.select(actor, collection, (p) => ({ where: `r.id = ${p.add(id)}` }), options)[0] ?? null;
   }
@@ -666,7 +669,7 @@ export class Workspace {
         const extra = keys.map((k, i) => `, ${k} AS "$s${i}"`).join("");
         return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}` };
       },
-      { html: html === true, list: true },
+      { html: html === true, list: true, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined },
     );
     const more = rows.length > limit;
     const records = rows.slice(0, limit);
@@ -678,7 +681,7 @@ export class Workspace {
   get(actor: Actor, input: Data) {
     const { collection, id, expand, html } = input as { collection: string; id: string; expand?: string[]; html?: boolean };
     this.need(actor, collection, "read");
-    const found = this.visible(actor, collection, id, { html: html === true });
+    const found = this.visible(actor, collection, id, { html: html === true, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined });
     if (!found) return fail("not_found", `There is no "${id}" in ${collection}`);
     this.expand(actor, collection, [found], expand);
     return { record: found, ...(html ? { html: this.htmlFields(actor, collection) } : {}) };
@@ -1178,7 +1181,7 @@ export class Workspace {
     if (typeof grant.ask === "string") {
       const answer = this.evaluate([grant.ask], make, record)[0];
       if (answer === 0) return;
-      tx.asks.push(`${what}（${grant.ask}）`);
+      tx.asks.push(`${what} (${grant.ask})`);
     } else tx.asks.push(what);
   }
 
@@ -1610,8 +1613,10 @@ export class Workspace {
         { collection, id },
       );
       answers.forEach((answer, n) => {
-        if (answer !== 1)
-          fail("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`);
+        if (answer === 1) return;
+        const broken = new BantoError("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`);
+        broken.tables = compile(rules[n]!.check, scope({ blueprint: this.blueprint, params: new Params(), now: tx.now, row: { collection, alias: "r" } }));
+        throw broken;
       });
       const uniques: Unique[] = [
         ...Object.entries(def.fields).filter(([, f]) => f.unique).map(([name]) => ({ fields: [name] })),
@@ -2296,29 +2301,38 @@ export class Workspace {
     add("seq < ?", before);
     // Reading the journal shows who did what, not more of the records than this member may read anyway.
     const all = this.runsWorkspace(actor);
-    if (!all) add("(collection IS NULL OR collection IN (SELECT value FROM json_each(?)))", JSON.stringify(Object.keys(this.blueprint.collections).filter((c) => this.grant(actor, c, "read"))));
+    if (!all) add("collection IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(this.blueprint.collections).filter((c) => this.grant(actor, c, "read"))));
     const rows = this.db.all(
       `SELECT * FROM journal${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, ...params);
     const page = rows.slice(0, limit).map((r) => ({ r, collection: r.collection, record: r.record, before: r.before ? (JSON.parse(String(r.before)) as Data) : null, after: r.after ? (JSON.parse(String(r.after)) as Data) : null }));
     const seen = all ? null : this.seenIn(actor, page.map(({ r: _, ...c }) => c), true);
-    const entries = page.map(({ r, before, after }, i) => {
-      const may = !seen ? null : !r.collection ? new Set<string>() : seen.has(i) ? this.readable(actor, String(r.collection)) : new Set<string>();
+    const entries = page.flatMap(({ r, before, after }, i) => {
+      if (seen && !seen.has(i)) return [];
+      const may = seen && this.readable(actor, String(r.collection));
       const allowed = (d: Data | null) => (d && may ? Object.fromEntries(Object.entries(d).filter(([n]) => may.has(n))) : d);
       const [b, a] = [allowed(before), allowed(after)];
       const changed = r.collection ? [...new Set([...Object.keys(b ?? {}), ...Object.keys(a ?? {})])].filter((n) => canonical(b?.[n] ?? null) !== canonical(a?.[n] ?? null)) : [];
+      // What was written about a change can tell what the hidden part of it was.
+      const partly = !!may && this.hides(may, before, after);
+      if (partly && before && after && !changed.length) return [];
       const pick = (d: Data | null) => (d ? Object.fromEntries(changed.map((n) => [n, d[n] ?? null])) : null);
-      return {
+      return [{
         seq: Number(r.seq), tx: r.tx, at: r.at, by: r.actor, ...(r.agent ? { viaAi: true } : {}), ...(r.via ? { via: r.via } : {}),
         ...(r.approver ? { approvedBy: r.approver } : {}),
         ...(r.proof ? { proof: r.proof } : {}),
         op: r.op,
-        ...(r.reason ? { reason: r.reason } : {}),
+        ...(r.reason && !partly ? { reason: r.reason } : {}),
         ...(r.collection
           ? { collection: r.collection, id: r.record, title: this.titleOf(String(r.collection), a ?? b ?? {}), version: r.version, before: pick(b), after: pick(a) }
           : { note: a }),
-      };
+      }];
     });
-    return { entries, names: this.namesIn(entries, actor), next: rows.length > limit ? entries.at(-1)!.seq : null };
+    return { entries, names: this.namesIn(entries, actor), next: rows.length > limit ? Number(page.at(-1)!.r.seq) : null };
+  }
+
+  /** Whether a change touched a field outside those that may be read. */
+  private hides(readable: Set<string>, before: Data | null, after: Data | null): boolean {
+    return [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].some((n) => !readable.has(n) && canonical(before?.[n] ?? null) !== canonical(after?.[n] ?? null));
   }
 
   private lastBy(collection: string, id: string): string {
@@ -2362,7 +2376,7 @@ export class Workspace {
       const readable = this.readable(actor, collection);
       const fields = b && a ? [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((n) => readable.has(n) && canonical(b[n] ?? null) !== canonical(a[n] ?? null)) : [];
       if (b && a && !fields.length) continue;
-      const reason = keeper || this.role(actor)?.journal ? r.reason : null;
+      const reason = keeper || (this.role(actor)?.journal && !this.hides(readable, b ?? null, a ?? null)) ? r.reason : null;
       const key = JSON.stringify([by, via, op, collection, reason]);
       const line = lines.get(key) ?? { at: r.at, by, ...(via ? { via } : {}), op, ...(reason ? { reason: String(reason).slice(0, 200) } : {}), collection, records: [], count: 0 };
       const name = this.titleFor(actor, collection, a ?? b ?? {});
@@ -2573,7 +2587,8 @@ export class Workspace {
     const readable = all ? null : this.readable(actor, collection);
     const pick = (data: Data) => Object.fromEntries(Object.entries(data).filter(([name]) => (readable?.has(name) ?? true) && Object.hasOwn(this.collection(collection).fields, name)));
     const differ = (a: Data, b: Data) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((n) => canonical(a[n] ?? null) !== canonical(b[n] ?? null));
-    const who = (r: SqlRow) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(r.reason ? { reason: r.reason } : {}), tx: r.tx });
+    const partly = (r: SqlRow) => !!readable && this.hides(readable, ...([r.before, r.after].map((v) => (v ? JSON.parse(String(v)) : null)) as [Data | null, Data | null]));
+    const who = (r: SqlRow) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(r.reason && !partly(r) ? { reason: r.reason } : {}), tx: r.tx });
 
     if (version === undefined) {
       if (compare !== undefined) return fail("invalid", "compare goes with version");
@@ -3102,6 +3117,11 @@ export class Workspace {
     this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id);
     // The request that is running this purge stays, because its result is written to it.
     this.db.all("DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND instr(basis, ?) > 0", id);
+    // What a person approved ran again, with ids of its own. Such a request is known by the transaction it became, or the file it brought in.
+    const made = JSON.stringify(this.db.all("SELECT DISTINCT tx FROM journal WHERE collection = ? AND record = ?", collection, id).map((r) => r.tx));
+    this.db.all("DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND EXISTS (SELECT 1 FROM json_each(?) j WHERE instr(result, j.value) > 0)", made);
+    this.db.all("DELETE FROM asks WHERE id IN (SELECT ask FROM imports WHERE tx IN (SELECT value FROM json_each(?)))", made);
+    this.db.all("UPDATE imports SET problems = '[]', input = json_remove(input, '$.data', '$.unsure') WHERE tx IN (SELECT value FROM json_each(?))", made);
     this.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id);
     this.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id);
     this.db.all("DELETE FROM outbox WHERE instr(body, ?) > 0", id);
@@ -3460,6 +3480,8 @@ export class Workspace {
         passkey.id, member.id, passkey.publicKey, passkey.site, passkey.label.slice(0, 80), this.clock().toISOString());
       // An invitation works once.
       this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND scope = 'join'", this.clock().toISOString(), sha256(invite));
+      // The first device ends every other link that was made to register it. They are still in conversations.
+      if (this.db.all("SELECT 1 FROM passkeys WHERE member = ? LIMIT 2", member.id).length === 1) this.db.all("UPDATE keys SET revoked_at = ? WHERE member = ? AND scope = 'join' AND revoked_at IS NULL", this.clock().toISOString(), member.id);
       return { registered: member.name };
     });
   }
@@ -4391,7 +4413,7 @@ export class Workspace {
    * Tries or writes one batch. done is null for a trial, which is always taken back.
    * A batch goes in as one. Only when something in it is refused, it goes row by row to find out which.
    */
-  importRows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[]; go: boolean; content: string } {
+  importRows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[]; go: boolean; content: string; unsure: Misfit[] } {
     const { collection, input } = job;
     const def = this.collection(collection);
     const { key, create = true, clear = false } = input as { key?: string; create?: boolean; clear?: boolean };
@@ -4445,6 +4467,7 @@ export class Workspace {
       const counts: Counts = { created: 0, updated: 0, same: 0, misfits: 0 };
       const misfits: Misfit[] = [];
       const met: [string, number][] = [];
+      const unsure: Misfit[] = [];
       const fresh = (part: Tx, line: number) => {
         for (const { after } of part.entries)
           for (const names of after ? uniques : []) {
@@ -4475,12 +4498,18 @@ export class Workspace {
         } catch (e) {
           if (!careful || !(e instanceof BantoError)) throw e;
           met.length = count;
+          // Such as stock that a batch before this one would have brought in. The import itself sees it.
+          if (trial && memory.position && e.tables?.includes(table(collection))) {
+            unsure.push(...this.misfit(e, row, headings));
+            counts[key && found.has(row.key) ? "updated" : "created"]++;
+            continue;
+          }
           misfits.push(...this.misfit(e, row, headings));
           counts.misfits++;
         }
       }
       if (!careful) this.settle(tx);
-      return { tx, counts, misfits, met, content: trial ? this.contentOf(tx.entries) : "" };
+      return { tx, counts, misfits, met, unsure, content: trial ? this.contentOf(tx.entries) : "" };
     };
     const run = (slow: boolean): ReturnType<typeof attempt> => {
       let out!: ReturnType<typeof attempt>;
@@ -4511,8 +4540,8 @@ export class Workspace {
     const all = [...problems, ...misfits].sort((a, b) => a.line - b.line);
     const go = trial || !counts.misfits || !!input.skip;
     const { content } = out;
-    if (!go) this.breakImport(job.id, `Line ${all[0]!.line} no longer fits, though it did in the trial: ${all[0]!.problem}`);
-    return { counts, problems: all, asks: tx.asks, shown: trial ? this.previewOf({ ...tx, entries: tx.entries.slice(0, 5) }) : [], go, content };
+    if (!go) this.breakImport(job.id, `Line ${all[0]!.line} does not fit: ${all[0]!.problem}`);
+    return { counts, problems: all, asks: tx.asks, shown: trial ? this.previewOf({ ...tx, entries: tx.entries.slice(0, 5) }) : [], go, content, unsure: out.unsure };
   }
 
   /** What a batch would write, in short, to compare it with what a person approved. Only the ids of new records differ each time. */
@@ -4542,12 +4571,12 @@ export class Workspace {
   }
 
   /** The trial is over. Decides whether anything is written, and whether a person has to say yes first. */
-  triedImport(id: string, { counts, problems, asks, shown, content }: { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[]; content: string }, stopped: boolean) {
+  triedImport(id: string, { counts, problems, unsure, asks, shown, content }: { counts: Counts; problems: Misfit[]; unsure: Misfit[]; asks: string[]; shown: Data[]; content: string }, stopped: boolean) {
     const job = this.importing(id);
     const { input } = job;
     const actor = this.importer(job);
     if (counts.misfits && !input.skip) return this.closeImport(id, "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
-    if (input.preview) return this.closeImport(id, "checked", { counts, problems, input: { ...input, ...(asks.length ? { asks } : {}) } });
+    if (input.preview) return this.closeImport(id, "checked", { counts, problems, input: { ...input, ...(unsure.length ? { unsure } : {}), ...(asks.length ? { asks } : {}) } });
     if (job.approver && (canonical(input.tried) !== canonical(counts) || input.content !== content || input.design !== this.rev)) return this.closeImport(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
     if (!counts.created && !counts.updated) return this.closeImport(id, "done", { counts, problems });
     this.db.tx(() => {
@@ -4681,6 +4710,7 @@ export class Workspace {
       ...(problems.length ? { problems } : {}),
       ...((input.ignored as string[] | undefined)?.length ? { ignoredColumns: input.ignored } : {}),
       ...(Object.keys((input.locked as Data | undefined) ?? {}).length ? { lockedColumns: input.locked, about: "Usually only actions write the fields in lockedColumns, so those columns were left out. To bring them into new records, name every column in columns. A person then approves it once." } : {}),
+      ...(state === "checked" && input.unsure ? { unsure: input.unsure, aboutUnsure: "These rows break a rule only without the rows far above them, which a trial does not keep. The import itself checks them in order, and takes everything back if one does not fit." } : {}),
       ...(input.used ? { columns: input.used } : {}),
     };
     if (unfinished) return { ...base, unfinished, state: state === "returning" ? "taking back" : state, rows: total, done, ...(error ? { because: error } : {}) };

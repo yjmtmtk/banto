@@ -22,6 +22,8 @@ export class BantoError extends Error {
   readonly details: unknown;
   /** Set when a person can meet this on a page: the entry of the message catalogue, without "error_". */
   readonly say: string | undefined;
+  /** For a broken rule: the tables it added up or looked into. Rows that come before may change the answer. */
+  tables?: string;
 
   constructor(code: ErrorCode, message: string, hint?: string, details?: unknown, say?: string) {
     super(message);

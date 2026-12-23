@@ -29,6 +29,7 @@ For: a spreadsheet, a CSV file, another system, or a pile of paper.
 **How it runs.** Every row is tried by all rules and permissions, and taken back. Only when all fit are they written, 200 at a time, and others go on working in between. So for a few seconds people see a part of a large file. It is still one transaction in the journal: one `undo` takes all of it back, and if something stops it halfway, it takes itself back. 100,000 rows take about 15 seconds.
 
 - One import counts as one write for every 500 rows, against the limit of the role or the 1,000 an hour of an AI.
+- The trial takes every 200 rows back, so a row that needs one far above it, such as stock that came in earlier in the file, cannot be judged there. `preview` lists such rows in `unsure`. The import itself goes in the order of the file and decides.
 - When a row needs a person, one request covers the whole file.
 - Hooks stay silent, so that nobody gets 10,000 messages, and `when` sets nothing off. `hooks: true` does both.
 - After others changed some of the records, `undo` refuses. `leaveChanged: true` takes back the rest.

@@ -457,10 +457,18 @@ export function compile(source: string, s: Scope): string {
         const timed = unit.t === "lit" && (unit.v === "minutes" || unit.v === "hours");
         if (unit.t !== "lit" || !["minutes", "hours", "days", "months"].includes(String(unit.v)))
           broken(source, "the unit of add(date, number, unit) is 'minutes', 'hours', 'days' or 'months'");
+        // Days and months go by the clock on the wall: 9:00 stays 9:00 when the clocks change, and the last day of a month is the one there.
+        const moment = (value: string, step: string) => {
+          const iso = "'%Y-%m-%dT%H:%M:%fZ'";
+          const fixed = neverChanges(zoneOf(s));
+          if (timed || (fixed && unit.t === "lit" && unit.v === "days")) return `strftime(${iso},${value},${step})`;
+          if (fixed) return `strftime(${iso},${value},${shift(s, value)},${step},${shift(s, value, true)})`;
+          return once(`strftime('%Y-%m-%dT%H:%M:%f',${value},${shift(s, value)},${step})`, (local) => `strftime(${iso},${local},${shift(s, local, true)})`);
+        };
         return once(arg(1), (amount) => once(arg(0), (value) => {
           // A month after January 31 is the last day of February, as people count it.
           const step = `(${amount}) || ' ${(unit as { v: string }).v}'${unit.t === "lit" && unit.v === "months" ? ",'floor'" : ""}`;
-          return `CASE WHEN length(${value}) = 10 THEN ${timed ? `strftime('%Y-%m-%dT%H:%M:%fZ',${value},${shift(s, value, true)},${step})` : `date(${value},${step})`} ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${value},${step}) END`;
+          return `CASE WHEN length(${value}) = 10 THEN ${timed ? `strftime('%Y-%m-%dT%H:%M:%fZ',${value},${shift(s, value, true)},${step})` : `date(${value},${step})`} ELSE ${moment(value, step)} END`;
         }));
       }
       case "days":

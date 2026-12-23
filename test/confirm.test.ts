@@ -87,6 +87,12 @@ test("the device once at the start, then answers in the conversation", () => sto
   const invited = await ai("invite", { id: "sato", name: "佐藤", role: "staff" });
   assert.equal(t.seen.at(-1)!.mode, "url");
   assert.equal(JSON.stringify(invited).includes("bnt_"), false, "the AI does not get the invitation");
+  // The first device ends the other links this member was given, and nobody else's.
+  call(t.workspace, owner, "save_member", { id: "mori", name: "Mori", role: "staff" });
+  const [one, two, other] = [t.workspace.newKey("mori", "a", "join", 1).key, t.workspace.newKey("mori", "b", "join", 1).key, t.workspace.newKey("owner", "c", "join", 1).key];
+  await t.send("/join", { key: one, passkey: device(t.url).create((await t.send("/join", { key: one })).challenge) });
+  assert.equal((await t.send("/join", { key: two })).challenge, undefined);
+  assert.ok((await t.send("/join", { key: other })).challenge);
   await ai("apply", { patch: { actions: { cancel_booking: { faceId: true } } } });
   await ai("cancel_booking", { id: t.book(), refund: 11000 });
   assert.equal(t.seen.at(-1)!.mode, "url", "an action set to ask on the device every time");

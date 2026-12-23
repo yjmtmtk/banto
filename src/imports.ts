@@ -68,13 +68,15 @@ interface Runner {
   refs: Map<string, string | null>;
   counts: Counts;
   problems: Problem[];
+  /** Refused in the trial, where a batch does not see the rows of the ones before it. Only the import itself can tell. */
+  unsure: Problem[];
   asks: string[];
   shown: Data[];
   /** What the rows would write, in short. A person approves exactly that. */
   content: string;
 }
-const fresh = (state: string): Runner => ({ state, position: 0, keys: new Map(), seen: new Map(), refs: new Map(), counts: { created: 0, updated: 0, same: 0, misfits: 0 }, problems: [], asks: [], shown: [], content: "" });
-export type Memory = Pick<Runner, "seen" | "refs">;
+const fresh = (state: string): Runner => ({ state, position: 0, keys: new Map(), seen: new Map(), refs: new Map(), counts: { created: 0, updated: 0, same: 0, misfits: 0 }, problems: [], unsure: [], asks: [], shown: [], content: "" });
+export type Memory = Pick<Runner, "seen" | "refs" | "position">;
 
 // ---- Reading a file ----
 
@@ -336,6 +338,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
     runner.position = position;
     for (const name of ["created", "updated", "same", "misfits"] as const) runner.counts[name] += result.counts[name];
     result.problems.forEach((p) => gather(runner.problems, p));
+    result.unsure.forEach((p) => gather(runner.unsure, p));
     for (const ask of result.asks) if (!runner.asks.includes(ask)) runner.asks.push(ask);
     if (runner.shown.length < SAMPLE) runner.shown.push(...result.shown.slice(0, SAMPLE - runner.shown.length));
     runner.content = sha256(runner.content + result.content);

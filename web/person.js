@@ -80,6 +80,7 @@ function secret(result) {
 /* ---- Registering a device ---- */
 async function join() {
   const next = new URLSearchParams(location.search).get("next");
+  const goesOn = /^\/(ask\/[\w-]+|notify)$/.test(next || "");
   let key = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search);
   const field = h("input", { type: "password", autocomplete: "off", placeholder: "bnt_…" });
@@ -91,7 +92,12 @@ async function join() {
     const usable = await window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.().catch(() => false);
     if (!able()) return show(h("h1", {}, t("joinTitle")), elsewhere(t("joinNoBrowser"), here()));
     let who;
-    try { who = await post("/join", { key }); } catch (e) { bad.textContent = e.message; return enter(); }
+    try { who = await post("/join", { key }); } catch (e) {
+      // The link is used up, but what it led to may still be waiting.
+      if (goesOn && field.value === "") return location.assign(next);
+      bad.textContent = e.message;
+      return enter();
+    }
     const wrong = h("div", {});
     const button = h("button.go", { onclick: register }, t("joinButton"));
     show(h("p.workspace", {}, who.workspace), h("h1", {}, t("joinFor", { name: who.name })), h("p", {}, t(usable === false ? "joinNoSensor" : "joinNotYet")), wrong, h("div.row", {}, button));
@@ -109,7 +115,7 @@ async function join() {
         } });
         const r = c.response;
         const kept = await post("/join", { key, passkey: { id: c.id, apart: c.authenticatorAttachment === "cross-platform", clientData: base64(r.clientDataJSON), authData: base64(r.getAuthenticatorData()), publicKey: base64(r.getPublicKey()) } });
-        if (/^\/(ask\/[\w-]+|notify)$/.test(next || "")) return location.assign(next);
+        if (goesOn) return location.assign(next);
         done(who, kept);
       } catch (e) {
         button.disabled = false;

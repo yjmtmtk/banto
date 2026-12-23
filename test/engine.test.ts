@@ -887,6 +887,15 @@ test("where the clocks change, each date has the offset of its own day", () => {
   assert.equal(ask("2027-01-20T09:00:00.000Z", "time(at) == '09:00' and round(days(d, at) * 24) == 9"), 1);
   s.do(owner, "apply", { patch: { timezone: "America/New_York" } });
   assert.equal(ask("2027-07-20T08:00:00.000Z", "time(at) == '04:00' and weekday(at) == 2"), 1, "another zone from now on");
+  const plus = (timezone: string, what: string) => {
+    const t = open({ name: "a", timezone, collections: { a: { fields: { t: { type: "text" } } } } });
+    t.do(owner, "create", { collection: "a", data: {} });
+    return t.do(owner, "summarize", { collection: "a", measures: { v: `max(${what})` } }).rows[0].v;
+  };
+  assert.equal(plus("Europe/London", "add('2027-10-28T08:00:00.000Z', 7, 'days')"), "2027-11-04T09:00:00.000Z", "9:00 stays 9:00");
+  assert.equal(plus("Europe/London", "add('2027-10-28T08:00:00.000Z', 24, 'hours')"), "2027-10-29T08:00:00.000Z");
+  assert.equal(plus("Asia/Tokyo", "add('2026-03-30T23:00:00.000Z', -1, 'months')"), "2026-02-27T23:00:00.000Z", "8:00 on February 28");
+  assert.equal(plus("Asia/Tokyo", "add('2026-03-30T23:00:00.000Z', 1, 'days')"), "2026-03-31T23:00:00.000Z");
   // A preview that is taken back must not leave the workspace without its offsets.
   const fresh = open({ name: "a", timezone: "Europe/London", collections: { a: { fields: { t: { type: "text" }, at: { type: "datetime" } }, rules: [{ check: "time(at) != '03:00'", message: "no" }] } } });
   for (const preview of [true, true]) assert.equal(fresh.do(owner, "create", { collection: "a", data: { at: "2027-07-01 10:00" }, preview }).preview, true);

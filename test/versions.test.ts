@@ -116,7 +116,7 @@ test("prepared changes wait, are seen through the link, and are released togethe
   assert.equal(s.do(owner, "find", { collection: "inquiries" }).records.length, 0);
   // It is a visitor's view, whatever is asked.
   assert.notEqual((await s.web(`${base}/api/members`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 200);
-  assert.equal((await s.web(`${base.slice(0, -1)}x/`)).status, 404);
+  assert.equal((await s.web(`${base.slice(0, -1)}${base.endsWith("x") ? "y" : "x"}/`)).status, 404);
   // Side by side.
   const list = s.do(banto, "preview_link", { id: made.prepared, changes: true });
   assert.match(await s.page(list.path), /<del>夏祭り<\/del> <ins>夏祭りは延期<\/ins>/);
@@ -255,4 +255,34 @@ test("reading the journal shows no more of a record's history than of the record
     refuses("not_found", () => s.do(ann, "history", { collection: "jobs", id: other, ...input }));
   }
   assert.equal(s.do(s.member("bob", "auditor"), "history", { collection: "jobs", id: other, version: 1 }).record.cost, 111, "who reads all of it still sees all of it");
+});
+
+test("the journal tells nothing of hidden records, fields and settings, and a purge reaches the request", () => {
+  const s = open({ name: "a", collections: { jobs: { fields: { title: { type: "text" }, cost: { type: "number" }, mine: { type: "member" } } } },
+    actions: { add: { input: { title: { type: "text" } }, ask: true, steps: [{ create: "jobs", set: { title: "=input.title" } }] } },
+    roles: { clerk: { can: { jobs: { read: { fields: ["title", "mine"], where: "mine == actor.id" }, update: { fields: ["title"] } } }, journal: true } } });
+  const ann = s.member("ann", "clerk");
+  const own = s.do(owner, "create", { collection: "jobs", data: { title: "x", mine: "ann" }, reason: "opened" }).record.id;
+  s.do(owner, "create", { collection: "jobs", data: { title: "z" }, reason: "other secret" });
+  s.do(owner, "update", { collection: "jobs", id: own, data: { cost: 900 }, reason: "fee secret" });
+  s.do(owner, "update", { collection: "jobs", id: own, data: { cost: 950, title: "y" }, reason: "both secret" });
+  s.do(owner, "apply", { patch: { name: "b" }, reason: "setting secret" });
+  const seen = s.do(ann, "journal");
+  assert.deepEqual(seen.entries.map((e: Data) => [e.id, e.reason]), [[own, undefined], [own, "opened"]]);
+  assert.equal(/secret|900|950/.test(JSON.stringify([seen, s.do(ann, "history", { collection: "jobs", id: own }), s.do(ann, "catch_up")])), false);
+  assert.equal(s.do(ann, "journal", { limit: 1 }).next !== null, true, "pages go on past what is hidden");
+
+  // The owner looks as ann, and ann cannot look as the owner.
+  assert.deepEqual(s.do(banto, "journal", { as: "ann" }).entries, seen.entries);
+  assert.deepEqual(Object.keys(s.do(banto, "find", { collection: "jobs", as: "ann", fields: ["title"] }).records[0]), ["id", "title"]);
+  refuses("forbidden", () => s.do(ann, "find", { collection: "jobs", as: "owner" }));
+  refuses("unauthorized", () => s.do(banto, "find", { collection: "jobs", as: "public" }));
+  refuses("invalid", () => s.do(ann, "find", { collection: "jobs", fields: ["cost"] }));
+
+  const { asked } = s.do(banto, "add", { title: "Yamada" });
+  s.do(owner, "decide", { id: asked.id, approve: true });
+  const id = s.do(owner, "find", { collection: "jobs", where: "title == 'Yamada'" }).records[0].id;
+  s.do(owner, "delete", { collection: "jobs", id });
+  s.do(owner, "purge", { collection: "jobs", id });
+  for (const { name } of s.db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%:%'")) assert.equal(JSON.stringify(s.db.all(`SELECT * FROM "${name}"`)).includes("Yamada"), false, String(name));
 });

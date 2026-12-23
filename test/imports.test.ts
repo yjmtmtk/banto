@@ -346,3 +346,31 @@ test("a problem many rows share is listed once", async () => {
   assert.equal(problems.length, 2);
   assert.deepEqual([problems[0].line, problems[0].rows, problems[0].lines.length, problems[0].values.length], [2, 300, 10, 10]);
 });
+
+test("a trial does not refuse a row for what comes far above it in the file", async () => {
+  const s = open({ name: "a", collections: {
+    goods: { fields: { name: { type: "text", unique: true }, stock: { type: "rollup", from: "moves", via: "good", op: "sum", field: "n" } }, rules: [] },
+    moves: { fields: { good: { type: "ref", to: "goods" }, n: { type: "number" }, left: { type: "formula", expr: "1" } }, rules: [{ check: "good.stock >= 0", message: "Not enough stock" }] },
+  } });
+  const kept = new Map<string, Uint8Array>();
+  s.workspace.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
+  s.do(owner, "create", { collection: "goods", data: { name: "tea" } });
+  const go = (file: string, rows: string[], preview: boolean) => {
+    const bytes = new TextEncoder().encode(`good,n\n${rows.join("\n")}\n`);
+    if (!kept.has(file)) s.workspace.addFile(banto, { id: file, name: "a.csv", type: "text/csv", size: bytes.byteLength }, "own");
+    kept.set(file, bytes);
+    // biome-ignore lint: tests do not need the exact shape of results
+    return callAndWait(s.workspace, banto, "import_csv", { file, collection: "moves", preview }) as Promise<any>;
+  };
+  const rows = ["tea,500", ...Array.from({ length: 299 }, () => "tea,-1")];
+  const trial = await go("file_1", rows, true);
+  assert.deepEqual([trial.created, trial.problems], [300, undefined], JSON.stringify(trial));
+  assert.ok(trial.unsure.length > 0 && trial.aboutUnsure);
+  assert.equal((await go("file_1", rows, false)).created, 300);
+  assert.equal(s.do(owner, "find", { collection: "goods" }).records[0].stock, 201);
+
+  // What really does not fit stops the import, and all of it is taken back.
+  const bad = await go("file_2", ["tea,1", ...Array.from({ length: 299 }, () => "tea,-1")], false).catch((e) => e);
+  assert.match(JSON.stringify([bad, bad.message]), /Not enough stock/);
+  assert.equal(s.do(owner, "summarize", { collection: "moves" }).rows[0].count, 300);
+});

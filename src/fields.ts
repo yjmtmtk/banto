@@ -188,7 +188,7 @@ export function jsonSchema(field: Field): Record<string, unknown> {
     }
   })();
   if ("multiple" in field && field.multiple) return { type: "array", items: item, ...base };
-  return { ...item, ...(description && item.description ? { description: `${description}（${item.description}）` } : base) };
+  return { ...item, ...(description && item.description ? { description: `${description} (${item.description})` } : base) };
 }
 
 export function objectSchema(fields: Record<string, Field>): Record<string, unknown> {

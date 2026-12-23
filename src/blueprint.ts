@@ -407,7 +407,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       return true;
     } catch (e) {
       if (!(e instanceof BantoError)) throw e;
-      bad(at, e.hint ? `${e.message}（${e.hint}）` : e.message);
+      bad(at, e.hint ? `${e.message} (${e.hint})` : e.message);
       return false;
     }
   };

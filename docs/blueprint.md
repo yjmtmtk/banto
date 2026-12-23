@@ -109,6 +109,8 @@ An action means something, like cancelling a booking. If any step is refused, no
 | Repeat for each line | Add `"each": "input.lines"` and read it with `item.` A list on the record works too, `target.lines`, and one on what they refer to, such as the parts of a product: `input.product.parts` |
 | Repeat for each day | `"each": "days(input.from, input.to)"` gives `item.date` and `item.number` (from 1) for every day from the first up to, but not including, the last: the nights of a stay. For both ends, `days(input.from, add(input.to, 1, 'days'))` |
 
+- An input cannot be called `id` `version` `reason` `requestId` or `preview`, because every action takes these already, and an action cannot have the name of a standard operation, such as `find` or `update`. One step changes at most 1,000 other records.
+- After a step that deletes the record itself, `target.` is empty. Put what later steps need from it before the delete.
 - `answer`: what whoever runs it hears back, computed after the steps: `"answer": { "state": "=repair.state", "ready": "=repair.readyOn" }`. This is how visitors check something with a number they were given, without a right to read. It shows them whatever you name here, so name only that.
 
 **In `set` and `answer`, a value that starts with `=` is an expression. Anything else is the value itself.** Conditions (`check` `where` `if` `when` `ask` `expr`) are always expressions, without `=`.
@@ -155,7 +157,8 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 - A collection also takes `true` (everything) or `"read"`. `"*"` stands for everything not named.
 - `approve`: may approve requests (`true`, or an array of collection and action names). Only works for people. People, keys and changes to the blueprint are for the owner alone, whatever is written here.
 - `"free": true` in a collection with `noOverlap` lets a role ask `free_time` without reading the bookings: `"can": { "stays": { "free": true } }` for visitors who book. Only times and numbers come back.
-- `journal`: may read the journal, of the collections, records and fields they may read anyway. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
+- To check what a role shows, the owner and banto can pass `"as": "<member id>"`, or `"as": "public"` for visitors, to `describe` `find` `get` `summarize` `free_time` `history` and `journal`. The answer is what they would get.
+- `journal`: may read the journal, of the collections, records and fields they may read anyway. The reason given for a change shows only when no hidden field changed with it. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
 - A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise.
 - `owner` and `banto`, the AI that runs the workspace, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
 

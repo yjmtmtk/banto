@@ -57,6 +57,9 @@ const WHERE = "A condition, such as state == 'open' and total >= 1000";
 
 const keeper = (workspace: Workspace, actor: Actor) => ["owner", "banto"].includes(actor.role);
 const checkers = (workspace: Workspace) => active(workspace.plugins, workspace.blueprint).filter(({ plugin }) => plugin.inspect);
+/** What the owner and banto can also look at as another member would, to check what a role shows. */
+const AS_OTHERS = new Set(["describe", "find", "get", "summarize", "free_time", "history", "journal"]);
+
 const owner = (_: Workspace, actor: Actor) => actor.role === "owner" && actor.kind === "person";
 const verb = (...verbs: ("read" | "create" | "update" | "delete")[]) => (workspace: Workspace, actor: Actor) =>
   Object.keys(workspace.blueprint.collections).some((c) => verbs.some((v) => workspace.grant(actor, c, v)));
@@ -69,7 +72,7 @@ function op(
 ): Op {
   return {
     name, title, description, effect, required, open, run,
-    input: effect === "read" ? input : { ...input, ...WRITE },
+    input: effect !== "read" ? { ...input, ...WRITE } : AS_OTHERS.has(name) ? { ...input, as: text("For the owner and banto, to check a role: answers as this member would see it, or as a visitor with public") } : input,
     args: required, mcp: true, ...more,
   };
 }
@@ -151,11 +154,11 @@ export const STANDARD: Op[] = [
   op("find", "Find", "Returns the records that match. For more, pass next as cursor.", "read", {
     collection, where: text(WHERE), search: text("Words to look for in text fields"),
     sort: text("Order. - means descending, such as -createdAt,name"), limit: number("How many. 50 unless set, 500 at most"),
-    cursor: text("next from the last answer"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML"),
+    cursor: text("next from the last answer"), fields: strings("Only these fields. Everything you may read unless set"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML"),
   }, ["collection"], verb("read"), (workspace, actor, input) => workspace.find(actor, input)),
 
   op("get", "Read one record", "Returns one record.", "read",
-    { collection, id, expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML") },
+    { collection, id, fields: strings("Only these fields. Everything you may read unless set"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML") },
     ["collection", "id"], verb("read"), (workspace, actor, input) => workspace.get(actor, input)),
 
   op("summarize", "Summarize", "Returns counts, sums, averages and the like, by group. Use this instead of reading records and adding them up.", "read", {
@@ -473,6 +476,13 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
   }
   if (!TYPES.object!(input)) return fail("invalid", "The input must be an object");
   if (deeper(input, DEEP)) return fail("invalid", `The input is nested more than ${DEEP} levels deep`);
+  if ((input as Data).as !== undefined && AS_OTHERS.has(name)) {
+    // Only for those who can read everything anyway, so nobody sees more than before.
+    const { as, ...own } = input as Data;
+    if (!keeper(workspace, actor)) return fail("forbidden", "Only the owner and banto can look as someone else");
+    const other = as === "public" ? PUBLIC : workspace.member(String(as)) ?? fail("not_found", `There is no member "${String(as)}"`, "members lists them. For visitors, use public.");
+    return { ...(call(workspace, other, name, own) as Data), seenAs: { id: other.id, role: other.role } };
+  }
   assertInput(found, input as Data);
   const { reason, requestId, preview, ...rest } = input as Data;
   if (found.effect === "read") {
