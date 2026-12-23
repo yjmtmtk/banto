@@ -1,4 +1,5 @@
 import { fail } from "./errors.ts";
+import { csvStream } from "./imports.ts";
 import { newId } from "./ids.ts";
 import type { Backend } from "./http.ts";
 import type { Workspace } from "./workspace.ts";
@@ -133,6 +134,16 @@ export async function handleFiles(request: Request, url: URL, { workspace, blobs
   }
 
   if (method !== "GET" && method !== "HEAD") return null;
+  const csv = /^\/files\/csv\/([\w-]+\.[\w-]+)\/([^/]+)$/.exec(path);
+  if (csv) {
+    const { actor: as, query } = workspace.exported(csv[1]!);
+    return new Response(method === "HEAD" ? null : csvStream(workspace, as, query), {
+      headers: {
+        "Content-Type": `text/csv; charset=${String(query.encoding ?? "utf-8")}`, "Content-Disposition": `attachment; filename*=UTF-8''${csv[2]!.replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer",
+      },
+    });
+  }
   // The address of a field stays the same when its file is replaced.
   const [, one, collection, record, field] = /^\/files\/(?:([\w-]+)|([a-z][a-z0-9_]*)\/([\w-]+)\/([A-Za-z]\w*))$/.exec(path) ?? [];
   if (!one && !collection) return null;

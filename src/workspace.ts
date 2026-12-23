@@ -25,10 +25,12 @@ import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, isCondition, type Scope, scope, table, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
+import { cellText, plain } from "./csv.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
+import { assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
-import { OWN } from "./store.ts";
+import { type Blobs, type Content, OWN } from "./store.ts";
 import { buildSearch, candidates, indexRecord, searchWaits } from "./search.ts";
 import { createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, type SqlRow, type SqlValue } from "./sql.ts";
@@ -144,6 +146,46 @@ interface AskRow {
   note: string | null;
   result: unknown;
 }
+
+/** One CSV import, or one undo of it, and how far it is. */
+export interface Importing {
+  id: string;
+  at: string;
+  kind: "import" | "undo";
+  actor: Actor;
+  collection: string;
+  /** What was asked for, and what was found out about the file. */
+  input: Data;
+  reason: string | null;
+  /** checking, waiting (for a person), running, returning (taking back); then checked, misfits, done or failed. */
+  state: string;
+  total: number | null;
+  done: number;
+  counts: Counts;
+  problems: Misfit[];
+  tx: string;
+  /** The transaction an undo takes back, or the one that takes back an import that broke off. */
+  other: string | null;
+  cursor: number | null;
+  ask: string | null;
+  approver: string | null;
+  proof: Proof | null;
+  error: string | null;
+  tries: number;
+  finishedAt: string | null;
+}
+const IMPORT_TRIES = 20;
+
+const rowOf = (r: SqlRow): Row => ({
+  id: String(r.id),
+  version: Number(r.version),
+  createdAt: String(r.created_at),
+  createdBy: String(r.created_by),
+  updatedAt: String(r.updated_at),
+  updatedBy: String(r.updated_by),
+  deletedAt: r.deleted_at === null ? null : String(r.deleted_at),
+  data: JSON.parse(String(r.data)) as Data,
+});
 
 class Rollback extends Error {
   readonly tx: Tx;
@@ -408,18 +450,7 @@ export class Workspace {
 
   private raw(collection: string, id: unknown): Row | null {
     const r = this.db.all(`SELECT * FROM ${table(collection)} WHERE id = ?`, String(id))[0];
-    return r
-      ? {
-          id: String(r.id),
-          version: Number(r.version),
-          createdAt: String(r.created_at),
-          createdBy: String(r.created_by),
-          updatedAt: String(r.updated_at),
-          updatedBy: String(r.updated_by),
-          deletedAt: r.deleted_at === null ? null : String(r.deleted_at),
-          data: JSON.parse(String(r.data)) as Data,
-        }
-      : null;
+    return r ? rowOf(r) : null;
   }
 
   /** The one place that reads with permissions. Lists, single records, expanded references and the answer after a write all come through here. */
@@ -488,12 +519,11 @@ export class Workspace {
     }
   }
 
-  find(actor: Actor, input: Data) {
+  find(actor: Actor, input: Data, limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX)) {
     const { collection, where, search, expand, html } = input as {
       collection: string; where?: string; search?: string; expand?: string[]; html?: boolean;
     };
     this.need(actor, collection, "read");
-    const limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX);
     const def = this.collection(collection);
     const readable = this.readable(actor, collection);
     const sort = ((input.sort as string | undefined) ?? def.sort ?? "-createdAt")
@@ -667,7 +697,7 @@ export class Workspace {
     return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: [], asks: [], subjects: new Set(), created: new Set(), events: [], notes: [], shown: [] };
   }
 
-  private countWrite(actor: Actor, op = "") {
+  private countWrite(actor: Actor, op = "", count = 1) {
     const own = this.role(actor)?.limit;
     const agent = actor.kind === "agent";
     const limit = own ?? (actor.kind === "public" ? PUBLIC_LIMIT : agent ? (this.blueprint.agentLimit ?? AGENT_LIMIT) : undefined);
@@ -676,11 +706,16 @@ export class Workspace {
     // Changes to the blueprint count separately, so that a stopped AI can still ask for a higher limit.
     const key = `${actor.id}:${agent && op === "apply" ? "apply" : (actor.origin ?? "")}`;
     const now = this.clock().getTime();
+    if (count > 1) {
+      // A large import that does not fit must not use up what is left for others.
+      const used = Number(this.db.all("SELECT count FROM rates WHERE key = ? AND since > ?", key, now - rule.ms)[0]?.count ?? 0);
+      if (used + count > rule.count) fail("too_many", `This counts as ${count} writes, one for every ${PAGE_MAX} rows. Writes are limited to ${limit}, and ${used} are used`, "Try again later, split the file, or ask the person to raise the limit.");
+    }
     const row = this.db.all(
-      `INSERT INTO rates(key,since,count) VALUES(?1,?2,1) ON CONFLICT(key) DO UPDATE SET
-        count = CASE WHEN since <= ?2 - ?3 THEN 1 ELSE count + 1 END, since = CASE WHEN since <= ?2 - ?3 THEN ?2 ELSE since END
+      `INSERT INTO rates(key,since,count) VALUES(?1,?2,?4) ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN since <= ?2 - ?3 THEN ?4 ELSE count + ?4 END, since = CASE WHEN since <= ?2 - ?3 THEN ?2 ELSE since END
        RETURNING count, since`,
-      key, now, rule.ms,
+      key, now, rule.ms, count,
     )[0]!;
     if (Number(row.count) > rule.count) {
       const wait = Math.ceil((Number(row.since) + rule.ms - now) / 1000);
@@ -858,11 +893,14 @@ export class Workspace {
    * Values of fields removed from the blueprint are kept, just not shown.
    */
   private store(tx: Tx, collection: string, before: Row, changes: Data, look: Lookup): number {
+    return this.put(tx, collection, before.id, before, { ...before.data, ...this.cleaned(collection, changes, look) });
+  }
+
+  private cleaned(collection: string, changes: Data, look: Lookup): Data {
     const fields = Object.fromEntries(
       Object.entries(this.collection(collection).fields).map(([name, f]) => [name, name in changes ? f : ({ ...f, required: false } as Field)]),
     );
-    const clean = this.checked(fields, changes, look, "notChanged");
-    return this.put(tx, collection, before.id, before, { ...before.data, ...clean });
+    return this.checked(fields, changes, look, "notChanged");
   }
 
   /**
@@ -1316,8 +1354,9 @@ export class Workspace {
   private wordsFor(changes: Data[]) {
     const words: Record<string, { label: string; fields: Record<string, { label: string; type: string; labels?: Record<string, string> }> }> = {};
     for (const c of changes) {
-      const def = this.blueprint.collections[String(c.collection)];
-      if (def) words[String(c.collection)] = { label: def.label ?? String(c.collection), fields: Object.fromEntries(Object.entries(def.fields).map(([n, f]) => [n, { label: f.label ?? n, type: f.type, ...(f.type === "select" && f.labels ? { labels: f.labels } : {}) }])) };
+      const name = String(c.collection ?? (c.imported as Data | undefined)?.collection);
+      const def = this.blueprint.collections[name];
+      if (def) words[name] = { label: def.label ?? String(c.collection), fields: Object.fromEntries(Object.entries(def.fields).map(([n, f]) => [n, { label: f.label ?? n, type: f.type, ...(f.type === "select" && f.labels ? { labels: f.labels } : {}) }])) };
     }
     return words;
   }
@@ -1526,7 +1565,9 @@ export class Workspace {
       case "release":
         return input.at ? this.schedule(tx, input, (mark) => ask.preview.some((p) => (p.scheduled as Data | undefined)?.mark === mark)) : this.carryOut(tx, String(input.id));
       case "undo":
-        return this.revert(tx, input.tx as string);
+        return this.revert(tx, input.tx as string, input.leaveChanged === true);
+      case "import_csv":
+        return this.approvedImport(tx, String(input.import));
       case "purge":
         return this.erase(tx, collection, input.id as string);
       case "delete_file":
@@ -1646,7 +1687,8 @@ export class Workspace {
     const seq = last ? Number(last.seq) : Number(this.db.all("SELECT seq n FROM journal WHERE at < ? ORDER BY seq DESC LIMIT 1", from)[0]?.n ?? 0);
     const end = Number(this.db.all("SELECT max(seq) n FROM journal")[0]?.n ?? 0);
     const rows = this.db.all(
-      `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session') ORDER BY seq DESC LIMIT ${PAGE_MAX}`, seq, end, work);
+      `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session')
+        AND tx NOT IN (SELECT tx FROM imports UNION SELECT other FROM imports WHERE other IS NOT NULL) ORDER BY seq DESC LIMIT ${PAGE_MAX}`, seq, end, work);
     const keeper = this.runsWorkspace(actor);
     const lines = new Map<string, Data & { records?: Data[]; count?: number }>();
     let setup = false;
@@ -1674,6 +1716,13 @@ export class Workspace {
         if (line.records!.length < 3) line.records!.push({ id: r.record, ...(name ? { title: name } : {}), ...(!b ? { new: true } : !a ? { deleted: true } : { fields }) });
       }
       lines.set(key, line);
+    }
+    // An import may have written a hundred thousand records. It is one line.
+    for (const r of this.db.all("SELECT * FROM imports WHERE finished_at > ? AND state = 'done' AND json_extract(actor,'$.work') IS NOT ? ORDER BY finished_at DESC LIMIT 20", from, work)) {
+      const job = this.readImport(r);
+      const grant = this.blueprint.collections[job.collection] ? this.grant(actor, job.collection, "read") : null;
+      if (!grant || grant.where) continue;
+      lines.set(job.id, { at: job.finishedAt, by: job.actor.id, ...(job.actor.app ? { via: job.actor.app } : {}), op: job.kind === "undo" ? "undo" : "import_csv", ...(job.reason && keeper ? { reason: job.reason } : {}), collection: job.collection, records: [], count: job.counts.created + job.counts.updated });
     }
     const all = [...lines.values()].map(({ count, ...line }) => ({ ...line, ...(count && count > line.records!.length ? { count } : {}) }));
     const decided = this.db.all("SELECT id FROM asks WHERE decided_at > ? AND json_extract(actor,'$.connection') = ? AND proof IS NOT 'chat' ORDER BY id DESC LIMIT 5", from, connection)
@@ -1803,11 +1852,13 @@ export class Workspace {
       if (!first || (!own && !this.runsWorkspace(actor))) return fail("not_found", `There is no transaction "${id}"`);
       // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
       if (!this.isOwner(actor) && first.approver) tx.asks.push("undoing what a person approved");
-      return this.revert(tx, id);
+      return this.revert(tx, id, input.leaveChanged === true);
     });
   }
 
-  private revert(tx: Tx, id: string): Data {
+  private revert(tx: Tx, id: string, leave = false): Data {
+    const imported = this.db.all("SELECT * FROM imports WHERE tx = ?", id)[0];
+    if (imported) return this.returnImport(tx, imported, leave);
     const rows = this.db.all("SELECT * FROM journal WHERE tx = ? ORDER BY seq", id);
     if (!rows.length) return fail("not_found", `There is no transaction "${id}"`);
     if (rows.some((r) => !r.collection))
@@ -2964,10 +3015,17 @@ export class Workspace {
   unproven: string | null = null;
 
   /** Says where files go. The workspace itself never talks to a store. */
-  useStores({ blobs, others = [], problem }: { blobs: { name: string; check?: unknown } | null; others?: { name: string }[]; problem?: string }) {
+  useStores({ blobs, others = [], problem }: { blobs: Blobs | null; others?: Blobs[]; problem?: string }) {
+    this.places = [blobs, ...others].filter((b) => b !== null);
     this.stores = [blobs, ...others].filter((b) => b !== null).map((b) => b.name);
     this.storeProblem = problem ?? null;
     this.unproven = blobs?.check && this.db.all("SELECT value FROM meta WHERE key = 'files_store'")[0]?.value !== blobs.name ? blobs.name : null;
+  }
+  /** Where the contents of files are, for work that reads them. */
+  places: Blobs[] = [];
+  async content({ id, store }: { id: string; store: string }): Promise<Content> {
+    const body = await this.places.find((p) => p.name === store)?.get(id);
+    return body ?? fail("not_found", "The content of the file is missing");
   }
   proven(name: string) {
     this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('files_store',?)", name);
@@ -3135,6 +3193,9 @@ export class Workspace {
     this.db.all("DELETE FROM rates WHERE since < ?", now.getTime() - 86_400_000);
     this.db.all("DELETE FROM notes WHERE done_at < ?1 OR (text IS NULL AND held_until < ?1)", old);
     this.db.all("DELETE FROM prepared WHERE done_at < ?", old);
+    // What did not fit was shown with its content, and nobody needs that for long.
+    this.db.all("UPDATE imports SET problems = '[]' WHERE finished_at < ? AND problems != '[]'", new Date(now.getTime() - 7 * 86_400_000).toISOString());
+    this.db.all("DELETE FROM imports WHERE state != 'done' AND at < ?", old);
     this.db.all("DELETE FROM seen WHERE at < ?", new Date(now.getTime() - 90 * 86_400_000).toISOString());
     this.sweepFiles(now);
   }
@@ -3146,13 +3207,481 @@ export class Workspace {
   /** When a tick or a delivery is next needed. On Cloudflare the workspace wakes itself then. */
   nextWake(): number | null {
     const row = this.db.all(
-      "SELECT min(at) at FROM (SELECT min(next_at) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(release_at) FROM prepared WHERE done_at IS NULL)",
+      "SELECT min(at) at FROM (SELECT min(next_at) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(release_at) FROM prepared WHERE done_at IS NULL UNION ALL SELECT min(next_at) FROM imports WHERE next_at IS NOT NULL)",
     )[0];
     const due = this.db.all("SELECT min(due_at) at FROM files WHERE gone = 0")[0]?.at;
     const parts = this.db.all("SELECT min(at) at FROM uploads WHERE kind != 'move'")[0]?.at;
     const files = this.goneFiles().length > 0 || this.misplaced() !== null || this.unproven !== null;
     const times = [...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(files ? [Math.max(this.clock().getTime(), this.filesMeta?.until ?? 0)] : []), ...(parts ? [Date.parse(String(parts)) + UPLOAD_MS + 1000] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...(due ? [Date.parse(String(due)) + 1000] : [])];
     return times.length ? Math.min(...times) : null;
+  }
+
+  // ---- CSV ----
+
+  private readImport(r: SqlRow): Importing {
+    const json = (v: SqlValue | undefined) => JSON.parse(String(v));
+    return {
+      id: String(r.id), at: String(r.at), kind: r.kind as Importing["kind"], actor: json(r.actor), collection: String(r.collection), input: json(r.input),
+      reason: r.reason as string | null, state: String(r.state), total: r.total === null ? null : Number(r.total), done: Number(r.done), counts: json(r.counts), problems: json(r.problems),
+      tx: String(r.tx), other: r.other as string | null, cursor: r.cursor === null ? null : Number(r.cursor), ask: r.ask as string | null, approver: r.approver as string | null, proof: r.proof as Proof | null,
+      error: r.error as string | null, tries: Number(r.tries), finishedAt: r.finished_at as string | null,
+    };
+  }
+
+  private importing(id: string): Importing {
+    const row = this.db.all("SELECT * FROM imports WHERE id = ?", id)[0];
+    return row ? this.readImport(row) : fail("not_found", `There is no import "${id}"`);
+  }
+
+  /** What is due next. next_at is empty for what is finished or waits for a person. */
+  nextImport(): Importing | null {
+    const row = this.db.all("SELECT * FROM imports WHERE next_at <= ? ORDER BY next_at LIMIT 1", this.clock().toISOString())[0];
+    return row ? this.readImport(row) : null;
+  }
+
+  private setImport(id: string, values: Record<string, SqlValue | object>) {
+    const names = Object.keys(values);
+    this.db.all(`UPDATE imports SET ${names.map((n) => `${n} = ?`).join(", ")} WHERE id = ?`, ...names.map((n) => (values[n] !== null && typeof values[n] === "object" ? JSON.stringify(values[n]) : (values[n] as SqlValue))), id);
+  }
+
+  private closeImport(id: string, state: string, more: Record<string, SqlValue | object> = {}) {
+    this.setImport(id, { state, next_at: null, finished_at: this.clock().toISOString(), ...more });
+  }
+
+  private addImport(tx: Tx, kind: Importing["kind"], collection: string, input: Data, state: string, more: Record<string, SqlValue> = {}): string {
+    const { origin: _, ...who } = tx.actor;
+    const id = newId("imp", tx.now.getTime());
+    const at = tx.now.toISOString();
+    this.db.all(
+      "INSERT INTO imports(id,at,kind,actor,collection,input,reason,state,counts,problems,tx,next_at) VALUES(?,?,?,?,?,?,?,?,?,'[]',?,?)",
+      id, at, kind, JSON.stringify({ ...who, work: workOf(tx.actor) }), collection, JSON.stringify(input), tx.reason, state, JSON.stringify({ created: 0, updated: 0, same: 0, misfits: 0 }), tx.id, at);
+    this.setImport(id, more.approver === undefined ? { ...more, approver: tx.approver, proof: tx.proof ?? null } : more);
+    this.wake?.();
+    return id;
+  }
+  /** Set where nothing looks for work by itself, so that an import goes on even if whoever began it hangs up. */
+  wake?: () => void;
+
+  /** Whether they may import into it at all. Every row is checked again when it is written. */
+  assertImport(actor: Actor, collection: string, key?: string, create = true) {
+    if (!key || create) this.need(actor, collection, "create");
+    if (key) this.need(actor, collection, "update");
+    this.collection(collection);
+  }
+
+  /** Puts an import in line. The rows are read outside of any transaction, because reading a file takes time. */
+  importCsv(actor: Actor, input: Data, options: WriteOptions): Data {
+    const { collection, columns, key, data } = input as { collection: string; columns?: Data; key?: string; data?: Data };
+    assertShape(input);
+    this.assertImport(actor, collection, key, input.create !== false);
+    const { fields } = this.collection(collection);
+    if (key !== undefined && key !== "id" && !(Object.hasOwn(fields, key) && fields[key]!.unique))
+      fail("invalid", `key must be id or a field with unique: true${Object.hasOwn(fields, key) ? `, and ${key} is not unique` : ""}`, `You can use: ${["id", ...Object.entries(fields).filter(([, f]) => f.unique).map(([n]) => n)].join(", ")}`);
+    if (columns && key && !Object.values(columns).includes(key)) fail("invalid", `No column goes to the key ${key}`);
+    const { name } = this.file(actor, String(input.file));
+    const preview = options.preview === true;
+    const { preview: _, requestId, ...rest } = options;
+    // A trial leaves nothing behind that a second call with the same mark could mistake for the real one.
+    return this.write(actor, "import_csv", input, preview || !requestId ? rest : { ...rest, requestId }, (tx) => {
+      if (data) this.checked(Object.fromEntries(Object.keys(data).filter((n) => Object.hasOwn(fields, n)).map((n) => [n, fields[n]!])), data, this.lookup(actor), "badInput");
+      return { import: this.addImport(tx, "import", collection, { ...input, name, ...(preview ? { preview } : {}) }, "checking") };
+    });
+  }
+
+  importer(job: Importing): Actor {
+    return this.asNow(job.actor) ?? fail("refused", "The one who asked is no longer a member of this workspace");
+  }
+
+  /** Counted and understood. From here on only rows can be wrong. */
+  beginImport(id: string, actor: Actor, targets: Target[], found: { total: number } & Data) {
+    const { total, ...more } = found;
+    const { collection, input } = this.importing(id);
+    const given = [...targets.map((t) => t.name).filter((n) => n !== "id"), ...Object.keys((input.data as Data | undefined) ?? {})];
+    const { key } = input as { key?: string };
+    if (targets.some((t) => t.name === "id") && key !== "id") fail("invalid", "Records get their id here. A column of ids only works with key: id, to change records that exist", "Leave it out of columns.");
+    if (key && !targets.some((t) => t.name === key)) fail("invalid", `No column goes to the key ${key}`);
+    const fields = this.collection(collection).fields;
+    for (const name of given) if (Object.hasOwn(fields, name) && isComputed(fields[name]!)) fail("invalid", `${name} is computed and cannot be imported`, "Leave it out of columns.");
+    for (const verb of [...(!key || input.create !== false ? ["create" as const] : []), ...(key ? ["update" as const] : [])])
+      this.writable(actor, collection, this.need(actor, collection, verb), Object.fromEntries(given.map((n) => [n, null])));
+    if (!key || input.create !== false) {
+      const missing = Object.entries(fields).filter(([n, f]) => f.required && f.default === undefined && !given.includes(n)).map(([n]) => n);
+      if (missing.length && !key) fail("invalid", `Every new record needs ${missing.join(", ")}, and no column goes there`, "Add it to columns, or give every row the same value with data.");
+    }
+    this.setImport(id, { total, input: { ...input, ...more } });
+  }
+
+  importProgress(id: string, done: number) {
+    this.setImport(id, { done });
+  }
+
+  /** The unique field people know a record by, for a reference in a file. null when there is none they can read. */
+  handle(actor: Actor, collection: string): string | null {
+    const readable = this.readable(actor, collection);
+    return Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([n, f]) => f.unique && f.type === "text" && readable.has(n))?.[0] ?? null;
+  }
+
+  /** A field that can find one record among many. Without unique: true there is no index, so only in a small collection. */
+  findable(actor: Actor, collection: string, name: string): Field {
+    const { fields } = this.collection(collection);
+    const field = Object.hasOwn(fields, name) && this.readable(actor, collection).has(name) ? fields[name]! : fail("invalid", `There is no field "${name}" in ${collection}`);
+    if (isComputed(field) || !["text", "number", "date", "select"].includes(field.type)) fail("invalid", `${collection}.${name} cannot find a record`, "Use a text, number, date or select field.");
+    if (!field.unique && this.db.all(`SELECT 1 FROM ${table(collection)} LIMIT 1 OFFSET 10000`).length) fail("invalid", `${collection} is too large to look through ${name}, which is not unique`, "Give the field unique: true, or use another one.");
+    return field;
+  }
+
+  /** Looks up everything a batch refers to with one query for each column, whatever the number of rows. */
+  private findRefs(actor: Actor, targets: Target[], rows: ImportRow[], known: Memory["refs"]) {
+    for (const { name, heading, field, via } of targets) {
+      if (!via) continue;
+      const many = !!field && "multiple" in field && field.multiple;
+      const as = (v: unknown) => `${name}:${JSON.stringify(v)}`;
+      const wanted = [...new Set(rows.flatMap((r) => (r.refs[name] ?? []).filter((v) => !known.has(as(v)))))];
+      if (wanted.length) {
+        for (const v of wanted) known.set(as(v), null);
+        const met = new Set<string>();
+        for (const found of this.select(actor, via.collection, (p, s) => ({ where: `${compile(via.name, s)} IN (SELECT value FROM ${p.each(wanted)})` }))) {
+          const at = as(found[via.name]);
+          known.set(at, met.has(at) ? "" : found.id);
+          met.add(at);
+        }
+      }
+      for (const row of rows) {
+        const values = row.refs[name];
+        if (!values) continue;
+        const ids = values.map((v) => {
+          const id = known.get(as(v));
+          if (!id) row.problems.push({ line: row.line, column: heading, value: String(v).slice(0, 60), problem: id === "" ? `is the ${via.name} of several records in ${via.collection}` : `is not the ${via.name} of any record in ${via.collection}` });
+          return id;
+        });
+        row.data[name] = many ? ids : ids[0];
+      }
+    }
+  }
+
+  /**
+   * Tries or writes one batch. done is null for a trial, which is always taken back.
+   * A batch goes in as one. Only when something in it is refused, it goes row by row to find out which.
+   */
+  importRows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[]; go: boolean } {
+    const { collection, input } = job;
+    const def = this.collection(collection);
+    const { key, create = true, clear = false } = input as { key?: string; create?: boolean; clear?: boolean };
+    const constants = (input.data as Data | undefined) ?? {};
+    const headings = new Map(targets.map((t) => [t.name, t.heading]));
+    const creates = this.grant(actor, collection, "create");
+    this.findRefs(actor, targets, rows, memory.refs);
+    const found = new Map<unknown, Row>();
+    if (key) {
+      const keys = rows.map((r) => r.key).filter((k) => k !== undefined) as SqlValue[];
+      for (const r of this.db.all(`SELECT r.* FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${key === "id" ? "r.id" : column("r", key)} IN (SELECT value FROM json_each(?))`, JSON.stringify(keys))) {
+        const row = rowOf(r);
+        found.set(key === "id" ? row.id : row.data[key], row);
+      }
+    }
+    const grant = key ? this.need(actor, collection, "update") : {};
+    const uniques = done === null ? [...Object.entries(def.fields).filter(([, f]) => f.unique).map(([n]) => [n]), ...(def.unique ?? []).flatMap((u) => (Array.isArray(u) ? [u] : u.where ? [] : [u.fields]))] : [];
+
+    const one = (tx: Tx, row: ImportRow, look: Lookup): "created" | "updated" | "same" => {
+      const old = key ? found.get(row.key) : undefined;
+      if (key && row.key === undefined) return fail("invalid", `${headings.get(key)} is empty, and it is the key`);
+      if (!old) {
+        if (key === "id") return fail("not_found", `There is no "${String(row.key)}" in ${collection}`);
+        if (key && (!create || !creates)) return fail("not_found", `There is no record with this ${headings.get(key)}`);
+        this.createOne(tx, collection, { ...constants, ...row.data }, look);
+        return "created";
+      }
+      if (grant.where) {
+        const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" }, vars: { actor: actorVar(actor) } });
+        if (this.evaluate([grant.where], make, { collection, id: old.id })[0] !== 1) return fail("forbidden", `You may not change the record with this ${headings.get(key!)}`);
+      }
+      const clean = this.cleaned(collection, { ...constants, ...row.data, ...(clear ? Object.fromEntries(row.blank.map((n) => [n, null])) : {}) }, look);
+      // A file shows less than the record holds, such as seconds and spaces. What reads the same in a file is no change.
+      const changed = Object.entries(clean).filter(([n, v]) => canonical(v ?? null) !== canonical(old.data[n] ?? null) && plain(cellText(def.fields[n], v, this.zone)) !== plain(cellText(def.fields[n], old.data[n], this.zone)));
+      if (!changed.length) return "same";
+      this.put(tx, collection, old.id, old, { ...old.data, ...Object.fromEntries(changed) });
+      this.enforce(tx, collection, old.id, "update", grant);
+      return "updated";
+    };
+
+    const problems = rows.flatMap((r) => r.problems);
+    const good = rows.filter((r) => !r.problems.length);
+    const attempt = (careful: boolean) => {
+      const tx: Tx = { ...this.begin(actor, "import_csv", job.reason, job.approver), id: job.tx, ...(job.proof ? { proof: job.proof } : {}) };
+      const look = this.lookup(actor);
+      const counts: Counts = { created: 0, updated: 0, same: 0, misfits: 0 };
+      const misfits: Misfit[] = [];
+      const met: [string, number][] = [];
+      const fresh = (part: Tx, line: number) => {
+        for (const { after } of part.entries)
+          for (const names of after ? uniques : []) {
+            const values = names.map((n) => after![n] ?? null);
+            if (values.some((v) => v === null || v === "")) continue;
+            const mark = JSON.stringify([names, values]);
+            const before = memory.seen.get(mark);
+            if (before !== undefined) fail("refused", `The same ${names.map((n) => headings.get(n) ?? n).join(" and ")} is on line ${before}, and it must be unique`);
+            met.push([mark, line]);
+          }
+      };
+      for (const row of good) {
+        const part: Tx = { ...tx, entries: [], events: [], created: new Set() };
+        const count = met.length;
+        try {
+          const kind = careful
+            ? this.db.tx(() => {
+                const kind = one(part, row, look);
+                fresh(part, row.line);
+                this.settle(part);
+                return kind;
+              })
+            : one(part, row, look);
+          if (!careful) fresh(part, row.line);
+          counts[kind]++;
+          tx.entries.push(...part.entries);
+          tx.events.push(...part.events);
+        } catch (e) {
+          if (!careful || !(e instanceof BantoError)) throw e;
+          met.length = count;
+          misfits.push(...this.misfit(e, row, headings));
+          counts.misfits++;
+        }
+      }
+      if (!careful) this.settle(tx);
+      return { tx, counts, misfits, met };
+    };
+    const trial = done === null;
+    const run = (slow: boolean): ReturnType<typeof attempt> => {
+      let out!: ReturnType<typeof attempt>;
+      try {
+        this.db.tx(() => {
+          out = attempt(slow);
+          if (trial) throw new Undone();
+          const { tx, counts } = out;
+          if (tx.asks.length) fail("conflict", "The data changed after the trial, and now a person has to approve this");
+          counts.misfits += rows.length - good.length;
+          if (counts.misfits && !input.skip) throw new Undone();
+          if (!input.hooks) tx.events = [];
+          this.commit(tx);
+          const before = this.importing(job.id).counts;
+          this.setImport(job.id, { done, tries: 0, counts: Object.fromEntries(Object.entries(before).map(([n, v]) => [n, v + counts[n as keyof Counts]])) });
+        });
+      } catch (e) {
+        this.forget();
+        if (!(e instanceof Undone)) throw e;
+      }
+      return out;
+    };
+    const { tx, counts, misfits, met } = this.orSlowly(run);
+    if (trial) counts.misfits += rows.length - good.length;
+    for (const [mark, line] of met) memory.seen.set(mark, line);
+    const all = [...problems, ...misfits].sort((a, b) => a.line - b.line);
+    const go = trial || !counts.misfits || !!input.skip;
+    if (!go) this.breakImport(job.id, `Line ${all[0]!.line} no longer fits, though it did in the trial: ${all[0]!.problem}`);
+    return { counts, problems: all, asks: tx.asks, shown: trial ? this.previewOf({ ...tx, entries: tx.entries.slice(0, 5) }) : [], go };
+  }
+
+  /** All at once, or one by one when something is refused. */
+  private orSlowly<T>(run: (slow: boolean) => T): T {
+    try {
+      return run(false);
+    } catch (e) {
+      if (!(e instanceof BantoError) || e.code === "internal") throw e;
+      return run(true);
+    }
+  }
+
+  /** What a refusal says about one line, with the headings of the file instead of the names of the fields. */
+  private misfit(e: BantoError, row: ImportRow, headings: Map<string, string>): Misfit[] {
+    const details = Array.isArray(e.details) ? (e.details as { field?: string; message?: string }[]).filter((d) => d?.field && d.message) : [];
+    if (!details.length) return [{ line: row.line, problem: e.message }];
+    return details.map(({ field, message }) => {
+      const name = field!.replace(/[[.].*$/, "");
+      const value = row.data[name];
+      return { line: row.line, column: headings.get(name) ?? name, ...(value === undefined || value === null ? {} : { value: String(value).slice(0, 60) }), problem: message! };
+    });
+  }
+
+  /** The trial is over. Decides whether anything is written, and whether a person has to say yes first. */
+  triedImport(id: string, { counts, problems, asks, shown }: { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[] }, stopped: boolean) {
+    const job = this.importing(id);
+    const { input } = job;
+    const actor = this.importer(job);
+    if (counts.misfits && !input.skip) return this.closeImport(id, "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
+    if (input.preview) return this.closeImport(id, "checked", { counts, problems, input: { ...input, ...(asks.length ? { asks } : {}) } });
+    if (job.approver && canonical(input.tried) !== canonical(counts)) return this.closeImport(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
+    if (!counts.created && !counts.updated) return this.closeImport(id, "done", { counts, problems });
+    this.db.tx(() => {
+      if (asks.length && !job.approver) {
+        const { columns, key, data, file, name } = input;
+        const { asked } = this.write(actor, "import_csv", { import: id, file, collection: job.collection, columns, key, data }, job.reason ? { reason: job.reason } : {}, (tx) => {
+          tx.asks.push(...asks);
+          tx.subjects.add(job.collection);
+          tx.shown.push({ imported: { file: name, collection: job.collection, ...counts } }, ...shown);
+          return {};
+        }) as { asked: { id: string } };
+        return this.setImport(id, { state: "waiting", next_at: null, ask: asked.id, counts, problems, input: { ...input, tried: counts } });
+      }
+      // The call itself was the first.
+      const writes = Math.ceil(job.total! / PAGE_MAX) - 1;
+      if (writes && !job.approver) this.countWrite(actor, "import_csv", writes);
+      this.setImport(id, { state: "running", done: 0, problems, input: { ...input, tried: counts }, counts: { created: 0, updated: 0, same: 0, misfits: 0 } });
+    });
+  }
+
+  private approvedImport(tx: Tx, id: string): Data {
+    const job = this.importing(id);
+    if (job.state !== "waiting") return fail("conflict", "This import is no longer waiting");
+    this.setImport(id, { state: "checking", done: 0, approver: tx.approver, proof: tx.proof ?? null, next_at: tx.now.toISOString() });
+    this.wake?.();
+    tx.id = job.tx;
+    return { import: id, message: "It runs now. Call import_status to hear how it ends." };
+  }
+
+  endImport(id: string) {
+    this.closeImport(id, "done");
+  }
+
+  /** Stops, and takes back what was already written. */
+  private breakImport(id: string, error: string) {
+    const { done } = this.importing(id);
+    if (!done) return this.closeImport(id, "failed", { error });
+    this.setImport(id, { state: "returning", error, other: newId("tx", this.clock().getTime()), next_at: this.clock().toISOString() });
+  }
+
+  /** A refusal ends an import. Anything else, such as a store that does not answer, is tried again for a while. */
+  troubledImport(id: string, e: unknown) {
+    this.forget();
+    const { state, tries } = this.importing(id);
+    const refused = e instanceof BantoError && e.code !== "internal";
+    const error = refused ? [e.message, e.hint].filter(Boolean).join(". ") : "Something went wrong inside Banto";
+    if (!refused && tries < IMPORT_TRIES) return this.setImport(id, { tries: tries + 1, next_at: new Date(this.clock().getTime() + Math.min(60, 2 ** tries) * 1000).toISOString() });
+    if (state === "running") this.breakImport(id, error);
+    else this.closeImport(id, "failed", { error });
+  }
+
+  /** Undoing an import takes as long as the import, so it goes the same way, a batch at a time. */
+  private returnImport(tx: Tx, row: SqlRow, leave: boolean): Data {
+    const job = this.readImport(row);
+    if (job.state !== "done") return fail("conflict", "This import has not ended yet", "Wait for it with import_status, then undo it.");
+    if (!this.blueprint.collections[job.collection]) return fail("refused", `The blueprint no longer has the collection "${job.collection}"`);
+    const total = Number(this.db.all("SELECT count(*) n FROM journal WHERE tx = ?", job.tx)[0]!.n);
+    if (!total) return fail("not_found", "This import changed nothing");
+    const changed = Number(this.db.all(`SELECT count(*) n FROM journal j JOIN ${table(job.collection)} r ON r.id = j.record WHERE j.tx = ? AND r.version != j.version`, job.tx)[0]!.n);
+    if (changed === total) return fail("conflict", "Every record has changed since, or it was undone already");
+    if (changed && !leave) return fail("conflict", `${changed} of ${total} records have changed since`, "Undo the newer transactions first, or pass leaveChanged: true to take back all the others.");
+    tx.subjects.add(job.collection);
+    tx.shown.push({ imported: { file: job.input.name, collection: job.collection, returned: total - changed } });
+    return { import: this.addImport(tx, "undo", job.collection, { name: job.input.name }, "returning", { other: job.tx, total }) };
+  }
+
+  /** Takes back one batch, the newest first. true while there is more. What others have used or changed since stays, and is listed. */
+  takeBackImport(id: string): boolean {
+    const job = this.importing(id);
+    if (job.state !== "returning") return false;
+    const undo = job.kind === "undo";
+    const [from, as] = undo ? [job.other!, job.tx] : [job.tx, job.other!];
+    const rows = this.db.all("SELECT * FROM journal WHERE tx = ? AND seq < ? ORDER BY seq DESC LIMIT 200", from, job.cursor ?? Number.MAX_SAFE_INTEGER);
+    if (!rows.length) {
+      this.closeImport(id, undo ? "done" : "failed");
+      return false;
+    }
+    const actor = this.importer(job);
+    this.orSlowly((slow) => this.db.tx(() => {
+      const tx: Tx = { ...this.begin(actor, "undo", undo ? job.reason : "The import broke off", job.approver), id: as, ...(job.proof ? { proof: job.proof } : {}) };
+      const left: Misfit[] = [];
+      const back = (part: Tx, r: SqlRow) => {
+        const collection = String(r.collection);
+        const row = this.raw(collection, r.record!);
+        if (!row || row.version !== r.version) return fail("conflict", "It has changed since");
+        this.put(part, collection, row.id, row, r.before ? this.restorable(collection, JSON.parse(String(r.before)) as Data, []) : null);
+      };
+      for (const r of rows) {
+        if (!slow) {
+          back(tx, r);
+          continue;
+        }
+        const part: Tx = { ...tx, entries: [], events: [], created: new Set() };
+        try {
+          this.db.tx(() => {
+            back(part, r);
+            this.settle(part);
+          });
+          tx.entries.push(...part.entries);
+        } catch (e) {
+          if (!(e instanceof BantoError)) throw e;
+          left.push({ line: 0, record: String(r.record), problem: e.message });
+        }
+      }
+      if (!slow) this.settle(tx);
+      tx.events = [];
+      this.commit(tx);
+      const { counts, problems } = job;
+      this.setImport(id, {
+        cursor: Number(rows.at(-1)!.seq), done: undo ? job.done + rows.length : job.done, tries: 0,
+        ...(undo ? { counts: { ...counts, updated: counts.updated + tx.entries.length, misfits: counts.misfits + left.length } } : {}), problems: [...problems, ...left].slice(0, 100),
+      });
+    }));
+    return true;
+  }
+
+  /** How far it is, and what became of it. unfinished is true while it goes on by itself. */
+  importStatus(actor: Actor, id: string): Data & { unfinished: boolean } {
+    const job = this.importing(id);
+    if (job.actor.id !== actor.id && !this.runsWorkspace(actor)) return fail("not_found", `There is no import "${id}"`);
+    const { state, counts, input, total, done, error, problems, collection, kind } = job;
+    const ask = state === "waiting" ? this.readAsk(job.ask!) : null;
+    const base = { import: id, collection, ...(input.name ? { file: input.name } : {}) };
+    const unfinished = ["checking", "running", "returning"].includes(state);
+    if (kind === "undo") {
+      const { updated: returned, misfits: left } = counts;
+      return { ...base, unfinished, state: unfinished ? "undoing" : state, undone: job.other, records: returned, ...(unfinished ? { of: total } : {}), ...(left ? { left, problems: problems.map(({ line: _, ...p }) => p) } : {}), ...(state === "done" ? { tx: job.tx } : {}), ...(error ? { because: error } : {}) };
+    }
+    const seen = {
+      ...(state === "checking" ? {} : { created: counts.created, updated: counts.updated, ...(counts.same ? { unchanged: counts.same } : {}), ...(counts.misfits ? { misfits: counts.misfits } : {}) }),
+      ...(problems.length ? { problems } : {}),
+      ...((input.ignored as string[] | undefined)?.length ? { ignoredColumns: input.ignored } : {}),
+      ...(input.used ? { columns: input.used } : {}),
+    };
+    if (unfinished) return { ...base, unfinished, state: state === "returning" ? "taking back" : state, rows: total, done, ...(error ? { because: error } : {}) };
+    if (ask?.state === "waiting") return { ...base, unfinished, state, asked: { id: ask.id, why: ask.why }, ...seen, message: "Every row was tried and nothing has changed yet. This waits for a person to approve it, and then runs." };
+    if (ask) return { ...base, unfinished, state: ask.state, ...(ask.note ? { note: ask.note } : {}), message: "Nothing changed." };
+    if (state === "failed") return { ...base, unfinished, state, because: error, ...(problems.length ? { problems } : {}), message: "Nothing is left of it." };
+    if (state === "misfits") return { ...base, unfinished, state, rows: total, misfits: counts.misfits, ...(error ? { stopped: error } : {}), ...seen, message: "Nothing was saved. Correct the file, columns or the settings and try again, or pass skip: true to bring in the rows that fit." };
+    if (state === "checked") return { ...base, unfinished, preview: true, rows: total, ...seen, ...(input.asks ? { needsApproval: input.asks } : {}), message: "Nothing has changed. This is what it would do." };
+    return { ...base, unfinished, state, rows: total, ...seen, ...(counts.created + counts.updated ? { tx: job.tx } : {}) };
+  }
+
+  /** A link to a file made at the moment it is opened, with what the caller may read then. */
+  exportCsv(actor: Actor, input: Data): Data {
+    assertShape(input);
+    const { collection, columns, where, search, sort, encoding } = input as Record<string, unknown> & { collection: string };
+    this.need(actor, collection, "read");
+    const names = exportColumns(this, actor, collection, columns);
+    const query = { collection, columns: Object.fromEntries(names.map((c) => [c.heading, c.via ? `${c.name}.${c.via.name}` : c.name])), ...(where ? { where } : {}), ...(search ? { search } : {}), ...(sort ? { sort } : {}), ...(encoding ? { encoding } : {}) };
+    // Mistakes in the conditions show now, to the AI, and not to the person who opens the link.
+    this.find(actor, query, 1);
+    const rows = search ? undefined : (this.summarize(actor, { collection, ...(where ? { where } : {}) }).rows[0]?.count as number);
+    const minutes = 15;
+    const { id, name, role, kind } = actor;
+    const body = Buffer.from(JSON.stringify({ who: { id, name, role, kind }, query, until: this.clock().getTime() + minutes * 60_000 })).toString("base64url");
+    if (body.length > 12_000) fail("too_large", "The columns and conditions are too long for a link", "Use fewer columns or shorter headings.");
+    const file = `${(this.collection(collection).label ?? collection).replace(/[\\/:*?"<>|\s]+/g, "-")}-${localDate(this.clock(), this.zone)}.csv`;
+    return { ...(rows === undefined ? {} : { rows }), headings: names.map((c) => c.heading), path: `/files/csv/${body}.${this.exportSign(body)}/${encodeURIComponent(file)}`, minutes };
+  }
+
+  private exportSign = (body: string) => createHmac("sha256", this.hookSecret).update(`csv:${body}`).digest("base64url");
+
+  /** Reads a link to a CSV file. Whoever made it must still be a member, and gets what they may read now. */
+  exported(token: string): { actor: Actor; query: Data } {
+    const [body = "", sign = ""] = token.split(".");
+    const [right, given] = [Buffer.from(this.exportSign(body)), Buffer.from(sign)];
+    const signed = right.length === given.length && timingSafeEqual(right, given) ? (JSON.parse(Buffer.from(body, "base64url").toString()) as { who: Actor; query: Data; until: number }) : null;
+    const actor = signed && signed.until > this.clock().getTime() ? this.asNow(signed.who) : null;
+    return actor ? { actor, query: signed!.query } : failTo("linkEnded", "not_found", "This link no longer works");
+  }
+
+  exportPage(actor: Actor, query: Data) {
+    return this.find(actor, query, EXPORT_PAGE);
   }
 
   // ---- Moving ----

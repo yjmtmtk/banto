@@ -27,6 +27,7 @@ const { records, next } = await banto("find", { collection: "news" });
 - **Writing.** `create` takes `data`, or up to 500 `records`. `update` takes `id` and `data`, or `records` of `{ id, data }`. A call happens completely or not at all. `"preview": true` shows the outcome without changing anything.
 - **Sending again.** After a timeout, send the same call with the same `requestId`. It never runs twice.
 - **Two writers.** Send the `version` you read. If someone changed the record since, you get `conflict`: read again.
+- **CSV.** Send the file, then `import_csv` with its id. It answers when it is done, or after 20 seconds with a `message` that it goes on: ask `import_status` with `id` set to `import`. Look at `state`: only `done` means that something was saved. `export_csv` returns a `url` that streams the file.
 - **Files.** See [Files](files.md#over-http). `/files/<collection>/<id>/<field>` always gives the current file.
 
 ## Answers

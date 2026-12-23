@@ -73,6 +73,14 @@ CREATE TABLE IF NOT EXISTS prepared (
   id TEXT PRIMARY KEY, name TEXT, at TEXT NOT NULL, updated_at TEXT NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, via TEXT,
   changes TEXT NOT NULL, release_at TEXT, releaser TEXT, error TEXT, done_at TEXT, tx TEXT
 );
+CREATE TABLE IF NOT EXISTS imports (
+  id TEXT PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, actor TEXT NOT NULL, collection TEXT NOT NULL, input TEXT NOT NULL, reason TEXT,
+  state TEXT NOT NULL, total INTEGER, done INTEGER NOT NULL DEFAULT 0, counts TEXT NOT NULL, problems TEXT NOT NULL, tx TEXT NOT NULL, other TEXT,
+  cursor INTEGER, ask TEXT, approver TEXT, proof TEXT, error TEXT, tries INTEGER NOT NULL DEFAULT 0, next_at TEXT, finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS imports_due ON imports(next_at) WHERE next_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS imports_tx ON imports(tx);
+CREATE INDEX IF NOT EXISTS imports_finished ON imports(finished_at) WHERE finished_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS seen (work TEXT PRIMARY KEY, connection TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;

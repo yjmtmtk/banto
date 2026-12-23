@@ -27,6 +27,7 @@ const { records, next } = await banto("find", { collection: "news" });
 - **書く。** `create` は `data`、または 500 件までの `records`。`update` は `id` と `data`、または `{ id, data }` を並べた `records`。1 回の呼び出しは、全部成功するか、何も起きないかのどちらか。`"preview": true` なら、変えずに結果だけを見せる。
 - **送り直す。** 返事が来なかったら、同じ `requestId` で同じ内容を送る。二重には実行されない。
 - **同時に書く。** 読んだときの `version` を送る。その後に誰かが変えていれば `conflict` になるので、読み直す。
+- **CSV。** ファイルを送り、その id で `import_csv` を呼びます。終われば答えが返ります。20 秒を超えると、続いていると `message` で知らせるので、`import` の値を `id` にして `import_status` を呼びます。`state` を見てください。保存されたのは `done` のときだけです。`export_csv` は、ファイルが流れてくる `url` を返します。
 - **ファイル。** [ファイル](files.md)を見る。`/files/<コレクション>/<id>/<項目>` は、いつもいまのファイルを返す。
 
 ## 返事

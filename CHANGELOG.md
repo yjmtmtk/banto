@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.4.0
+
+2026-12-23
+
+- CSV files go in and out. `read_csv` looks into a file, `import_csv` tries every row and then writes, `import_status` says how far it is, and `export_csv` makes a file for Excel. On the command line: `banto import-csv customers.csv customers --preview`.
+- It reads UTF-8, Shift_JIS and UTF-16, numbers such as `1,200円` and dates such as `令和8年12月23日`, and lists what does not fit by line.
+- One `undo` takes an import back, however large it is.
+
 ## 0.3.0
 
 2026-12-23

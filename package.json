@@ -1,6 +1,6 @@
 {
   "name": "banto",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "description": "AI runs it, people decide: a small business backend that works from a single blueprint",
@@ -25,8 +25,12 @@
     "@cloudflare/workers-types": "^5.20261217.1",
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^22.20.5",
+    "@types/papaparse": "^5.5.3",
+    "csv-parse": "^7.0.3",
     "esbuild": "^0.28.2",
+    "iconv-lite": "^0.7.3",
     "miniflare": "5.20261217.1",
+    "papaparse": "^5.7.2",
     "typescript": "^7.1.2"
   }
 }

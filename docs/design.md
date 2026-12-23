@@ -145,6 +145,16 @@ Everyday operations ask the database a fixed number of times, however many recor
 
 Searching for words uses an index of character pairs, because Japanese has no spaces and many of its words have two characters. The index only narrows down the candidates. The query itself still checks the words in the fields the reader may see, so an index that is behind can never show what it should not. When one is added to a workspace with many records, it is filled in small batches in the background, and search works without it until then.
 
+### CSV
+
+Every business has a file from Excel, so reading one is part of the core. The AI decides what goes where, and never carries the rows: it would be slow, cost its context, and drop some.
+
+**One transaction, in pieces.** Writes go one after another here, so 100,000 rows in one database transaction would stop everybody for ten seconds. An import is one transaction in the journal instead. First every row runs through the same code as any other write, a batch at a time, and each batch is rolled back. Only when all fit are they written, again in batches, under one transaction id. The place it reached is stored with each batch, so it goes on after a restart. If a row that did fit no longer does, because someone changed something in between, the import takes itself back. The price is that for some seconds others can see a part of it. Up to 200 rows are one batch, and nobody sees a part.
+
+**The write limit** stops an AI that repeats itself. It counts an import as one write for every 500 rows, the same as records created in one call, and counts them before the first row is written.
+
+**Reading what people write.** Numbers and dates are read the way they stand in files from Excel and older systems, Japanese eras included. What could mean two things is refused, with its line, because a wrong date that looks right is worse than a question. The reader is our own, about 100 lines. The tests compare it and the writer with three well-known libraries on awkward and random tables.
+
 ## Shape
 
 ```

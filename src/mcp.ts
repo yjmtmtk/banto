@@ -1,6 +1,7 @@
 import { BantoError } from "./errors.ts";
 import { issue, type Mode, question, redeem } from "./confirm.ts";
 import { lasting, voice } from "./messages.ts";
+import { finished } from "./imports.ts";
 import { available, callAndWait, inputSchema, linked, WAIT_MAX } from "./ops.ts";
 import type { Pages } from "./pages.ts";
 import { appName, type Workspace } from "./workspace.ts";
@@ -76,7 +77,7 @@ async function settled(workspace: Workspace, person: Actor, state: ReturnType<ty
   if (mine && (action === "accept" || (action === "decline" && !fast))) workspace.answered(person.connection!);
   if (mine && action === "accept") {
     const { result } = workspace.decide(person, { id, approve: true }, "chat");
-    return { ...(result as Data), confirmed: "The person approved it in the conversation, and it ran." };
+    return { ...((await finished(workspace, agent, result, WAIT_MAX)) as Data), confirmed: "The person approved it in the conversation, and it ran." };
   }
   if (mine && action === "decline" && !fast) {
     workspace.decide(person, { id, approve: false }, "chat");
@@ -84,7 +85,7 @@ async function settled(workspace: Workspace, person: Actor, state: ReturnType<ty
   }
   const { asks } = (await callAndWait(workspace, agent, "asks", { id, ...(mode === "url" && action === "accept" ? { wait: WAIT_MAX } : {}) }, true)) as { asks: Data[] };
   const [ask] = asks;
-  if (ask!.state === "approved") return { ...(ask!.result as Data), confirmed: "The person approved it, and it ran." };
+  if (ask!.state === "approved") return { ...((await finished(workspace, agent, ask!.result, WAIT_MAX / 2)) as Data), confirmed: "The person approved it, and it ran." };
   if (ask!.state === "declined") return { declined: id, message: "The person declined. Nothing changed.", ...(ask!.note ? { note: ask!.note } : {}) };
   if (ask!.state === "failed") return ask!.result as Data;
   return { asked: { id }, message: "Nothing has changed yet. The person has not answered. Show them asked.url to decide." };

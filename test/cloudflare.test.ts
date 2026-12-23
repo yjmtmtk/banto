@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import iconv from "iconv-lite";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { bundled } from "./worker.ts";
 import { device, preset } from "./helpers.ts";
@@ -70,6 +71,47 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     const { tables } = (await post("dump", {}, keys.owner)).body;
     assert.ok(tables.includes("c_bookings"));
     assert.equal((await mf.dispatchFetch(`${url}/ask/${asked}`)).status, 200);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("a CSV file goes in and out on workerd, in Shift_JIS too", async () => {
+  const rows = Number(process.env.CSV_ROWS ?? 1200);
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
+  }));
+  try {
+    const url = "http://workspace.example";
+    const post = async (op: string, body: unknown, key: string) =>
+      (await (await mf.dispatchFetch(`${url}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body) })).json()) as any;
+    const keys = await post("open", {}, "0123456789abcdef-setup");
+    await post("apply", { blueprint: { name: "a", timezone: "Asia/Tokyo", collections: { customers: { label: "顧客", fields: { code: { type: "text", unique: true, label: "番号" }, name: { type: "text", label: "氏名" }, since: { type: "date", label: "登録日" } } } } } }, keys.owner);
+    const send = async (text: string) => {
+      const body = iconv.encode(text, "cp932");
+      return ((await (await mf.dispatchFetch(`${url}/api/files?name=a.csv`, { method: "POST", headers: { "Content-Type": "text/csv", Authorization: `Bearer ${keys.banto}` }, body })).json()) as any).file.id;
+    };
+    const end = async (status: any) => {
+      while (status.message?.startsWith("Still running")) status = await post("import_status", { id: status.import }, keys.banto);
+      return status;
+    };
+    const lines = Array.from({ length: rows }, (_, i) => `${String(i).padStart(6, "0")},髙橋 ${i},令和8年12月${1 + (i % 28)}日`);
+    const bad = await send(`番号,氏名,登録日\n${lines[0]}\n1,"改\n行",12/3\n`);
+    assert.deepEqual((await end(await post("import_csv", { file: bad, collection: "customers" }, keys.banto))).problems, [{ line: 3, column: "登録日", value: "12/3", problem: "has no year" }]);
+    const file = await send(`番号,氏名,登録日\n${lines.join("\n")}\n`);
+    const begun = Date.now();
+    const done = await end(await post("import_csv", { file, collection: "customers", key: "code" }, keys.banto));
+    assert.deepEqual([done.state, done.created], ["done", rows], JSON.stringify(done));
+    if (process.env.CSV_ROWS) console.log(`import ${Date.now() - begun} ms`);
+    const link = await post("export_csv", { collection: "customers", sort: "code", columns: { 番号: "code", 氏名: "name", 登録日: "since" }, encoding: "shift_jis" }, keys.banto);
+    const out = await mf.dispatchFetch(link.url);
+    assert.match(out.headers.get("Content-Disposition")!, /^attachment; filename\*=UTF-8''%E9%A1%A7%E5%AE%A2-\d{4}-\d\d-\d\d\.csv$/);
+    const text = iconv.decode(Buffer.from(await out.arrayBuffer()), "cp932").trimEnd().split("\r\n");
+    assert.equal(text.length, rows + 1);
+    assert.equal(text[1], "000000,髙橋 0,2026-12-01");
+    assert.equal((await end(await post("undo", { tx: done.tx }, keys.owner))).records, rows);
+    if (process.env.CSV_ROWS) console.log(`all ${Date.now() - begun} ms`);
   } finally {
     await mf.dispose();
   }

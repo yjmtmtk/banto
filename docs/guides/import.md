@@ -2,14 +2,40 @@
 
 For: a spreadsheet, a CSV file, another system, or a pile of paper.
 
-1. **Look at all of it first.** Column names, how many rows, empty cells, dates as text, the same customer written in three ways. Tell the person what you found in two sentences.
-2. **Shape.** One collection for each kind of thing, not one for each sheet. A name that repeats in many rows (a customer, a product) becomes its own collection with a `ref`. Totals and balances are not imported: they are computed. Compare them with the old totals at the end.
-3. Give each collection something `unique` that the old system knew it by, such as a code. If there is none, add a field `oldId`. That makes a second try safe.
-4. **Order.** What others refer to goes first. Read its ids back with `find`, then put them into the `ref` fields.
-5. **Send** with `create` and `records`, up to 500 in one call, each with a `requestId` such as `customers-1`. First try 5 rows with `preview: true`. One wrong row stops its whole call and says which it was (`Item 12: …`): fix the row, or ask if you cannot know.
-6. Dates: `2026-12-23`. Times without an offset are read in the workspace's time zone.
-7. **Check.** `summarize` with `count()` and `sum(…)`, against the old numbers. Say what did not come over.
+1. **Get it as CSV.** Excel and most systems save one, in any encoding: UTF-8, Shift_JIS or UTF-16. One sheet is one file. Send it with `upload_link` (the person chooses it on their phone or computer) and find its id with `files`. From the command line, give the path instead of an id. Never read the rows and send them yourself: it is slow, and rows get lost.
+2. **Look.** `read_csv` returns the headings, 5 rows, the number of rows, and the choices of columns with few different values. If there is a title above the headings, pass `header` with the number of the line they are on. Tell the person what you found in two sentences.
+3. **Shape.** One collection for each kind of thing, not one for each sheet. A name that repeats in many rows (a customer, a product) becomes its own collection with a `ref`. Totals and balances are not imported: they are computed. Give each collection a field with `unique: true` that the old system knew it by, such as a code. That makes a second try safe.
+4. **Order.** What others refer to goes first.
+5. **Try.** `import_csv` with `preview: true`. Read `problems`: each has the line in the file, the column, the value and what is wrong. Correct `columns` or the blueprint yourself. If the file is wrong, show the person the lines and ask.
+6. **Bring it in**, with a `reason`. If it says that it goes on, call `import_status`.
+7. **Check.** `summarize` with `count()` and `sum(…)`, against the old numbers. Say what did not come over. If something is wrong, `undo` with its `tx` takes back all of it.
 
-An AI without a limit in its role can make 1,000 writes an hour. A call with 500 records is one.
+```json
+{
+  "file": "file_…", "collection": "orders", "key": "number",
+  "columns": { "Order no.": "number", "Customer no.": "customer.code", "Amount": "amount", "Date": "orderedOn" },
+  "data": { "source": "old system" }
+}
+```
 
-A site from femtocms moves with `femtocms export`, then `banto import <folder> --owner`. Another Banto workspace moves with `banto export` and `banto import`. For large files use `upload_link`, or `banto upload`.
+- `columns` says which column goes to which field. Without it, headings that are the name or label of a field are used, and the answer says which. A column without a heading, or with one that appears twice, is `#3`, by its place.
+- `customer.code` finds the customer by its code, so nobody handles ids. A field without `unique: true` also works, such as `customer.name`, in a collection of up to 10,000 records, if only one record has that value.
+- `key` updates the records that exist and creates the others. Without it, every row creates one. A row that says what is already there changes nothing. `create: false` only updates. `key: "id"` takes back in what `export_csv` gave out.
+- An empty cell changes nothing. `clear: true` empties the field.
+- `skip: true` brings in the rows that fit and lists the others. Ask the person first.
+
+**What it reads.** `1,200円` `¥1,200` `△500` `(500)` as numbers. `2026/12/23` `2026年12月23日` `令和8年12月23日` `R8.12.23` `20261223` `23 Dec 2026` as dates. `yes` `はい` `○` `1` as true. A select by its value or its label. Zeros in front stay in a text field, so phone numbers and codes are text. What could mean two things does not fit until you say which: `1/2/2026` needs `dates`, `1.200,50` needs `decimal: ","`.
+
+**How it runs.** Every row is tried by all rules and permissions, and taken back. Only when all fit are they written, 200 at a time, and others go on working in between. So for a few seconds people see a part of a large file. It is still one transaction in the journal: one `undo` takes all of it back, and if something stops it halfway, it takes itself back. 100,000 rows take about 15 seconds.
+
+- One import counts as one write for every 500 rows, against the limit of the role or the 1,000 an hour of an AI.
+- When a row needs a person, one request covers the whole file.
+- Hooks stay silent, so that nobody gets 10,000 messages. `hooks: true` sends them.
+- After others changed some of the records, `undo` refuses. `leaveChanged: true` takes back the rest.
+- A file can have 500,000 rows and 200 MB. The uploaded file goes away by itself after 7 days.
+
+**Without a CSV file**, from paper or a chat, use `create` with `records`, up to 500 in one call, each call with a `requestId`.
+
+**The other way.** `export_csv` makes a link to a file for Excel, with the headings and fields you choose and only what you may read. A text that Excel would run as a formula gets a `'` in front, and it goes away when the file is read here again. Excel drops zeros in front when it opens a CSV file with a double click. To keep them, open it with Data > From Text/CSV and set those columns to Text.
+
+A site from femtocms moves with `femtocms export`, then `banto import <folder> --owner`. Another Banto workspace moves with `banto export` and `banto import`.

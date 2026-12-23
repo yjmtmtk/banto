@@ -2,6 +2,7 @@ import { describe } from "./describe.ts";
 import { fail } from "./errors.ts";
 import { jsonSchema } from "./fields.ts";
 import { GUIDE, GUIDES } from "./assets.gen.ts";
+import { finished, readCsv } from "./imports.ts";
 import { openapi } from "./openapi.ts";
 import { active } from "./plugin.ts";
 import { PUBLIC, type Workspace, type WriteOptions } from "./workspace.ts";
@@ -34,6 +35,8 @@ const strings = (description: string): Schema => ({ type: "array", items: { type
 export const WAIT_MAX = 45;
 /** How many may wait at once in one workspace. Beyond that, the current state comes back at once. */
 const WAITERS = 20;
+/** How long an import is waited for before the answer says that it goes on. */
+const PATIENCE = 20;
 const waiting = new WeakMap<Workspace, number>();
 
 const WRITE: Record<string, Schema> = {
@@ -66,6 +69,16 @@ function op(
     args: required, mcp: true, ...more,
   };
 }
+
+/** Undoing an import takes a while. Any other undo is done at once. */
+const finishedIfImport = (workspace: Workspace, actor: Actor, result: Data) => (result.import && !result.preview ? finished(workspace, actor, result, PATIENCE) : result);
+/** Whoever may send files and create or change records may bring them in as a file. */
+const imports = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && verb("create", "update")(workspace, actor);
+const FORMAT = {
+  header: number("The line of the file the headings are on. 1 unless set, 0 when there are none; the columns are then called #1, #2 and so on"),
+  delimiter: text("What separates the cells. Found out unless set"),
+  encoding: text("utf-8, shift_jis or utf-16le. Found out unless set"),
+};
 
 /** Whether they write at all, directly or through actions. */
 const writes = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && (verb("create", "update", "delete")(workspace, actor) || Object.keys(workspace.blueprint.actions ?? {}).some((a) => workspace.runGrant(actor, a)));
@@ -181,6 +194,33 @@ export const STANDARD: Op[] = [
   op("delete_file", "Delete a file for good", "Deletes the content of a file at once, also from earlier versions of records. Cannot be undone. A record that uses it goes on without it. For files sent by mistake. An unused file needs no deleting, because it goes by itself.", "danger",
     { id: text("id of the file") }, ["id"], (workspace, actor) => actor.kind !== "public" && workspace.canUpload(actor), (workspace, actor, input, options) => workspace.deleteFile(actor, input, options), { args: ["id"] }),
 
+  op("read_csv", "Look into a CSV file", "Returns the headings, the first rows and the number of rows of a CSV file that was uploaded, and the choices in columns with few different values. With collection, also suggests which column goes to which field. The first step of an import. The rows stay out of the conversation.", "read",
+    { file: text("id of the file"), collection: text("Where the rows should go"), ...FORMAT }, ["file"], imports, (workspace, actor, input) => readCsv(workspace, actor, input), { args: ["file", "collection"] }),
+
+  op("import_csv", "Import a CSV file", "Creates or updates records from the rows of a CSV file that was uploaded. Tries every row first. If one does not fit, saves nothing and lists what is wrong by line. All of it is one transaction, and one undo takes it back. Try it with preview: true first. A large file goes on by itself after the answer: see import_status.", "write", {
+    file: text("id of the file"), collection,
+    columns: object('Which column goes to which field: {"Heading": "field"}. A reference is found through one of its fields, such as {"Customer no.": "customer.code"}. Without it, headings that are the name or label of a field are used'),
+    key: text("A field with unique: true, or id. Rows whose value exists already update that record, the others create one"),
+    data: object("Fields with the same value in every row"),
+    skip: flag("true brings in the rows that fit and leaves out the others. They are listed"),
+    create: flag("false only updates. A row whose key is unknown does not fit"),
+    clear: flag("true empties the field where a cell is empty. Otherwise an empty cell changes nothing"),
+    dates: text("How 1/2/2026 is meant: mdy or dmy. Dates that begin with the year need nothing"),
+    decimal: text('"," when 1.200,50 means one thousand two hundred and a half'),
+    hooks: flag("true sends the messages of hooks for every record. Otherwise an import sends none"),
+    ...FORMAT,
+  }, ["file", "collection"], imports, (workspace, actor, input, options) => finished(workspace, actor, workspace.importCsv(actor, input, options), PATIENCE), { args: ["file", "collection"] }),
+
+  op("import_status", "See how an import goes", "Returns how far an import, or the undo of one, has come and how it ended. Waits up to 45 seconds for the end.", "read",
+    { id: text("import from the answer of import_csv or undo"), wait: number(`Seconds to wait. ${WAIT_MAX} at most, 20 unless set`) }, ["id"], imports,
+    (workspace, actor, input) => finished(workspace, actor, { import: input.id }, Math.min(Math.max(0, Number(input.wait ?? PATIENCE)), WAIT_MAX)), { args: ["id"] }),
+
+  op("export_csv", "Export a CSV file", "Makes a link to a CSV file with all records that match, for a person to open in Excel. Good for 15 minutes. It has what you may read. Pass the link on instead of reading the records.", "read", {
+    collection, where: text(WHERE), search: text("Words to look for in text fields"), sort: text("Order. - means descending, such as -createdAt,name"),
+    columns: object('Headings and fields, in order: {"Name": "name", "Customer": "customer.name"}. All fields unless set, with their labels, and the id so that the file can be imported again with key: id'),
+    encoding: text("utf-8 (Excel opens it) or shift_jis for older programs. utf-8 unless set"),
+  }, ["collection"], (workspace, actor) => actor.kind !== "public" && verb("read")(workspace, actor), (workspace, actor, input) => workspace.exportCsv(actor, input)),
+
   op("journal", "Read the journal", "Returns who changed what, when and why, newest first.", "read", {
     collection, id, tx: text("id of the transaction"), by: text("id of the member"), before: number("next from the last answer"), limit: number("How many. 50 unless set"),
   }, [], has("journal"), (workspace, actor, input) => workspace.journal(actor, input), { args: ["collection", "id"] }),
@@ -219,7 +259,8 @@ export const STANDARD: Op[] = [
   }, [], (_, actor) => actor.kind !== "public", (workspace, actor, input, options) => workspace.note(actor, input, options), { args: ["text"] }),
 
   op("undo", "Undo", "Reverses one whole transaction. If something changed since, you get conflict.", "danger",
-    { tx: text("id of the transaction (tx_…)") }, ["tx"], has("undo"), (workspace, actor, input, options) => workspace.undo(actor, input, options)),
+    { tx: text("id of the transaction (tx_…)"), leaveChanged: flag("Only for an import: true takes back the records nobody changed since, and leaves the others") }, ["tx"], has("undo"),
+    (workspace, actor, input, options) => finishedIfImport(workspace, actor, workspace.undo(actor, input, options))),
 
   op("blueprint", "Read the blueprint", "Returns the blueprint of the workspace. With guide: true, returns how to write one. Read that once before writing.", "read",
     { path: text("Only this part, such as roles, actions.book or plugins.site"), revision: number("An earlier revision"), guide: flag("Return the guide"), plugin: text("With guide, return the guide of this plugin") }, [], keeper,
@@ -355,7 +396,7 @@ export const waits = (name: unknown, input: unknown) => name === "asks" && Numbe
  */
 export async function callAndWait(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp = false): Promise<unknown> {
   const until = Date.now() + Math.min(Number((input as Data | null)?.wait) || 0, WAIT_MAX) * 1000;
-  let result = call(workspace, actor, name, input, viaMcp);
+  let result = await call(workspace, actor, name, input, viaMcp);
   const open = () => (input as Data).id !== undefined && (result as { asks: { state: string }[] }).asks[0]?.state === "waiting";
   const count = waiting.get(workspace) ?? 0;
   if (!waits(name, input) || !open() || count >= WAITERS) return result;

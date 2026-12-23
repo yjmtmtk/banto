@@ -1,5 +1,6 @@
 import { BantoError, fail } from "./errors.ts";
 import { handleFiles, keep, tidy } from "./files.ts";
+import { runImports } from "./imports.ts";
 import { sha256 } from "./ids.ts";
 import { asAgent, type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
@@ -134,6 +135,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const backend = settled(given);
   const { workspace, blobs, origin, setup, recover, pages = PAGES } = backend;
   const path = url.pathname;
+  workspace.places = [blobs, ...(backend.others ?? [])].filter((b) => b !== null);
   const lang = request.headers.get("Accept-Language");
   const visitor: Actor = { ...PUBLIC, ...(origin ? { origin } : {}), ...(lang ? { lang } : {}) };
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -200,7 +202,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   // Keys given through OAuth are for MCP only. They do not open the API, where they would act as the person. The one of the command line acts as an AI there too.
   if (known && !["all", "cli"].includes(known.scope)) fail("forbidden", "This key only works for MCP");
   const actor: Actor = known ? (known.scope === "cli" ? asAgent(known.actor) : known.actor) : visitor;
-  const signed = path.startsWith("/files/") && url.searchParams.has("sign");
+  const signed = (path.startsWith("/files/") && url.searchParams.has("sign")) || path.startsWith("/files/csv/");
   if (!known && !signed && !workspace.role(actor)) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
   if (/^\/(api\/)?(files|uploads)(\/|$)/.test(path) && !(path === "/api/files" && request.method === "GET")) {
     const answer = await files(actor, !known);
@@ -245,6 +247,8 @@ export async function work(backend: Backend, secrets: Record<string, string | un
       workspace.settleMessage(message.id, message.attempts, error);
     }),
   );
+  await runImports(workspace);
+  workspace.busy ||= workspace.nextImport() !== null;
   await tidy(backend);
 }
 

@@ -10,6 +10,8 @@ For: "is everything all right?", or once a week.
 6. `files` with `unused: true`: how much space goes by itself, and when. `problem` means the store does not work.
 7. `members`: keys and people nobody uses any more. Suggest stopping them; the person decides.
 
+**When the same thing comes back.** If the person keeps asking for the same set of changes, which the journal shows, suggest once, in one line, to make it an action. Never make it unasked. If they say no, leave it.
+
 **When something went wrong.** Find it in `journal`, by collection, record or person. `undo` takes a whole transaction back, also one of many records. If later changes stand in the way, `history` shows each version of a record and `restore` brings one back. Say what you will undo before you undo the work of someone else.
 
 **When it is slow.** A `where` on a field that is not a reference, `select` or `sort` reads everything. Sort by the usual order, page with `limit`, count with `summarize`, and search with `search`.

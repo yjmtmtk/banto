@@ -59,6 +59,7 @@ export class BantoShop extends DurableObject<Env> {
     const found = places(env.FILES ? bucket(env.FILES, sized) : null, env as unknown as Record<string, unknown>, sized);
     this.places = found;
     this.workspace.useStores(found);
+    this.workspace.wake = () => void ctx.waitUntil(this.wake());
     // The settings may just have been corrected, so do not wait to try them again.
     if (this.workspace.unproven) this.workspace.restFiles(null);
   }

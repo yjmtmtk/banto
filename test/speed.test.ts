@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDb } from "../src/node.ts";
-import { call } from "../src/ops.ts";
+import { csvStream } from "../src/imports.ts";
+import { call, callAndWait } from "../src/ops.ts";
+import type { Blobs } from "../src/store.ts";
 import { PLUGINS } from "../src/plugins.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Actor, Data } from "../src/types.ts";
@@ -34,7 +36,7 @@ function workspace() {
       // The blueprint is looked up once per operation, so let the last one end first.
       await Promise.resolve();
       log = [];
-      run();
+      await run();
       const statements = log;
       log = null;
       for (const sql of new Set(statements)) {
@@ -138,4 +140,38 @@ test("search: an index narrows down, and the outcome is the same as without it",
   assert.ok(await s.watch("search", () => s.do(owner, "find", { collection: "plain", search: "陶芸" })) <= 5);
   s.do(owner, "apply", { patch: { collections: { plain: { search: false } } } });
   assert.equal(s.all("SELECT name FROM sqlite_master WHERE name LIKE '%plain:%'").length, 0);
+});
+
+test("a CSV file goes in with a few questions for a batch, not for a row", async () => {
+  const s = workspace();
+  s.do(owner, "apply", { blueprint: { name: "a", collections: {
+    customers: { fields: { code: { type: "text", unique: true }, name: { type: "text" }, spent: { type: "rollup", from: "sales", via: "customer", op: "sum", field: "amount" } }, rules: [{ check: "spent < 1000000000", message: "too much" }] },
+    sales: { fields: { no: { type: "text", unique: true }, customer: { type: "ref", to: "customers" }, amount: { type: "number" } } },
+  } } });
+  s.do(owner, "create", { collection: "customers", records: Array.from({ length: 50 }, (_, i) => ({ code: `c${i}`, name: `${i}` })) });
+  const content = new Map<string, Uint8Array>();
+  s.workspace.places = [{ name: "own", get: async (id: string) => content.get(id) ?? null } as unknown as Blobs];
+  const file = (id: string, text: string) => {
+    content.set(id, new TextEncoder().encode(text));
+    s.workspace.addFile(banto, { id, name: "a.csv", type: "text/csv", size: content.get(id)!.length }, "own");
+    return { file: id, collection: "sales", key: "no", columns: { no: "no", customer: "customer.code", amount: "amount" } };
+  };
+  const rows = (n: number, more = 0) => `no,customer,amount\n${Array.from({ length: n }, (_, i) => `${i},c${i % 50},${i + more}`).join("\n")}`;
+  const run = (op: string, input: Data) => async () => { const r = (await callAndWait(s.workspace, banto, op, input)) as Data; assert.equal(r.state ?? "done", "done", JSON.stringify(r)); last = r; };
+  let last: Data = {};
+  await s.watch("read_csv", run("read_csv", { file: file("f0", rows(400)).file, collection: "sales" }));
+  const first = await s.watch("import_csv", run("import_csv", file("f1", rows(400))));
+  // Each record is stored, put in the journal and checked for being unique, once in the trial and once for real.
+  assert.ok(first <= 400 * 6 + 700, `${first} statements for 400 new records`);
+  const same = await s.watch("import_csv without a change", run("import_csv", file("f2", rows(400))));
+  // One for each different customer in a batch.
+  assert.ok(same <= 140, `${same} statements when nothing changes`);
+  await s.watch("import_csv that updates", run("import_csv", file("f3", rows(400, 1))));
+  await s.watch("undo of an import", run("undo", { tx: last.tx }));
+  await s.watch("catch_up after it", () => s.workspace.catchUp({ ...banto, connection: "z", work: "z" }));
+  await s.watch("export", async () => {
+    const { path } = s.do(banto, "export_csv", { collection: "sales" });
+    const { actor, query } = s.workspace.exported(path.split("/")[3]);
+    assert.equal((await new Response(csvStream(s.workspace, actor, query)).text()).split("\r\n").length, 402);
+  });
 });

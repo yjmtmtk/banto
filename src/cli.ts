@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 import { open } from "node:fs/promises";
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
 import { deploy, onlineAt } from "./deploy.ts";
 import { BantoError, fail } from "./errors.ts";
@@ -64,6 +67,9 @@ History
 Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|asks|decide|blueprint|plan|apply|journal|undo|load|dump)$/.test(n)).join(", ")}
 Move: banto export workspace.json --owner / banto import workspace.json --owner
       banto import <folder> --owner   a site from femtocms export
+CSV:  banto read-csv customers.csv customers        headings, first rows, which column could go where
+      banto import-csv customers.csv customers --key code --columns '{"No.":"code","Name":"name"}' --preview
+      banto export-csv customers --out customers.csv
 Files: banto upload film.mp4     any size; after a stop, run it again to go on (--link sends with a link from upload_link)
 
 Which workspace
@@ -85,7 +91,7 @@ interface Parsed {
 }
 
 /** Flags without a value. Any other --name takes the next word. */
-const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "here"]);
+const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "here", "skip", "clear", "hooks", "leave-changed", "leaveChanged"]);
 
 function parseArgs(argv: string[]): Parsed {
   const out: Parsed = { words: [], flags: {}, pairs: [] };
@@ -521,6 +527,14 @@ Ctrl+C stops it`);
       }));
     if (command === "import") return print(await importFrom(workspace.request, rest[0] ?? fail("invalid", "A file name is needed")));
 
+    if (command === "read-csv" || command === "import-csv") {
+      const path = rest[0];
+      // A file on this computer goes in first. The rows never pass through the AI.
+      if (path && !/^file_\w+$/.test(path)) rest[0] = ((await sendFile(workspace.request, existsSync(path) ? path : fail("not_found", `There is no file ${path}`), undefined, "text/csv")).file as { id: string }).id;
+    }
+    const out = command === "export-csv" ? flags.out : undefined;
+    delete flags.out;
+
     const sugar = command === "approve" || command === "decline";
     const name = sugar ? "decide" : command.replace(/-/g, "_");
     const op = STANDARD.find((o) => o.name === name);
@@ -548,7 +562,20 @@ Ctrl+C stops it`);
       if (inData) input.data = { ...(input.data as Data | undefined), ...values };
       else Object.assign(input, values);
     }
-    const result = await api(workspace.request, name, input);
+    let result = await api(workspace.request, name, input);
+    // It goes on by itself where the workspace runs all the time. Here it needs this process.
+    while (typeof result.import === "string" && ["checking", "running", "taking back", "undoing"].includes(String(result.state))) {
+      if (result.done && process.stderr.isTTY) process.stderr.write(`\r${String(result.state)} ${String(result.done)} / ${String(result.rows)}   `);
+      result = await api(workspace.request, "import_status", { id: result.import, wait: 5 });
+    }
+    if (["misfits", "failed", "declined"].includes(String(result.state)) && result.import) process.exitCode = 1;
+    if (typeof out === "string" && typeof result.url === "string") {
+      const { pathname } = new URL(result.url);
+      const response = await workspace.request(pathname);
+      if (!response.ok) throw Object.assign(new Error(), { body: await response.json() });
+      await pipeline(Readable.fromWeb(response.body as unknown as NodeStream), createWriteStream(out));
+      return print({ saved: out, ...(result.rows === undefined ? {} : { rows: result.rows }), headings: result.headings });
+    }
     const news = name === "describe" || name === "catch_up" ? newer(BANTO) : null;
     if (news) console.error(news);
     print(typeof result.guide === "string" ? result.guide : result);

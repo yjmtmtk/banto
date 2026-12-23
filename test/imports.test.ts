@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import iconv from "iconv-lite";
+import Papa from "papaparse";
+import { csvStream, runImports } from "../src/imports.ts";
+import { callAndWait } from "../src/ops.ts";
+import { voice } from "../src/messages.ts";
+import type { Blobs } from "../src/store.ts";
+import type { Actor, Data } from "../src/types.ts";
+import { view } from "../src/view.ts";
+import { Workspace } from "../src/workspace.ts";
+import { banto, open, owner, refuses } from "./helpers.ts";
+
+const blueprint = {
+  name: "取り込み", timezone: "Asia/Tokyo",
+  collections: {
+    customers: {
+      label: "顧客",
+      fields: {
+        code: { type: "text", label: "顧客番号", unique: true }, name: { type: "text", label: "氏名", required: true }, phone: { type: "text", label: "電話" },
+        since: { type: "date", label: "登録日" }, state: { type: "select", options: ["on", "off"], labels: { on: "有効", off: "停止" }, default: "on" },
+        secret: { type: "text" }, points: { type: "number", locked: true }, spent: { type: "rollup", from: "sales", via: "customer", op: "sum", field: "amount" },
+      },
+    },
+    sales: { label: "売上", fields: { customer: { type: "ref", to: "customers", label: "顧客", required: true }, amount: { type: "number", label: "金額", required: true }, on: { type: "date", label: "日付" } }, rules: [{ check: "amount < 1000000", message: "百万円以上は入れられません" }] },
+  },
+  roles: {
+    clerk: { can: { customers: { read: { fields: ["code", "name"], where: "state == 'on'" }, create: true, update: { where: "state == 'on'" } }, sales: true } },
+    reader: { can: { customers: "read" } },
+  },
+};
+
+function setup(more: Data = {}) {
+  const s = open({ ...blueprint, ...more });
+  const kept = new Map<string, Uint8Array>();
+  const blobs = { name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs;
+  const attach = (workspace: Workspace) => ((workspace.places = [blobs]), workspace);
+  attach(s.workspace);
+  let n = 0;
+  return {
+    ...s, kept, attach,
+    // biome-ignore lint: tests do not need the exact shape of results
+    go: (actor: Actor, op: string, input: Data = {}) => callAndWait(s.workspace, actor, op, input) as Promise<any>,
+    file: (content: string | Uint8Array, by: Actor = banto, name = "a.csv") => {
+      const id = `file_t${++n}`;
+      const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+      kept.set(id, bytes);
+      s.workspace.addFile(by, { id, name, type: "text/csv", size: bytes.byteLength }, "own");
+      return id;
+    },
+    export: async (actor: Actor, input: Data) => {
+      const { path } = (await callAndWait(s.workspace, actor, "export_csv", input)) as { path: string };
+      const { actor: who, query } = s.workspace.exported(path.split("/")[3]!);
+      return new Uint8Array(await new Response(csvStream(s.workspace, who, query)).arrayBuffer());
+    },
+    count: (collection: string) => s.do(owner, "summarize", { collection }).rows[0].count as number,
+  };
+}
+
+test("an AI looks, tries, imports, and takes all of it back at once", async () => {
+  const s = setup();
+  const file = s.file(iconv.encode('顧客番号,氏名,電話,登録日,state,メモ\r\n001,"佐藤, 花子",0901234567,令和8年12月23日,停止,x\r\n002,髙橋,,2026/1/5,,\r\n', "cp932"));
+  const look = await s.go(banto, "read_csv", { file, collection: "customers" });
+  assert.equal(look.encoding, "shift_jis");
+  assert.equal(look.rows, 2);
+  assert.deepEqual(look.columns, { 顧客番号: "code", 氏名: "name", 電話: "phone", 登録日: "since", state: "state" });
+  assert.deepEqual(look.notMatched, ["メモ"]);
+
+  const trial = await s.go(banto, "import_csv", { file, collection: "customers", preview: true });
+  assert.deepEqual([trial.preview, trial.created, trial.tx], [true, 2, undefined]);
+  assert.equal(s.count("customers"), 0);
+
+  const done = await s.go(banto, "import_csv", { file, collection: "customers", reason: "移行" });
+  assert.deepEqual([done.state, done.created, done.ignoredColumns], ["done", 2, ["メモ"]]);
+  const [a, b] = s.do(owner, "find", { collection: "customers", sort: "code" }).records;
+  assert.deepEqual([a.name, a.phone, a.since, a.state], ["佐藤, 花子", "0901234567", "2026-12-23", "off"]);
+  assert.deepEqual([b.name, b.phone, b.state], ["髙橋", null, "on"]);
+  const journal = s.do(owner, "journal", { tx: done.tx }).entries;
+  assert.equal(journal.length, 2);
+  assert.ok(journal.every((e: Data) => e.op === "import_csv" && e.reason === "移行"));
+
+  const back = await s.go(banto, "undo", { tx: done.tx });
+  assert.deepEqual([back.state, back.records], ["done", 2]);
+  assert.equal(s.count("customers"), 0);
+  await assert.rejects(s.go(banto, "undo", { tx: done.tx }), /undone already/);
+  // The undo can be undone, like any other.
+  assert.equal((await s.go(banto, "undo", { tx: back.tx })).records, 2);
+  assert.equal(s.count("customers"), 2);
+});
+
+test("a key updates what exists, and what reads the same is left alone", async () => {
+  const s = setup();
+  s.do(owner, "create", { collection: "customers", records: [{ code: "1", name: "古い", phone: "03" }, { code: "2", name: "同じ" }] });
+  const input = { collection: "customers", key: "code", columns: { No: "code", 名前: "name", 電話: "phone" } };
+  const one = await s.go(banto, "import_csv", { ...input, file: s.file("No,名前,電話\n1,新しい,\n2,同じ,\n3,追加,06\n") });
+  assert.deepEqual([one.created, one.updated, one.unchanged], [1, 1, 1]);
+  assert.equal(s.do(owner, "find", { collection: "customers", where: "code == '1'" }).records[0].phone, "03", "an empty cell changes nothing");
+  await s.go(banto, "import_csv", { ...input, clear: true, file: s.file("No,名前,電話\n1,新しい,\n") });
+  assert.equal(s.do(owner, "find", { collection: "customers", where: "code == '1'" }).records[0].phone, null);
+  const only = await s.go(banto, "import_csv", { ...input, create: false, file: s.file("No,名前\n1,あ\n9,い\n"), columns: { No: "code", 名前: "name" } });
+  assert.deepEqual(only.problems, [{ line: 3, problem: "There is no record with this No" }]);
+  await assert.rejects(s.go(banto, "import_csv", { ...input, key: "name", file: s.file("a\n") }), /unique: true/);
+});
+
+test("what does not fit is listed by line, and nothing is saved unless the rest may go in", async () => {
+  const s = setup();
+  s.do(owner, "create", { collection: "customers", records: [{ code: "001", name: "佐藤" }, { code: "002", name: "鈴木" }] });
+  const text = '売上一覧\n日付,顧客,金額\nR8.12.1,001,"1,200円"\n12/3,009,abc\n"2026/12/4",002,△500\n2026/12/5,001,1000000\n,,\n2026/12/6,001,1,200\n';
+  const input = { file: s.file(text), collection: "sales", header: 2 };
+  const bad = await s.go(banto, "import_csv", input);
+  assert.equal(bad.state, "misfits");
+  assert.deepEqual(bad.problems.map((p: Data) => [p.line, p.column, p.problem]), [
+    [4, "日付", "has no year"],
+    [4, "金額", "is not a number"],
+    [4, "顧客", "is not the code of any record in customers"],
+    [6, undefined, "百万円以上は入れられません"],
+    [7, "顧客", "is required"], [7, "金額", "is required"],
+    [8, undefined, "has 4 cells, but there are 3 headings. A cell with a comma in it needs quotes"],
+  ]);
+  assert.equal(s.count("sales"), 0);
+  const some = await s.go(banto, "import_csv", { ...input, skip: true });
+  assert.deepEqual([some.state, some.created, some.misfits], ["done", 2, 4]);
+  assert.deepEqual(s.do(owner, "find", { collection: "sales", sort: "on" }).records.map((r: Data) => [r.on, r.amount]), [["2026-12-01", 1200], ["2026-12-04", -500]]);
+  for (const [more, message] of [
+    [{ columns: { 日付: "on", 無い: "amount" } }, /no column "無い"/], [{ columns: { 日付: "when" } }, /no field "when"/], [{ columns: { 金額: "amount" } }, /customer/],
+    [{ columns: { 顧客: "customer.spent" } }, /cannot find a record/], [{ header: 99 }, /ends before line 99/],
+  ] as const) {
+    const failed = await s.go(banto, "import_csv", { ...input, ...more });
+    assert.equal(failed.state, "failed");
+    assert.match(failed.because, message);
+  }
+});
+
+test("the same key or unique value twice is found however far apart", async () => {
+  const s = setup();
+  const rows = Array.from({ length: 700 }, (_, i) => `${i},客${i}`);
+  rows[650] = "3,別の人";
+  const file = s.file(`code,name\n${rows.join("\n")}\n`);
+  for (const key of [{}, { key: "code" }]) {
+    const { problems, misfits } = await s.go(banto, "import_csv", { file, collection: "customers", ...key });
+    assert.equal(misfits, 1);
+    assert.equal(problems[0].line, 652);
+    assert.match(problems[0].problem, /line 5/);
+  }
+  const skipped = await s.go(banto, "import_csv", { file, collection: "customers", key: "code", skip: true });
+  assert.deepEqual([skipped.created, skipped.updated, skipped.misfits], [699, 0, 1]);
+});
+
+test("an import goes on where it was after a stop, and is taken back when it cannot end", async () => {
+  const s = setup();
+  const file = s.file(`code,name\n${Array.from({ length: 1000 }, (_, i) => `${i},客${i}`).join("\n")}\n`);
+  const begin = () => (s.workspace.importCsv(banto, { file, collection: "customers", key: "code" }, {}) as { import: string }).import;
+  const id = begin();
+  const states: string[] = [];
+  for (let i = 0; i < 40 && s.workspace.importStatus(owner, id).unfinished; i++) {
+    // No time at all: one batch, then stop. Another process takes over while it is written.
+    const running = s.workspace.importStatus(owner, id).state === "running";
+    const next = running ? s.attach(new Workspace(s.db, () => s.clock.now, s.workspace.plugins)) : s.workspace;
+    await runImports(next, 0);
+    states.push(`${String(s.workspace.importStatus(owner, id).state)} ${s.count("customers")}`);
+  }
+  assert.ok(states.includes("running 400") && states.at(-1) === "done 1000", states.join());
+  await s.go(banto, "undo", { tx: s.workspace.importStatus(owner, id).tx });
+
+  const broken = begin();
+  while (s.count("customers") < 400) await runImports(s.workspace, 0);
+  s.do(owner, "create", { collection: "customers", data: { code: "999", name: "先に入った人" } });
+  s.do(owner, "apply", { patch: { collections: { customers: { rules: [{ check: "code != '777'", message: "777 は使えません" }] } } } });
+  while (s.workspace.importStatus(owner, broken).unfinished) await runImports(s.workspace, 0);
+  const end = s.workspace.importStatus(owner, broken);
+  assert.equal(end.state, "failed");
+  assert.match(String(end.because), /Line 779 .*777 は使えません/);
+  assert.equal(s.count("customers"), 1);
+});
+
+test("undo leaves what others changed or used since, when told to", async () => {
+  const s = setup();
+  const { tx } = await s.go(banto, "import_csv", { file: s.file(`code,name\n${Array.from({ length: 300 }, (_, i) => `${i},客${i}`).join("\n")}`), collection: "customers" });
+  const [a, b] = s.do(owner, "find", { collection: "customers", where: "code in ['5', '250']", sort: "code" }).records;
+  s.do(owner, "update", { collection: "customers", id: a.id, data: { phone: "1" } });
+  await assert.rejects(s.go(banto, "undo", { tx }), /1 of 300 records have changed since/);
+  s.do(owner, "create", { collection: "sales", data: { customer: b.id, amount: 1 } });
+  const back = await s.go(banto, "undo", { tx, leaveChanged: true });
+  assert.deepEqual([back.records, back.left], [298, 2]);
+  assert.deepEqual(back.problems.map((p: Data) => p.problem).sort(), ["Cannot delete: 1 in sales refer to it", "It has changed since"]);
+  assert.equal(s.count("customers"), 2);
+});
+
+test("roles hold for every row, and for whose file it is", async () => {
+  const s = setup();
+  const [clerk, reader] = [s.member("c", "clerk"), s.member("r", "reader")];
+  s.do(owner, "create", { collection: "customers", records: [{ code: "1", name: "見える" }, { code: "2", name: "見えない", state: "off" }] });
+  await assert.rejects(s.go(clerk, "read_csv", { file: s.file("a,b\n1,2") }), /no file/);
+  await assert.rejects(s.go(reader, "import_csv", { file: s.file("a\n", reader), collection: "customers" }), /no operation/);
+  const input = { collection: "customers", key: "code" };
+  const denied = await s.go(clerk, "import_csv", { ...input, file: s.file("顧客番号,氏名\n1,x\n2,y\n", clerk) });
+  assert.deepEqual(denied.problems, [{ line: 3, problem: "You may not change the record with this 顧客番号" }]);
+  for (const heading of ["points", "secret", "spent"]) {
+    const { state, because } = await s.go(clerk, "import_csv", { ...input, columns: { a: "code", b: heading }, file: s.file("a,b\n1,2\n", clerk) });
+    assert.equal(state, "failed");
+    assert.match(because, /may not write|only by an action|is computed|no field/);
+  }
+  const { import: id } = await s.go(clerk, "import_csv", { ...input, file: s.file("顧客番号,氏名\n1,x\n", clerk) });
+  await assert.rejects(s.go(reader, "import_status", { id }), /no operation/);
+  await assert.rejects(s.go(s.member("d", "clerk"), "import_status", { id }), /no import/);
+});
+
+test("when one row needs a person, one request covers the whole file", async () => {
+  const s = setup();
+  s.do(owner, "apply", { patch: { collections: { customers: { ask: { create: "name == '社長'" } } } } });
+  const file = s.file("code,name\n1,田中\n2,社長\n");
+  const held = await s.go(banto, "import_csv", { file, collection: "customers", reason: "名簿" });
+  assert.equal(held.state, "waiting");
+  assert.equal(s.count("customers"), 0);
+  const shown = view(s.workspace.slip(held.asked.id, owner), voice("ja"));
+  assert.equal(shown.title, "CSV ファイルを取り込む");
+  assert.deepEqual(shown.sections[0]!.rows.map((r) => [r.label, r.after]), [["ファイル", "a.csv"], ["入れる先", "顧客"], ["新しく作る記録", "2"]]);
+  s.do(owner, "decide", { id: held.asked.id, approve: true });
+  const done = await s.go(banto, "import_status", { id: held.import });
+  assert.deepEqual([done.state, done.created], ["done", 2]);
+  assert.equal(s.do(owner, "journal", { tx: done.tx }).entries[0].approvedBy, "owner");
+  // An AI does not take back on its own what a person approved.
+  const undo = await s.go(banto, "undo", { tx: done.tx });
+  assert.ok(undo.asked.id);
+  s.do(owner, "decide", { id: undo.asked.id, approve: true });
+  await runImports(s.workspace);
+  assert.equal(s.count("customers"), 0);
+
+  const again = await s.go(banto, "import_csv", { file, collection: "customers" });
+  s.do(owner, "decide", { id: again.asked.id, approve: false });
+  assert.equal((await s.go(banto, "import_status", { id: again.import })).state, "declined");
+  const changed = await s.go(banto, "import_csv", { file, collection: "customers", key: "code" });
+  s.do(owner, "create", { collection: "customers", data: { code: "1", name: "x" } });
+  s.do(owner, "decide", { id: changed.asked.id, approve: true });
+  assert.match((await s.go(banto, "import_status", { id: changed.import })).because, /differ from what was approved/);
+});
+
+test("every 500 rows count as one write, sending a call again does not import twice, and others hear one line", async () => {
+  const s = setup({ agentLimit: "3/hour" });
+  const names = (n: number, from = 0) => `code,name\n${Array.from({ length: n }, (_, i) => `${from + i},客`).join("\n")}`;
+  const large = await s.go(banto, "import_csv", { file: s.file(names(1501)), collection: "customers" });
+  assert.equal(large.state, "failed");
+  assert.match(large.because, /counts as 3 writes/);
+  const input = { file: s.file(names(1000)), collection: "customers", requestId: "x" };
+  const first = await s.go(banto, "import_csv", input);
+  assert.equal(first.created, 1000);
+  s.advance(3_600_000);
+  assert.equal((await s.go(banto, "import_csv", input)).import, first.import);
+  assert.equal(s.count("customers"), 1000);
+  const news = s.workspace.catchUp({ ...banto, connection: "other", work: "other" }) as { changes: Data[] };
+  assert.deepEqual(news.changes.filter((c) => c.op === "import_csv").map((c) => c.count), [1000]);
+});
+
+test("an export has what the caller may read, and comes back in without a change", async () => {
+  const s = setup();
+  const [clerk] = [s.member("c", "clerk")];
+  const names = ["=HYPERLINK(1)", '改行\nと"引用"', "+81", "普通、の", "'=x"];
+  const ids = s.do(owner, "create", { collection: "customers", records: Array.from({ length: 2300 }, (_, i) => ({ code: String(i).padStart(5, "0"), name: names[i % 5], secret: "秘", since: "2026-12-23", state: i % 2 ? "on" : "off" })).slice(0, 500) }).ids;
+  for (let at = 500; at < 2300; at += 450) s.do(owner, "create", { collection: "customers", records: Array.from({ length: 450 }, (_, i) => ({ code: String(at + i).padStart(5, "0"), name: names[i % 5] })) });
+  s.do(owner, "create", { collection: "sales", records: [{ customer: ids[0], amount: -1200, on: "2026-12-01" }, { customer: ids[3], amount: 3 }] });
+  const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await s.export(owner, { collection: "customers" }));
+  assert.ok(text.startsWith("\ufeffid,顧客番号,氏名,電話,登録日,state,secret,points,spent\r\n"));
+  const rows = Papa.parse<string[]>(text.slice(1).trimEnd()).data;
+  assert.equal(rows.length, 2301);
+  assert.ok(rows.flat().every((c) => !/^[=@]|^\+\d/.test(c)), "nothing runs as a formula");
+  const columns = { id: "id", 顧客番号: "code", 氏名: "name", 登録日: "since", state: "state" };
+  const same = await s.go(owner, "import_csv", { file: s.file(text), collection: "customers", key: "id", columns });
+  assert.deepEqual([same.unchanged, same.updated], [2300, 0]);
+
+  const sales = await s.export(owner, { collection: "sales", columns: { 氏名: "customer.name", 番号: "customer", 金額: "amount" }, sort: "amount", encoding: "shift_jis" });
+  assert.equal(iconv.decode(Buffer.from(sales), "cp932"), `氏名,番号,金額\r\n'=HYPERLINK(1),${ids[0]},-1200\r\n普通、の,${ids[3]},3\r\n`);
+  const seen = Papa.parse<string[]>(new TextDecoder().decode(await s.export(clerk, { collection: "customers" })).trimEnd()).data;
+  assert.deepEqual(seen[0], ["id", "顧客番号", "氏名"]);
+  assert.equal(seen.length - 1, s.do(owner, "summarize", { collection: "customers", where: "state == 'on'" }).rows[0].count);
+  await assert.rejects(s.export(clerk, { collection: "customers", columns: { x: "secret" } }), /no field "secret"/);
+  await assert.rejects(s.export(clerk, { collection: "customers", where: "secret == 'x'" }), /secret/);
+  // The link stops with its time, and with the one who made it.
+  const { path } = await s.go(clerk, "export_csv", { collection: "customers" });
+  const token = path.split("/")[3];
+  assert.ok(s.workspace.exported(token));
+  refuses("not_found", () => s.workspace.exported(`${token.slice(0, -2)}xx`));
+  s.do(owner, "save_member", { id: "c", role: "clerk", disabled: true });
+  refuses("not_found", () => s.workspace.exported(token));
+  s.do(owner, "save_member", { id: "c", role: "clerk", disabled: false });
+  s.advance(16 * 60_000);
+  refuses("not_found", () => s.workspace.exported(token));
+});
