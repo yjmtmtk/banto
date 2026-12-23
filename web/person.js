@@ -140,30 +140,57 @@
     history.replaceState(null, "", location.pathname + location.search);
     const field = h("input", { type: "password", autocomplete: "off", placeholder: "bnt_…" });
     const bad = h("p.bad", { role: "alert" });
-    const enter = () => show(h("h1", {}, "この端末を登録する"), h("p", {}, "持ち主の鍵を入れてください。1 度だけです。次からは Face ID や指紋で決められます。"), h("label", {}, "鍵", field), bad,
-      h("div.row", {}, h("button.go", { onclick: () => { key = field.value.trim(); open(); } }, "次へ")));
-    async function open() {
+    const enter = () => show(h("h1", {}, "この端末を登録する"), h("p", {}, "持ち主の鍵を入れてください。1 度だけです。続けて、Face ID や指紋の確認が出ます。"), h("label", {}, "鍵", field), bad,
+      h("div.row", {}, h("button.go", { onclick: () => { key = field.value.trim(); bad.textContent = ""; open(true); } }, "登録する")));
+    /** アプリの中のブラウザでは、Face ID を使えないことがある。行き止まりにせず、開き直す場所を渡す。 */
+    const elsewhere = (title) => {
+      const link = `${location.origin}/join${location.search}${/^bnt_/.test(key) && field.value === "" ? `#${key}` : ""}`;
+      const copy = h("button.go", { onclick: async () => { await navigator.clipboard.writeText(link); copy.textContent = "コピーしました"; } }, "リンクをコピー");
+      return [h("p.bad", { role: "alert" }, title), h("p", {}, "アプリの中で開いたページでは、使えないことがあります。リンクをコピーして、Safari か Chrome で開き直してください。"), h("div.row", {}, copy)];
+    };
+    async function open(go) {
+      const usable = await window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.().catch(() => false);
+      if (!window.PublicKeyCredential) return show(h("h1", {}, "この端末を登録する"), elsewhere("このブラウザでは、Face ID や指紋を使えません。"));
       let who;
       try { who = await post("/join", { key }); } catch (e) { bad.textContent = e.message; return enter(); }
-      const wrong = h("p.bad", { role: "alert" });
-      show(h("p.shop", {}, who.shop), h("h1", {}, `${who.name} さんの端末を登録する`), h("p", {}, "この端末の Face ID や指紋で、AI からの確認に答えられるようになります。"), wrong,
-        h("div.row", {}, h("button.go", { onclick: async () => {
-          try {
-            const c = await navigator.credentials.create({ publicKey: {
-              challenge: new TextEncoder().encode(who.challenge), rp: { id: location.hostname, name: who.shop },
-              user: { id: bytes(who.user), name: who.name, displayName: who.name },
-              pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-              authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" }, attestation: "none", timeout: 120000,
-            } });
-            const r = c.response;
-            await post("/join", { key, passkey: { id: c.id, clientData: text(r.clientDataJSON), authData: text(r.getAuthenticatorData()), publicKey: text(r.getPublicKey()) } });
-            if (/^\/ask\/[\w-]+$/.test(next || "")) return location.assign(next);
-            show(h("h1", {}, "登録しました"), h("p", {}, "確認が必要なときは、AI がリンクを出します。開いて、答えるだけです。"), h("p.sub", {}, "このページは閉じてかまいません。"));
-          } catch (e) {
-            wrong.textContent = e.name === "NotAllowedError" ? "登録をやめました。もう一度押すと、やり直せます。" : e.message;
-            who = await post("/join", { key }).catch(() => who);
-          }
-        } }, "登録する")));
+      const wrong = h("div", {});
+      const button = h("button.go", { onclick: register }, "Face ID や指紋で登録する");
+      show(h("p.shop", {}, who.shop), h("h1", {}, `${who.name} さんの端末を登録する`), h("p", {}, "まだ登録は終わっていません。下のボタンを押すと、Face ID や指紋の確認が出ます。"),
+        usable === false && h("p.sub", {}, "この端末では、Face ID や指紋が見つかりません。設定で入れると使えます。"), wrong, h("div.row", {}, button));
+      if (go) await register();
+      async function register() {
+        const started = Date.now();
+        button.disabled = true;
+        wrong.replaceChildren();
+        try {
+          const c = await navigator.credentials.create({ publicKey: {
+            challenge: new TextEncoder().encode(who.challenge), rp: { id: location.hostname, name: who.shop },
+            user: { id: bytes(who.user), name: who.name, displayName: who.name },
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+            authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" }, attestation: "none", timeout: 120000,
+          } });
+          const r = c.response;
+          await post("/join", { key, passkey: { id: c.id, clientData: text(r.clientDataJSON), authData: text(r.getAuthenticatorData()), publicKey: text(r.getPublicKey()) } });
+          if (/^\/ask\/[\w-]+$/.test(next || "")) return location.assign(next);
+          done(who);
+        } catch (e) {
+          button.disabled = false;
+          // 確認の画面が出ないまま断られたときは、人がやめたのではなく、ブラウザが使わせていない。
+          if (e.name === "NotAllowedError" && Date.now() - started < 1000) { if (!go) wrong.replaceChildren(...elsewhere("Face ID や指紋の確認を出せませんでした。")); go = false; }
+          else wrong.replaceChildren(h("p.bad", { role: "alert" }, e.name === "NotAllowedError" ? "登録は、まだ終わっていません。もう一度押すと、やり直せます。" : e.message || "登録できませんでした。"));
+          who = await post("/join", { key }).catch(() => who);
+        }
+      }
+    }
+    function done(who) {
+      const mcp = `${location.origin}/mcp`;
+      const copy = h("button.go", { onclick: async () => { await navigator.clipboard.writeText(mcp); copy.textContent = "コピーしました"; } }, "コピーする");
+      const tried = h("p.sub", { role: "status" });
+      const test = h("button", { onclick: async () => { try { await prove("test"); tried.textContent = "使えています。"; } catch (e) { tried.textContent = excuse(e); } } }, "Face ID を試す");
+      show(h("p.shop", {}, who.shop), h("h1", {}, "登録できました。この端末の準備は終わりです"),
+        h("p", {}, "Face ID や指紋は、ふだんは出ません。出るのは、AI をつなぐときと、AI が出した確認のリンクに答えるときだけです。"),
+        h("div.row", {}, test), tried,
+        h("section", {}, h("h2", {}, "次は、AI をつなぐ"), h("p", {}, "claude.ai などのコネクタに、この URL を追加します。"), h("code", {}, mcp), h("div.row", {}, copy)));
     }
     key ? open() : enter();
   }
