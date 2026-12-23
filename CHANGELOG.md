@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.11.1
+
+2026-12-24
+
+- The command that brought in a site from femtocms is gone. An AI that is shown the site moves it without a program of its own, and the guide to bringing records in now says how, for any site or app.
+
 ## 0.11.0
 
 2026-12-24
