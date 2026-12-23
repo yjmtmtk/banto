@@ -3,7 +3,7 @@ import { handleFiles, keep, tidy } from "./files.ts";
 import { sha256 } from "./ids.ts";
 import { type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
-import { available, call, callAndWait, linked } from "./ops.ts";
+import { available, call, callAndWait, linked, SAFE } from "./ops.ts";
 import { handlePerson } from "./person.ts";
 import { PAGES, type Pages } from "./pages.ts";
 import { handlePreview } from "./preview.ts";
@@ -30,8 +30,6 @@ export interface Backend {
 
 const JSON_MAX = 2 * 1024 * 1024;
 const LOAD_MAX = 64 * 1024 * 1024;
-/** Operations that work with GET. None of them changes anything. */
-const SAFE = new Set(["describe", "find", "get", "summarize", "asks", "journal", "blueprint", "members", "messages", "file_link", "files", "history", "prepared"]);
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS",
@@ -231,7 +229,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
         const at = Math.floor(Date.now() / 1000);
         const response = await send(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Banto-Message": message.id, "Banto-Signature": `t=${at},v1=${await sign(shop.hookSecret, `${at}.${message.body}`)}` },
+          headers: { "Content-Type": "application/json", "Banto-Message": message.id, "Banto-Signature": `t=${at},v1=${await sign(shop.secretOf(message.hook), `${at}.${message.body}`)}` },
           body: message.body,
           redirect: "manual",
           signal: AbortSignal.timeout(10_000),

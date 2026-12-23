@@ -3,8 +3,8 @@ import { BantoError } from "../../errors.ts";
 import { actorVar, compile, scope } from "../../expr.ts";
 import { CORE_PATH, type PluginChange } from "../../plugin.ts";
 import { Params } from "../../sql.ts";
-import { type Blueprint, isSystemField } from "../../types.ts";
-import { attr, expands, holes, lists, type Node, parseHtml, QUOTED, STYLES, template, walk as elements } from "./template.ts";
+import { type Blueprint, type Field, isComputed, isSystemField } from "../../types.ts";
+import { attr, type Element, expands, holes, lists, type Node, parseHtml, QUOTED, STYLES, template, walk as elements } from "./template.ts";
 
 /** One page of the site, drawn only from what a visitor without a key can see. */
 export interface Page {
@@ -121,22 +121,59 @@ function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | n
   });
 }
 
-/** Not mistakes, but the page will not look as meant: it uses data that visitors cannot see. */
-export function notes(site: Site, bp: Blueprint): string[] {
-  const found = new Set<string>();
-  const read = (collection: string) => {
-    const can = bp.roles?.public?.can?.[collection] ?? bp.roles?.public?.can?.["*"];
-    const grant = typeof can === "object" ? normalizePermission(can.read) : can ? {} : null;
-    return grant ? { fields: grant.fields } : null;
+/** What visitors would miss. Collects sentences, each about one route. */
+function visitors(bp: Blueprint, found: Set<string>) {
+  const role = bp.roles?.public;
+  const grant = (collection: string, verb: "read" | "create") => {
+    const can = role?.can?.[collection] ?? role?.can?.["*"];
+    return typeof can === "object" ? normalizePermission(can[verb]) : can === true || (can === "read" && verb === "read") ? {} : null;
   };
   const look = (route: string, collection: string, nodes: Node[]) => {
-    const seen = read(collection);
+    const seen = grant(collection, "read");
     if (!seen) return void found.add(`${route}: visitors (public) cannot read ${collection}, so nothing shows`);
     for (const { path } of holes(nodes)) {
       const name = path.split(".")[0]!;
       if (seen.fields && name !== "id" && !seen.fields.includes(name)) found.add(`${route}: visitors (public) cannot read ${collection}.${name}, so it is empty`);
     }
   };
+  const form = (route: string, e: Element) => {
+    const [run, create] = [attr(e, "data-banto-run"), attr(e, "data-banto-create")];
+    const action = run === undefined ? undefined : bp.actions?.[run];
+    const what = run ?? create!;
+    if (run !== undefined ? !action : !bp.collections[what]) return void found.add(`${route}: the form names ${what}, and there is no such ${run === undefined ? "collection" : "action"}`);
+    const may = run === undefined ? grant(what, "create") : role?.run?.[what] || role?.run?.["*"];
+    if (!may) found.add(`${route}: visitors (public) may not ${run === undefined ? "create in" : "run"} ${what}, so the form is refused`);
+    const fields = action ? { ...(action.input ?? {}), ...(action.on ? { id: { type: "text", required: true } as Field } : {}) } : bp.collections[what]!.fields;
+    const allowed = typeof may === "object" && may && "fields" in may ? (may.fields as string[] | undefined) : undefined;
+    const names = new Set<string>();
+    elements(e.children, (i) => {
+      const name = ["input", "select", "textarea", "button"].includes(i.name) ? attr(i, "name") : undefined;
+      if (name) names.add(name);
+    });
+    for (const name of names) {
+      const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
+      if (!field) found.add(`${route}: ${what} takes no "${name}", so the form is refused (it takes ${Object.keys(fields).filter((n) => !isComputed(fields[n]!) && !fields[n]!.locked).join(", ")})`);
+      else if (isComputed(field) || field.locked || (allowed && !allowed.includes(name))) found.add(`${route}: visitors may not fill in ${what}.${name}, so the form is refused`);
+      else if (field.type === "file" && !role?.upload) found.add(`${route}: visitors (public) may not send files, which ${name} needs`);
+    }
+    for (const [name, field] of Object.entries(fields))
+      if (field.required && field.default === undefined && !isComputed(field) && !names.has(name)) found.add(`${route}: the form has no "${name}", which ${what} requires`);
+  };
+  const nested = (route: string, nodes: Node[]) => elements(nodes, (e) => {
+    if (e.name === "form" && (attr(e, "data-banto-run") !== undefined || attr(e, "data-banto-create") !== undefined)) form(route, e);
+    const inner = lists(e) ? template(e) : undefined;
+    if (!inner || !bp.collections[attr(e, "data-banto")!]) return;
+    look(route, attr(e, "data-banto")!, inner.children);
+    nested(route, inner.children);
+    return false;
+  });
+  return { look, nested };
+}
+
+/** Not mistakes, but the page will not work as meant: it uses what visitors cannot see or send. */
+export function notes(site: Site, bp: Blueprint): string[] {
+  const found = new Set<string>();
+  const { look, nested } = visitors(bp, found);
   for (const [route, page] of Object.entries(site.pages ?? {})) {
     if (page.feed) {
       look(route, page.feed, [{ t: "text", s: [page.item ?? "title", page.body, page.date].filter(Boolean).map((f) => `{${f}}`).join("") }]);
@@ -144,16 +181,26 @@ export function notes(site: Site, bp: Blueprint): string[] {
     }
     const nodes = parseHtml(page.html ?? "");
     if (page.of) look(route, page.of, [...nodes, { t: "text", s: [page.title, page.description, page.image].join(" ") }]);
-    const nested = (list: Node[]) => elements(list, (e) => {
-      if (!lists(e)) return;
-      const inner = template(e)!;
-      look(route, attr(e, "data-banto")!, inner.children);
-      nested(inner.children);
-      return false;
-    });
-    nested(nodes);
+    nested(route, nodes);
   }
   return [...found];
+}
+
+/** Checks HTML that lives on another site and uses banto.js. */
+export function inspect(_: Site, bp: Blueprint, html: string): string[] {
+  const nodes = parseHtml(html);
+  const found = new Set<string>();
+  let [parts, script] = [0, false];
+  elements(nodes, (e) => {
+    if (["data-banto", "data-banto-run", "data-banto-create"].some((name) => attr(e, name) !== undefined)) parts++;
+    if (e.name === "script" && /\/banto\.js(\?|$)/.test(attr(e, "src") ?? "")) script = true;
+    if (attr(e, "data-banto") !== undefined && !lists(e)) found.add(`data-banto="${attr(e, "data-banto")}": needs a <template> directly inside`);
+  });
+  if (!parts) return ["Nothing here uses Banto. A list is data-banto=\"collection\" with a <template> inside, a form is data-banto-run or data-banto-create"];
+  if (!script) found.add("The page does not load banto.js from the shop, so nothing shows. Add <script src=\"https://your-shop.example/banto.js\" defer></script>");
+  blanks(bp, "page", nodes, null, (_at, message) => void found.add(message));
+  visitors(bp, found).nested("page", nodes);
+  return [...found].map((line) => line.replace(/^page: /, ""));
 }
 
 /** A page can go back to an earlier version, so changing it does not ask. Only pages marked with ask do. */

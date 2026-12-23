@@ -3,11 +3,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const read = (path: string): string =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/^\s*\/\/ include (\S+)\n/gm, (_, name) => read(`web/${name}`));
-const write = (path: string, values: Record<string, string>) =>
+const write = (path: string, values: Record<string, string | Record<string, string>>) =>
   writeFileSync(
     new URL(`../${path}`, import.meta.url),
-    `// Made by scripts/assets.ts. Do not edit.\n${Object.entries(values).map(([name, from]) => `export const ${name} = ${JSON.stringify(read(from))};\n`).join("")}`,
+    `// Made by scripts/assets.ts. Do not edit.\n${Object.entries(values).map(([name, from]) => `export const ${name} = ${JSON.stringify(typeof from === "string" ? read(from) : Object.fromEntries(Object.entries(from).map(([key, path]) => [key, read(path)])))};\n`).join("")}`,
   );
 
-write("src/assets.gen.ts", { PERSON: "web/person.js", CONFIRM: "web/confirm.js", GUIDE: "docs/blueprint.md" });
+write("src/assets.gen.ts", { PERSON: "web/person.js", CONFIRM: "web/confirm.js", GUIDE: "docs/blueprint.md", GUIDES: { start: "docs/guides/start.md", import: "docs/guides/import.md", care: "docs/guides/care.md", rest: "docs/rest.md" } });
 write("src/plugins/site/assets.gen.ts", { EMBED: "web/banto.js", GUIDE: "docs/plugins/site.md" });

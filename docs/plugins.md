@@ -44,6 +44,7 @@ Add it to the array in `src/plugins.ts`. The types, and what each part is for, a
 |---|---|
 | `summary` `guide` | Tell an AI when to use it, and how |
 | `check` | Returns mistakes in the settings, with their place, before `apply` |
+| `inspect` | Checks something made outside the shop, such as a page on another site, for the operation `check` |
 | `notes` | Points out what is not a mistake but will not work as meant |
 | `changes` | Says what changed and whether to ask a person. Without it, every change asks |
 | `describe` | A summary of the settings for AIs |

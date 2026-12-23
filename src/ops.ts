@@ -1,7 +1,8 @@
 import { describe } from "./describe.ts";
 import { fail } from "./errors.ts";
 import { jsonSchema } from "./fields.ts";
-import { GUIDE } from "./assets.gen.ts";
+import { GUIDE, GUIDES } from "./assets.gen.ts";
+import { openapi } from "./openapi.ts";
 import { active } from "./plugin.ts";
 import { PUBLIC, type Shop, type WriteOptions } from "./shop.ts";
 import type { Actor, Data } from "./types.ts";
@@ -40,12 +41,15 @@ const WRITE: Record<string, Schema> = {
   requestId: text("A mark for this call, so that sending it again does not run it twice"),
   preview: flag("true returns what would change without changing it"),
 };
+/** What may also be asked with GET, because it changes nothing and shows no secret. */
+export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "asks", "journal", "blueprint", "members", "messages", "file_link", "files", "history", "prepared"]);
 const collection = text("Name of the collection");
 const id = text("id of the record");
 const version = number("The version you read. If it has changed since, you get conflict");
 const WHERE = "A condition, such as state == 'open' and total >= 1000";
 
 const keeper = (shop: Shop, actor: Actor) => ["owner", "banto"].includes(actor.role);
+const checkers = (shop: Shop) => active(shop.plugins, shop.blueprint).filter(({ plugin }) => plugin.inspect);
 const owner = (_: Shop, actor: Actor) => actor.role === "owner" && actor.kind === "person";
 const verb = (...verbs: ("read" | "create" | "update" | "delete")[]) => (shop: Shop, actor: Actor) =>
   Object.keys(shop.blueprint.collections).some((c) => verbs.some((v) => shop.grant(actor, c, v)));
@@ -110,9 +114,20 @@ function guide(shop: Shop, name?: string): string {
 
 /** The standard operations. HTTP, MCP and the CLI all work from this table alone. */
 export const STANDARD: Op[] = [
+  op("guide", "How to do larger work", "Returns a short guide for one kind of work: setting up a shop, bringing records in, looking after a shop, using it from a program, or a plugin such as a website. Without topic, lists them.", "read",
+    { topic: text("Name of the guide") }, [], (_, actor) => actor.kind !== "public", (shop, _, input) => {
+      const topics: Record<string, string> = { ...GUIDES, blueprint: GUIDE, ...Object.fromEntries(shop.plugins.map((p) => [p.name, p.guide])) };
+      if (input.topic === undefined) return { topics: Object.fromEntries(Object.entries(topics).map(([name, body]) => [name, /^# (?:Plugin: )?(.+)/.exec(body)?.[1] ?? name])) };
+      const topic = String(input.topic);
+      return { guide: Object.hasOwn(topics, topic) ? topics[topic] : fail("not_found", `There is no guide "${topic}"`, `You can use: ${Object.keys(topics).join(", ")}`) };
+    }, { args: ["topic"] }),
+
   op("describe", "What this shop can do", "Returns your role, the collections and fields you can use, and the actions you can run. Call it first.", "read",
     { collection: text("Only this collection, in detail") }, [], () => true,
     (shop, actor, input) => describe(shop, actor, input.collection as string | undefined), { args: ["collection"] }),
+
+  op("openapi", "OpenAPI", "Returns this shop as an OpenAPI 3.1 description: the collections, actions and files you may use. For writing a program.", "read", {}, [], () => true,
+    (shop, actor) => openapi(shop, actor, available(shop, actor), SAFE), { mcp: false }),
 
   op("find", "Find", "Returns the records that match. For more, pass next as cursor.", "read", {
     collection, where: text(WHERE), search: text("Words to look for in text fields"),
@@ -221,11 +236,26 @@ export const STANDARD: Op[] = [
     baseRevision: number("The revision you read. If it has changed since, you get conflict"),
   }, [], keeper, (shop, actor, input, options) => shop.apply(actor, input, options)),
 
+  op("check", "Check what was made outside", "Checks something made outside the shop that uses a plugin, such as the HTML of another website that shows records with banto.js. Says what does not fit this shop. Changes nothing.", "read", {
+    text: text("The content, such as the HTML of a page"), plugin: text("Name of the plugin. Only needed when several can check"),
+  }, ["text"], (shop, actor) => keeper(shop, actor) && checkers(shop).length > 0, (shop, _, input) => {
+    const all = checkers(shop).filter(({ plugin }) => input.plugin === undefined || plugin.name === input.plugin);
+    if (all.length !== 1) fail("invalid", `plugin must be one of ${checkers(shop).map(({ plugin }) => plugin.name).join(", ")}`);
+    const problems = all[0]!.plugin.inspect!(all[0]!.config, shop.blueprint, String(input.text));
+    return { ok: !problems.length, problems };
+  }, { args: ["text"] }),
+
   op("members", "See the members", "Returns the people and AIs, their roles, and when their keys expire. Never the keys themselves.", "read", {}, [], keeper,
     (shop, actor) => shop.members(actor)),
 
   op("messages", "See outgoing messages", "Returns messages waiting to be sent, and those that failed.", "read", {}, [], keeper,
     (shop, actor) => shop.messages(actor)),
+
+  op("hook_secret", "Secret of a hook", "Returns the secret with which the receiver of a hook checks Banto-Signature.", "read", { hook: text("Name of the hook") }, ["hook"], owner,
+    (shop, _, input) => {
+      if (!Object.hasOwn(shop.blueprint.hooks ?? {}, String(input.hook))) fail("not_found", `There is no hook "${String(input.hook)}"`);
+      return { hook: input.hook, secret: shop.secretOf(String(input.hook)) };
+    }, { mcp: false, args: ["hook"] }),
 
   op("purge", "Purge", "Removes a deleted record for good, its content in the journal included. Cannot be undone. For erasing personal data.", "danger",
     { collection, id }, ["collection", "id"], keeper, (shop, actor, input, options) => shop.purge(actor, input, options)),

@@ -105,6 +105,8 @@ banto deploy
 
 - [設計図の書き方](docs/ja/blueprint.md)
 - [ファイル](docs/ja/files.md): 大きなファイルの送り方、後片付け、置き場所
+- [プログラムから店を使う](docs/ja/rest.md): REST と、店ごと、鍵ごとに作られる OpenAPI
+- AI が自分で読む手引き: [店を作る](docs/ja/guides/start.md)、[記録を持ってくる](docs/ja/guides/import.md)（femtocms からも）、[手入れをする](docs/ja/guides/care.md)
 - [人が見るページ](docs/ja/pages.md): 見た目を変える、言語を足す、自分のアプリに組み込む
 - [プラグイン](docs/ja/plugins.md): 入っているものと、作り方
 - [設計の考え方](docs/ja/design.md): なぜこの形か、何を守り、何を守らないか

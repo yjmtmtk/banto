@@ -99,6 +99,7 @@ function instructions(shop: Shop, actor: Actor): string {
     `You are ${actor.name}, with the role ${actor.role}. You can work with: ${names.join(", ") || "nothing yet"}`,
     "- Talk to people in their own language. Labels in the shop stay as they are written.",
     "- Call describe first, to see the fields and what you can do.",
+    "- Before larger work you have not done here yet, such as setting up a shop, bringing records in, a website, or a program that uses this shop, read its guide first (guide lists them).",
     "- Give a reason with every write, in the language of the person. Check large changes with preview: true first.",
     "- For totals, use summarize instead of reading records one by one.",
     "- This shop has no admin screen. Whatever people want to see or change, you do with these tools and answer in the conversation.",

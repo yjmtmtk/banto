@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { deploy } from "./deploy.ts";
 import { BantoError, fail } from "./errors.ts";
+import { moveFemtocms } from "./femtocms.ts";
 import { PART, partSize } from "./files.ts";
 import { handle } from "./http.ts";
 import { newId } from "./ids.ts";
@@ -48,6 +49,7 @@ History
 
 Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|asks|decide|blueprint|plan|apply|journal|undo|load|dump)$/.test(n)).join(", ")}
 Move: banto export shop.json --owner / banto import shop.json --owner
+      banto import <folder> --owner   a site from femtocms export
 Files: banto upload film.mp4     any size; after a stop, run it again to go on (--link sends with a link from upload_link)
 
 Which shop
@@ -159,7 +161,7 @@ const TYPES: Record<string, string> = {
 };
 
 /** Sends one file, reading only one part at a time. Running it again after it stopped sends what is missing. */
-async function sendFile(request: Request_, path: string): Promise<Data> {
+async function sendFile(request: Request_, path: string, name = basename(path), as?: string): Promise<Data> {
   const file = await open(path);
   try {
     const { size, mtimeMs } = await file.stat();
@@ -180,12 +182,12 @@ async function sendFile(request: Request_, path: string): Promise<Data> {
         await new Promise((next) => setTimeout(next, wait));
       }
     };
-    const type = TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
+    const type = as ?? TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
     if (size <= PART) {
       const { body, headers } = sized(await read(0, size));
-      return await ask(`/api/files?name=${encodeURIComponent(basename(path))}`, { method: "POST", body: body!, headers: { ...(headers as Record<string, string>), "Content-Type": type } });
+      return await ask(`/api/files?name=${encodeURIComponent(name)}`, { method: "POST", body: body!, headers: { ...(headers as Record<string, string>), "Content-Type": type } });
     }
-    const { upload, partSize, parts, have } = (await ask("/api/uploads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: basename(path), type, size, mark: String(mtimeMs) }) })) as unknown as { upload: string; partSize: number; parts: number; have: number[] };
+    const { upload, partSize, parts, have } = (await ask("/api/uploads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, type, size, mark: String(mtimeMs) }) })) as unknown as { upload: string; partSize: number; parts: number; have: number[] };
     for (let n = 1; n <= parts; n++) {
       if (have.includes(n)) continue;
       const from = (n - 1) * partSize;
@@ -443,6 +445,12 @@ Ctrl+C stops it`);
       const { files, lost } = await exportTo(shop.request, path);
       return print(`Exported to ${path}.${files ? ` It has the content of ${files} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
     }
+    if (command === "import" && rest[0] && existsSync(join(rest[0], "data.json")))
+      return print(await moveFemtocms(rest[0], {
+        api: (op, input) => api(shop.request, op, input),
+        send: async (path, name, type) => ((await sendFile(shop.request, path, name, type)).file as { id: string }).id,
+        say: (text) => console.error(`· ${text}`),
+      }));
     if (command === "import") return print(await importFrom(shop.request, rest[0] ?? fail("invalid", "A file name is needed")));
 
     const sugar = command === "approve" || command === "decline";
@@ -451,7 +459,7 @@ Ctrl+C stops it`);
     const input: Data = sugar ? { approve: command === "approve" } : {};
     if ((name === "apply" || name === "plan") && rest[0]) input.blueprint = parseJson(`@${rest.shift()}`, "The blueprint");
     (op?.args ?? ["id"]).forEach((key, i) => {
-      if (rest[i] !== undefined) input[key] = rest[i];
+      if (rest[i] !== undefined) input[key] = content(rest[i]!);
     });
     if (rest.length > (op?.args ?? ["id"]).length) fail("invalid", `"${rest.at(-1)}" is left over`, "Write fields as name=value.");
     for (const [key, value] of Object.entries(flags)) {

@@ -13,7 +13,7 @@ import { work } from "../src/http.ts";
 import { localKeys, openLocal, serve } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import type { Data } from "../src/types.ts";
-import { device, owner, preset } from "./helpers.ts";
+import { banto, device, owner, preset, refuses } from "./helpers.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "banto-"));
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
@@ -254,8 +254,25 @@ test("messages: signed, and sent again later when they fail", async () => {
   assert.deepEqual(JSON.parse(got[1]!.body), { text: "Visitor が予約" });
   const [, at, v1] = /^t=(\d+),v1=(\w+)$/.exec(got[1]!.signature)!;
   const { createHmac } = await import("node:crypto");
-  assert.equal(createHmac("sha256", local.shop.hookSecret).update(`${at}.${got[1]!.body}`).digest("hex"), v1);
+  assert.equal(createHmac("sha256", (call(local.shop, owner, "hook_secret", { hook: "tell" }) as any).secret).update(`${at}.${got[1]!.body}`).digest("hex"), v1);
+  refuses("not_found", () => call(local.shop, banto, "hook_secret", { hook: "tell" }));
   receiver.close();
+});
+
+test("OpenAPI: describes what this member may use, and every reference in it leads somewhere", async () => {
+  const get = async (key?: string) => (await (await fetch(running.url + "/api/openapi", key ? { headers: { Authorization: `Bearer ${key}` } } : {})).json()) as any;
+  const [visitor, all] = [await get(), await get(keys.owner)];
+  for (const doc of [visitor, all]) {
+    assert.equal(doc.openapi, "3.1.0");
+    for (const [, name] of JSON.stringify(doc).matchAll(/"#\/components\/schemas\/(\w+)"/g)) assert.ok(doc.components.schemas[name!], name);
+    const ids = Object.values<any>(doc.paths).flatMap((p) => Object.values<any>(p).map((o) => o.operationId));
+    assert.equal(new Set(ids).size, ids.length);
+  }
+  assert.ok(visitor.paths["/api/book"] && !visitor.paths["/api/update"] && !visitor.components.schemas.bookings, "not a word about what a visitor cannot see");
+  const { left, price } = all.components.schemas.sessions.properties;
+  assert.ok(left.readOnly && price.type.includes("null"));
+  assert.ok(!all.components.schemas.sessions_create.properties.left);
+  assert.deepEqual(all.components.schemas.sessions_create.required.includes("title"), true);
 });
 
 test("CLI: turns words into types; mistakes give exit code 1 and go to standard error", () => {

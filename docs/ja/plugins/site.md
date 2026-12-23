@@ -44,3 +44,5 @@
 
 <script src="https://あなたの店/banto.js" defer></script>
 ```
+
+公開する前に、HTML を `check` に渡します（命令なら `banto check @page.html`）。ないコレクションや項目、間違った条件、訪問者に見えないもの、断られるフォームを教えます。

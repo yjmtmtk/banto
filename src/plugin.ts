@@ -20,6 +20,8 @@ export interface Plugin<C = Data> {
   check(config: C, bp: Blueprint, bad: (at: string, message: string) => void): void;
   /** Not mistakes, but not what was meant either. Shown in the result of plan and apply. */
   notes?(config: C, bp: Blueprint): string[];
+  /** Checks something made outside the shop that uses this plugin, such as a page. Returns what is wrong, one sentence each. */
+  inspect?(config: C, bp: Blueprint, text: string): string[];
   /** What changed in the settings. Without this, any change asks a person. before is null when added, after when removed. */
   changes?(before: C | null, after: C | null): PluginChange[];
   /** A summary of the settings for describe. */

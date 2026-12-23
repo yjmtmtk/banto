@@ -3009,6 +3009,12 @@ export class Shop {
       }
   }
 
+  /** What the receiver of one hook checks signatures with. Knowing it says nothing about the others, or about what the shop signs for itself. */
+  secretOf(hook: string): string {
+    return `whs_${createHmac("sha256", this.hookSecret).update(`hook:${hook}`).digest("base64url")}`;
+  }
+
+  /** Signs everything of this shop: links, confirmations, uploads. Never leaves it. */
   get hookSecret(): string {
     const known = this.db.all("SELECT value FROM meta WHERE key = 'hook_secret'")[0];
     if (known) return String(known.value);
@@ -3023,10 +3029,10 @@ export class Shop {
     return this.db.tx(() =>
       this.db.all(
         `UPDATE outbox SET attempts = attempts + 1, next_at = ? WHERE id IN
-          (SELECT id FROM outbox WHERE state = 'waiting' AND next_at <= ? ORDER BY next_at LIMIT 20) RETURNING id, url, body, attempts`,
+          (SELECT id FROM outbox WHERE state = 'waiting' AND next_at <= ? ORDER BY next_at LIMIT 20) RETURNING id, hook, url, body, attempts`,
         new Date(now.getTime() + 120_000).toISOString(), now.toISOString(),
       ),
-    ).map((r) => ({ id: String(r.id), url: String(r.url), body: String(r.body), attempts: Number(r.attempts) }));
+    ).map((r) => ({ id: String(r.id), hook: String(r.hook), url: String(r.url), body: String(r.body), attempts: Number(r.attempts) }));
   }
 
   settleMessage(id: string, attempts: number, error: string | null) {

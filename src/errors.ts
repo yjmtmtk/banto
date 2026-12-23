@@ -1,4 +1,4 @@
-const STATUS = {
+export const STATUS = {
   invalid: 422,
   unauthorized: 401,
   forbidden: 403,

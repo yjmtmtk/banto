@@ -105,6 +105,8 @@ Sorting by a field without an index and summarizing everything grow with the num
 
 - [Writing a blueprint](docs/blueprint.md)
 - [Files](docs/files.md): sending large ones, clearing up, where they live
+- [Using a shop from a program](docs/rest.md): REST, and an OpenAPI description made for each shop and key
+- Guides your AI reads by itself: [setting up](docs/guides/start.md), [bringing records in](docs/guides/import.md), also from femtocms, and [looking after a shop](docs/guides/care.md)
 - [The pages people see](docs/pages.md): change the look, add a language, build them into your own app
 - [Plugins](docs/plugins.md): what is included, and how to make one
 - [Why it is built this way](docs/design.md): what it protects, and what it does not

@@ -42,3 +42,5 @@ Any HTML, anywhere, can load `banto.js` and use the same lists and forms. `"plug
 
 <script src="https://your-shop.example/banto.js" defer></script>
 ```
+
+Before it goes live, pass the HTML to `check` (or `banto check @page.html`). It names collections, fields and conditions that do not exist, what visitors may not see, and forms that would be refused.

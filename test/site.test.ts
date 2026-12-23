@@ -117,3 +117,28 @@ test("files: pictures in published text are public; unused ones go after 7 days"
   t.shop.tick();
   assert.deepEqual(gone().sort(), ["file_a", "file_b", "file_e"], "90 days after their record was deleted; a page and a text that only mentions one keep theirs");
 });
+
+test("a page on another site is checked against this shop: names, what visitors may see, and what forms send", () => {
+  const t = open(preset("news"));
+  const check = (text: string) => t.do(banto, "check", { text }) as { ok: boolean; problems: string[] };
+  const script = '<script src="https://shop.example/banto.js" defer></script>';
+  const list = (inner: string, more = "") => `<!doctype html><ul data-banto="news" ${more}>${inner}</ul>${script}`;
+  assert.deepEqual(check(list("<template><li>{title} {publishAt|date}</li></template>", 'data-sort="-publishAt" data-limit="3"')), { ok: true, problems: [] });
+  assert.match(check("<p>Hello</p>").problems[0]!, /Nothing here uses Banto/);
+  assert.match(check('<ul data-banto="news"><template>{title}</template></ul>').problems.join(), /does not load banto\.js/);
+  assert.match(check(list("<li>{title}</li>")).problems.join(), /<template>/);
+  assert.match(check(list("<template>{headline}</template>")).problems.join(), /news has no field headline/);
+  assert.match(check(list("<template>{title}</template>", "data-where=\"nope == 'x'\"")).problems.join(), /nope/);
+  assert.match(check(`<ul data-banto="inquiries"><template>{name}</template></ul>${script}`).problems.join(), /cannot read inquiries/);
+  const fields = Object.entries(t.shop.blueprint.collections.inquiries!.fields).filter(([, f]) => f.required).map(([n]) => `<input name="${n}">`).join("");
+  assert.deepEqual(check(`<form data-banto-create="inquiries">${fields}</form>${script}`).problems, []);
+  assert.match(check(`<form data-banto-create="inquiries">${fields}<input name="fax"></form>${script}`).problems.join(), /takes no "fax"/);
+  assert.match(check(`<form data-banto-create="inquiries"></form>${script}`).problems.join(), /requires/);
+  assert.match(check(`<form data-banto-create="news">${fields}</form>${script}`).problems.join(), /may not create in news/);
+  assert.match(check(`<form data-banto-run="vanish"></form>${script}`).problems.join(), /no such action/);
+  // The pages of the shop itself hear the same.
+  assert.match(t.do(banto, "plan", { patch: { plugins: { site: { pages: { "/x": { html: "<form data-banto-run='vanish'></form>" } } } } } }).notes.join(), /\/x: the form names vanish/);
+  assert.equal(t.do(banto, "guide").topics.site, "site");
+  assert.match(t.do(banto, "guide", { topic: "import" }).guide, /^# Bring records in/);
+  refuses("not_found", () => t.do(banto, "guide", { topic: "x" }));
+});
