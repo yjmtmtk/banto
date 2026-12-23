@@ -241,6 +241,9 @@ class Rollback extends Error {
 /** Ends a transaction that was only to look. */
 class Undone extends Error {}
 
+/** One thing summarize computes, such as sum(price * qty). */
+const MEASURE = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/;
+
 const PREPARED_MAX = 200;
 const LOOK_DAYS = 7;
 const LOOK_DAYS_MAX = 30;
@@ -778,16 +781,30 @@ export class Workspace {
     const several = groups.map((g) => { const f = fields[g.trim()]; return !!f && "multiple" in f && !!f.multiple; });
     // Every value of one is paired with every value of the next.
     if (several.filter(Boolean).length > (actor.kind === "public" ? 1 : 2)) fail("invalid", "Only a few fields with several values can be grouped by at once", "Leave some out of group.");
-    const keys = groups.map((g) => compile(g, s));
+    // What several of them look at, such as sum(total) and max(total), is computed once per record.
+    const shared: string[] = [];
+    const seen = new Map<string, string>();
+    const asked = [...groups, ...Object.values(measures).map((m) => MEASURE.exec(String(m))?.[2] ?? "")].map((source) => source.trim());
+    const valueOf = (source: string, within = false) => {
+      const again = asked.filter((other) => other === source).length > 1;
+      if (!again) return compile(source, s, within);
+      const known = seen.get(source);
+      if (known) return known;
+      const sql = compile(source, s);
+      const name = sql.includes("SELECT") ? `"$m${shared.push(sql) - 1}"` : sql;
+      seen.set(source, name);
+      return name;
+    };
+    const keys = groups.map((g) => valueOf(g.trim()));
     const yesNo = groups.map((g) => isCondition(g, this.blueprint, collection));
     const columns = [
       ...keys.map((g, i) => `${several[i] ? `e${i}.value` : g} AS g${i}`),
       ...Object.values(measures).map((m, i) => {
-        const call = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/.exec(String(m));
+        const call = MEASURE.exec(String(m));
         if (!call || (!call[2]!.trim() && call[1] !== "count"))
           return fail("invalid", `Cannot read the measure "${m}"`, "Write it like count(), sum(amount) or avg(price * qty).");
         const inner = call[2]!.trim();
-        const sql = `${call[1]}(${inner ? compile(inner, s, /sum|avg/.test(call[1]!)) : "*"})`;
+        const sql = `${call[1]}(${inner ? valueOf(inner, /sum|avg/.test(call[1]!)) : "*"})`;
         return `${/sum|avg/.test(call[1]!) ? summed(inner, collection, this.blueprint, sql) : sql} AS m${i}`;
       }),
     ];
@@ -798,8 +815,10 @@ export class Workspace {
     if (sort && wanted < 0) fail("invalid", `You can sort by ${names.join(", ")}`);
     // How many have one tag: the table of values knows, and nobody who asks is kept from some of the records.
     const quick = where && !policy && !groups.length && columns.every((c) => c.startsWith("count(*)")) ? listed(where, s) : null;
+    const chosen = ` WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}`;
+    const source = shared.length ? `(SELECT r.*, ${shared.map((sql, i) => `${sql} AS "$m${i}"`).join(", ")} FROM ${table(collection)} r${chosen} LIMIT -1) r` : `${table(collection)} r`;
     const rows = this.query(
-      `SELECT ${columns.join(", ")} FROM ` + (quick ?? `${table(collection)} r${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")} WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}`) +
+      `SELECT ${columns.join(", ")} FROM ` + (quick ?? `${source}${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")}${shared.length ? "" : chosen}`) +
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
         ` LIMIT 1000`,

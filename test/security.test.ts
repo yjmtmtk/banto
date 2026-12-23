@@ -262,7 +262,7 @@ test("one question cannot cost more than a few would, and the journal shows no m
   });
   const ask = (input: Data) => t.do(PUBLIC, "summarize", { collection: "customers", ...input });
   refuses("invalid", () => ask({ measures: Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`m${i}`, "count()"])) }));
-  refuses("invalid", () => ask({ measures: Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`m${i}`, "sum(total)"])) }));
+  refuses("invalid", () => ask({ measures: Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`m${i}`, `sum(total + ${i})`])) }));
   refuses("invalid", () => ask({ group: ["tags", "areas"] }));
   refuses("invalid", () => ask({ where: Array(20).fill("total > 1").join(" and ") }));
   assert.equal(ask({ group: ["tags"], measures: { n: "sum(total)" }, where: "total >= 0" }).rows.length, 0);

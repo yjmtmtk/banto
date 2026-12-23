@@ -131,6 +131,8 @@ test("sums that look at each other through references, as real workspaces have t
   make("orders", [{ part: bike, qty: 10 }, { part: spoke, qty: 5 }]);
   assert.deepEqual(t.do(banto, "find", { collection: "parts", where: "short > 0", sort: "-short" }).records.map((r: Data) => r.short), [889, 445, 15, 10]);
   assert.deepEqual(t.do(banto, "summarize", { collection: "families", measures: { all: "sum(total)", top: "max(total + first)" } }).rows, [{ all: 500, top: 502 }]);
+  const { rows } = t.do(banto, "summarize", { collection: "parts", group: ["short"], measures: { n: "count()", sum: "sum(short)", most: "max(short)", mean: "avg(short)" }, where: "short > 0", sort: "-sum" });
+  assert.deepEqual(rows, [889, 445, 15, 10].map((v) => ({ short: v, n: 1, sum: v, most: v, mean: v })));
 });
 
 test("height counts as SQLite does", () => {
