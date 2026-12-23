@@ -4,6 +4,21 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.10
+
+2026-12-23
+
+Bring this version in soon if you use `ask` on collections and import CSV files.
+
+- **Taking back a CSV import asks a person where deleting or changing its records would.** It did not. A change can no longer be saved anywhere while a confirmation is open.
+- **A visitor hears the message you wrote, and not the condition behind it.** A refusal, or an answer that waits for a person, showed the condition with the names of its fields.
+- **A form on a page no longer says that it is done while a person still has to agree.** It shows `data-asked`, or a sentence that it was received and will be confirmed.
+- **What ends as it was is no change.** Writing the value a record already has asks nobody, sets nothing off, and leaves the version as it is.
+- `preview` also shows computed fields of records that read the changed one through a reference.
+- `invite owner` on a computer without a registered device gives the link at once, instead of an approval that needs the same device.
+- Switches of the command line take `true` and `false`, as in `--hooks true`.
+- The guide says that two empty fields are equal under `==`, and that a reference after `before.` leads to the record as it is now.
+
 ## 0.8.9
 
 2026-12-23
