@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.0
+
+2026-12-23
+
+- **Banto can tell you on your phone.** Ask your AI "let me know when …", open `/notify` of your workspace on the phone once, and turn notices on. On an iPhone the page goes on the home screen first; it shows how. Only what you asked for comes, the same thing not twice, and private words can stay off the lock screen.
+- **Security: `history` keeps to what a member may read.** A role with `journal`, or with a right to change records that it cannot all read, could see the earlier versions of hidden fields and records. Upgrade if you have such a role.
+- In a blueprint this is a step of an action, `tell`. It can hold a list, such as tomorrow's visits. When no phone could be reached, your AI finds a note.
+- Expressions know `time(x)`, the time of day in the workspace, such as 09:30.
+
 ## 0.7.2
 
 2026-12-23
