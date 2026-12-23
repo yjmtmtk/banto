@@ -2592,7 +2592,7 @@ export class Workspace {
       if (!this.isOwner(actor) && first.approver) tx.asks.push("undoing what a person approved");
       // What people have read does not come back with the records, and they may act on it.
       const told = this.runsWorkspace(actor) ? this.db.all("SELECT member, title, state FROM notices WHERE tx = ? AND title IS NOT NULL ORDER BY at LIMIT 20", id) : [];
-      if (told.length) tx.more = { alreadyTold: told, aboutTold: "These notices went out with it and cannot be taken back. Tell the person, so that nobody acts on them." };
+      if (told.length) tx.more = { alreadyTold: told, aboutTold: "These notices went out with it, or are on their way (waiting), and are not taken back. Tell the person, so that nobody acts on them." };
       return { ...this.revert(tx, id, input.leaveChanged === true), ...tx.more };
     });
   }
