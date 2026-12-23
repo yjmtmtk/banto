@@ -79,6 +79,8 @@ BANTO_URL=https://あなたの店 BANTO_KEY=合言葉 node src/cli.ts open
 
 ファイルの置き場所（R2）を使うには、Cloudflare の管理画面で支払い方法の登録が必要です。最後の行で、鍵と、端末を登録するリンクが 1 度だけ表示されます。スマホでリンクを開いて登録すれば、以後、鍵は要りません。終わったら `npx wrangler secret delete BANTO_SETUP` で合言葉を消せます。手元の店は `banto export 店.json --owner` で書き出し、置いた先に `import` できます。
 
+エンジンを新しくするときは、Cloudflare の Worker の設定（Settings → Build）で、このリポジトリか、自分の複製をつなぎます。入力は初期値のままで動き、以後は `main` に入るたびに自動で入れ替わります。店のデータと鍵は変わりません。
+
 ## 速さ
 
 書いた決まりは、毎回 SQL に直して SQLite が実行します。手元（Node.js 22、普通のクラウドの 1 台）での中央値です。通信の時間は含みません。
