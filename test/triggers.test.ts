@@ -188,14 +188,14 @@ test("jobs: what was due while nothing ran is done before the first answer", asy
 });
 
 test("computed fields: however many there are, a blueprint that was accepted can be read", () => {
-  const sums = Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`c${i}`, { type: "formula", expr: `owner.n + round(floor(round(n * 1.123456 + n * 2.123456 + n * 3.123456 + n * ${i}.55555))) + len(month(add(coalesce(day, today()), 1, 'months')))` }]));
+  const sums = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`c${i}`, { type: "formula", expr: `owner.n + round(floor(round(n * 1.123456 + n * 2.123456 + n * 3.123456 + n * ${i}.55555))) + len(month(add(coalesce(day, today()), 1, 'months')))` }]));
   const t = open({ name: "a", collections: { p: { fields: { n: { type: "number" }, day: { type: "date" }, owner: { type: "ref", to: "p" }, ...sums } } } });
   t.do(owner, "create", { collection: "p", data: { n: 1 } });
   assert.equal(t.do(banto, "find", { collection: "p", where: "c1 == null or c2 > 0", sort: "c3" }).records.length, 1);
   refuses("invalid", () => t.do(banto, "find", { collection: "p", where: Array(61).fill("owner.n == 1").join(" or ") }), /too many/);
   // Each fits by itself, but a record needs them all.
-  const heavy = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`h${i}`, { type: "formula", expr: Array.from({ length: 90 }, () => `owner.owner.owner.n`).join(" + ") }]));
-  refuses("invalid", () => t.do(owner, "apply", { patch: { collections: { p: { fields: heavy } } } }));
+  const heavy = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`h${i}`, { type: "formula", expr: Array.from({ length: 14 }, (_, k) => `floor(owner.n * ${i}.${k + 1})`).join(" + ") }]));
+  refuses("invalid", () => t.do(owner, "apply", { patch: { collections: { p: { fields: heavy } } } }), /blueprint has/);
 });
 
 test("jobs: an action that asks waits for a person, is not asked twice, and a no is respected", () => {

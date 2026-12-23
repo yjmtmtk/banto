@@ -25,6 +25,7 @@ import {
   keepMs,
   parseLimit,
   validate,
+  wellNamed,
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
@@ -632,12 +633,12 @@ export class Workspace {
     const system = Object.keys(SYSTEM_FIELDS).filter((f) => readable.has(f));
     const visible = Object.entries(fields).filter(([name]) => readable.has(name));
     // The limit is for what a caller writes. The computed fields are the workspace's own, and a record always has to be readable.
-    const own = { ...s, lookups: Infinity };
+    const { guard: _, ...own } = s;
     const columns = [
       ...system.map((f) => `${column("r", f)} AS "${f}"`),
       ...visible.filter(([, f]) => isComputed(f)).map(([name]) => `${compile(name, own)} AS "x_${name}"`),
     ];
-    Object.assign(s.state, { lookups: 0, size: 0 });
+    Object.assign(s.state, { lookups: 0, size: 0, length: 0 });
     const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
     const { where, extra = "", order = "" } = clause(params, s);
     const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr, this.blueprint, collection)).map(([name]) => name));
@@ -1723,7 +1724,9 @@ export class Workspace {
         for (const field of Object.values(c.fields))
           if (field.type === "rollup" && field.from === collection) for (const id of [data[field.via]].flat()) visit(name, id);
     };
-    for (const e of tx.entries.values()) {
+    // What was written and written back is as if nobody had touched it.
+    const touched = [...tx.entries].filter(([, e]) => !e.before || !e.after || isChange(e));
+    for (const [, e] of touched) {
       if (!all[e.collection]) continue;
       visit(e.collection, e.record);
       parents(e.collection, e.before);
@@ -1731,7 +1734,7 @@ export class Workspace {
     }
     this.askForRows(tx);
     // What this transaction wrote is at hand. Only the records around it need reading.
-    const written = new Map([...tx.entries].map(([key, e]) => [key, e.after]));
+    const written = new Map(touched.map(([key, e]) => [key, e.after]));
     for (let i = 0; i < queue.length; i++) {
       const { collection, id } = queue[i]!;
       const key = `${collection}/${id}`;
@@ -1744,7 +1747,6 @@ export class Workspace {
       parents(collection, row.data);
       this.judge(tx, collection, id, row.data, written.has(key));
     }
-    // What was written and written back is as if nobody had touched it.
     for (const [key, e] of tx.entries) {
       const was = tx.was.get(key);
       if (was && !was.deletedAt && e.after && !isChange(e)) this.db.all(`UPDATE ${table(e.collection)} SET version = ?, updated_at = ?, updated_by = ? WHERE id = ?`, was.version, was.updatedAt, was.updatedBy, e.record);
@@ -4783,7 +4785,10 @@ export class Workspace {
       const { updated: returned, misfits: left } = counts;
       return { ...base, unfinished, state: unfinished ? "undoing" : state, undone: job.other, records: returned, ...(unfinished ? { of: total } : {}), ...(left ? { left, problems: problems.map(({ line: _, ...p }) => p) } : {}), ...(state === "done" ? { tx: job.tx } : {}), ...(error ? { because: error } : {}) };
     }
+    // An import sets nothing off unless told to. Whoever counts on it, such as for a bill with every order, has to hear that.
+    const silent = input.hooks ? [] : Object.entries(this.blueprint.when ?? {}).filter(([, { on }]) => [on].flat().some((event) => (event === `${collection}.create` && counts.created) || (event === `${collection}.update` && counts.updated))).map(([name]) => name);
     const seen = {
+      ...(silent.length ? { notRun: silent, aboutNotRun: `These entries of when do not run for what is imported. If they should, ${["done", "undone"].includes(state) ? "take the import back and send it again" : "send it again"} with hooks: true, which also sends the messages of hooks.` } : {}),
       ...(state === "checking" ? {} : { created: counts.created, updated: counts.updated, ...(counts.same ? { unchanged: counts.same } : {}), ...(counts.misfits ? { misfits: counts.misfits } : {}) }),
       ...(problems.length ? { problems } : {}),
       ...((input.ignored as string[] | undefined)?.length ? { ignoredColumns: input.ignored } : {}),
@@ -4869,7 +4874,8 @@ export class Workspace {
         }
       };
       if (Number((tables.meta ?? []).find((r) => r.key === "format")?.value ?? 1) > FORMAT) fail("refused", "This export comes from a newer version of Banto", "Bring this copy up to date first: banto upgrade");
-      for (const row of tables.blueprints ?? []) validate(JSON.parse(String(row.body)), this.plugins);
+      // It was accepted where it comes from, perhaps before Banto grew stricter. As in an upgrade, only a change is judged again.
+      for (const row of tables.blueprints ?? []) wellNamed(JSON.parse(String(row.body)));
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
       this.db.all("UPDATE files SET store = ''");
       this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store') OR key LIKE 'search:%'");

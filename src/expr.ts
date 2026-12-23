@@ -1,4 +1,5 @@
 import { fail } from "./errors.ts";
+import { height } from "./height.ts";
 import type { Params } from "./sql.ts";
 import { duration, localDate, neverChanges, offsetMinutes, isDate, normalizeDateTime } from "./time.ts";
 import {
@@ -7,6 +8,7 @@ import {
   type Data,
   type Field,
   type NoOverlap,
+  isComputed,
   isSystemField,
   SYSTEM_FIELDS,
 } from "./types.ts";
@@ -54,6 +56,67 @@ const COMPUTED_DEPTH = 12;
 /** Length of the SQL of one expression, and of all in one call. A few words can otherwise grow into something that keeps the database busy for minutes. */
 const MAX_SQL = 60_000;
 const MAX_SQL_ALL = 600_000;
+/**
+ * A query of a Durable Object has 100,000. So much for the computed fields of a record, and so much for what a caller asks for:
+ * whatever the blueprint may have as one field, a caller can filter and sort by.
+ */
+const MAX_FIELD = 12_000;
+const MAX_COMPUTED = 65_000;
+const MAX_ASKED = 25_000;
+/** From this height on, a part of an expression is computed below the rest of it. */
+const LOW = 24;
+/** Durable Objects refuse 100. A field may be so high, and what a caller does with it a little higher. The rest is for the query around it. */
+const HIGH = 78;
+const ASKED_HIGH = 88;
+
+/**
+ * Where one expression is put together. What is needed more than once, or would make it too high, becomes a column of a row below,
+ * is computed there once, and is called by its name from then on.
+ */
+interface Frame {
+  columns: { name: string; sql: string }[];
+  /** The column of what has been looked up already. */
+  known: Map<string, string>;
+}
+const NAMES = /"#\d+"/g;
+/** Shorter pieces are never high. */
+const isLow = (sql: string) => sql.length <= 150 || height(sql) <= LOW;
+/** Worth a column when it is needed twice. */
+const isLong = (sql: string) => sql.length > 80 || sql.includes("SELECT");
+
+/** Writes the columns of a frame below the expression that uses them. */
+function assemble({ columns }: Frame, sql: string): string {
+  if (!columns.length) return sql;
+  // What is named only once goes back to where it is named, so SQLite computes it only when it gets there.
+  const uses = new Map<string, number>();
+  for (const text of [sql, ...columns.map((c) => c.sql)]) for (const [name] of text.matchAll(NAMES)) uses.set(name, (uses.get(name) ?? 0) + 1);
+  const kept: typeof columns = [];
+  const sqls = new Map(columns.map((c) => [c.name, c.sql]));
+  const back = (text: string) => {
+    for (const [name] of text.matchAll(NAMES)) {
+      const whole = uses.get(name) === 1 && sqls.has(name) ? text.replace(name, () => sqls.get(name)!) : text;
+      if (whole !== text && isLow(whole)) (text = whole), sqls.delete(name);
+    }
+    return text;
+  };
+  for (const { name } of columns) if (sqls.has(name)) sqls.set(name, back(sqls.get(name)!));
+  let top = back(sql);
+  for (const { name } of columns) if (sqls.has(name)) kept.push({ name, sql: sqls.get(name)! });
+  if (!kept.length) return top;
+  // A column comes above those it names. LIMIT keeps SQLite from writing a layer out again in each place of the one above.
+  const layers: string[][] = [];
+  const at = new Map<string, number>();
+  for (const { name, sql: value } of kept) {
+    const layer = Math.max(-1, ...[...value.matchAll(NAMES)].map(([n]) => at.get(n) ?? -1)) + 1;
+    at.set(name, layer);
+    (layers[layer] ??= []).push(`${value} AS ${name}`);
+  }
+  const below = layers.reduce((under, layer, i) => `(SELECT ${i ? "*, " : ""}${layer.join(", ")}${i ? ` FROM ${under}` : ""} LIMIT 1)`, "");
+  const whole = `(SELECT ${top} FROM ${below})`;
+  // Named as well, the top adds nothing to what is below it.
+  if (isLow(whole)) return whole;
+  return `(SELECT "#0" FROM (SELECT ${top} AS "#0" FROM ${below} LIMIT 1))`;
+}
 
 const broken = (source: string, why: string, hint?: string) =>
   fail("invalid", `Cannot read the expression "${source}": ${why}`, hint);
@@ -215,16 +278,18 @@ export interface Scope {
   few?: (collection: string, field: string, value: string | number) => boolean;
   /** How many references and sums the caller may ask for. Each is looked up again for every record. */
   lookups?: number;
-  /** aliases only makes names. lookups counts the references and sums. */
-  state: { aliases: number; lookups: number; size: number };
+  /** aliases only makes names. lookups counts the references and sums, size all that was put together on the way, length what came out. */
+  state: { aliases: number; lookups: number; size: number; length: number };
   /** The computed fields this one is inside of, from the outside in. */
   inside?: string[];
+  /** For a computed field, that of the expression naming it. */
+  frame?: Frame;
 }
 
 export function scope(
   base: Pick<Scope, "blueprint" | "params" | "now"> & Partial<Scope>,
 ): Scope {
-  return { vars: {}, state: { aliases: 0, lookups: 0, size: 0 }, ...base };
+  return { vars: {}, state: { aliases: 0, lookups: 0, size: 0, length: 0 }, ...base };
 }
 
 export function actorVar(actor: Actor): Var {
@@ -292,6 +357,23 @@ export function compile(source: string, s: Scope, within = false): string {
   const unknown = (what: string, names: string[]) =>
     broken(source, what, names.length ? `Names you can use: ${names.join(", ")}` : undefined);
 
+  let { frame } = s;
+  /** Puts something together in a frame of its own. */
+  function apart(write: () => string): string {
+    const outer = frame;
+    frame = { columns: [], known: new Map() };
+    try {
+      return assemble(frame, write());
+    } finally {
+      frame = outer;
+    }
+  }
+  function below(sql: string): string {
+    const name = `"#${++s.state.aliases}"`;
+    frame!.columns.push({ name, sql });
+    return name;
+  }
+
   /** Computed fields and the expressions in them. They run with the blueprint's rights, not the caller's. */
   function computed(collection: string, alias: string, name: string, field: Field, within: boolean): string {
     const own = `${collection}.${name}`;
@@ -300,18 +382,17 @@ export function compile(source: string, s: Scope, within = false): string {
     if (chain.length > COMPUTED_DEPTH) broken(source, `${chain[0]} is computed from more than ${COMPUTED_DEPTH} computed fields inside each other`, "Keep one of those between in a stored field that an action sets.");
     // What the blueprint wrote does not count as asked for by the caller, except that it is looked up.
     const asked = s.state.lookups;
-    const { guard: _, policy: __, few: ___, ...trusted } = s;
+    const { guard: _, policy: __, few: ___, frame: ____, ...trusted } = s;
     const inner = (row: Scope["row"]): Scope => ({ ...trusted, inside: chain, vars: {}, ...(row ? { row } : {}) });
     let sql: string;
-    if (field.type === "formula") sql = `(${compile(field.expr, inner({ collection, alias }), within)})`;
+    if (field.type === "formula") sql = `(${compile(field.expr, { ...inner({ collection, alias }), ...(frame ? { frame } : {}) }, within)})`;
     else if (field.type === "rollup") {
       s.reads?.(field.from, field.via);
       s.state.lookups++;
       const child = `t${++s.state.aliases}`;
       const childScope = inner({ collection: field.from, alias: child });
       const value = field.field ? compile(field.field, childScope, field.op === "sum") : "1";
-      const total =
-        field.op === "count" ? "count(*)" : field.op === "sum" ? `coalesce(${summed(field.field!, field.from, s.blueprint, `sum(${value})`)},0)` : `${field.op}(${value})`;
+      const total = field.op === "count" ? "count(*)" : `${field.op}(${value})`;
       const where = field.where ? ` AND (${compile(field.where, childScope)})` : "";
       const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
       // Deleted records are not in there, so counting needs nothing else.
@@ -321,6 +402,7 @@ export function compile(source: string, s: Scope, within = false): string {
       else sql =
         `(SELECT ${total} FROM ${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id` +
         ` AND ${child}.deleted_at IS NULL${where})`;
+      if (field.op === "sum") sql = `coalesce(${isWhole(field.field!, field.from, s.blueprint) ? below(sql) : tidy(below(sql), true)},0)`;
     } else return fail("internal", "Not a computed field");
     s.state.lookups = Math.min(s.state.lookups, asked + 1);
     return sql;
@@ -335,10 +417,7 @@ export function compile(source: string, s: Scope, within = false): string {
       return unknown(`${collection} has no field ${name}`, Object.keys(fields));
     s.guard?.(collection, name);
     s.reads?.(collection, name);
-    const value =
-      field && (field.type === "formula" || field.type === "rollup")
-        ? computed(collection, alias, name, field, within)
-        : column(alias, name);
+    const value = field && isComputed(field) ? computed(collection, alias, name, field, within) : column(alias, name);
     if (!rest.length) return value;
     if (field?.type !== "ref" || field.multiple)
       return broken(source, `${name} does not refer to one record, so ${rest.join(".")} cannot be followed`);
@@ -350,7 +429,7 @@ export function compile(source: string, s: Scope, within = false): string {
     const alias = `t${++s.state.aliases}`;
     const policy = s.policy?.(collection, alias);
     return (
-      `(SELECT ${fromRow(collection, alias, rest, within)} FROM ${table(collection)} ${alias}` +
+      `(SELECT ${apart(() => fromRow(collection, alias, rest, within))} FROM ${table(collection)} ${alias}` +
       ` WHERE ${alias}.id = ${id} AND ${alias}.deleted_at IS NULL${policy ? ` AND (${policy})` : ""})`
     );
   }
@@ -371,7 +450,20 @@ export function compile(source: string, s: Scope, within = false): string {
       if (field?.type === "ref" && !field.multiple) return follow(field.to, s.params.add(value), deeper, within);
       return broken(source, `${deeper.join(".")} cannot be followed from ${head}.${name}`);
     }
-    if (s.row) return fromRow(s.row.collection, s.row.alias, path, within);
+    if (s.row) {
+      const { collection, alias } = s.row;
+      const read = () => fromRow(collection, alias, path, within);
+      if (!frame) return read();
+      // A formula reads with the blueprint's rights and the caller with their own, so the two are looked up apart.
+      const key = `${s.inside ? "" : "asked "}${within ? "within " : ""}${path.join(".")}`;
+      const known = frame.known.get(key);
+      if (known) return known;
+      const sql = read();
+      if (!isLong(sql)) return sql;
+      const name = below(sql);
+      frame.known.set(key, name);
+      return name;
+    }
     if (s.sent) return inside(s.sent.at, path);
     return unknown(`there is no name ${path.join(".")}`, Object.keys(s.vars).map((n) => `${n}.…`));
   }
@@ -427,6 +519,7 @@ export function compile(source: string, s: Scope, within = false): string {
    */
   function beside(n: Node, type: Timed | null, ordered: boolean, sure = true): string {
     if (!type) return emit(n);
+    if (!frame) return apart(() => beside(n, type, ordered, sure));
     if (n.t === "lit") return emit(stored(n, type === "either" ? writtenAs(String(n.v)) : type, ordered, sure));
     if (n.t === "call" && CHOICES.has(n.name)) return sized(n, call(n.name, n.args, type === "either" ? timed(n) ?? spoken(n) : type));
     const own = type === "datetime" ? timed(n) : null;
@@ -448,12 +541,8 @@ export function compile(source: string, s: Scope, within = false): string {
     return once(sql, (value) => `CASE WHEN typeof(${value}) = 'real' AND ${value} = CAST(${value} AS INTEGER) THEN CAST(${value} AS INTEGER) ELSE ${value} END`);
   }
 
-  /** For functions that need a value several times. Writing a long one out each time would multiply with every level, so it is computed once, as a row. */
-  function once(value: string, use: (value: string) => string): string {
-    if (value.length <= 80 && !value.includes("SELECT")) return `(${use(value)})`;
-    const alias = `v${++s.state.aliases}`;
-    return `(SELECT ${use(`${alias}.value`)} FROM json_each(json_array(${value})) ${alias})`;
-  }
+  /** For functions that need a value several times. A long one is computed once, below. */
+  const once = (value: string, use: (value: string) => string): string => `(${use(isLong(value) ? below(value) : value)})`;
 
   /** type is the kind of time the surroundings want, for the functions that choose one of several values. */
   function call(name: string, args: Node[], type: Timed | null = CHOICES.has(name) ? timed({ t: "call", name, args }) : null): string {
@@ -579,14 +668,31 @@ export function compile(source: string, s: Scope, within = false): string {
   };
 
   function emit(n: Node, within = false): string {
+    // What a condition is joined from, and what it compares, stays apart, so that SQLite finds the indexes and stops at the first no.
+    if (!frame && !(n.t === "binary" && CONDITIONS.has(n.op)) && !(n.t === "unary" && n.op === "not")) return apart(() => emit(n, within));
     const bare = write(n, within);
-    return sized(n, within || !computes(n) || whole(n) ? bare : tidy(bare, adds(n)));
+    const sql = sized(n, within || !computes(n) || whole(n) ? bare : tidy(bare, adds(n)));
+    return !frame || isLow(sql) ? sql : below(sql);
   }
+
+  /** a and b and c and d, as (a and b) and (c and d). */
+  function joined(op: "and" | "or", n: Node): string {
+    const parts: string[] = [];
+    const walk = (node: Node): unknown => (node.t === "binary" && node.op === op ? (walk(node.left), walk(node.right)) : parts.push(emit(node)));
+    walk(n);
+    const join = (from: number, to: number): string => {
+      if (to - from === 1) return parts[from]!;
+      const middle = Math.ceil((from + to) / 2);
+      return `(${join(from, middle)} ${op.toUpperCase()} ${join(middle, to)})`;
+    };
+    return join(0, parts.length);
+  }
+
+  const tooLarge = () => broken(source.slice(0, 80), "it is too large to compute", "The formulas it uses count too. Make it shorter, or keep a part in a stored field that an action sets.");
 
   function sized(n: Node, sql: string): string {
     if (s.guard && s.state.lookups > (s.lookups ?? Infinity)) return broken(source.slice(0, 80), "it follows too many references or sums", "Ask for less at once.");
-    if (sql.length > MAX_SQL || (n.t === "path" && (s.state.size += sql.length) > MAX_SQL_ALL)) return broken(source.slice(0, 80), "it is too large to compute", "What a formula uses is written out in full each time it is named, so parts kept in other formulas do not make it smaller. Name each other formula once, or keep a part in a stored field that an action sets.");
-    return sql;
+    return sql.length > MAX_SQL || (n.t === "path" && (s.state.size += sql.length) > MAX_SQL_ALL) ? tooLarge() : sql;
   }
 
   function write(n: Node, within: boolean): string {
@@ -612,6 +718,7 @@ export function compile(source: string, s: Scope, within = false): string {
           }
           return holds(n.right, n.left);
         }
+        if (n.op === "and" || n.op === "or") return joined(n.op, n);
         if (s.strict && ["+", "-", "*", "/"].includes(n.op) && (timed(n.left) || timed(n.right)))
           return n.op === "-" && timed(n.left) && timed(n.right)
             ? broken(source, "one date cannot be taken from another with -", "days(from, to) counts the days between them. Between two moments it has fractions, so days(from, to) * 24 are the hours.")
@@ -629,11 +736,16 @@ export function compile(source: string, s: Scope, within = false): string {
         if (n.op === "!=") return `(${left} IS NOT ${right})`;
         if (n.op === "&") return `(coalesce(${written(n.left, left)},'') || coalesce(${written(n.right, right)},''))`;
         if (n.op === "/") return `(${left} * 1.0 / ${right})`;
-        return `(${left} ${n.op === "and" ? "AND" : n.op === "or" ? "OR" : n.op} ${right})`;
+        return `(${left} ${n.op} ${right})`;
       }
     }
   }
-  return emit(node, within);
+  const sql = emit(node, within);
+  if (s.inside) return sql;
+  s.state.length += sql.length;
+  if ((s.strict && sql.length > MAX_FIELD) || s.state.length > (s.guard ? MAX_ASKED : s.strict ? MAX_COMPUTED : Infinity)) return tooLarge();
+  if ((s.strict || s.guard) && height(sql) > (s.guard ? ASKED_HIGH : HIGH)) return broken(source.slice(0, 80), "it is computed over too many steps inside each other", "Keep one of those between in a stored field that an action sets.");
+  return sql;
 }
 
 /** either is a day for one record and a moment for another. */
@@ -712,8 +824,11 @@ function wholeField(bp: Blueprint, collection: string, name: string): boolean {
   return name === "version" || (field?.type === "number" && !!field.integer) || (field?.type === "rollup" && (field.op === "count" || (!!field.field && wholeField(bp, field.from, field.field))));
 }
 
+/** Whether source is a field that always holds a whole number. */
+const isWhole = (source: string, collection: string, bp: Blueprint) => /^\s*\w+\s*$/.test(source) && wholeField(bp, collection, source.trim());
+
 /** A sum or an average of what source gives. */
-export const summed = (source: string, collection: string, bp: Blueprint, sql: string) => (/^\s*\w+\s*$/.test(source) && sql.startsWith("sum") && wholeField(bp, collection, source.trim()) ? sql : tidy(sql, true));
+export const summed = (source: string, collection: string, bp: Blueprint, sql: string) => (sql.startsWith("sum") && isWhole(source, collection, bp) ? sql : tidy(sql, true));
 
 /**
  * When an expression asks only whether one field with several values has a value, where the records that do are listed. null when it asks anything else.

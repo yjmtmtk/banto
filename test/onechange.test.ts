@@ -331,3 +331,28 @@ test("fewer rooms than before leave what is booked alone, as long as it takes no
   const { misfits } = t.do(owner, "plan", { patch: { collections: { stays: { noOverlap: [{ by: ["kind"], from: "from", to: "to", max: 1, amount: "n", message: "Full" }] } } } });
   assert.equal(misfits[0].count, 3, "whoever changes the rule hears of those over it");
 });
+
+test("what a stricter Banto would refuse today can still be moved", () => {
+  const from = open({ name: "x", collections: { p: { fields: { from: { type: "date" }, to: { type: "date" } } } } });
+  from.do(owner, "create", { collection: "p", data: { from: "2027-01-01" } });
+  const tables = Object.fromEntries((from.do(owner, "dump").tables as string[]).map((table) => [table, from.do(owner, "dump", { table }).rows]));
+  const change = (make: (bp: any) => void) => tables.blueprints!.map((row: Data) => { const bp = JSON.parse(row.body as string); make(bp); return { ...row, body: JSON.stringify(bp) }; });
+  const to = open();
+  refuses("invalid", () => to.do(owner, "load", { tables: { ...tables, blueprints: change((bp) => (bp.collections = { 'p" --': bp.collections.p })) } }), /no name/);
+  to.do(owner, "load", { tables: { ...tables, blueprints: change((bp) => (bp.collections.p.noOverlap = [{ from: "from", to: "from" }])) } });
+  assert.equal(to.do(owner, "find", { collection: "p" }).records.length, 1);
+});
+
+test("written and written back is as if nobody had touched it, also where what counts is read elsewhere", () => {
+  const t = open({ name: "x", collections: {
+    kinds: { fields: { count: { type: "number" }, open: { type: "boolean", default: true } } },
+    stays: { fields: { kind: { type: "ref", to: "kinds" }, from: { type: "date" }, to: { type: "date" }, note: { type: "text" } },
+      noOverlap: [{ by: ["kind"], from: "from", to: "to", where: "kind.open", max: "kind.count", message: "Full" }] },
+  }, actions: { touch: { on: "stays", steps: [{ set: { note: "x" } }, { set: { note: "a" } }] } } });
+  const kind = t.do(owner, "create", { collection: "kinds", data: { count: 2 } }).record.id;
+  const data = { kind, from: "2027-01-01", to: "2027-01-05", note: "a" };
+  const [id] = t.do(owner, "create", { collection: "stays", records: [data, data] }).ids;
+  t.do(owner, "update", { collection: "kinds", id: kind, data: { count: 1 } });
+  t.do(owner, "touch", { id });
+  assert.equal(t.do(owner, "get", { collection: "stays", id }).record.version, 1);
+});

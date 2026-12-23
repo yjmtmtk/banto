@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BantoError } from "../src/errors.ts";
 import type { Actor, Data } from "../src/types.ts";
+import { dice } from "./dice.ts";
 import { banto, open, owner } from "./helpers.ts";
 
 /**
@@ -11,17 +12,6 @@ import { banto, open, owner } from "./helpers.ts";
 const COUNT = Number(process.env.RANDOM ?? 60);
 const FROM = Number(process.env.FROM ?? 1);
 
-function dice(seed: number) {
-  let s = seed >>> 0;
-  const next = () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), s | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
-  const upTo = (n: number) => Math.floor(next() * n);
-  return { upTo, one: <T>(list: readonly T[]) => list[upTo(list.length)]!, chance: (p: number) => next() < p };
-}
 type Dice = ReturnType<typeof dice>;
 
 const STATES = ["new", "open", "done"];

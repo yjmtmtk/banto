@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { BantoError } from "../src/errors.ts";
+import { height } from "../src/height.ts";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
+import type { Db } from "../src/sql.ts";
 import type { AnyPlugin } from "../src/plugin.ts";
 import { PLUGINS } from "../src/plugins.ts";
 import { Workspace } from "../src/workspace.ts";
@@ -19,10 +21,24 @@ export const as = (role: string, id = role, kind: Actor["kind"] = "person"): Act
 /** Makes a workspace one that is in use: from here on, changes that need a person ask. */
 export const inUse = (workspace: Workspace) => void workspace.db.all("INSERT INTO passkeys(id,member,public_key,site,label,created_at) VALUES('k','owner','','else.where','phone','2026-01-01')");
 
+/** Durable Objects refuse what node:sqlite still runs. Every statement of every test has to stay below their limits. */
+function asOnCloudflare<T extends Db>(db: T): T {
+  const seen = new Set<string>();
+  const check = (sql: string, count: number) => {
+    if (seen.has(sql)) return;
+    seen.add(sql);
+    assert.ok(sql.length <= 100_000, `a statement of ${sql.length} characters: ${sql.slice(0, 200)}`);
+    assert.ok(count <= 100, `a statement with ${count} parameters: ${sql.slice(0, 200)}`);
+    assert.ok(sql.split(/\bUNION\b/).length <= 5, `too many SELECTs in one: ${sql.slice(0, 200)}`);
+    assert.ok(sql.length < 200 || height(sql) <= 100, `an expression ${height(sql)} high: ${sql.slice(0, 2000)}`);
+  };
+  return { ...db, all: (sql, ...params) => (check(sql, params.length), db.all(sql, ...params)) };
+}
+
 /** A workspace in memory with a clock moved by hand. */
 export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z", plugins: readonly AnyPlugin[] = PLUGINS) {
   const clock = { now: new Date(start) };
-  const db = openDb(":memory:");
+  const db = asOnCloudflare(openDb(":memory:"));
   const workspace = new Workspace(db, () => new Date(clock.now), plugins);
   workspace.open();
   if (blueprint) call(workspace, owner, "apply", { blueprint });

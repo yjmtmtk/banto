@@ -94,6 +94,9 @@ test("a key updates what exists, and what reads the same is left alone", async (
   const input = { collection: "customers", key: "code", columns: { No: "code", 名前: "name", 電話: "phone" } };
   const one = await s.go(banto, "import_csv", { ...input, file: s.file("No,名前,電話\n1,新しい,\n2,同じ,\n3,追加,06\n") });
   assert.deepEqual([one.created, one.updated, one.unchanged], [1, 1, 1]);
+  assert.equal("notRun" in one, false);
+  s.do(owner, "apply", { patch: { actions: { greet: { on: "customers", steps: [] } }, when: { greeting: { on: "customers.create", run: "greet" }, change: { on: "customers.update", run: "greet" } } } });
+  assert.deepEqual((await s.go(banto, "import_csv", { ...input, preview: true, file: s.file("No,名前,電話\n4,四,\n") })).notRun, ["greeting"]);
   assert.equal(s.do(owner, "find", { collection: "customers", where: "code == '1'" }).records[0].phone, "03", "an empty cell changes nothing");
   await s.go(banto, "import_csv", { ...input, clear: true, file: s.file("No,名前,電話\n1,新しい,\n") });
   assert.equal(s.do(owner, "find", { collection: "customers", where: "code == '1'" }).records[0].phone, null);

@@ -31,6 +31,8 @@ Permissions, searches, rules and computed fields are all written in one small la
 
 Values never go into the SQL text. A condition that cannot be computed counts as not true, which means refusing or asking a person.
 
+A computed field may build on others. Written out in place, each would be computed again wherever it is named, and Cloudflare refuses expressions nested over 100 deep. So what is needed more than once, or would get too deep, is computed once in a row below and used by its name. Banto measures the depth itself, the same on Node and on Cloudflare: a blueprint accepted on one runs on the other.
+
 ### 3. Rules look at the state at the end of a transaction
 
 Seats left is a sum over bookings, and the rule says `left >= 0` on the session. Writing a booking also checks the session that sums it up, so capacity holds however the booking came in. The states in between do not matter, so an action that breaks a rule for a moment, like moving someone to another session, can still be written.

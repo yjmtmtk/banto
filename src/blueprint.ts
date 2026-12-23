@@ -403,6 +403,13 @@ const throwProblems = (problems: Problem[]): never =>
 export const isExpression = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith("=");
 
+/** Names become part of SQL. Everything else in a blueprint from elsewhere can wait until someone changes it. */
+export function wellNamed(bp: Blueprint) {
+  for (const [name, c] of Object.entries(bp?.collections ?? {}))
+    for (const [text, pattern] of [[name, NAME], ...Object.keys(c?.fields ?? {}).map((f) => [f, FIELD_NAME] as const)] as const)
+      if (!pattern.test(text)) fail("invalid", `"${text.slice(0, 80)}" in ${name.slice(0, 80)} is no name for a collection or a field`);
+}
+
 /** reads hears of every field that the expression at a place depends on. */
 function expressions(bp: Blueprint, bad: (field: string, message: string) => void, reads?: (at: string, collection: string, field: string) => void) {
   const now = new Date();
@@ -456,7 +463,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (isComputed(field) && attempt(`${at}.fields.${f}`, f, row(name))) computed.push(f);
     }
     // Reading a record computes all of them at once, so together they have to fit too.
-    const own = { ...row(name), state: { aliases: 0, lookups: 0, size: 0 } };
+    const own = { ...row(name), state: { aliases: 0, lookups: 0, size: 0, length: 0 } };
     if (!reads) computed.every((f) => attempt(`${at}.fields.${f}`, f, own));
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
     c.unique?.forEach((u, i) => { if (!Array.isArray(u) && u.where) attempt(`${at}.unique[${i}].where`, u.where, row(name)); });
