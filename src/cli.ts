@@ -42,7 +42,7 @@ const HELP = `banto（番頭） AI に任せ、人が決める業務バックエ
   banto undo <tx>
 
 ほかの操作: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|asks|decide|blueprint|plan|apply|journal|undo|load|dump)$/.test(n)).join(", ")}
-引っ越し: banto export 店.json / banto import 店.json --owner
+引っ越し: banto export 店.json --owner / banto import 店.json --owner
 ファイル: banto upload 写真.jpg
 
 つなぎ先
@@ -233,7 +233,7 @@ async function main(argv: string[]) {
     return local?.close();
   }
 
-  const shop = connect(folder, flags.owner === true || ["export", "import"].includes(command));
+  const shop = connect(folder, flags.owner === true);
   try {
     if (command === "upload") {
       const path = rest[0] ?? fail("invalid", "ファイルの名前が必要です");
