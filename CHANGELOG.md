@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.2.1
+
+2026-12-23
+
+- `banto upgrade` finds new versions in any copy made with `git clone`. In a copy of 0.2.0, run `git pull` once instead.
+
 ## 0.2.0
 
 2026-12-23

@@ -51,7 +51,7 @@ You need git and Node.js 22.18 or later. There is nothing to install.
    ```
    A preset is for when nearly all of it fits as it is. Otherwise start empty and read it as an example: `blueprints/`. `--lang ja` gives it in Japanese.
 3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `banto guide start`, which says how to talk the workspace into shape.
-   If the person asks to bring Banto up to date, run [`banto upgrade`](#upgrade) in that folder. In a copy from before 0.2.0, run `git pull` in `~/banto` first.
+   If the person asks to bring Banto up to date, run [`banto upgrade`](#upgrade) in that folder. In a copy from before 0.2.1, run `git pull` in `~/banto` first.
 4. **For next time**, Claude Code finds the workspace by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/banto/src/cli.ts mcp --dir ~/my-workspace` as an MCP server over stdio.
 5. **Tell the person** what you made, how to come back to it, and that everyday work asks nothing. The first thing that needs them, such as an invitation, prints the link that registers this computer. A workspace kept on this computer opens only there: to let other people in, it has to go online first. Offer to put it [on Cloudflare](#on-cloudflare) when they need it on their phone or for other people. Ask before you do that.
 
