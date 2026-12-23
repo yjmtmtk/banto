@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { device, preset } from "./helpers.ts";
 
-test("the same shop runs on workerd, the Cloudflare runtime", async () => {
+test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
   const { outputFiles } = await build({
     entryPoints: [fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url))],
     bundle: true, format: "esm", write: false, external: ["cloudflare:*", "node:*"], target: "es2022",
@@ -15,7 +15,7 @@ test("the same shop runs on workerd, the Cloudflare runtime", async () => {
     durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
   }));
   try {
-    const url = "http://shop.example";
+    const url = "http://workspace.example";
     const post = async (op: string, body: unknown, key?: string) => {
       const res = await mf.dispatchFetch(`${url}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) });
       return { status: res.status, body: (await res.json()) as any };
@@ -38,7 +38,7 @@ test("the same shop runs on workerd, the Cloudflare runtime", async () => {
     await at("/join", { key: invite, passkey: phone.create((await at("/join", { key: invite })).challenge) });
     const done = { body: await at(`/ask/${asked}`, { answer: "approve", passkey: phone.get((await at(`/ask/${asked}`, {})).challenges.approve) }) };
     assert.equal(done.body.state, "approved");
-    assert.match(keys.join, /^http:\/\/shop\.example\/join#bnt_/);
+    assert.match(keys.join, /^http:\/\/workspace\.example\/join#bnt_/);
     const renamed = await post("apply", { rename: { "bookings.note": "memo" }, patch: { actions: { book: { steps: [{ create: "bookings", as: "booking", set: { session: "=input.session", name: "=input.name", seats: "=input.seats" } }] } }, roles: { staff: { can: { bookings: { update: { fields: ["name"] } } } } } } }, keys.owner);
     assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
     const file = await mf.dispatchFetch(`${url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: "png" });

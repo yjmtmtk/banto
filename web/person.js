@@ -36,7 +36,7 @@ async function ask() {
 
   function draw(problem) {
     const v = request.view;
-    const head = [h("p.shop", {}, v.shop), h("h1", {}, v.title)];
+    const head = [h("p.workspace", {}, v.workspace), h("h1", {}, v.title)];
     if (v.state !== "waiting") return show(head, h("p.done", {}, t(`done_${v.state}`)), v.problem && h("p", {}, v.problem), secret(v.result), h("p.sub", {}, t("close")));
 
     const note = h("input.note", { placeholder: t("note"), ariaLabel: t("note") });
@@ -94,7 +94,7 @@ async function join() {
     try { who = await post("/join", { key }); } catch (e) { bad.textContent = e.message; return enter(); }
     const wrong = h("div", {});
     const button = h("button.go", { onclick: register }, t("joinButton"));
-    show(h("p.shop", {}, who.shop), h("h1", {}, t("joinFor", { name: who.name })), h("p", {}, t(usable === false ? "joinNoSensor" : "joinNotYet")), wrong, h("div.row", {}, button));
+    show(h("p.workspace", {}, who.workspace), h("h1", {}, t("joinFor", { name: who.name })), h("p", {}, t(usable === false ? "joinNoSensor" : "joinNotYet")), wrong, h("div.row", {}, button));
     if (go) await register();
     async function register() {
       const started = Date.now();
@@ -102,7 +102,7 @@ async function join() {
       wrong.replaceChildren();
       try {
         const c = await navigator.credentials.create({ publicKey: {
-          challenge: new TextEncoder().encode(who.challenge), rp: { id: location.hostname, name: who.shop },
+          challenge: new TextEncoder().encode(who.challenge), rp: { id: location.hostname, name: who.workspace },
           user: { id: bytes(who.user), name: who.name, displayName: who.name },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
           authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" }, attestation: "none", timeout: 120000,
@@ -139,7 +139,7 @@ async function join() {
     const copy = copier(mcp, t("copy"));
     const tried = h("p.sub", { role: "status" });
     const test = h("button", { onclick: async () => { try { await prove("test"); tried.textContent = t("tryOk"); } catch (e) { tried.textContent = excuse(e); } } }, t("tryIt"));
-    show(h("p.shop", {}, who.shop), h("h1", {}, t("joined")),
+    show(h("p.workspace", {}, who.workspace), h("h1", {}, t("joined")),
       h("p", {}, t("joinedNote")),
       h("div.row", {}, test), tried,
       h("section", {}, h("h2", {}, t("joinNext")), h("p", {}, t("joinNextNote")), h("code", {}, mcp), h("div.row", {}, copy)),
@@ -154,14 +154,14 @@ async function join() {
 async function upload() {
   const key = location.hash.slice(1);
   const res = await fetch("/api/uploads", { headers: { Authorization: `Bearer ${key}` } });
-  const { shop, error } = await res.json();
+  const { workspace, error } = await res.json();
   if (error) throw new Error(error.code === "unauthorized" ? t("error_linkEnded") : error.message);
   const list = h("ul", { role: "status" });
   const end = h("p.done", {});
   const input = h("input", { type: "file", multiple: true, onchange: send });
   input.style.display = "none";
   const button = h("button.go", { onclick: () => input.click() }, t("uploadChoose"));
-  show(h("p.shop", {}, shop), h("h1", {}, t("uploadTitle")), h("p.sub", {}, t("uploadKeep")), list, end, input, h("div.row", {}, button));
+  show(h("p.workspace", {}, workspace), h("h1", {}, t("uploadTitle")), h("p.sub", {}, t("uploadKeep")), list, end, input, h("div.row", {}, button));
   async function send() {
     const files = [...input.files].map((file) => ({ file, line: h("li", {}, t("uploadWaiting", { name: file.name })) }));
     input.value = "";

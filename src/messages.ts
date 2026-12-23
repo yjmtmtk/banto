@@ -3,7 +3,7 @@ import { duration } from "./time.ts";
 /**
  * Everything a person can read on the pages and in a confirmation shown inside a conversation.
  * English is the base; a missing entry in another language falls back to it.
- * Labels written by the shop (fields, actions, rules) are shown as they are.
+ * Labels written by the workspace (fields, actions, rules) are shown as they are.
  */
 const en = {
   quote: "“{v}”",
@@ -57,7 +57,7 @@ const en = {
   op_delete_file: "Delete a file for good",
   op_restore: "Go back to an earlier version",
   op_release: "Release prepared changes",
-  op_apply: "Change how the shop works",
+  op_apply: "Change how the workspace works",
   op_save_member: "Save a member",
   op_invite: "Invite a person",
   op_issue_key: "Create a key",
@@ -193,7 +193,7 @@ const en = {
 
   // Connecting an AI
   connectTitle: "Connect an AI",
-  connectAsk: "{app} wants to connect to {shop}.",
+  connectAsk: "{app} wants to connect to {workspace}.",
   connectBack: "Returns to: {host}",
   connectRole: "It can do only what your role allows.",
   connectNoApprove: "It can’t approve its own requests.",
@@ -326,7 +326,7 @@ const ja: Messages = {
   op_delete_file: "ファイルを完全に消す",
   op_restore: "前の版に戻す",
   op_release: "準備した変更を反映する",
-  op_apply: "店の設定を変える",
+  op_apply: "ワークスペースの設定を変える",
   op_save_member: "メンバーを登録する",
   op_invite: "人を招く",
   op_issue_key: "鍵を作る",
@@ -455,7 +455,7 @@ const ja: Messages = {
   previewFailed: "表示できません: {reason}",
 
   connectTitle: "AI をつなぐ",
-  connectAsk: "{app} が {shop} につなごうとしています。",
+  connectAsk: "{app} が {workspace} につなごうとしています。",
   connectBack: "戻り先: {host}",
   connectRole: "できることは、あなたの役割の範囲までです。",
   connectNoApprove: "つないだ AI が、自分の頼みを認めることはできません。",

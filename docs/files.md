@@ -1,6 +1,6 @@
 # Files
 
-Pictures, films, drawings, contracts: a shop keeps files of any size next to its records.
+Pictures, films, drawings, contracts: a workspace keeps files of any size next to its records.
 
 ## Sending
 
@@ -20,7 +20,7 @@ Members may send files if their role has `"upload": true`, or `"upload": "50mb"`
 One request carries up to 90 MB:
 
 ```sh
-curl -X POST "$SHOP/api/files?name=a.png" -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" --data-binary @a.png
+curl -X POST "$WORKSPACE/api/files?name=a.png" -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" --data-binary @a.png
 ```
 
 For anything larger:
@@ -57,11 +57,11 @@ What this cannot reach:
 
 - copies that people have saved, and exports made before
 - caches of public files, for up to a minute
-- on Cloudflare, the shop's database can be [restored to any point in the past 30 days](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/). That has records and names, not the content of files
+- on Cloudflare, the workspace's database can be [restored to any point in the past 30 days](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/). That has records and names, not the content of files
 
 ## Where files are
 
-In a folder (`.banto/files`) on your own computer, in R2 on Cloudflare. Any store with an S3 API can take their place: Backblaze B2, Amazon S3, Wasabi, MinIO and others. Who may see what, links and undo work the same, because every file still goes through the shop. Keep the bucket private.
+In a folder (`.banto/files`) on your own computer, in R2 on Cloudflare. Any store with an S3 API can take their place: Backblaze B2, Amazon S3, Wasabi, MinIO and others. Who may see what, links and undo work the same, because every file still goes through the workspace. Keep the bucket private.
 
 Set `BANTO_FILES` on the server. It is a secret, so it does not go into the blueprint and no AI can read it.
 
@@ -70,12 +70,12 @@ npx wrangler secret put BANTO_FILES     # on Cloudflare: paste the JSON when it 
 ```
 
 ```json
-{ "endpoint": "https://s3.us-west-004.backblazeb2.com", "bucket": "my-shop", "keyId": "…", "key": "…" }
+{ "endpoint": "https://s3.us-west-004.backblazeb2.com", "bucket": "my-workspace", "keyId": "…", "key": "…" }
 ```
 
 On Node, set an environment variable with the same JSON. `region` is taken from the endpoint and can be given. `prefix` puts everything in one folder of the bucket. With Backblaze B2, make an application key for that one bucket which can read, write and delete.
 
-Before the first file goes there, Banto writes, reads and deletes a small one of its own, whole and in parts. Until that works, files stay where they were going, and the shop is open all along. `https://your-shop.example/health` and `files` say what is wrong. For Backblaze B2, note that the master key does not work: make an application key for the one bucket, with read and write.
+Before the first file goes there, Banto writes, reads and deletes a small one of its own, whole and in parts. Until that works, files stay where they were going, and the workspace is open all along. `https://your-workspace.example/health` and `files` say what is wrong. For Backblaze B2, note that the master key does not work: make an application key for the one bucket, with read and write.
 
 To try it with a large file, `scripts/try-files.sh` sends 300 MB, breaks off on the way, goes on, and reads it back. It needs only curl and the links an AI makes with `upload_link` and `file_link`.
 

@@ -6,7 +6,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
  */
 export type Content = ReadableStream | Uint8Array;
 export interface Blobs {
-  /** Written next to each file on record, so that the shop knows where its content is. */
+  /** Written next to each file on record, so that the workspace knows where its content is. */
   readonly name: string;
   put(id: string, body: Content, type: string, size: number): Promise<void>;
   /** from and to are the first and last byte. */
@@ -17,7 +17,7 @@ export interface Blobs {
   part(id: string, token: string, n: number, body: Content, size: number, from: number): Promise<string>;
   finish(id: string, token: string, tags: string[]): Promise<void>;
   abort(id: string, token: string): Promise<void>;
-  /** Tries everything the shop needs, before the first file goes there. Throws what does not work. */
+  /** Tries everything the workspace needs, before the first file goes there. Throws what does not work. */
   check?(): Promise<void>;
 }
 
@@ -45,7 +45,7 @@ export interface Places {
 /**
  * Reads where files go from the settings of the server. Never from the blueprint: these are the credentials of whoever runs it.
  * BANTO_FILES is the store in use, BANTO_FILES_FROM one whose files should move here. Both are the JSON of S3Settings.
- * A mistake here must not close the shop. It goes on with the place it has, and says what is wrong.
+ * A mistake here must not close the workspace. It goes on with the place it has, and says what is wrong.
  */
 export function places(own: Blobs | null, env: Record<string, unknown>, sized?: Sized): Places {
   const problems: string[] = [];

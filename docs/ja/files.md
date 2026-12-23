@@ -1,6 +1,6 @@
 # ファイル
 
-写真、映像、図面、契約書など、どんな大きさのファイルも、記録と一緒に店で持てます。
+写真、映像、図面、契約書など、どんな大きさのファイルも、記録と一緒にワークスペースで持てます。
 
 ## 送る
 
@@ -20,7 +20,7 @@ Banto としての大きさの上限はありません。16 MB を超えるフ�
 1 回の送信は 90 MB までです。
 
 ```sh
-curl -X POST "$SHOP/api/files?name=a.png" -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" --data-binary @a.png
+curl -X POST "$WORKSPACE/api/files?name=a.png" -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" --data-binary @a.png
 ```
 
 それより大きいとき:
@@ -57,11 +57,11 @@ curl -X POST "$SHOP/api/files?name=a.png" -H "Authorization: Bearer $KEY" -H "Co
 
 - 人がすでに保存した写しと、前に書き出したファイル
 - 公開しているファイルの、途中の控え（長くて 1 分）
-- Cloudflare では、店のデータベースを[過去 30 日のどの時点にも戻せる](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)。そこに残るのは記録と名前で、ファイルの中身は入らない
+- Cloudflare では、ワークスペースのデータベースを[過去 30 日のどの時点にも戻せる](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)。そこに残るのは記録と名前で、ファイルの中身は入らない
 
 ## 置き場所
 
-手元ではフォルダ（`.banto/files`）、Cloudflare では R2 に置きます。代わりに、S3 と同じ API を持つストレージも使えます。Backblaze B2、Amazon S3、Wasabi、MinIO などです。ファイルは必ず店を通るので、見せる相手の決まりも、リンクも、取り消しも、どこに置いても同じです。バケットは非公開にしておいてください。
+手元ではフォルダ（`.banto/files`）、Cloudflare では R2 に置きます。代わりに、S3 と同じ API を持つストレージも使えます。Backblaze B2、Amazon S3、Wasabi、MinIO などです。ファイルは必ずワークスペースを通るので、見せる相手の決まりも、リンクも、取り消しも、どこに置いても同じです。バケットは非公開にしておいてください。
 
 サーバーに `BANTO_FILES` を設定します。鍵を含むので、設計図には入れません。AI からも見えません。
 
@@ -70,12 +70,12 @@ npx wrangler secret put BANTO_FILES     # Cloudflare の場合。聞かれたら
 ```
 
 ```json
-{ "endpoint": "https://s3.us-west-004.backblazeb2.com", "bucket": "my-shop", "keyId": "…", "key": "…" }
+{ "endpoint": "https://s3.us-west-004.backblazeb2.com", "bucket": "my-workspace", "keyId": "…", "key": "…" }
 ```
 
 Node では、同じ JSON を環境変数に入れます。`region` は endpoint から読み取り、書いて指定もできます。`prefix` を書くと、バケットの中の 1 つのフォルダにまとまります。Backblaze B2 では、そのバケットだけを読み、書き、消せるアプリケーションキーを作ってください。
 
-最初のファイルを置く前に、Banto が自分の小さなファイルで、書く、読む、消す、分けて送る、を試します。うまくいくまで、ファイルはそれまでの場所に置き続け、店も止まりません。どこがおかしいかは、`https://店のアドレス/health` と `files` で分かります。Backblaze B2 では、マスターキーは使えません。そのバケットだけを読み書きできるアプリケーションキーを作ってください。
+最初のファイルを置く前に、Banto が自分の小さなファイルで、書く、読む、消す、分けて送る、を試します。うまくいくまで、ファイルはそれまでの場所に置き続け、ワークスペースも止まりません。どこがおかしいかは、`https://ワークスペースのアドレス/health` と `files` で分かります。Backblaze B2 では、マスターキーは使えません。そのバケットだけを読み書きできるアプリケーションキーを作ってください。
 
 大きなファイルで試すには `scripts/try-files.sh` を使う。300 MB を送り、途中で切って続きから送り、読み戻して比べる。要るのは curl と、AI が `upload_link` と `file_link` で作るリンクだけ。
 

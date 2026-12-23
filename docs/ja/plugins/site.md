@@ -2,11 +2,11 @@
 
 [English](../../plugins/site.md)（AI が読むのは英語版です）
 
-設計図の `plugins.site.pages` に書いたページが、店の URL で、そのまま出る。HTML はサーバーで描くので、検索エンジンや共有の画面にも載る。
+設計図の `plugins.site.pages` に書いたページが、ワークスペースの URL で、そのまま出る。HTML はサーバーで描くので、検索エンジンや共有の画面にも載る。
 
 ```json
 "plugins": { "site": { "pages": {
-"*": { "html": "<style>…</style><header>店の名前</header><main>{content}</main>" },
+"*": { "html": "<style>…</style><header>サイト名</header><main>{content}</main>" },
 "/": { "title": "お知らせ", "html": "<h1>お知らせ</h1><ul data-banto='news' data-limit='20'><template><li><time>{publishAt|date}</time> <a href='/news/{id}'>{title}</a></li></template><li data-empty>まだありません</li></ul>" },
 "/news/{id}": { "of": "news", "title": "{title}", "description": "{body|excerpt}", "image": "{image|file}",
   "html": "<h1>{title}</h1><img data-if='image' src='{image|file}' alt=''><div data-html='body'></div>" },
@@ -24,7 +24,7 @@
 - フォームは `data-banto-run="操作"` か `data-banto-create="コレクション"`。結果は `data-message` の要素に出る。
 - 共有用の情報（OGP）、canonical、`/sitemap.xml`、`/robots.txt` は自動で付く。載せたくないページは `"noindex": true`。見つからないときのページは `/404`。
 - 写真は `upload` で送り（`public` に `upload` があれば、フォームの `<input type="file" name="photo">` でも受け取れる）、`/files/<id>` で使う。ページや公開中の本文に書いたものだけが、訪問者に見える。
-- ページのスクリプトは、店の本体から切り離した場所で動く。`localStorage` と Cookie は使えない。
+- ページのスクリプトは、ワークスペースの本体から切り離した場所で動く。`localStorage` と Cookie は使えない。
 - 直すときは、`blueprint` に `path: "plugins.site.pages./news"` を渡して、その 1 ページだけを読む。`"ask": true` を付けたページは、次に変えるとき、人に確かめる。
 
 ## すでにあるサイトに載せる
@@ -42,7 +42,7 @@
   <button>予約する</button> <p data-message></p>
 </form>
 
-<script src="https://あなたの店/banto.js" defer></script>
+<script src="https://あなたのワークスペース/banto.js" defer></script>
 ```
 
 公開する前に、HTML を `check` に渡します（命令なら `banto check @page.html`）。ないコレクションや項目、間違った条件、訪問者に見えないもの、断られるフォームを教えます。

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { localKeys, openLocal, serve } from "../src/node.ts";
+import { hasLocal, localKeys, openLocal, serve } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import { device, owner, preset } from "./helpers.ts";
 
@@ -25,7 +25,7 @@ const form = async (path: string, values: Record<string, string>) => {
   const text = await res.text();
   return { status: res.status, text, body: (text.startsWith("{") ? JSON.parse(text) : null) as any };
 };
-/** The command line on another computer: its own home, no shop in the folder. */
+/** The command line on another computer: its own home, no workspace in the folder. */
 const run = (...args: string[]) =>
   new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
     const env = { ...process.env, BANTO_HOME: join(away, "home"), BROWSER: "none" };
@@ -37,7 +37,7 @@ const run = (...args: string[]) =>
     child.stderr.on("data", (d) => (err += d));
     child.on("close", (code) => resolve({ code, out, err }));
   });
-const saved = () => JSON.parse(readFileSync(join(away, "home", "shops.json"), "utf8"));
+const saved = () => JSON.parse(readFileSync(join(away, "home", "workspaces.json"), "utf8"));
 /** The person opens the link on their phone. */
 const approve = async (code: string, by = phone) => {
   const html = await (await fetch(`${web.url}/oauth/device?code=${code}`)).text();
@@ -48,7 +48,7 @@ const approve = async (code: string, by = phone) => {
 before(async () => {
   local = openLocal(folder, true);
   web = await serve(local, { every: 1e8 });
-  call(local.shop, owner, "apply", { blueprint: preset("booking") });
+  call(local.workspace, owner, "apply", { blueprint: preset("booking") });
   phone = device(web.url);
   const key = localKeys(folder).owner;
   await send("/join", { key, passkey: phone.create((await send("/join", { key })).body.challenge) });
@@ -61,7 +61,7 @@ after(async () => {
 
 test("login: a link, a face, and the command line works as an AI", async () => {
   const none = await run("describe");
-  assert.match(none.err, /There is no shop/);
+  assert.match(none.err, /There is no workspace/);
 
   const first = await run("login", web.url);
   const code = /Code: (\S+)/.exec(first.out)![1]!;
@@ -69,7 +69,7 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   const again = await run("login", web.url);
   assert.ok(again.out.includes(code) && again.out.includes("--wait"), "running it early shows the same link");
   const waiting = run("login", web.url, "--wait");
-  assert.match((await run("find", "sessions", "--shop", web.url)).err, /Not logged in/);
+  assert.match((await run("find", "sessions", "--workspace", web.url)).err, /Not logged in/);
 
   const { html, done } = await approve(code);
   assert.ok(html.includes(code) && html.includes("Banto CLI"));
@@ -81,10 +81,10 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   assert.match(last.out, /Logged in/);
   const { key } = saved()[web.url];
   for (const { out, err } of [first, again, last]) assert.equal((out + err).includes(key) || /bnt_|device_/.test(out + err), false, "no secret is printed");
-  assert.equal(statSync(join(away, "home", "shops.json")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(away, "home", "workspaces.json")).mode & 0o777, 0o600);
 
   assert.equal(last.code, 0);
-  assert.equal(JSON.parse((await run("describe")).out).you.role, "banto", "the only shop needs no name");
+  assert.equal(JSON.parse((await run("describe")).out).you.role, "banto", "the only workspace needs no name");
   const { record } = JSON.parse((await run("create", "sessions", "title=Clay", "startsAt=2099-01-01", "capacity=4", "price=30")).out);
   assert.equal(record.title, "Clay");
 
@@ -99,20 +99,20 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   const slip = (await send(`/ask/${asked.body.asked.id}`, {})).body;
   assert.equal(slip.session, null);
   await send(`/ask/${asked.body.asked.id}`, { answer: "approve", passkey: phone.get(slip.challenges.approve) });
-  assert.equal(local.shop.db.all("SELECT count(*) n FROM sessions")[0]!.n, 0);
+  assert.equal(local.workspace.db.all("SELECT count(*) n FROM sessions")[0]!.n, 0);
 
   // The command line waits for a decision too.
   const held = await run("save_member", "id=aya", "name=Aya", "role=staff");
   assert.equal(held.code, 2, "whoever chains commands stops here");
   const id = JSON.parse(held.out).asked.id;
-  assert.ok(held.err.includes(`wait ${id} --shop ${web.url}`));
+  assert.ok(held.err.includes(`wait ${id} --workspace ${web.url}`));
   const outcome = run("wait", id);
   const second = (await send(`/ask/${id}`, {})).body;
   await send(`/ask/${id}`, { answer: "approve", passkey: phone.get(second.challenges.approve) });
   const { code: ended, out } = await outcome;
   assert.deepEqual([ended, JSON.parse(out).state], [0, "approved"]);
 
-  // Logging in again leaves no old key behind, and logging out ends it at the shop.
+  // Logging in again leaves no old key behind, and logging out ends it at the workspace.
   await approve(/Code: (\S+)/.exec((await run("login", web.url)).out)![1]!);
   await run("login", web.url);
   const next = saved()[web.url].key;
@@ -151,7 +151,7 @@ test("login: what must not work", async () => {
   // Only keys from a sign-in can be given back this way.
   await form("/oauth/revoke", { token: localKeys(folder).owner });
   assert.equal((await send("/api/describe", {}, localKeys(folder).owner)).status, 200);
-  assert.match((await run("login", "http://shop.example.com")).err, /Use an https URL/);
+  assert.match((await run("login", "http://workspace.example.com")).err, /Use an https URL/);
 });
 
 test("devices: a second one from the first, names to tell them apart, and a way back when all are lost", async () => {
@@ -172,7 +172,7 @@ test("devices: a second one from the first, names to tell them apart, and a way 
     assert.equal((await go({ another: true, passkey: first.get(another) })).status, 401, "once");
     const second = await add(url.split("#")[1], undefined, "Mozilla/5.0 (Macintosh)", true);
     assert.equal(second.body.another, undefined, "suggested only for the second");
-    const labels = () => mine.shop.db.all("SELECT label FROM passkeys ORDER BY rowid").map((r) => r.label);
+    const labels = () => mine.workspace.db.all("SELECT label FROM passkeys ORDER BY rowid").map((r) => r.label);
     assert.deepEqual(labels(), ["iPhone", "phone or security key, added on Mac"]);
 
     // Everything is lost. Without the setting, a guess does nothing.
@@ -189,4 +189,24 @@ test("devices: a second one from the first, names to tell them apart, and a way 
     mine.close();
     rmSync(dir, { recursive: true });
   }
+});
+
+test("folders and logins from before the name workspace go on working", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "banto-before-"));
+  const [path, other] = [join(dir, "place"), join(dir, "other")];
+  mkdirSync(other);
+  openLocal(path, true).close();
+  renameSync(join(path, ".banto", "workspace.db"), join(path, ".banto", "shop.db"));
+  assert.ok(hasLocal(path));
+  const again = openLocal(path, true);
+  assert.equal(again.created, false);
+  again.close();
+  assert.equal(existsSync(join(path, ".banto", "workspace.db")), false);
+
+  const key = localKeys(folder).banto;
+  mkdirSync(join(away, "home"), { recursive: true });
+  rmSync(join(away, "home", "workspaces.json"), { force: true });
+  writeFileSync(join(away, "home", "shops.json"), JSON.stringify({ [web.url]: { key, until: "2099-01-01T00:00:00.000Z" } }));
+  assert.equal(JSON.parse((await run("describe")).out).you.role, "banto");
+  rmSync(dir, { recursive: true });
 });

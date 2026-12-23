@@ -1,4 +1,4 @@
-# Look after a shop
+# Look after a workspace
 
 For: "is everything all right?", or once a week.
 

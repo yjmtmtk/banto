@@ -1,12 +1,12 @@
 /**
  * Show and answer one confirmation, from any page you build. An ES module with no dependencies.
  *
- *   import { open } from "https://your-shop.example/confirm.js";
- *   const request = await open("https://your-shop.example/ask/ask_…");
+ *   import { open } from "https://your-workspace.example/confirm.js";
+ *   const request = await open("https://your-workspace.example/ask/ask_…");
  *   request.view.title;            // what to show: see docs/pages.md
  *   await request.approve();       // the device checks the person, then answers
  *
- * The shop checks the passkey itself, and that the data still leads to the change that was shown,
+ * The workspace checks the passkey itself, and that the data still leads to the change that was shown,
  * so a page made with this can show things badly but cannot approve anything on its own.
  */
 const base64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -25,7 +25,7 @@ export async function prove(challenge, site = location.hostname) {
   return { id: c.id, clientData: base64(c.response.clientDataJSON), authData: base64(c.response.authenticatorData), signature: base64(c.response.signature) };
 }
 
-/** Opens one request. url is the link from the shop; lang is a language tag, by default the browser's. */
+/** Opens one request. url is the link from the workspace; lang is a language tag, by default the browser's. */
 export async function open(url, { lang } = {}) {
   const link = String(new URL(url, location.href));
   const request = {

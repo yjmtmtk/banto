@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { fail } from "./errors.ts";
 import type { Data } from "./types.ts";
 
-/** What is known about the shop on Cloudflare. setup is there only until the shop is open. */
+/** What is known about the workspace on Cloudflare. setup is there only until the workspace is open. */
 interface Place {
   name: string;
   files: boolean;
@@ -29,7 +29,7 @@ interface Options {
   name?: string;
   /** Without an account, for an hour. */
   temporary?: boolean;
-  /** Copies the shop of this computer to the new one. Not called when it was already there. */
+  /** Copies the workspace of this computer to the new one. Not called when it was already there. */
   move: (url: string, ownerKey: string, files: boolean) => Promise<void>;
   /** Whether there is anything to copy. */
   full: boolean;
@@ -63,7 +63,7 @@ export async function deploy(folder: string, options: Options): Promise<Deployed
   const known = existsSync(note) ? (JSON.parse(readFileSync(note, "utf8")) as Place) : null;
   const name = options.name ?? known?.name ?? (basename(folder).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "banto");
   if (!/^[a-z0-9]([a-z0-9-]{0,52}[a-z0-9])?$/.test(name)) fail("invalid", "name takes small letters, digits and -, up to 54");
-  if (known && known.name !== name) fail("refused", `This shop is already on Cloudflare as "${known.name}"`, `Leave out --name. For a second shop, use another folder.`);
+  if (known && known.name !== name) fail("refused", `This workspace is already on Cloudflare as "${known.name}"`, `Leave out --name. For a second workspace, use another folder.`);
 
   const place: Place = known ?? { name, files: false, setup: randomBytes(24).toString("base64url"), moving: options.full };
   const keep = () => writeFileSync(note, `${JSON.stringify(place, null, 2)}\n`, { mode: 0o600 });
@@ -116,13 +116,13 @@ export async function deploy(folder: string, options: Options): Promise<Deployed
   const target = (lines.find((l) => l.type === "deploy")?.targets as string[] | undefined)?.map((t) => /^(https?:\/\/)?([\w.-]+(?::\d+)?)(?:$|[/ ])/.exec(t)).find(Boolean);
   rmSync(report, { force: true });
   if (target) place.url = `${target[1] ?? "https://"}${target[2]}`;
-  if (!place.url) fail("internal", "The shop has no address yet", "Turn on workers.dev for this Worker in the Cloudflare dashboard, then run banto deploy again.");
+  if (!place.url) fail("internal", "The workspace has no address yet", "Turn on workers.dev for this Worker in the Cloudflare dashboard, then run banto deploy again.");
   keep();
 
   const url = place.url!;
   let first: Place["keys"];
   if (place.setup) {
-    say(`Opening the shop at ${url}`);
+    say(`Opening the workspace at ${url}`);
     if (!place.keys) {
       place.keys = await openAt(url, place.setup);
       keep();
@@ -131,7 +131,7 @@ export async function deploy(folder: string, options: Options): Promise<Deployed
   }
   const moved = !!place.moving;
   if (place.moving) {
-    say("Copying the shop of this computer");
+    say("Copying the workspace of this computer");
     await options.move(url, place.keys!.owner, place.files);
     delete place.moving;
     keep();
@@ -160,5 +160,5 @@ async function openAt(url: string, setup: string): Promise<NonNullable<Place["ke
       last = e instanceof Error ? e.message : String(e);
     }
   }
-  return fail("internal", `The shop at ${url} did not open: ${last}`, "Run banto deploy again in a minute. It goes on from here.");
+  return fail("internal", `The workspace at ${url} did not open: ${last}`, "Run banto deploy again in a minute. It goes on from here.");
 }

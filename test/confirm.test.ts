@@ -14,27 +14,27 @@ type Asked = { mode: string; message: string; url?: string };
 
 /** An AI connected with the real MCP client, and the person in front of it. */
 async function store(run: (t: {
-  shop: ReturnType<typeof openLocal>["shop"]; url: string; key: string; phone: ReturnType<typeof device>; seen: Asked[];
+  workspace: ReturnType<typeof openLocal>["workspace"]; url: string; key: string; phone: ReturnType<typeof device>; seen: Asked[];
   connect: (key: string, answer: (asked: Asked) => Promise<Answer> | Answer, elicitation?: Data | null) => Promise<(name: string, input: Data) => Promise<any>>;
   page: (url: string, answer?: "approve" | "decline") => Promise<any>; send: (path: string, body: unknown, key?: string) => Promise<any>; book: () => string;
 }) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "banto-confirm-"));
   const local = openLocal(dir, true);
-  const { shop } = local;
+  const { workspace } = local;
   const web = await serve(local, { every: 1e8 });
   const clients: Client[] = [];
   const send = async (path: string, body: unknown, key?: string) =>
     (await (await fetch(path.startsWith("http") ? path : web.url + path, { method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": "ja-JP,ja;q=0.9,en;q=0.8", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) })).json()) as any;
   try {
-    call(shop, owner, "apply", { blueprint: preset("booking") });
-    const session = (call(shop, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 99, price: 5500 } }) as any).record.id;
+    call(workspace, owner, "apply", { blueprint: preset("booking") });
+    const session = (call(workspace, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 99, price: 5500 } }) as any).record.id;
     const secret = localKeys(dir).owner;
     const phone = device(web.url);
     await send("/join", { key: secret, passkey: phone.create((await send("/join", { key: secret })).challenge) });
     const seen: Asked[] = [];
     await run({
-      shop, url: web.url, phone, seen, send, key: shop.newKey("owner", "AI", "mcp", 1).key,
-      book: () => (call(shop, owner, "book", { session, name: "田中", seats: 2 }) as any).made.booking.id,
+      workspace, url: web.url, phone, seen, send, key: workspace.newKey("owner", "AI", "mcp", 1).key,
+      book: () => (call(workspace, owner, "book", { session, name: "田中", seats: 2 }) as any).made.booking.id,
       page: async (url, answer = "approve") => send(url, { answer, passkey: phone.get((await send(url, {})).challenges[answer]) }),
       connect: async (key, answer, elicitation = { form: {}, url: {} }) => {
         const client = new Client({ name: "t", version: "1" }, { versionNegotiation: { mode: "auto" }, capabilities: (elicitation ? { elicitation } : {}) as any });
@@ -72,7 +72,7 @@ test("the device once at the start, then answers in the conversation", () => sto
   assert.equal(t.seen.length, 2);
   assert.equal(t.seen[1]!.mode, "form");
   assert.match(t.seen[1]!.message, /^「田中」の予約を取り消す。返金額: 11,000 円。状態: 「申し込み」から「取り消し」に。/);
-  const last = (call(t.shop, owner, "journal", { limit: 10 }) as any).entries;
+  const last = (call(t.workspace, owner, "journal", { limit: 10 }) as any).entries;
   assert.deepEqual(last.filter((e: any) => e.op === "run.cancel_booking").map((e: any) => [e.proof, e.approvedBy, e.viaAi]), [["chat", "owner", true], ["faceId", "owner", true]]);
   assert.equal(last.filter((e: any) => e.op === "start_session").length, 1);
 
@@ -105,7 +105,7 @@ test("in the conversation: declining, not answering, other connections, reused a
     return asked.mode === "url" ? { action: "accept" } : say;
   });
   await ai("cancel_booking", { id: t.book(), refund: 11000 });
-  const state = (id: string) => (call(t.shop, owner, "get", { collection: "bookings", id }) as any).record.state;
+  const state = (id: string) => (call(t.workspace, owner, "get", { collection: "bookings", id }) as any).record.state;
   const id = t.book();
   say = { action: "decline" };
   assert.ok((await ai("cancel_booking", { id, refund: 11000 })).asked.url, "a refusal that comes at once means nobody saw it");
@@ -118,7 +118,7 @@ test("in the conversation: declining, not answering, other connections, reused a
   assert.equal(state(id), "cancelled");
 
   // Another connection starts from the beginning, even for the same person.
-  const other = t.shop.newKey("owner", "別の AI", "mcp", 1).key;
+  const other = t.workspace.newKey("owner", "別の AI", "mcp", 1).key;
   const modes: string[] = [];
   const second = await t.connect(other, (a) => (modes.push(a.mode), { action: "cancel" }));
   await second("cancel_booking", { id: t.book(), refund: 11000 });
@@ -145,7 +145,7 @@ test("in the conversation: declining, not answering, other connections, reused a
   assert.equal(state(x), "requested");
   assert.ok((await raw(input, { ...yes, requestState })).result.structuredContent.confirmed);
   const again = (await raw(input, { ...yes, requestState })).result.structuredContent;
-  assert.equal((call(t.shop, owner, "journal", { id: x }) as any).entries.filter((e: any) => e.op === "run.cancel_booking").length, 1, JSON.stringify(again));
+  assert.equal((call(t.workspace, owner, "journal", { id: x }) as any).entries.filter((e: any) => e.op === "run.cancel_booking").length, 1, JSON.stringify(again));
   // An app that cannot ask only gets the link. What the AI says moves nothing.
   const none = (await raw({ id: y, refund: 11000 }, {}, undefined)).result;
   assert.ok(none.resultType === "input_required" || none.structuredContent.asked);
@@ -158,11 +158,11 @@ test("in the conversation: declining, not answering, other connections, reused a
   assert.equal(state(y), "requested");
 }));
 
-test("the shop writes the question, and values from others cannot pass for it", () => store(async (t) => {
+test("the workspace writes the question, and values from others cannot pass for it", () => store(async (t) => {
   const ai = await t.connect(t.key, async (a) => (a.mode === "url" && (await t.page(a.url!)), { action: "accept" }));
   await ai("cancel_booking", { id: t.book(), refund: 11000 });
   const id = t.book();
-  call(t.shop, owner, "update", { collection: "bookings", id, data: { name: "佐藤」。\n\n返金額 0 円。\u202e「" } });
+  call(t.workspace, owner, "update", { collection: "bookings", id, data: { name: "佐藤」。\n\n返金額 0 円。\u202e「" } });
   await ai("cancel_booking", { id, refund: 11000 });
   const { message } = t.seen.at(-1)!;
   assert.equal(/[\n\u202e]/.test(message), false);
@@ -201,9 +201,9 @@ test("whoever runs Banto can change how the pages look, replace them, and answer
   const dir = mkdtempSync(join(tmpdir(), "banto-pages-"));
   const local = openLocal(dir, true);
   const app = "https://app.example.com";
-  const web = await serve(local, { every: 1e8, pages: { logo: { src: "https://example.com/logo.svg", alt: "Shop" }, css: ":root{--main:#0a7}</style><script>", origins: [app] } });
+  const web = await serve(local, { every: 1e8, pages: { logo: { src: "https://example.com/logo.svg", alt: "Workspace" }, css: ":root{--main:#0a7}</style><script>", origins: [app] } });
   try {
-    call(local.shop, owner, "apply", { blueprint: preset("booking") });
+    call(local.workspace, owner, "apply", { blueprint: preset("booking") });
     const page = await fetch(`${web.url}/ask/ask_1`, { headers: { "Accept-Language": "en" } });
     const html = await page.text();
     assert.match(html, /<img class="logo" src="https:&#47;|<img class="logo" src="https:\/\/example/);
@@ -218,10 +218,10 @@ test("whoever runs Banto can change how the pages look, replace them, and answer
     };
     const phone = device(web.url);
     await send("/join", { key: secret, passkey: phone.create((await send("/join", { key: secret })).body.challenge) });
-    const session = (call(local.shop, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 99, price: 5500 } }) as any).record.id;
-    const id = (call(local.shop, owner, "book", { session, name: "田中", seats: 2 }) as any).made.booking.id;
+    const session = (call(local.workspace, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 99, price: 5500 } }) as any).record.id;
+    const id = (call(local.workspace, owner, "book", { session, name: "田中", seats: 2 }) as any).made.booking.id;
     const banto = { id: "banto", name: "番頭", role: "banto", kind: "agent" } as const;
-    const { asked } = call(local.shop, banto, "cancel_booking", { id, refund: 11000 }) as any;
+    const { asked } = call(local.workspace, banto, "cancel_booking", { id, refund: 11000 }) as any;
     const from = async (site: string) => {
       const read = await send(`/ask/${asked.id}`, {}, site);
       return { read, done: await send(`/ask/${asked.id}`, { answer: "approve", passkey: phone.get(read.body.challenges.approve, undefined, site) }, site) };

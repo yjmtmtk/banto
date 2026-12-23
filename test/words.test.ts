@@ -7,12 +7,12 @@ import { namesAt } from "../src/words.ts";
 import { preset } from "./helpers.ts";
 
 const change = (path: string, before: unknown, after: unknown, old: Blueprint, next = old) =>
-  ({ op: "apply", why: [], shop: { name: "", timezone: "Asia/Tokyo" }, changes: [{ changes: [{ path, kind: "change", careful: true, before, after }] }], designs: [old, next] }) as unknown as Slip;
+  ({ op: "apply", why: [], workspace: { name: "", timezone: "Asia/Tokyo" }, changes: [{ changes: [{ path, kind: "change", careful: true, before, after }] }], designs: [old, next] }) as unknown as Slip;
 const booking = () => structuredClone(preset("booking")) as Blueprint;
 const asks = (lang: string, from: unknown, to: unknown, bp = booking(), next = bp) =>
   view(change("actions.cancel_booking", { ask: from }, { ask: to }, bp, next), voice(lang)).sections[0]!.rows[0]!;
 
-test("a condition is shown in words, with the labels and units of the shop, next to how it is written", () => {
+test("a condition is shown in words, with the labels and units of the workspace, next to how it is written", () => {
   assert.deepEqual(asks("ja", "input.refund > 5000", "input.refund > 20000"), {
     label: "人に確かめる条件", before: "返金額が5,000 円を超えるとき", after: "返金額が20,000 円を超えるとき", code: "input.refund > 5000 → input.refund > 20000",
   });

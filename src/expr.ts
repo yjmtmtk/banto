@@ -438,8 +438,8 @@ export function compile(source: string, s: Scope): string {
 /** The list of functions, for describe and the documentation. */
 export const FUNCTIONS = [
   "now('-2d') the current time, shifted by the argument (m h d w)",
-  "today('+1d') today in the shop's time zone",
-  "date(x) the date of a time in the shop's time zone",
+  "today('+1d') today in the workspace's time zone",
+  "date(x) the date of a time in the workspace's time zone",
   "month(x) as '2026-12'",
   "year(x) as '2026'",
   "add(x, 3, 'days') adds to a date or time (minutes hours days months)",

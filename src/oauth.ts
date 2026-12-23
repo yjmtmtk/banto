@@ -3,7 +3,7 @@ import { newCode, newSecret, sha256 } from "./ids.ts";
 import { challenge as prove, escape, page, proven } from "./person.ts";
 import { lasting, type Voice, voice } from "./messages.ts";
 import type { Pages } from "./pages.ts";
-import type { Shop } from "./shop.ts";
+import type { Workspace } from "./workspace.ts";
 import type { Actor, Data } from "./types.ts";
 
 /**
@@ -42,10 +42,10 @@ function matches(registered: string, asked: string) {
   return loopback(a) && loopback(b) && a.hostname === b.hostname && a.pathname === b.pathname && a.search === b.search;
 }
 
-const put = (shop: Shop, kind: string, secret: string, body: Data, ms: number) =>
-  shop.db.all("INSERT INTO oauth(id,kind,body,expires_at) VALUES(?,?,?,?)", sha256(secret), kind, JSON.stringify(body), new Date(Date.now() + ms).toISOString());
-function read(shop: Shop, kind: string, secret: string): Data | null {
-  const row = shop.db.all("SELECT body FROM oauth WHERE id = ? AND kind = ? AND expires_at > ?", sha256(secret), kind, new Date().toISOString())[0];
+const put = (workspace: Workspace, kind: string, secret: string, body: Data, ms: number) =>
+  workspace.db.all("INSERT INTO oauth(id,kind,body,expires_at) VALUES(?,?,?,?)", sha256(secret), kind, JSON.stringify(body), new Date(Date.now() + ms).toISOString());
+function read(workspace: Workspace, kind: string, secret: string): Data | null {
+  const row = workspace.db.all("SELECT body FROM oauth WHERE id = ? AND kind = ? AND expires_at > ?", sha256(secret), kind, new Date().toISOString())[0];
   return row ? (JSON.parse(String(row.body)) as Data) : null;
 }
 
@@ -55,34 +55,34 @@ const said = (speak: Voice) => (...args: Parameters<Voice["t"]>) => escape(speak
 const refuses = (form: URLSearchParams) => form.getAll("decision").at(-1) === "no";
 
 /** Who answered the page: a registered device, or a person's own key. */
-function whose(shop: Shop, url: URL, form: URLSearchParams, purpose: string, accept: string | null): { actor: Actor; passkey: boolean } {
+function whose(workspace: Workspace, url: URL, form: URLSearchParams, purpose: string, accept: string | null): { actor: Actor; passkey: boolean } {
   const passkey = form.get("passkey");
-  const { actor, scope } = passkey ? { actor: proven(shop, url, purpose, JSON.parse(passkey)), scope: "all" } : shop.authenticate((form.get("key") ?? "").trim());
+  const { actor, scope } = passkey ? { actor: proven(workspace, url, purpose, JSON.parse(passkey)), scope: "all" } : workspace.authenticate((form.get("key") ?? "").trim());
   if (scope !== "all") throw new Error("scope");
-  shop.speaks(actor.id, accept);
+  workspace.speaks(actor.id, accept);
   return { actor, passkey: !!passkey };
 }
 
 /** The page that asks a person whether an AI may connect. */
-function permission(shop: Shop, o: { app: string; about: string; action: string; keep: string; purpose: string; device: boolean; chats: boolean; notice: string; target?: URL; speak: Voice; pages: Pages }) {
+function permission(workspace: Workspace, o: { app: string; about: string; action: string; keep: string; purpose: string; device: boolean; chats: boolean; notice: string; target?: URL; speak: Voice; pages: Pages }) {
   const t = said(o.speak);
   return page(
     o.speak.t("connectTitle"),
-    `<h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: o.app, shop: shop.blueprint.name })}</p>${o.about}
-     <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${o.device && o.chats && shop.sessionMs ? `<li>${t("connectSession", { time: lasting(shop.sessionText, o.speak) })}</li>` : ""}<li>${t("connectDays", { days: lasting(`${KEY_DAYS}d`, o.speak) })}</li></ul>
+    `<h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: o.app, workspace: workspace.blueprint.name })}</p>${o.about}
+     <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${o.device && o.chats && workspace.sessionMs ? `<li>${t("connectSession", { time: lasting(workspace.sessionText, o.speak) })}</li>` : ""}<li>${t("connectDays", { days: lasting(`${KEY_DAYS}d`, o.speak) })}</li></ul>
      <p class="bad" role="alert">${o.notice}</p><form method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes">
-     ${o.device ? `<div class="row"><button name="decision" value="no">${t("decline")}</button><button type="button" class="go" data-prove="${prove(shop, o.purpose)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
+     ${o.device ? `<div class="row"><button name="decision" value="no">${t("decline")}</button><button type="button" class="go" data-prove="${prove(workspace, o.purpose)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
      <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
      <div class="row">${o.device ? "" : `<button name="decision" value="no">${t("decline")}</button>`}<button${o.device ? "" : ' class="go"'}>${t("connectKey")}</button></div>${o.device ? "</details>" : ""}</form>`,
     { name: "connect", ...(o.target ? { target: o.target } : {}), speak: o.speak, pages: o.pages },
   );
 }
 
-export async function handleOauth(shop: Shop, request: Request, url: URL, pages: Pages): Promise<Response | null> {
+export async function handleOauth(workspace: Workspace, request: Request, url: URL, pages: Pages): Promise<Response | null> {
   const issuer = url.origin;
   const path = url.pathname;
   if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp")
-    return json({ resource: `${issuer}/mcp`, authorization_servers: [issuer], bearer_methods_supported: ["header"], resource_name: shop.blueprint.name });
+    return json({ resource: `${issuer}/mcp`, authorization_servers: [issuer], bearer_methods_supported: ["header"], resource_name: workspace.blueprint.name });
   if (path === "/.well-known/oauth-authorization-server")
     return json({
       issuer,
@@ -103,11 +103,11 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     const uris = body?.redirect_uris;
     if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every(redirectable))
       return problem("invalid_redirect_uri", "redirect_uris must be https, loopback http, or an app scheme");
-    const count = Number(shop.db.all("SELECT count(*) n FROM oauth WHERE kind = 'client'")[0]!.n);
+    const count = Number(workspace.db.all("SELECT count(*) n FROM oauth WHERE kind = 'client'")[0]!.n);
     if (count > 5000) return problem("temporarily_unavailable", "too many clients", 503);
     const id = newSecret("client");
     const name = typeof body?.client_name === "string" ? body.client_name.slice(0, 80) : "Unnamed app";
-    put(shop, "client", id, { name, uris }, CLIENT_MS);
+    put(workspace, "client", id, { name, uris }, CLIENT_MS);
     return json({ client_id: id, client_name: name, redirect_uris: uris, token_endpoint_auth_method: "none", grant_types: ["authorization_code"], response_types: ["code"] }, 201);
   }
 
@@ -119,7 +119,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     const wrong = (why: "connectUnknown" | "connectMethod") => page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t(why)}</p>`, { status: 400, speak, pages });
     const clientId = form.get("client_id") ?? "";
     const redirect = form.get("redirect_uri") ?? "";
-    const client = read(shop, "client", clientId);
+    const client = read(workspace, "client", clientId);
     // Send nothing to an address until it has been checked.
     if (!client || !redirectable(redirect) || !(client.uris as string[]).some((u) => matches(u, redirect)))
       return wrong("connectUnknown");
@@ -133,13 +133,13 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
       return new Response(null, { status: 303, headers: { Location: to.href, "Cache-Control": "no-store" } });
     };
     let notice = "";
-    const device = shop.hasPasskeys(url.hostname);
+    const device = workspace.hasPasskeys(url.hostname);
     if (request.method === "POST") {
       if (refuses(form)) return back({ error: "access_denied" });
       try {
-        const { actor, passkey } = whose(shop, url, form, `connect:${challenge}`, accept);
+        const { actor, passkey } = whose(workspace, url, form, `connect:${challenge}`, accept);
         const code = newSecret("code");
-        put(shop, "code", code, { member: actor.id, proven: passkey, client: clientId, name: client.name, redirect, challenge }, CODE_MS);
+        put(workspace, "code", code, { member: actor.id, proven: passkey, client: clientId, name: client.name, redirect, challenge }, CODE_MS);
         return back({ code });
       } catch {
         notice = t("connectFailed");
@@ -147,7 +147,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     }
     const keep = ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state"]
       .map((n) => (form.get(n) === null ? "" : `<input type="hidden" name="${n}" value="${escape(form.get(n)!)}">`)).join("");
-    return permission(shop, {
+    return permission(workspace, {
       app: String(client.name), about: `<p class="sub">${t("connectBack", { host: new URL(redirect).host || new URL(redirect).protocol })}</p>`,
       action: "/oauth/authorize", keep, purpose: `connect:${challenge}`, device, chats: true, notice, target: new URL(redirect), speak, pages,
     });
@@ -155,11 +155,11 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
 
   if (path === "/oauth/device" && request.method === "POST" && !url.searchParams.has("code")) {
     const form = new URLSearchParams(await request.text());
-    if (Number(shop.db.all("SELECT count(*) n FROM oauth WHERE kind = 'device'")[0]!.n) > 1000) return problem("temporarily_unavailable", "too many are waiting, try again in ten minutes", 503);
+    if (Number(workspace.db.all("SELECT count(*) n FROM oauth WHERE kind = 'device'")[0]!.n) > 1000) return problem("temporarily_unavailable", "too many are waiting, try again in ten minutes", 503);
     const secret = newSecret("device");
     const code = newCode();
-    put(shop, "device", secret, { code }, DEVICE_MS);
-    put(shop, "ask", code, { name: (form.get("client_name") || "Banto CLI").slice(0, 80) }, DEVICE_MS);
+    put(workspace, "device", secret, { code }, DEVICE_MS);
+    put(workspace, "ask", code, { name: (form.get("client_name") || "Banto CLI").slice(0, 80) }, DEVICE_MS);
     const at = `${issuer}/oauth/device`;
     return json({ device_code: secret, user_code: code, verification_uri: at, verification_uri_complete: `${at}?code=${code}`, expires_in: DEVICE_MS / 1000, interval: 2 });
   }
@@ -168,32 +168,32 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     const speak = voice(accept, pages.languages);
     const t = said(speak);
     const code = (url.searchParams.get("code") ?? "").toUpperCase();
-    const asked = read(shop, "ask", code);
+    const asked = read(workspace, "ask", code);
     if (!asked || asked.member || asked.declined) return page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t("connectEnded")}</p>`, { status: 404, speak, pages });
     let notice = "";
     if (request.method === "POST") {
       const form = new URLSearchParams(await request.text());
-      const settle = (answer: Data) => shop.db.all("UPDATE oauth SET body = ? WHERE id = ? AND kind = 'ask'", JSON.stringify({ ...asked, ...answer }), sha256(code));
+      const settle = (answer: Data) => workspace.db.all("UPDATE oauth SET body = ? WHERE id = ? AND kind = 'ask'", JSON.stringify({ ...asked, ...answer }), sha256(code));
       if (refuses(form)) {
         settle({ declined: true });
         return page(speak.t("done_declined"), `<h1>${t("done_declined")}</h1><p>${t("close")}</p>`, { speak, pages });
       }
       try {
-        const { actor } = whose(shop, url, form, `connect:${code}`, accept);
+        const { actor } = whose(workspace, url, form, `connect:${code}`, accept);
         settle({ member: actor.id });
         return page(speak.t("connectDone"), `<h1>${t("connectDone")}</h1><p>${t("connectGoBack")}</p>`, { speak, pages });
       } catch {
         notice = t("connectFailed");
       }
     }
-    return permission(shop, {
+    return permission(workspace, {
       app: String(asked.name), about: `<code class="big">${escape(code)}</code><p>${t("connectCode")}</p>`, action: `/oauth/device?code=${code}`, keep: "", purpose: `connect:${code}`,
-      device: shop.hasPasskeys(url.hostname), chats: false, notice, speak, pages,
+      device: workspace.hasPasskeys(url.hostname), chats: false, notice, speak, pages,
     });
   }
 
   if (path === "/oauth/revoke" && request.method === "POST") {
-    shop.endKey(new URLSearchParams(await request.text()).get("token") ?? "");
+    workspace.endKey(new URLSearchParams(await request.text()).get("token") ?? "");
     return json({});
   }
 
@@ -201,34 +201,34 @@ export async function handleOauth(shop: Shop, request: Request, url: URL, pages:
     const form = new URLSearchParams(await request.text());
     if (form.get("grant_type") === DEVICE_GRANT) {
       const secret = form.get("device_code") ?? "";
-      const asked = shop.db.tx(() => {
-        const code = read(shop, "device", secret)?.code;
-        const found = code ? read(shop, "ask", String(code)) : null;
-        if (found?.member || found?.declined) shop.db.all("DELETE FROM oauth WHERE id IN (?, ?)", sha256(secret), sha256(String(code)));
+      const asked = workspace.db.tx(() => {
+        const code = read(workspace, "device", secret)?.code;
+        const found = code ? read(workspace, "ask", String(code)) : null;
+        if (found?.member || found?.declined) workspace.db.all("DELETE FROM oauth WHERE id IN (?, ?)", sha256(secret), sha256(String(code)));
         return found;
       });
       if (!asked) return problem("expired_token", "the code has expired or was used");
       if (asked.declined) return problem("access_denied", "the person declined");
       if (!asked.member) return problem("authorization_pending", "the person has not answered yet");
-      if (!shop.member(String(asked.member))) return problem("invalid_grant", "the member is gone");
-      return json({ access_token: shop.newKey(String(asked.member), String(asked.name), "cli", KEY_DAYS).key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
+      if (!workspace.member(String(asked.member))) return problem("invalid_grant", "the member is gone");
+      return json({ access_token: workspace.newKey(String(asked.member), String(asked.name), "cli", KEY_DAYS).key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
     }
     if (form.get("grant_type") !== "authorization_code") return problem("unsupported_grant_type", "authorization_code or device_code");
     const secret = form.get("code") ?? "";
     // Reading a code deletes it. It never works twice, whether or not it succeeds.
-    const code = shop.db.tx(() => {
-      const found = read(shop, "code", secret);
-      shop.db.all("DELETE FROM oauth WHERE id = ? AND kind = 'code'", sha256(secret));
+    const code = workspace.db.tx(() => {
+      const found = read(workspace, "code", secret);
+      workspace.db.all("DELETE FROM oauth WHERE id = ? AND kind = 'code'", sha256(secret));
       return found;
     });
     const verifier = form.get("code_verifier") ?? "";
     if (!code || code.client !== form.get("client_id") || code.redirect !== form.get("redirect_uri") ||
       createHash("sha256").update(verifier).digest("base64url") !== code.challenge)
       return problem("invalid_grant", "the code is not valid");
-    if (!shop.member(String(code.member))) return problem("invalid_grant", "the member is gone");
-    const { id, key } = shop.newKey(String(code.member), `${String(code.name)} (MCP)`, "mcp", KEY_DAYS);
+    if (!workspace.member(String(code.member))) return problem("invalid_grant", "the member is gone");
+    const { id, key } = workspace.newKey(String(code.member), `${String(code.name)} (MCP)`, "mcp", KEY_DAYS);
     // A device check while connecting counts as the one at the start of the work.
-    if (code.proven) shop.startSession(shop.member(String(code.member))!, id, String(code.member));
+    if (code.proven) workspace.startSession(workspace.member(String(code.member))!, id, String(code.member));
     return json({ access_token: key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
   }
   return null;

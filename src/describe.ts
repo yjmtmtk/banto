@@ -2,18 +2,18 @@ import { askNotes } from "./blueprint.ts";
 import { fail } from "./errors.ts";
 import { FUNCTIONS } from "./expr.ts";
 import { active } from "./plugin.ts";
-import type { Shop } from "./shop.ts";
+import type { Workspace } from "./workspace.ts";
 import type { Actor, Data, Field, Grant } from "./types.ts";
 
-/** The shop as this member sees it. Collections, fields and actions out of sight are not even named. */
-export function describe(shop: Shop, actor: Actor, only?: string) {
-  const bp = shop.blueprint;
+/** The workspace as this member sees it. Collections, fields and actions out of sight are not even named. */
+export function describe(workspace: Workspace, actor: Actor, only?: string) {
+  const bp = workspace.blueprint;
   const collections: Record<string, Data> = {};
   for (const [name, c] of Object.entries(bp.collections)) {
     if (only && name !== only) continue;
-    const verbs = (["read", "create", "update", "delete"] as const).map((v) => [v, shop.grant(actor, name, v)] as const).filter(([, g]) => g);
+    const verbs = (["read", "create", "update", "delete"] as const).map((v) => [v, workspace.grant(actor, name, v)] as const).filter(([, g]) => g);
     if (!verbs.length) continue;
-    const readable = shop.readable(actor, name);
+    const readable = workspace.readable(actor, name);
     const writes = verbs.some(([v]) => v === "create" || v === "update");
     const fields = Object.fromEntries(
       Object.entries(c.fields)
@@ -29,10 +29,10 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
       ...(writes && (c.rules?.length || c.noOverlap?.length || c.unique?.length) ? { rules: [...[...(c.rules ?? []), ...(c.noOverlap ?? [])].map((r) => r.message), ...(c.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)).map((u) => u.message ?? `${u.fields.join(" + ")} must be unique${u.where ? ` where ${u.where}` : ""}`)] } : {}),
     };
   }
-  if (only && !collections[only]) fail("not_found", `There is no collection "${only}"`, `You can use: ${Object.keys(describe(shop, actor).collections).join(", ")}`);
+  if (only && !collections[only]) fail("not_found", `There is no collection "${only}"`, `You can use: ${Object.keys(describe(workspace, actor).collections).join(", ")}`);
   const actions = Object.fromEntries(
     Object.entries(bp.actions ?? {}).flatMap(([name, a]) => {
-      const grant = shop.runGrant(actor, name);
+      const grant = workspace.runGrant(actor, name);
       if (!grant || (only && a.on !== only)) return [];
       return [[name, {
         ...(a.label ? { label: a.label } : {}),
@@ -45,16 +45,16 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
     }),
   );
   return {
-    shop: { name: bp.name, ...(bp.description ? { description: bp.description } : {}), timezone: bp.timezone ?? "UTC" },
-    you: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind, ...(actor.kind === "agent" && shop.sessionOf(actor.connection) ? { confirmsInChatUntil: shop.sessionOf(actor.connection)!.until } : {}) },
+    workspace: { name: bp.name, ...(bp.description ? { description: bp.description } : {}), timezone: bp.timezone ?? "UTC" },
+    you: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind, ...(actor.kind === "agent" && workspace.sessionOf(actor.connection) ? { confirmsInChatUntil: workspace.sessionOf(actor.connection)!.until } : {}) },
     collections,
     actions,
     ...(!only && ["owner", "banto"].includes(actor.role) && Object.keys(bp.jobs ?? {}).length ? { jobs: bp.jobs } : {}),
     ...(!only && ["owner", "banto"].includes(actor.role) && askNotes(bp).length ? { attention: askNotes(bp) } : {}),
-    ...(!only && shop.plugins.length && ["owner", "banto"].includes(actor.role) ? { plugins: plugins(shop) } : {}),
+    ...(!only && workspace.plugins.length && ["owner", "banto"].includes(actor.role) ? { plugins: plugins(workspace) } : {}),
     ...(only ? {} : {
       notes: [
-        "Times come back as ISO 8601 in UTC. A time sent without an offset is read in the shop's time zone.",
+        "Times come back as ISO 8601 in UTC. A time sent without an offset is read in the workspace's time zone.",
         "Only actions can change locked fields. formula and rollup are computed.",
         "Anything with ask becomes a request, and does not run until a person approves it.",
       ],
@@ -64,11 +64,11 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
 }
 
 /** The plugins in use, and when to add the others. */
-function plugins(shop: Shop): Data {
-  const using = active(shop.plugins, shop.blueprint);
-  const others = shop.plugins.filter((p) => !using.some((u) => u.plugin === p));
+function plugins(workspace: Workspace): Data {
+  const using = active(workspace.plugins, workspace.blueprint);
+  const others = workspace.plugins.filter((p) => !using.some((u) => u.plugin === p));
   return {
-    ...Object.fromEntries(using.map(({ plugin, config }) => [plugin.name, { ...plugin.describe?.(config), ...(shop.base ? { url: shop.base } : {}) }])),
+    ...Object.fromEntries(using.map(({ plugin, config }) => [plugin.name, { ...plugin.describe?.(config), ...(workspace.base ? { url: workspace.base } : {}) }])),
     ...(others.length ? { canAdd: Object.fromEntries(others.map((p) => [p.name, p.summary])) } : {}),
   };
 }

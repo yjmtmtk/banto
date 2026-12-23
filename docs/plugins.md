@@ -5,13 +5,13 @@
 The core of Banto is collections, rules, actions, confirmations and the journal. Plugins add everything else.
 
 - Whoever runs Banto **installs** a plugin, by listing its code in `src/plugins.ts`.
-- The shop **uses** it, by writing its name and settings in `plugins` of the blueprint. Remove them and it stops. That takes one conversation, and earlier revisions can be restored.
+- The workspace **uses** it, by writing its name and settings in `plugins` of the blueprint. Remove them and it stops. That takes one conversation, and earlier revisions can be restored.
 
 ## Included
 
 | Name | What it does |
 |---|---|
-| [`site`](plugins/site.md) | Serves a website at the shop's URL. Puts lists and forms on a site you already have |
+| [`site`](plugins/site.md) | Serves a website at the workspace's URL. Puts lists and forms on a site you already have |
 
 The core with `site` is called **Banto CMS**. It is not another product, just the name of the combination that `banto init --preset news` starts with.
 
@@ -44,7 +44,7 @@ Add it to the array in `src/plugins.ts`. The types, and what each part is for, a
 |---|---|
 | `summary` `guide` | Tell an AI when to use it, and how |
 | `check` | Returns mistakes in the settings, with their place, before `apply` |
-| `inspect` | Checks something made outside the shop, such as a page on another site, for the operation `check` |
+| `inspect` | Checks something made outside the workspace, such as a page on another site, for the operation `check` |
 | `notes` | Points out what is not a mistake but will not work as meant |
 | `changes` | Says what changed and whether to ask a person. Without it, every change asks |
 | `describe` | A summary of the settings for AIs |
@@ -60,6 +60,6 @@ The core enforces these. It does not trust the plugin to.
 - Paths of the core, such as `/api` `/mcp` `/ask` `/join` `/oauth` `/files`, cannot be taken.
 - The core puts `sandbox` on every response. Pages of a plugin cannot reach the passkeys that approve.
 
-This protects the shop from settings, and from HTML an AI wrote. The code itself runs in the same place as the shop, so install only what you trust.
+This protects the workspace from settings, and from HTML an AI wrote. The code itself runs in the same place as the workspace, so install only what you trust.
 
 For now a plugin has settings and HTTP. Receiving calls from outside to run actions, or adding tools for AIs, will come when needed. Sending messages out is `hooks` in the core.

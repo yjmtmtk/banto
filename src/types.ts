@@ -38,7 +38,7 @@ export interface Check {
 export interface Collection {
   /** true keeps an index for search. Collections with a markdown field have one anyway. */
   search?: boolean;
-  /** Overrides keepFiles of the shop for files used here. */
+  /** Overrides keepFiles of the workspace for files used here. */
   keepFiles?: string;
   label?: string;
   description?: string;
@@ -118,7 +118,7 @@ export interface Job {
   run: string;
   where?: string;
 }
-/** One JSON for the whole shop: the shape of the data, the rules, the actions, and who may do what. */
+/** One JSON for the whole workspace: the shape of the data, the rules, the actions, and who may do what. */
 export interface Blueprint {
   name: string;
   description?: string;

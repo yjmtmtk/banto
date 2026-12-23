@@ -3,7 +3,7 @@ import type { Blueprint, Data } from "./types.ts";
 /**
  * Plugins add uses the core does not have, without changing the core.
  *
- * Whoever runs Banto lists the code in src/plugins.ts. The shop decides whether to use it:
+ * Whoever runs Banto lists the code in src/plugins.ts. The workspace decides whether to use it:
  * it only works once its name and settings are in plugins of the blueprint, so adding and removing takes one conversation.
  *
  * Some lines a plugin cannot cross. It reads data only as a visitor without a key, and cannot take over paths of the core.
@@ -12,7 +12,7 @@ import type { Blueprint, Data } from "./types.ts";
 export interface Plugin<C = Data> {
   /** The name used in plugins of the blueprint. */
   name: string;
-  /** What it does. An AI in a shop without it reads this to know when to add it. */
+  /** What it does. An AI in a workspace without it reads this to know when to add it. */
   summary: string;
   /** How to write the settings (Markdown). */
   guide: string;
@@ -20,7 +20,7 @@ export interface Plugin<C = Data> {
   check(config: C, bp: Blueprint, bad: (at: string, message: string) => void): void;
   /** Not mistakes, but not what was meant either. Shown in the result of plan and apply. */
   notes?(config: C, bp: Blueprint): string[];
-  /** Checks something made outside the shop that uses this plugin, such as a page. Returns what is wrong, one sentence each. */
+  /** Checks something made outside the workspace that uses this plugin, such as a page. Returns what is wrong, one sentence each. */
   inspect?(config: C, bp: Blueprint, text: string): string[];
   /** What changed in the settings. Without this, any change asks a person. before is null when added, after when removed. */
   changes?(before: C | null, after: C | null): PluginChange[];
@@ -53,7 +53,7 @@ export interface Host<C = Data> {
 /** Paths of the core. Plugins cannot have them. */
 export const CORE_PATH = /^\/(api|mcp|ask|join|upload|oauth|files|preview|health|person\.js|confirm\.js|\.well-known)(\/|$)/;
 
-/** The plugins this shop uses, with their settings. */
+/** The plugins this workspace uses, with their settings. */
 export const active = (plugins: readonly AnyPlugin[], bp: Blueprint) =>
   plugins.flatMap((plugin) => {
     const config = bp.plugins && Object.hasOwn(bp.plugins, plugin.name) ? bp.plugins[plugin.name] : undefined;

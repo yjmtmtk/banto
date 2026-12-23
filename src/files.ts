@@ -1,7 +1,7 @@
 import { fail } from "./errors.ts";
 import { newId } from "./ids.ts";
 import type { Backend } from "./http.ts";
-import type { Shop } from "./shop.ts";
+import type { Workspace } from "./workspace.ts";
 import type { Blobs, Content } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
 
@@ -12,7 +12,7 @@ const REQUEST_MAX = 90 * MB;
 export const PART = 16 * MB;
 /** Stores take up to 10,000 parts of one file, so parts grow with the file. */
 export const partSize = (size: number) => Math.max(PART, Math.ceil(size / 9000 / MB) * MB);
-/** Types a browser may open in place. HTML and SVG would run with the rights of the shop's pages. */
+/** Types a browser may open in place. HTML and SVG would run with the rights of the workspace's pages. */
 const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|audio\/|video\/|text\/plain)/;
 
 export interface NewFile {
@@ -27,17 +27,17 @@ const fileOf = (name: unknown, type: unknown, size: number, id = newId("file")):
   type: /^[\w.+-]+\/[\w.+-]+$/.test(String(type)) ? String(type).toLowerCase() : "application/octet-stream",
 });
 
-const need = (blobs: Blobs | null): Blobs => blobs ?? fail("refused", "This shop has nowhere to keep files");
+const need = (blobs: Blobs | null): Blobs => blobs ?? fail("refused", "This workspace has nowhere to keep files");
 
 /** Permissions and limits come first. Nothing of the content is read only to be refused. */
-export async function keep(shop: Shop, blobs: Blobs | null, actor: Actor, name: unknown, type: unknown, body: Content, size: number) {
+export async function keep(workspace: Workspace, blobs: Blobs | null, actor: Actor, name: unknown, type: unknown, body: Content, size: number) {
   const place = need(blobs);
-  shop.assertUpload(actor, size);
+  workspace.assertUpload(actor, size);
   const file = fileOf(name, type, size);
   // On record before the content, so that content nobody finished sending is found and cleared.
-  shop.beginUpload(actor, { ...file, partSize: size, token: "", store: place.name, kind: "new", mark: "" });
+  workspace.beginUpload(actor, { ...file, partSize: size, token: "", store: place.name, kind: "new", mark: "" });
   await place.put(file.id, body, file.type, size);
-  return shop.finishUpload(actor, file.id);
+  return workspace.finishUpload(actor, file.id);
 }
 
 /** The length the sender declared. The store checks that it is true. */
@@ -50,7 +50,7 @@ function lengthOf(request: Request): number {
 type Send = (body: unknown, status?: number, headers?: Record<string, string>) => Response;
 
 /** Everything about file contents: sending one at once or in parts, and reading it. null when the path is about something else. */
-export async function handleFiles(request: Request, url: URL, { shop, blobs, others = [] }: Backend, actor: Actor, read: () => Promise<unknown>, json: Send, open: boolean): Promise<Response | null> {
+export async function handleFiles(request: Request, url: URL, { workspace, blobs, others = [] }: Backend, actor: Actor, read: () => Promise<unknown>, json: Send, open: boolean): Promise<Response | null> {
   const path = url.pathname;
   const method = request.method;
   const none = new Uint8Array();
@@ -58,16 +58,16 @@ export async function handleFiles(request: Request, url: URL, { shop, blobs, oth
   if (path === "/api/files" && method === "POST") {
     const size = lengthOf(request);
     if (size > REQUEST_MAX) return fail("too_large", `One request carries at most ${REQUEST_MAX / MB} MB`, "Send larger files in parts: POST /api/uploads with name, type and size. banto upload does it for you.");
-    return json(await keep(shop, blobs, actor, url.searchParams.get("name"), request.headers.get("Content-Type"), request.body ?? none, size));
+    return json(await keep(workspace, blobs, actor, url.searchParams.get("name"), request.headers.get("Content-Type"), request.body ?? none, size));
   }
 
   // Receiving files in a move: only for files on record whose content is missing.
   const arriving = method === "PUT" ? /^\/api\/files\/([\w-]+)$/.exec(path)?.[1] : undefined;
   if (arriving) {
-    const { missing, ...info } = shop.awaits(actor, arriving, lengthOf(request));
+    const { missing, ...info } = workspace.awaits(actor, arriving, lengthOf(request));
     if (missing) {
       await need(blobs).put(info.id, request.body ?? none, info.type, info.size);
-      shop.placed(info.id, need(blobs).name);
+      workspace.placed(info.id, need(blobs).name);
     } else await request.body?.cancel();
     return json({ file: info, stored: missing });
   }
@@ -77,9 +77,9 @@ export async function handleFiles(request: Request, url: URL, { shop, blobs, oth
     const place = need(blobs);
     let file: NewFile;
     if (typeof input.restore === "string") {
-      const { missing, ...info } = shop.awaits(actor, input.restore);
+      const { missing, ...info } = workspace.awaits(actor, input.restore);
       if (!missing) return json({ file: info, stored: false });
-      const known = shop.upload(actor, input.restore);
+      const known = workspace.upload(actor, input.restore);
       if (known) return json(progress(known));
       file = info;
     } else {
@@ -87,22 +87,22 @@ export async function handleFiles(request: Request, url: URL, { shop, blobs, oth
       if (typeof input.name !== "string" || !Number.isSafeInteger(size) || size < 1) return fail("invalid", "Send name, type and size in bytes");
       file = fileOf(input.name, input.type, size);
       // Asking again for the same file goes on where it stopped.
-      const known = shop.upload(actor, { file, mark: String(input.mark ?? "") });
+      const known = workspace.upload(actor, { file, mark: String(input.mark ?? "") });
       if (known) return json(progress(known));
-      shop.assertUpload(actor, size);
+      workspace.assertUpload(actor, size);
     }
     if (Math.ceil(file.size / partSize(file.size)) > 10_000 || partSize(file.size) > REQUEST_MAX) return fail("too_large", "This file is larger than the stores can take");
     const token = await place.begin(file.id, file.type);
-    shop.beginUpload(actor, { ...file, partSize: partSize(file.size), token, store: place.name, kind: input.restore ? "restore" : "new", mark: String(input.mark ?? "") });
-    return json(progress(shop.upload(actor, file.id)!));
+    workspace.beginUpload(actor, { ...file, partSize: partSize(file.size), token, store: place.name, kind: input.restore ? "restore" : "new", mark: String(input.mark ?? "") });
+    return json(progress(workspace.upload(actor, file.id)!));
   }
 
   const [, id, n] = /^\/api\/uploads\/([\w-]+)(?:\/(\d{1,5}))?$/.exec(path) ?? [];
   if (id) {
-    const upload = shop.upload(actor, id);
+    const upload = workspace.upload(actor, id);
     if (!upload) {
       // The answer to the last request may have been lost on the way.
-      if (method === "POST" && !n && shop.owns(actor, id)) return json({ file: shop.file(actor, id) });
+      if (method === "POST" && !n && workspace.owns(actor, id)) return json({ file: workspace.file(actor, id) });
       return fail("not_found", "There is no such upload, or it has ended", "Start again with POST /api/uploads.");
     }
     const place = [blobs, ...others].find((b) => b?.name === upload.store) ?? fail("refused", "The place this upload went to is no longer set up");
@@ -113,21 +113,21 @@ export async function handleFiles(request: Request, url: URL, { shop, blobs, oth
       const size = Math.min(upload.partSize, upload.size - from);
       if (at < 1 || at > count) return fail("invalid", `This file has parts 1 to ${count}`);
       if (lengthOf(request) !== size) return fail("invalid", `Part ${at} must be ${size} bytes`);
-      shop.addPart(id, at, await place.part(id, upload.token, at, request.body ?? none, size, from));
+      workspace.addPart(id, at, await place.part(id, upload.token, at, request.body ?? none, size, from));
       return json({ part: at });
     }
     if (n) return null;
     if (method === "GET") return json(progress(upload));
     if (method === "DELETE") {
       await place.abort(id, upload.token);
-      shop.endUpload(id);
+      workspace.endUpload(id);
       return json({ stopped: id });
     }
     if (method === "POST") {
       const missing = Array.from({ length: count }, (_, i) => i + 1).filter((i) => !upload.parts.has(i));
       if (missing.length) return fail("conflict", `${missing.length} of ${count} parts have not arrived`, "Send them and try again.", { missing: missing.slice(0, 100) });
       await place.finish(id, upload.token, Array.from({ length: count }, (_, i) => upload.parts.get(i + 1)!));
-      return json(shop.finishUpload(actor, id));
+      return json(workspace.finishUpload(actor, id));
     }
     return null;
   }
@@ -137,7 +137,7 @@ export async function handleFiles(request: Request, url: URL, { shop, blobs, oth
   const [, one, collection, record, field] = /^\/files\/(?:([\w-]+)|([a-z][a-z0-9_]*)\/([\w-]+)\/([A-Za-z]\w*))$/.exec(path) ?? [];
   if (!one && !collection) return null;
   const sign = one ? url.searchParams.get("sign") : null;
-  const info = collection ? shop.fileAt(actor, collection, record!, field!) : sign ? shop.linkedFile(one!, Number(url.searchParams.get("until")), sign) : shop.file(actor, one!);
+  const info = collection ? workspace.fileAt(actor, collection, record!, field!) : sign ? workspace.linkedFile(one!, Number(url.searchParams.get("until")), sign) : workspace.file(actor, one!);
   const store = [blobs, ...others].find((b) => b?.name === info.store);
   const tag = `"${info.id}"`;
   const headers: Record<string, string> = {
@@ -180,42 +180,42 @@ function slice(header: string | null, size: number): { from: number; to: number 
  * A file is served from where it is until the copy is complete, so nobody notices.
  */
 export async function tidy(backend: Backend, budget = 15_000) {
-  const { shop, blobs, others = [] } = backend;
-  shop.useStores(backend);
+  const { workspace, blobs, others = [] } = backend;
+  workspace.useStores(backend);
   const place = (name: string) => [blobs, ...others].find((b) => b?.name === name);
-  if (shop.filesRest()) return;
+  if (workspace.filesRest()) return;
   const until = Date.now() + budget;
   try {
-    if (blobs?.check && shop.unproven === blobs.name) {
+    if (blobs?.check && workspace.unproven === blobs.name) {
       await blobs.check();
-      shop.proven(blobs.name);
-      shop.restFiles(null);
+      workspace.proven(blobs.name);
+      workspace.restFiles(null);
     }
-    for (const { id, store } of shop.goneFiles()) {
+    for (const { id, store } of workspace.goneFiles()) {
       await place(store)?.delete(id);
-      shop.forgetFile(id);
+      workspace.forgetFile(id);
     }
-    for (const { id, store, token } of shop.staleUploads()) {
+    for (const { id, store, token } of workspace.staleUploads()) {
       if (token) await place(store)?.abort(id, token);
       else await place(store)?.delete(id);
-      shop.endUpload(id);
+      workspace.endUpload(id);
     }
     while (blobs && Date.now() < until) {
-      const file = shop.misplaced();
+      const file = workspace.misplaced();
       if (!file) break;
       const from = place(file.store)!;
       const get = async (range?: { from: number; to: number }) => (await from.get(file.id, range)) ?? Promise.reject(new Error(`The content of ${file.id} is missing in ${file.store}`));
       if (file.size <= PART) await blobs.put(file.id, file.size ? await get() : new Uint8Array(), file.type, file.size);
       else {
-        let moving = shop.moving(file.id);
+        let moving = workspace.moving(file.id);
         if (moving && moving.store !== blobs.name) {
           await place(moving.store)?.abort(file.id, moving.token);
-          shop.endUpload(file.id);
+          workspace.endUpload(file.id);
           moving = null;
         }
         if (!moving) {
-          shop.beginUpload(null, { ...file, partSize: partSize(file.size), token: await blobs.begin(file.id, file.type), store: blobs.name, kind: "move", mark: "" });
-          moving = shop.moving(file.id)!;
+          workspace.beginUpload(null, { ...file, partSize: partSize(file.size), token: await blobs.begin(file.id, file.type), store: blobs.name, kind: "move", mark: "" });
+          moving = workspace.moving(file.id)!;
         }
         const count = Math.ceil(file.size / moving.partSize);
         for (let n = 1; n <= count && Date.now() < until; n++) {
@@ -223,20 +223,20 @@ export async function tidy(backend: Backend, budget = 15_000) {
           const at = (n - 1) * moving.partSize;
           const size = Math.min(moving.partSize, file.size - at);
           const tag = await blobs.part(file.id, moving.token, n, await get({ from: at, to: at + size - 1 }), size, at);
-          shop.addPart(file.id, n, tag);
+          workspace.addPart(file.id, n, tag);
           moving.parts.set(n, tag);
         }
         if (moving.parts.size < count) return;
         await blobs.finish(file.id, moving.token, Array.from({ length: count }, (_, i) => moving.parts.get(i + 1)!));
-        shop.endUpload(file.id);
+        workspace.endUpload(file.id);
       }
       // It may have been deleted for good in the meantime. Then the new copy goes as well.
-      if (shop.placed(file.id, blobs.name)) await from.delete(file.id);
+      if (workspace.placed(file.id, blobs.name)) await from.delete(file.id);
       else await blobs.delete(file.id);
     }
-    shop.restFiles(null);
+    workspace.restFiles(null);
   } catch (e) {
     console.error(e);
-    shop.restFiles(e instanceof Error ? e.message : String(e));
+    workspace.restFiles(e instanceof Error ? e.message : String(e));
   }
 }

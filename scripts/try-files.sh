@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tries a shop's file store with a large file. Needs only curl, and no key: an AI makes the links.
+# Tries a workspace's file store with a large file. Needs only curl, and no key: an AI makes the links.
 #
 #   bash try-files.sh send <link from upload_link> [megabytes]   sends a file, breaks off on the way, goes on, prints its id
 #   bash try-files.sh view <link from file_link>                 reads from the middle, then all of it, and compares
@@ -14,13 +14,13 @@ case "${1:-}" in
 send)
   link="${2:?the link from upload_link}"
   [[ "$link" == https://*"#"* || "$link" == http://127.0.0.1:*"#"* ]] || fail "this is not a link from upload_link"
-  shop="$(echo "$link" | grep -oE '^https?://[^/#]+')"
+  workspace="$(echo "$link" | grep -oE '^https?://[^/#]+')"
   auth="Authorization: Bearer ${link##*#}"
   size=$(( ${3:-300} * 1024 * 1024 + 12345 ))
   mkdir -p "$folder"
   head -c "$size" /dev/urandom > "$file"
   mark="$(sum < "$file")"
-  start() { curl -sS -X POST "$shop/api/uploads" -H "$auth" -H 'Content-Type: application/json' -d "{\"name\":\"film.mp4\",\"type\":\"video/mp4\",\"size\":$size,\"mark\":\"${mark:0:16}\"}"; }
+  start() { curl -sS -X POST "$workspace/api/uploads" -H "$auth" -H 'Content-Type: application/json' -d "{\"name\":\"film.mp4\",\"type\":\"video/mp4\",\"size\":$size,\"mark\":\"${mark:0:16}\"}"; }
   answer="$(start)"
   id="$(echo "$answer" | grep -oE '"upload": ?"[^"]+"' | cut -d'"' -f4)" || fail "$answer"
   part="$(echo "$answer" | number partSize)"
@@ -28,7 +28,7 @@ send)
   echo "$((size / 1024 / 1024)) MB in $parts parts"
   put() {
     dd if="$file" of="$folder/part" bs="$part" skip="$(($1 - 1))" count=1 2>/dev/null
-    curl -sS -f -o /dev/null "${@:2}" -T "$folder/part" "$shop/api/uploads/$id/$1" -H "$auth"
+    curl -sS -f -o /dev/null "${@:2}" -T "$folder/part" "$workspace/api/uploads/$id/$1" -H "$auth"
   }
   half=$(( parts / 2 ))
   for ((n = 1; n <= half; n++)); do put "$n"; done
@@ -38,7 +38,7 @@ send)
   echo "goes on, already there:$have"
   [[ "$answer" == *"$id"* ]] || fail "it did not go on with the same upload: $answer"
   for ((n = 1; n <= parts; n++)); do [[ "$have" == *" $n "* ]] || put "$n"; done
-  answer="$(curl -sS -X POST "$shop/api/uploads/$id" -H "$auth")"
+  answer="$(curl -sS -X POST "$workspace/api/uploads/$id" -H "$auth")"
   [[ "$answer" == *"$id"* && "$answer" != *'"error"'* ]] || fail "$answer"
   echo "OK: sent. The id of the file is $id"
   ;;

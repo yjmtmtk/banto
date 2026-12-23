@@ -14,7 +14,7 @@ import { call } from "../src/ops.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
-test("a shop moves from a folder to Cloudflare with one command, and a second one only updates it", async () => {
+test("a workspace moves from a folder to Cloudflare with one command, and a second one only updates it", async () => {
   const folder = mkdtempSync(join(tmpdir(), "banto-deploy-"));
   const calls: string[][] = [];
   const taken = new Set(["mine"]);
@@ -48,18 +48,18 @@ if (answer.url) writeFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.string
 process.exit(answer.code);`);
   const banto = (...args: string[]) => new Promise<{ code: number; text: string }>((resolve) => {
     let text = "";
-    const child = spawn(process.execPath, [cli, ...args, "--dir", shop], { env: { ...process.env, BANTO_WRANGLER: stand }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [cli, ...args, "--dir", workspace], { env: { ...process.env, BANTO_WRANGLER: stand }, stdio: ["ignore", "pipe", "pipe"] });
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (part) => (text += part));
     child.on("close", (code) => resolve({ code: code!, text }));
   });
-  const shop = join(folder, "My Shop");
+  const workspace = join(folder, "My Workspace");
   try {
-    assert.equal((await banto("init", shop)).code, 0);
-    const servers = () => JSON.parse(readFileSync(join(shop, ".mcp.json"), "utf8")).mcpServers;
+    assert.equal((await banto("init", workspace)).code, 0);
+    const servers = () => JSON.parse(readFileSync(join(workspace, ".mcp.json"), "utf8")).mcpServers;
     assert.deepEqual(servers().banto.args, [cli, "mcp"]);
-    const local = openLocal(shop);
-    call(local.shop, owner, "apply", { blueprint: preset("booking") });
-    call(local.shop, owner, "create", { collection: "sessions", data: { title: "藍染め", startsAt: "2099-01-01", capacity: 5, price: 3000 } });
+    const local = openLocal(workspace);
+    call(local.workspace, owner, "apply", { blueprint: preset("booking") });
+    call(local.workspace, owner, "create", { collection: "sessions", data: { title: "藍染め", startsAt: "2099-01-01", capacity: 5, price: 3000 } });
     local.close();
     writeFileSync(join(folder, "a.txt"), "kept");
     const sent = JSON.parse((await banto("upload", join(folder, "a.txt"))).text.replace(/\(node:[\s\S]*$/, "")).file.id;
@@ -70,12 +70,12 @@ process.exit(answer.code);`);
 
     const first = await banto("deploy");
     assert.equal(first.code, 0, first.text);
-    assert.match(first.text, /Your shop is online/);
-    const place = JSON.parse(readFileSync(join(shop, ".banto", "cloudflare", "place.json"), "utf8"));
-    assert.deepEqual([place.name, place.setup, place.moving], ["my-shop", undefined, undefined]);
-    assert.ok(calls.some((c) => c.join(" ").startsWith("r2 bucket create my-shop-files")));
+    assert.match(first.text, /Your workspace is online/);
+    const place = JSON.parse(readFileSync(join(workspace, ".banto", "cloudflare", "place.json"), "utf8"));
+    assert.deepEqual([place.name, place.setup, place.moving], ["my-workspace", undefined, undefined]);
+    assert.ok(calls.some((c) => c.join(" ").startsWith("r2 bucket create my-workspace-files")));
     assert.ok(calls.some((c) => c.join(" ").startsWith("secret delete BANTO_SETUP")));
-    assert.ok(!existsSync(join(shop, ".banto", "cloudflare", "secrets.json")) && !existsSync(join(shop, ".banto", "moving.json")));
+    assert.ok(!existsSync(join(workspace, ".banto", "cloudflare", "secrets.json")) && !existsSync(join(workspace, ".banto", "moving.json")));
     assert.equal(servers().banto.url, `${place.url}/mcp`);
     const ask = async (path: string, body?: unknown) => fetch(place.url + path, { method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${place.keys.banto}`, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
     assert.equal(((await (await ask("/api/find", { collection: "sessions" })).json()) as any).records[0].title, "藍染め");

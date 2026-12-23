@@ -14,14 +14,14 @@ const claude: Actor = { ...banto, connection: "key_a", app: "Claude Code #aaaa",
 const codex: Actor = { ...banto, connection: "key_b", app: "Codex", work: "key_b/1" };
 
 function studio() {
-  const shop = open(preset("booking"));
-  const session = shop.do(owner, "create", { collection: "sessions", data: { title: "藍染め", startsAt: "2027-01-10T10:00:00+09:00", capacity: 6, price: 6000, open: true } }).record.id as string;
-  shop.do(claude, "catch_up");
-  shop.do(codex, "catch_up");
-  return { ...shop, session };
+  const workspace = open(preset("booking"));
+  const session = workspace.do(owner, "create", { collection: "sessions", data: { title: "藍染め", startsAt: "2027-01-10T10:00:00+09:00", capacity: 6, price: 6000, open: true } }).record.id as string;
+  workspace.do(claude, "catch_up");
+  workspace.do(codex, "catch_up");
+  return { ...workspace, session };
 }
 
-test("the journal tells apart two AIs of the same member, and the shop keeps the place of each", () => {
+test("the journal tells apart two AIs of the same member, and the workspace keeps the place of each", () => {
   const s = studio();
   s.do(claude, "update", { collection: "sessions", id: s.session, data: { capacity: 8 }, reason: "広い部屋に変更" });
   assert.equal(s.do(owner, "journal", { limit: 1 }).entries[0].via, "Claude Code #aaaa");
@@ -125,7 +125,7 @@ let running: Awaited<ReturnType<typeof serve>>;
 before(async () => {
   local = openLocal(folder, true);
   running = await serve(local, { every: 1e8 });
-  call(local.shop, owner, "apply", { blueprint: preset("booking") });
+  call(local.workspace, owner, "apply", { blueprint: preset("booking") });
 });
 after(async () => {
   await running.stop();

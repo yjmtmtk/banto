@@ -93,8 +93,8 @@ export async function moveFemtocms(folder: string, { api, send, say }: Ways): Pr
   const { patch, notes } = translate(site);
   const { blueprint } = (await api("blueprint", {})) as { blueprint: { collections: Data } };
   const clash = Object.keys(patch.collections as Data).filter((name) => blueprint.collections[name]);
-  if (clash.length) fail("refused", `This shop already has ${clash.join(", ")}`, "Move into a new shop, or rename these first.");
-  // Everything is checked by the shop, so a mistake in the shape shows before any file is sent.
+  if (clash.length) fail("refused", `This workspace already has ${clash.join(", ")}`, "Move into a new workspace, or rename these first.");
+  // Everything is checked by the workspace, so a mistake in the shape shows before any file is sent.
   await api("plan", { patch });
 
   const local = readdirSync(join(folder, "media"), { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name);

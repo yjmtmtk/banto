@@ -3,13 +3,13 @@ import { test } from "node:test";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import { PLUGINS } from "../src/plugins.ts";
-import { Shop } from "../src/shop.ts";
+import { Workspace } from "../src/workspace.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { banto, owner, preset } from "./helpers.ts";
 
 /**
  * Timings differ between machines, so this looks at what the database is asked instead:
- * how many statements an operation needs, and whether any of them reads a whole table that grows with the shop.
+ * how many statements an operation needs, and whether any of them reads a whole table that grows with the workspace.
  */
 const GROWS = /\b(c_\w+|journal|files|links|file_uses|asks|requests|outbox|notes|r)\b/;
 /** Read whole on purpose. */
@@ -20,14 +20,14 @@ const FINE = [
   /^SELECT count\(\*\) n, coalesce\(sum\(size\)/, // how much space files take
 ];
 
-function shop() {
+function workspace() {
   const inner = openDb(":memory:");
   let log: string[] | null = null;
   const clock = { now: new Date("2026-12-23T00:00:00Z") };
-  const made = new Shop({ all: (sql, ...p) => (log?.push(sql), inner.all(sql, ...p)), tx: inner.tx }, () => new Date(clock.now), PLUGINS);
+  const made = new Workspace({ all: (sql, ...p) => (log?.push(sql), inner.all(sql, ...p)), tx: inner.tx }, () => new Date(clock.now), PLUGINS);
   made.open();
   return {
-    shop: made, clock, all: inner.all,
+    workspace: made, clock, all: inner.all,
     do: (actor: Actor, op: string, input: Data = {}) => call(made, actor, op, input) as any,
     /** Runs it and returns how many statements it took. Fails when one reads a growing table from end to end. */
     watch: async (what: string, run: () => unknown) => {
@@ -53,7 +53,7 @@ function shop() {
 }
 
 test("no everyday operation reads a whole table or asks once per row", async () => {
-  const s = shop();
+  const s = workspace();
   s.do(owner, "apply", { blueprint: preset("booking") });
   const sessions = s.do(owner, "create", { collection: "sessions", records: Array.from({ length: 60 }, (_, i) => ({ title: `体験${i}`, startsAt: `2027-01-01T${String(i % 24).padStart(2, "0")}:00:00Z`, capacity: 90, price: 3000, open: true })) }).ids as string[];
   s.do(owner, "create", { collection: "bookings", records: Array.from({ length: 300 }, (_, i) => ({ session: sessions[i % 60], name: `客${i}`, seats: 1 })) });
@@ -88,8 +88,8 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
     ["purge", 14, () => s.do(owner, "purge", { collection: "bookings", id })],
-    ["the regular round", 14, () => s.shop.tick()],
-    ["the next wake", 7, () => s.shop.nextWake()],
+    ["the regular round", 14, () => s.workspace.tick()],
+    ["the next wake", 7, () => s.workspace.nextWake()],
   ];
   for (const [what, most, run] of limits) {
     const count = await s.watch(what, run);
@@ -104,7 +104,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
 });
 
 test("search: an index narrows down, and the outcome is the same as without it", async () => {
-  const s = shop();
+  const s = workspace();
   const text = { fields: { title: { type: "text" }, body: { type: "markdown" }, secret: { type: "text" } } };
   s.do(owner, "apply", { blueprint: { name: "n", collections: { news: { ...text, sort: "title" }, plain: { ...text, search: false } }, roles: { reader: { can: { news: { read: { fields: ["title", "body"] } } } } } } });
   const words = ["温泉", "Hot spring", "花火大会", "冬季休業", "a-b", "ＡＢＣ", "𠮷野家", "が ぎ", "2027年", "🎆祭", "ÀÉ"];
@@ -132,8 +132,8 @@ test("search: an index narrows down, and the outcome is the same as without it",
   s.do(owner, "update", { collection: "news", id, data: { body: words[0] } });
   s.do(owner, "update", { collection: "plain", id: s.do(owner, "find", { collection: "plain", search: "お知らせ 11" }).records[0].id, data: { body: words[0] } });
   same();
-  assert.ok(s.shop.nextWake()! <= s.clock.now.getTime());
-  do s.shop.tick(); while (s.shop.busy);
+  assert.ok(s.workspace.nextWake()! <= s.clock.now.getTime());
+  do s.workspace.tick(); while (s.workspace.busy);
   same();
   assert.ok(await s.watch("search", () => s.do(owner, "find", { collection: "plain", search: "陶芸" })) <= 5);
   s.do(owner, "apply", { patch: { collections: { plain: { search: false } } } });

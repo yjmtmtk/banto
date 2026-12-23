@@ -45,7 +45,7 @@ export function check(site: Site, bp: Blueprint, bad: Bad) {
       bad(at, 'a path is written like "/news" or "/news/{id}". The frame around every page is "*"');
       continue;
     }
-    if (CORE_PATH.test(route) || /^\/(banto\.js|robots\.txt|sitemap\.xml)$/.test(route)) bad(at, "this path belongs to the shop itself");
+    if (CORE_PATH.test(route) || /^\/(banto\.js|robots\.txt|sitemap\.xml)$/.test(route)) bad(at, "this path belongs to the workspace itself");
     if (!page || typeof page !== "object" || Array.isArray(page)) {
       bad(at, "must be an object");
       continue;
@@ -197,7 +197,7 @@ export function inspect(_: Site, bp: Blueprint, html: string): string[] {
     if (attr(e, "data-banto") !== undefined && !lists(e)) found.add(`data-banto="${attr(e, "data-banto")}": needs a <template> directly inside`);
   });
   if (!parts) return ["Nothing here uses Banto. A list is data-banto=\"collection\" with a <template> inside, a form is data-banto-run or data-banto-create"];
-  if (!script) found.add("The page does not load banto.js from the shop, so nothing shows. Add <script src=\"https://your-shop.example/banto.js\" defer></script>");
+  if (!script) found.add("The page does not load banto.js from the workspace, so nothing shows. Add <script src=\"https://your-workspace.example/banto.js\" defer></script>");
   blanks(bp, "page", nodes, null, (_at, message) => void found.add(message));
   visitors(bp, found).nested("page", nodes);
   return [...found].map((line) => line.replace(/^page: /, ""));

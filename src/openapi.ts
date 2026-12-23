@@ -2,7 +2,7 @@ import { STATUS } from "./errors.ts";
 import { isCondition } from "./expr.ts";
 import { jsonSchema } from "./fields.ts";
 import type { Op } from "./ops.ts";
-import type { Shop } from "./shop.ts";
+import type { Workspace } from "./workspace.ts";
 import { type Actor, type Data, type Field, isComputed } from "./types.ts";
 
 type Schema = Record<string, unknown>;
@@ -28,19 +28,19 @@ function shown(field: Field): Schema {
 }
 
 /**
- * The shop as an OpenAPI description, for whoever writes a program against it.
+ * The workspace as an OpenAPI description, for whoever writes a program against it.
  * It comes from the same table of operations as every entrance, and like describe it only names what this member may use.
  */
-export function openapi(shop: Shop, actor: Actor, ops: Op[], safe: ReadonlySet<string>): Data {
-  const bp = shop.blueprint;
+export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: ReadonlySet<string>): Data {
+  const bp = workspace.blueprint;
   const schemas: Record<string, Schema> = {
     Error: object({ error: object({ code: { type: "string", enum: Object.keys(STATUS) }, message: string, hint: string, details: {} }, ["code", "message"]) }),
     Asked: { ...object({ asked: object({ id: string, url: string }, ["id"]), message: string }, ["asked"]), description: "Nothing has changed yet. A person decides at url, and then it runs exactly as shown." },
   };
   const can = { read: [] as string[], create: [] as string[], update: [] as string[], delete: [] as string[] };
   for (const [name, c] of Object.entries(bp.collections)) {
-    const readable = shop.readable(actor, name);
-    for (const verb of ["read", "create", "update", "delete"] as const) if (shop.grant(actor, name, verb)) can[verb].push(name);
+    const readable = workspace.readable(actor, name);
+    for (const verb of ["read", "create", "update", "delete"] as const) if (workspace.grant(actor, name, verb)) can[verb].push(name);
     const fields = Object.entries(c.fields);
     const about = [c.label, c.description].filter(Boolean).join(": ");
     if (readable.size) {
@@ -48,7 +48,7 @@ export function openapi(shop: Shop, actor: Actor, ops: Op[], safe: ReadonlySet<s
       schemas[name] = { ...object({ id: string, version: { type: "integer" }, ...system, ...Object.fromEntries(fields.filter(([n]) => readable.has(n)).map(([n, f]) => [n, shown(f)])) }, ["id", "version"]), ...(about ? { description: about } : {}) };
     }
     for (const verb of ["create", "update"] as const) {
-      const grant = shop.grant(actor, name, verb);
+      const grant = workspace.grant(actor, name, verb);
       if (!grant) continue;
       const open = fields.filter(([n, f]) => !isComputed(f) && !f.locked && (!grant.fields || grant.fields.includes(n)));
       const needed = verb === "create" ? open.filter(([, f]) => f.required && f.default === undefined).map(([n]) => n) : [];
@@ -115,7 +115,7 @@ export function openapi(shop: Shop, actor: Actor, ops: Op[], safe: ReadonlySet<s
     paths["/files/{id}"] = reading("Read a file", "file", [inPath("id", "id of the file")]);
     paths["/files/{collection}/{id}/{field}"] = reading("Read the file a field holds now", "file_of", [inPath("collection", "Name of the collection"), inPath("id", "id of the record"), inPath("field", "Name of the field")]);
   }
-  if (shop.canUpload(actor)) {
+  if (workspace.canUpload(actor)) {
     const file = object({ id: string, name: string, type: string, size: { type: "integer" } });
     const state = object({ upload: { type: "string", description: "This will be the id of the file" }, partSize: { type: "integer" }, parts: { type: "integer" }, have: list({ type: "integer" }) });
     paths["/api/files"] = { ...paths["/api/files"], post: {
@@ -137,16 +137,16 @@ export function openapi(shop: Shop, actor: Actor, ops: Op[], safe: ReadonlySet<s
     } };
   }
 
-  const open = !!shop.role({ ...actor, role: "public" });
+  const open = !!workspace.role({ ...actor, role: "public" });
   return {
     openapi: "3.1.0",
     info: {
-      title: bp.name, version: String(shop.rev),
+      title: bp.name, version: String(workspace.rev),
       description: [bp.description, `For the role ${actor.role}. Times come back in UTC; one sent without an offset is read as ${bp.timezone ?? "UTC"}. The version is the revision of the blueprint, and this description follows it.`].filter(Boolean).join("\n\n"),
     },
     servers: [{ url: "/" }],
     ...(actor.kind === "public" ? {} : { security: open ? [{ key: [] }, {}] : [{ key: [] }] }),
-    tags: [{ name: "actions", description: "What people do in this shop" }, { name: "standard", description: "Reading and writing records" }, { name: "files" }],
+    tags: [{ name: "actions", description: "What people do in this workspace" }, { name: "standard", description: "Reading and writing records" }, { name: "files" }],
     paths,
     components: { ...(actor.kind === "public" ? {} : { securitySchemes: { key: { type: "http", scheme: "bearer" } } }), schemas },
   };

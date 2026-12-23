@@ -20,9 +20,9 @@ import {
   type Verb,
 } from "./types.ts";
 
-export const EMPTY: Blueprint = { name: "New shop", collections: {} };
+export const EMPTY: Blueprint = { name: "New workspace", collections: {} };
 export const VERBS: Verb[] = ["read", "create", "update", "delete"];
-/** Roles that always exist. owner is the person in charge, banto is the AI that runs the shop for them. */
+/** Roles that always exist. owner is the person in charge, banto is the AI that runs the workspace for them. */
 export const BUILTIN_ROLES = ["owner", "banto", "system"];
 
 const NAME = /^[a-z][a-z0-9_]{0,39}$/;

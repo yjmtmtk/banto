@@ -12,7 +12,7 @@ import { type Blobs, type Content, counted, OWN, places } from "./store.ts";
 import type { AnyPlugin } from "./plugin.ts";
 import type { Pages } from "./pages.ts";
 import { PLUGINS } from "./plugins.ts";
-import { Shop } from "./shop.ts";
+import { Workspace } from "./workspace.ts";
 import type { Db, SqlRow, SqlValue } from "./sql.ts";
 
 /** node:sqlite warns that it is experimental as soon as it loads. Silence only that. */
@@ -118,34 +118,36 @@ export function fileBlobs(folder: string): Blobs {
   };
 }
 
-export interface LocalShop {
+export interface LocalWorkspace {
   folder: string;
-  shop: Shop;
+  workspace: Workspace;
   blobs: Blobs;
   others: Blobs[];
   close(): void;
 }
 
-export const hasLocal = (folder: string) => existsSync(join(folder, ".banto", "shop.db"));
+/** Folders made before 2026-12-24 have shop.db. It stays where it is. */
+const database = (folder: string) => ["workspace.db", "shop.db"].map((name) => join(folder, ".banto", name)).find((path) => existsSync(path)) ?? join(folder, ".banto", "workspace.db");
+export const hasLocal = (folder: string) => existsSync(database(folder));
 
 /** Opens folder/.banto. Makes it if asked, and puts the keys of the owner and banto in keys.json. */
-export function openLocal(folder: string, create = false, plugins: readonly AnyPlugin[] = PLUGINS): LocalShop & { created: boolean } {
+export function openLocal(folder: string, create = false, plugins: readonly AnyPlugin[] = PLUGINS): LocalWorkspace & { created: boolean } {
   const home = join(folder, ".banto");
-  const path = join(home, "shop.db");
+  const path = database(folder);
   const created = !existsSync(path);
-  if (created && !create) throw new Error(`There is no shop in ${folder}. Make one with init, or connect to one far away with login.`);
+  if (created && !create) throw new Error(`There is no workspace in ${folder}. Make one with init, or connect to one far away with login.`);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   if (created) writeFileSync(join(home, ".gitignore"), "*\n");
   const db = openDb(path);
   chmodSync(path, 0o600);
-  const shop = new Shop(db, undefined, plugins);
-  if (!shop.isOpen) writeFileSync(join(home, "keys.json"), `${JSON.stringify(shop.open(), null, 2)}\n`, { mode: 0o600 });
+  const workspace = new Workspace(db, undefined, plugins);
+  if (!workspace.isOpen) writeFileSync(join(home, "keys.json"), `${JSON.stringify(workspace.open(), null, 2)}\n`, { mode: 0o600 });
   const found = places(fileBlobs(join(home, "files")), process.env);
   if (found.problem) console.error(`${found.problem}. Files stay in ${join(home, "files")} until this is right.`);
-  shop.useStores(found);
+  workspace.useStores(found);
   // The settings may just have been corrected, so do not wait to try them again.
-  if (shop.unproven) shop.restFiles(null);
-  return { folder, shop, ...found, blobs: found.blobs!, created, close: () => db.close() };
+  if (workspace.unproven) workspace.restFiles(null);
+  return { folder, workspace, ...found, blobs: found.blobs!, created, close: () => db.close() };
 }
 
 export function localKeys(folder: string): { owner: string; banto: string; invite: string } {
@@ -153,7 +155,7 @@ export function localKeys(folder: string): { owner: string; banto: string; invit
 }
 
 export async function serve(
-  local: Pick<LocalShop, "shop" | "blobs"> & { others?: Blobs[] },
+  local: Pick<LocalWorkspace, "workspace" | "blobs"> & { others?: Blobs[] },
   options: { port?: number; host?: string; publicUrl?: string; trustProxy?: boolean; every?: number; pages?: Pages } = {},
 ): Promise<{ url: string; server: Server; stop: () => Promise<void> }> {
   const host = options.host ?? "127.0.0.1";
@@ -191,7 +193,7 @@ export async function serve(
     } finally {
       working = false;
     }
-    if (local.shop.busy) setTimeout(round, 200).unref();
+    if (local.workspace.busy) setTimeout(round, 200).unref();
   };
   const timer = setInterval(round, options.every ?? 5000);
   timer.unref();

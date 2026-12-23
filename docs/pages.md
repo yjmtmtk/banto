@@ -39,7 +39,7 @@ export const PAGES: Pages = {
 };
 ```
 
-The entries are listed in [`src/messages.ts`](../src/messages.ts). Dates and numbers follow the language. Labels in the blueprint are shown as the shop wrote them.
+The entries are listed in [`src/messages.ts`](../src/messages.ts). Dates and numbers follow the language. Labels in the blueprint are shown as the workspace wrote them.
 
 ## Replace the confirmation page
 
@@ -69,7 +69,7 @@ export const PAGES: Pages = {
 | Name | What it is |
 |---|---|
 | `state` | `waiting`, `approved`, `declined` or `failed` |
-| `title` `from` `reason` `shop` | The heading, who asked and when, the reason the AI gave, the shop |
+| `title` `from` `reason` `workspace` | The heading, who asked and when, the reason the AI gave, the workspace |
 | `key` | Values the confirmation is about, such as the amount. Show these large |
 | `sections` | `{ title, rows, note }`. Each row is `{ label, before, after }`, where `null` means there is none. When a row has `code`, `before` and `after` put a condition into words and `code` is how the blueprint writes it. Show both |
 | `stamps` | Rows that only record the current time |
@@ -81,7 +81,7 @@ export const PAGES: Pages = {
 
 `approve({ note })`, `decline({ note })` and `reveal()` throw when refused. Show `error.message`, or for `NotAllowedError` (the person cancelled, or this device is not registered) a link to `/join`. Set your own security headers on the page, and do not let other sites frame it.
 
-What you cannot change: the shop checks the passkey itself, ties it to this request and this answer, and refuses if the data has changed so that the result would differ. A page you build can show things badly, but it cannot approve on its own. The person decides from what it shows, so show all of `key`, `sections` and `hidden`.
+What you cannot change: the workspace checks the passkey itself, ties it to this request and this answer, and refuses if the data has changed so that the result would differ. A page you build can show things badly, but it cannot approve on its own. The person decides from what it shows, so show all of `key`, `sections` and `hidden`.
 
 ## Answer from your own app
 
@@ -92,25 +92,25 @@ export const PAGES: Pages = { origins: ["https://app.example.com"] };
 ```
 
 ```js
-import { open } from "https://your-shop.example/confirm.js";
-const request = await open("https://your-shop.example/ask/ask_…");
+import { open } from "https://your-workspace.example/confirm.js";
+const request = await open("https://your-workspace.example/ask/ask_…");
 ```
 
-A passkey belongs to the shop's host name. That decides what works:
+A passkey belongs to the workspace's host name. That decides what works:
 
 | Where your screen is | Works? |
 |---|---|
-| On the shop's own host, by `ask` or a reverse proxy | Yes, in every browser with passkeys |
-| On another site named in `origins`, subdomains included | In browsers with Related Origin Requests: Chrome and Safari. Not in Firefox as of January 2026. Offer the shop's link as well |
-| On a site not named in `origins` | No. The shop refuses the signature |
+| On the workspace's own host, by `ask` or a reverse proxy | Yes, in every browser with passkeys |
+| On another site named in `origins`, subdomains included | In browsers with Related Origin Requests: Chrome and Safari. Not in Firefox as of January 2026. Offer the workspace's link as well |
+| On a site not named in `origins` | No. The workspace refuses the signature |
 | In an iframe | No. Another page could be laid over the button. Open the link instead |
 | In a native app | Open the link in the system browser. Native passkey APIs have not been tried |
 
-Another site also needs the shop on `https` and the standard port, because browsers read `https://<shop>/.well-known/webauthn` (Banto serves it). Chrome uses at most five different site names from that list. Registering a device always happens on the shop's own page.
+Another site also needs the workspace on `https` and the standard port, because browsers read `https://<workspace>/.well-known/webauthn` (Banto serves it). Chrome uses at most five different site names from that list. Registering a device always happens on the workspace's own page.
 
 ## Which devices work
 
-Any device with a screen lock and a current browser: Face ID, a fingerprint, Windows Hello, or a PIN or pattern. A computer without one can use a phone: the browser shows a QR code. A security key with a PIN works too. The shop never sees a face, a fingerprint or a PIN, only a signature the device makes.
+Any device with a screen lock and a current browser: Face ID, a fingerprint, Windows Hello, or a PIN or pattern. A computer without one can use a phone: the browser shows a QR code. A security key with a PIN works too. The workspace never sees a face, a fingerprint or a PIN, only a signature the device makes.
 
 Where it cannot work, such as a page opened inside another app, the page says so and gives the link to open elsewhere.
 
@@ -119,7 +119,7 @@ Where it cannot work, such as a page opened inside another app, the page says so
 Register two devices. The page suggests it right after the first and makes the link. Later, ask the AI "I want to register another device", approve, and open the link there.
 
 1. **You have another registered device.** Ask the AI to stop the lost one, and approve. `members` lists devices by name and date.
-2. **It was the only one.** Open `/join` on a new device and enter the owner's key. It is in `.banto/keys.json` on the computer where you made the shop, or in `.banto/cloudflare/place.json` if you used `banto deploy`. Then stop the lost device.
+2. **It was the only one.** Open `/join` on a new device and enter the owner's key. It is in `.banto/keys.json` on the computer where you made the workspace, or in `.banto/cloudflare/place.json` if you used `banto deploy`. Then stop the lost device.
 3. **The key is gone too.** Whoever runs the server can let the owner back in. Set a secret `BANTO_RECOVER` of 16 or more characters (on Cloudflare: the Worker, Settings, Variables and Secrets), open `/join`, and enter it as the key. It registers one device and then never works again. Remove it afterwards.
 
 Passkeys kept by Apple, Google or a password manager come back by themselves on a new device with the same account.

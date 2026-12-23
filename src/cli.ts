@@ -11,8 +11,8 @@ import { PART, partSize } from "./files.ts";
 import { handle } from "./http.ts";
 import { newId } from "./ids.ts";
 import { handleMcp } from "./mcp.ts";
-import { loggedIn, login, WAIT, logout, shopsKnown, shopUrl } from "./login.ts";
-import { hasLocal, type LocalShop, localKeys, openLocal, serve } from "./node.ts";
+import { loggedIn, login, WAIT, logout, workspacesKnown, workspaceUrl } from "./login.ts";
+import { hasLocal, type LocalWorkspace, localKeys, openLocal, serve } from "./node.ts";
 import { STANDARD, WAIT_MAX, waits } from "./ops.ts";
 import type { Data, Field } from "./types.ts";
 
@@ -28,10 +28,10 @@ const PRESETS = fileURLToPath(new URL("../blueprints/", import.meta.url));
 const HELP = `banto: a business backend that AI runs and people decide
 
 Start
-  banto init [folder] [--preset booking|stock|approval|news] [--lang ja]   make a shop
+  banto init [folder] [--preset booking|stock|approval|news] [--lang ja]   make a workspace
   banto serve [--port 8787]                                                run it
   banto mcp                                                                run it as tools for an AI (stdio)
-  banto deploy [--name myshop] [--temporary]                               put it on Cloudflare, or bring it up to date there
+  banto deploy [--name my-workspace] [--temporary]                               put it on Cloudflare, or bring it up to date there
 
 Use
   banto describe [collection]
@@ -42,14 +42,14 @@ Use
   banto summarize bookings --group "month(createdAt)" --measures '{"guests":"sum(seats)"}'
 
 When something waits for a person
-  banto wait <id>                shows the page if the shop is here, and returns as soon as they decide
+  banto wait <id>                shows the page if the workspace is here, and returns as soon as they decide
   banto asks                     what is waiting
 
 Decide as a person (with the owner's key)
   banto approve <id> --owner     approve
   banto decline <id> --owner     decline
 
-Change the shop
+Change the workspace
   banto blueprint --guide        how to write a blueprint
   banto plan blueprint.json      see what would change
   banto apply blueprint.json     change it (--patch '{…}' sends only what changes)
@@ -59,17 +59,17 @@ History
   banto undo <tx>
 
 Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|asks|decide|blueprint|plan|apply|journal|undo|load|dump)$/.test(n)).join(", ")}
-Move: banto export shop.json --owner / banto import shop.json --owner
+Move: banto export workspace.json --owner / banto import workspace.json --owner
       banto import <folder> --owner   a site from femtocms export
 Files: banto upload film.mp4     any size; after a stop, run it again to go on (--link sends with a link from upload_link)
 
-Which shop
-  In the folder of a shop, that shop, with the key of banto, the AI. --owner uses the owner's key.
-  Elsewhere, a shop you logged in to:
-    banto login shop.example.com     gives a link a person says yes on; no key is copied
-    banto login shop.example.com --wait   returns as soon as they have
-    banto logout [shop.example.com]  ends it
-  --shop <url> chooses one, also inside a folder.
+Which workspace
+  In the folder of a workspace, that workspace, with the key of banto, the AI. --owner uses the owner's key.
+  Elsewhere, a workspace you logged in to:
+    banto login workspace.example.com     gives a link a person says yes on; no key is copied
+    banto login workspace.example.com --wait   returns as soon as they have
+    banto logout [workspace.example.com]  ends it
+  --workspace <url> chooses one, also inside a folder.
   For programs without a person: BANTO_URL and BANTO_KEY.
 Values
   field=value, field:=JSON, @file reads a file`;
@@ -136,7 +136,7 @@ type Request_ = (path: string, init?: RequestInit) => Promise<Response>;
 const far = (url: string, key: string): Request_ => (path, init) =>
   fetch(url + path, { ...init, redirect: "error", headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${key}` } });
 
-/** Tells Claude Code about the shop of a folder. Other servers named there stay. Answers whether it is ours to write. */
+/** Tells Claude Code about the workspace of a folder. Other servers named there stay. Answers whether it is ours to write. */
 function tellAi(folder: string, server: Data): boolean {
   const path = join(folder, ".mcp.json");
   let all: { mcpServers?: Record<string, Data> } = {};
@@ -150,12 +150,12 @@ function tellAi(folder: string, server: Data): boolean {
   return true;
 }
 
-/** A shop here and a shop far away are both used through HTTP, so both go through the same checks. */
-function connect(folder: string, owner: boolean, shop?: string): { request: Request_; key: string; close: () => void; url: string; local?: LocalShop; owner?: Request_ } {
+/** A workspace here and a workspace far away are both used through HTTP, so both go through the same checks. */
+function connect(folder: string, owner: boolean, workspace?: string): { request: Request_; key: string; close: () => void; url: string; local?: LocalWorkspace; owner?: Request_ } {
   const { BANTO_URL, BANTO_KEY, BANTO_OWNER_KEY } = process.env;
-  const named = shop ?? BANTO_URL;
-  const url = named ? shopUrl(named) : null;
-  const given = BANTO_URL && url === shopUrl(BANTO_URL) ? (owner ? (BANTO_OWNER_KEY ?? BANTO_KEY) : BANTO_KEY) : undefined;
+  const named = workspace ?? BANTO_URL;
+  const url = named ? workspaceUrl(named) : null;
+  const given = BANTO_URL && url === workspaceUrl(BANTO_URL) ? (owner ? (BANTO_OWNER_KEY ?? BANTO_KEY) : BANTO_KEY) : undefined;
   if (url || !hasLocal(folder)) {
     const known = given ? { url: url!, key: given } : loggedIn(url);
     if (known && owner && !given) fail("forbidden", "A login acts as an AI, never as the owner", "To decide on a request, the person opens its link.");
@@ -294,7 +294,7 @@ async function main(argv: string[]) {
   const { words, flags, pairs } = parseArgs(argv);
   const [command, ...rest] = words;
   const folder = resolve(typeof flags.dir === "string" ? flags.dir : ".");
-  const at = typeof flags.shop === "string" ? flags.shop : undefined;
+  const at = typeof flags.workspace === "string" ? flags.workspace : undefined;
   const topic = command === "help" ? rest[0] : command;
   const about = flags.help || command === "help" ? STANDARD.find((o) => o.name === topic?.replace(/-/g, "_")) : undefined;
   if (about) return print(`banto ${about.name} ${about.args?.map((a) => `<${a}>`).join(" ") ?? ""}\n\n${about.description}\n\n${Object.entries(about.input).map(([n, s]) => `  --${n.padEnd(12)} ${s.description ?? s.type}${about.required.includes(n) ? " (required)" : ""}`).join("\n")}`);
@@ -310,19 +310,19 @@ async function main(argv: string[]) {
     if (file && !existsSync(file)) fail("not_found", `There is no preset "${preset}"`);
     mkdirSync(target, { recursive: true });
     const local = openLocal(target, true);
-    if (!local.created) fail("refused", "There is already a shop in this folder");
+    if (!local.created) fail("refused", "There is already a workspace in this folder");
     const keys = localKeys(target);
     local.close();
     if (file) {
-      const shop = connect(target, true);
-      await api(shop.request, "apply", { blueprint: JSON.parse(readFileSync(file, "utf8")), reason: `Preset ${preset}` });
-      shop.close();
+      const workspace = connect(target, true);
+      await api(workspace.request, "apply", { blueprint: JSON.parse(readFileSync(file, "utf8")), reason: `Preset ${preset}` });
+      workspace.close();
     }
     const told = tellAi(target, NAMED ? { command: "npx", args: ["-y", "banto", "mcp"] } : { command: process.execPath, args: [SELF, "mcp"] });
     const where = target === process.cwd() ? "" : ` --dir ${target}`;
-    return print(`Your shop is open: ${target}
+    return print(`Your workspace is open: ${target}
 
-  Claude Code         ${told ? `${where ? `cd ${rest[0]} && ` : ""}claude (it finds the shop through .mcp.json)` : "claude mcp add banto, with the command below"}
+  Claude Code         ${told ? `${where ? `cd ${rest[0]} && ` : ""}claude (it finds the workspace through .mcp.json)` : "claude mcp add banto, with the command below"}
   Any other AI        ${BANTO} mcp${where} (tools over stdio)
   Register a device   http://localhost:8787/join#${keys.invite}
                       (open it while an AI is connected, or while this runs: ${BANTO} serve${where})
@@ -335,21 +335,21 @@ The keys of the owner and banto are in .banto/keys.json (git ignores it).`);
   }
 
   if (command === "login") {
-    const done = await login(shopUrl(rest[0] ?? fail("invalid", "The URL of the shop is needed")), BANTO, print, flags.wait === true);
+    const done = await login(workspaceUrl(rest[0] ?? fail("invalid", "The URL of the workspace is needed")), BANTO, print, flags.wait === true);
     if (!done) process.exitCode = 2;
     return done ? print(done) : undefined;
   }
   if (command === "logout") {
-    const known = shopsKnown();
-    if (!rest[0] && known.length !== 1) return known.length ? fail("invalid", "Say which shop", known.join(", ")) : print("Not logged in to any shop");
-    return print(await logout(shopUrl(rest[0] ?? known[0]!)));
+    const known = workspacesKnown();
+    if (!rest[0] && known.length !== 1) return known.length ? fail("invalid", "Say which workspace", known.join(", ")) : print("Not logged in to any workspace");
+    return print(await logout(workspaceUrl(rest[0] ?? known[0]!)));
   }
 
   if (command === "deploy") {
-    if (process.env.BANTO_URL || !hasLocal(folder)) fail("invalid", "deploy starts from the shop in a folder", "Go to that folder and leave out BANTO_URL.");
-    const shop = connect(folder, true);
+    if (process.env.BANTO_URL || !hasLocal(folder)) fail("invalid", "deploy starts from the workspace in a folder", "Go to that folder and leave out BANTO_URL.");
+    const workspace = connect(folder, true);
     try {
-      const { revision } = (await api(shop.request, "blueprint", {})) as { revision: number };
+      const { revision } = (await api(workspace.request, "blueprint", {})) as { revision: number };
       const temporary = flags.temporary === true;
       let lost: string[] = [];
       const out = await deploy(folder, {
@@ -357,7 +357,7 @@ The keys of the owner and banto are in .banto/keys.json (git ignores it).`);
         move: async (url, key, files) => {
           const path = join(folder, ".banto", "moving.json");
           try {
-            lost = (await exportTo(shop.request, path, files)).lost;
+            lost = (await exportTo(workspace.request, path, files)).lost;
             await importFrom(far(url, key), path, true);
           } finally {
             rmSync(path, { force: true });
@@ -365,20 +365,20 @@ The keys of the owner and banto are in .banto/keys.json (git ignores it).`);
         },
       });
       const told = out.keys && !temporary && tellAi(folder, { type: "http", url: `${out.url}/mcp` });
-      return print(`${out.keys ? "Your shop is online" : "Your shop is up to date"}: ${out.url}
+      return print(`${out.keys ? "Your workspace is online" : "Your workspace is up to date"}: ${out.url}
 ${out.keys ? `
   Register a device   ${out.keys.join}
   Connect an AI       ${out.url}/mcp (claude.ai, ChatGPT and others take this as a connector)${told ? `
-  Claude Code         claude, in this folder. .mcp.json now points to the shop online` : ""}
+  Claude Code         claude, in this folder. .mcp.json now points to the workspace online` : ""}
 
 Register your phone first. The link works once, within 3 days, and then unlocking the phone is all you need. Then register a second device, in case you lose it.
 The keys are in .banto/${temporary ? "cloudflare-trial" : "cloudflare"}/place.json, in case you lose the device.` : ""}${out.moved ? `
-Everything in the shop on this computer was copied. From now on use the one online: changes in one do not reach the other.` : ""}${out.files ? "" : `
-Files cannot be sent yet. ${temporary ? "A shop without an account has no place for them." : "Turn on R2 in the Cloudflare dashboard, or set up another store (docs/files.md), and run banto deploy again."}`}${lost.length ? `
+Everything in the workspace on this computer was copied. From now on use the one online: changes in one do not reach the other.` : ""}${out.files ? "" : `
+Files cannot be sent yet. ${temporary ? "A workspace without an account has no place for them." : "Turn on R2 in the Cloudflare dashboard, or set up another store (docs/files.md), and run banto deploy again."}`}${lost.length ? `
 Files whose content is missing: ${lost.join(", ")}` : ""}${temporary ? `
 This one goes away after an hour, unless you keep it with the claim link above.` : ""}`);
     } finally {
-      shop.close();
+      workspace.close();
     }
   }
 
@@ -390,7 +390,7 @@ This one goes away after an hour, unless you keep it with the claim link above.`
       ...(typeof flags["public-url"] === "string" ? { publicUrl: flags["public-url"].replace(/\/$/, "") } : {}),
       trustProxy: flags["trust-proxy"] === true,
     });
-    return print(`"${local.shop.blueprint.name}" is open
+    return print(`"${local.workspace.blueprint.name}" is open
 
   API     ${url}/api/describe
   MCP     ${url}/mcp
@@ -402,14 +402,14 @@ Ctrl+C stops it`);
     const remote = at || process.env.BANTO_URL || !hasLocal(folder) ? connect(folder, false, at) : null;
     const local = remote ? null : openLocal(folder);
     // The person at this computer started it, so it is the owner's AI. Each start is a connection of its own.
-    const actor = local ? { ...local.shop.authenticate(localKeys(folder).owner).actor, connection: newId("conn") } : null;
+    const actor = local ? { ...local.workspace.authenticate(localKeys(folder).owner).actor, connection: newId("conn") } : null;
     // Also serve the pages, so that confirmations can be opened. If a server already runs, leave it to that one.
     const port = Number(flags.port ?? process.env.PORT ?? 8787);
     const window = local ? await serve(local, { port }).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== "EADDRINUSE") throw e;
       return null;
     }) : null;
-    if (local) local.shop.base = `http://localhost:${port}`;
+    if (local) local.workspace.base = `http://localhost:${port}`;
     let session: string | null = null;
     // Standard output carries the protocol, so logs go to standard error.
     for await (const line of createInterface({ input: process.stdin })) {
@@ -425,7 +425,7 @@ Ctrl+C stops it`);
         try {
           let body: unknown;
           if (local) {
-            const reply = await handleMcp(local.shop, actor!, message, { base: `http://localhost:${port}`, session });
+            const reply = await handleMcp(local.workspace, actor!, message, { base: `http://localhost:${port}`, session });
             session = reply.session ?? session;
             body = reply.body;
           }
@@ -459,25 +459,25 @@ Ctrl+C stops it`);
     return local?.close();
   }
 
-  const shop = connect(folder, flags.owner === true, at);
+  const workspace = connect(folder, flags.owner === true, at);
   try {
     if (command === "upload") {
       const path = rest[0] ?? fail("invalid", "A file name is needed");
       const link = typeof flags.link === "string" ? new URL(flags.link) : null;
-      const send: Request_ = link ? (to, init) => fetch(link.origin + to, { ...init, redirect: "error", headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${link.hash.slice(1)}` } }) : shop.request;
+      const send: Request_ = link ? (to, init) => fetch(link.origin + to, { ...init, redirect: "error", headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${link.hash.slice(1)}` } }) : workspace.request;
       return print(await sendFile(send, path));
     }
     if (command === "open") {
-      const keys = await api(shop.request, "open", {});
+      const keys = await api(workspace.request, "open", {});
       return print({ ...keys, message: "Shown only now. Open join on your phone to answer the AI's confirmations there. owner is your own key, to keep in case you lose the device. banto is the key for an AI or a program." });
     }
     if (command === "wait") {
       const id = rest[0] ?? fail("invalid", "The id of the request is needed", "It is in asked.id of the answer, and in asks.");
-      // The page of a shop on this computer has to be there while the person decides.
-      const window = shop.local ? await serve(shop.local, { port: 8787 }).catch(() => null) : null;
+      // The page of a workspace on this computer has to be there while the person decides.
+      const window = workspace.local ? await serve(workspace.local, { port: 8787 }).catch(() => null) : null;
       const until = Date.now() + WAIT;
       let ask: Data;
-      do ask = ((await api(shop.request, "asks", { id, wait: Math.max(1, Math.min(WAIT_MAX, Math.ceil((until - Date.now()) / 1000))) })) as { asks: Data[] }).asks[0]!;
+      do ask = ((await api(workspace.request, "asks", { id, wait: Math.max(1, Math.min(WAIT_MAX, Math.ceil((until - Date.now()) / 1000))) })) as { asks: Data[] }).asks[0]!;
       while (ask.state === "waiting" && Date.now() < until);
       await window?.stop();
       process.exitCode = ask.state === "approved" ? 0 : ask.state === "waiting" ? 2 : 1;
@@ -486,16 +486,16 @@ Ctrl+C stops it`);
     }
     if (command === "export") {
       const path = rest[0] ?? "banto-export.json";
-      const { files, lost } = await exportTo(shop.request, path);
+      const { files, lost } = await exportTo(workspace.request, path);
       return print(`Exported to ${path}.${files ? ` It has the content of ${files} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
     }
     if (command === "import" && rest[0] && existsSync(join(rest[0], "data.json")))
       return print(await moveFemtocms(rest[0], {
-        api: (op, input) => api(shop.request, op, input),
-        send: async (path, name, type) => ((await sendFile(shop.request, path, name, type)).file as { id: string }).id,
+        api: (op, input) => api(workspace.request, op, input),
+        send: async (path, name, type) => ((await sendFile(workspace.request, path, name, type)).file as { id: string }).id,
         say: (text) => console.error(`· ${text}`),
       }));
-    if (command === "import") return print(await importFrom(shop.request, rest[0] ?? fail("invalid", "A file name is needed")));
+    if (command === "import") return print(await importFrom(workspace.request, rest[0] ?? fail("invalid", "A file name is needed")));
 
     const sugar = command === "approve" || command === "decline";
     const name = sugar ? "decide" : command.replace(/-/g, "_");
@@ -507,7 +507,7 @@ Ctrl+C stops it`);
     });
     if (rest.length > (op?.args ?? ["id"]).length) fail("invalid", `"${rest.at(-1)}" is left over`, "Write fields as name=value.");
     for (const [key, value] of Object.entries(flags)) {
-      if (["owner", "dir", "shop"].includes(key)) continue;
+      if (["owner", "dir", "workspace"].includes(key)) continue;
       const camel = key.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
       const type = op?.input[camel]?.type ?? (["preview"].includes(camel) ? "boolean" : camel === "version" ? "integer" : "string");
       input[camel] =
@@ -518,26 +518,26 @@ Ctrl+C stops it`);
     }
     if (pairs.length) {
       const inData = name === "create" || name === "update";
-      const info = inData || !op ? ((await api(shop.request, "describe", {})) as { collections: Record<string, { fields: Record<string, Field> }>; actions: Record<string, { input?: Record<string, Field> }> }) : null;
+      const info = inData || !op ? ((await api(workspace.request, "describe", {})) as { collections: Record<string, { fields: Record<string, Field> }>; actions: Record<string, { input?: Record<string, Field> }> }) : null;
       const fields = inData ? info?.collections[String(input.collection)]?.fields : info?.actions[name]?.input;
       const values = Object.fromEntries(pairs.map(([k, v]) => [k, typeof v === "string" ? coerce(fields?.[k], v) : v.json]));
       if (inData) input.data = { ...(input.data as Data | undefined), ...values };
       else Object.assign(input, values);
     }
-    const result = await api(shop.request, name, input);
+    const result = await api(workspace.request, name, input);
     print(typeof result.guide === "string" ? result.guide : result);
-    if (shop.local && result.asked && !shop.local.shop.hasPasskeys("localhost")) {
+    if (workspace.local && result.asked && !workspace.local.workspace.hasPasskeys("localhost")) {
       // Nobody could answer yet. One link does both: register this computer, then decide.
-      const { url } = await api(shop.owner!, "invite", { member: "owner" }) as { url: string };
+      const { url } = await api(workspace.owner!, "invite", { member: "owner" }) as { url: string };
       console.error(`No device is registered yet. Give the person this link instead; it registers this computer and goes on to the request:\n  ${url.replace("/join#", `/join?next=/ask/${String((result.asked as Data).id)}#`)}`);
     }
     if (result.asked) {
       // Nothing happened yet, so whoever chains commands must not go on.
       process.exitCode = 2;
-      console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${BANTO} wait ${(result.asked as Data).id}${shop.local ? ` --dir ${folder}` : ` --shop ${shop.url}`}${shop.local ? "\nThe link opens on this computer, while that command runs." : ""}`);
+      console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${BANTO} wait ${(result.asked as Data).id}${workspace.local ? ` --dir ${folder}` : ` --workspace ${workspace.url}`}${workspace.local ? "\nThe link opens on this computer, while that command runs." : ""}`);
     }
   } finally {
-    shop.close();
+    workspace.close();
   }
 }
 

@@ -7,9 +7,9 @@
 3. 元の仕組みでの見分け（番号など）を `unique` にする。なければ `oldId` を足す。やり直しが安全になる。
 4. **順番。** 参照される側を先に入れる。`find` で id を読み、`ref` の項目に入れる。
 5. `create` の `records` で**送る**。1 回に 500 件まで、`customers-1` のような `requestId` を付ける。最初に 5 行を `preview: true` で試す。1 行でも違うと、その回は全部やめて、どれかを知らせる（`Item 12: …`）。直すか、わからなければ聞く。
-6. 日付は `2026-12-23`。時差のない時刻は、店の時間帯で読む。
+6. 日付は `2026-12-23`。時差のない時刻は、ワークスペースの時間帯で読む。
 7. **確かめる。** `summarize` の `count()` と `sum(…)` を、元の数と比べる。移らなかったものを伝える。
 
 役割に上限のない AI は、1 時間に 1,000 回まで書ける。500 件入りの 1 回は、1 回と数える。
 
-femtocms のサイトは、`femtocms export` の後に `banto import <フォルダ> --owner` で移る。Banto の店どうしは `banto export` と `banto import`。大きなファイルは `upload_link` か `banto upload`。
+femtocms のサイトは、`femtocms export` の後に `banto import <フォルダ> --owner` で移る。Banto のワークスペースどうしは `banto export` と `banto import`。大きなファイルは `upload_link` か `banto upload`。

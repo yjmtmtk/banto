@@ -8,12 +8,12 @@ import { handlePerson } from "./person.ts";
 import { PAGES, type Pages } from "./pages.ts";
 import { handlePreview } from "./preview.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
-import { PUBLIC, type Shop } from "./shop.ts";
+import { PUBLIC, type Workspace } from "./workspace.ts";
 import { type Blobs, OWN } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
 
 export interface Backend {
-  shop: Shop;
+  workspace: Workspace;
   /** Where new files go. */
   blobs: Blobs | null;
   /** Other stores that still hold files. Their files move to blobs, bit by bit. */
@@ -22,7 +22,7 @@ export interface Backend {
   problem?: string;
   /** What visitors' writes are counted by. Only whoever runs it knows whether to trust a value set by a proxy. */
   origin?: string;
-  /** A secret to open a new shop from afar, once. */
+  /** A secret to open a new workspace from afar, once. */
   setup?: string;
   /** A secret whoever runs the server sets when the owner lost every device and key. It registers one device at /join, once. */
   recover?: string;
@@ -85,8 +85,8 @@ async function readJson(request: Request, max: number): Promise<unknown> {
   }
 }
 
-function fromQuery(shop: Shop, actor: Actor, name: string, query: URLSearchParams): Data {
-  const schemas = available(shop, actor).find((o) => o.name === name)?.input ?? {};
+function fromQuery(workspace: Workspace, actor: Actor, name: string, query: URLSearchParams): Data {
+  const schemas = available(workspace, actor).find((o) => o.name === name)?.input ?? {};
   return Object.fromEntries(
     [...query].map(([key, value]) => {
       const type = schemas[key]?.type;
@@ -124,52 +124,52 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
 
 /** Until a new store has passed its check, files go on to the place the platform gives. */
 function settled(backend: Backend): Backend {
-  const { shop, blobs, others = [] } = backend;
+  const { workspace, blobs, others = [] } = backend;
   const own = others.find((b) => b.name === OWN);
-  return blobs && own && shop.unproven === blobs.name ? { ...backend, blobs: own, others: [blobs, ...others.filter((b) => b !== own)] } : backend;
+  return blobs && own && workspace.unproven === blobs.name ? { ...backend, blobs: own, others: [blobs, ...others.filter((b) => b !== own)] } : backend;
 }
 
 async function route(request: Request, url: URL, given: Backend): Promise<Response> {
   const backend = settled(given);
-  const { shop, blobs, origin, setup, recover, pages = PAGES } = backend;
+  const { workspace, blobs, origin, setup, recover, pages = PAGES } = backend;
   const path = url.pathname;
   const lang = request.headers.get("Accept-Language");
   const visitor: Actor = { ...PUBLIC, ...(origin ? { origin } : {}), ...(lang ? { lang } : {}) };
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (!CORE_PATH.test(path))
-    for (const { plugin, config } of active(shop.plugins, shop.blueprint)) {
-      const answer = await plugin.fetch?.({ config, blueprint: shop.blueprint, visit: (op, input) => call(shop, visitor, op, input) as Data }, request, url);
+    for (const { plugin, config } of active(workspace.plugins, workspace.blueprint)) {
+      const answer = await plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => call(workspace, visitor, op, input) as Data }, request, url);
       if (answer) return apart(answer);
     }
   if (path === "/" && request.method === "GET")
-    return new Response(`${shop.blueprint.name}\n\nThis is a Banto shop. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
-  // Whoever sets the shop up can see here whether their file store works. Nothing about it that is secret.
-  if (path === "/health") return json({ ok: true, ...(shop.unproven || shop.filesError ? { files: shop.filesError ?? "checking the store" } : {}) });
+    return new Response(`${workspace.blueprint.name}\n\nThis is a Banto workspace. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
+  // Whoever sets the workspace up can see here whether their file store works. Nothing about it that is secret.
+  if (path === "/health") return json({ ok: true, ...(workspace.unproven || workspace.filesError ? { files: workspace.filesError ?? "checking the store" } : {}) });
   const preview = await handlePreview(request, url, backend, visitor, () => readJson(request, JSON_MAX), json);
   if (preview) return preview;
 
-  const person = await handlePerson(shop, request, url, () => readJson(request, 64 * 1024), pages, recover);
+  const person = await handlePerson(workspace, request, url, () => readJson(request, 64 * 1024), pages, recover);
   if (person) return person;
-  const oauth = await handleOauth(shop, request, url, pages);
+  const oauth = await handleOauth(workspace, request, url, pages);
   if (oauth) return oauth;
 
   const header = request.headers.get("Authorization");
   const key = header?.startsWith("Bearer ") ? header.slice(7).trim() : null;
   if (path === "/api/open" && request.method === "POST") {
     if (!setup || setup.length < 16 || !key || sha256(key) !== sha256(setup)) fail("unauthorized", "The setup secret is wrong");
-    const { invite, ...keys } = shop.open();
+    const { invite, ...keys } = workspace.open();
     return json({ ...keys, join: `${url.origin}/join#${invite}` });
   }
   const files = (actor: Actor, open: boolean) => handleFiles(request, url, backend, actor, () => readJson(request, 64 * 1024), json, open);
   // A link for sending files opens nothing else.
   if (key?.startsWith("up_")) {
-    const actor = shop.uploader(key);
-    if (path === "/api/uploads" && request.method === "GET") return json({ shop: shop.blueprint.name, max: shop.uploadMax(actor) });
+    const actor = workspace.uploader(key);
+    if (path === "/api/uploads" && request.method === "GET") return json({ workspace: workspace.blueprint.name, max: workspace.uploadMax(actor) });
     return (/^\/api\/(files$|uploads(\/|$))/.test(path) ? await files(actor, false) : null) ?? fail("forbidden", "This link is only for sending files");
   }
-  const known = key ? shop.authenticate(key) : null;
+  const known = key ? workspace.authenticate(key) : null;
   if (known?.scope === "join") fail("forbidden", "This is an invitation. It only registers a device at /join");
-  if (known) shop.base = url.origin;
+  if (known) workspace.base = url.origin;
   if (header && !known) fail("unauthorized", "Send it as Authorization: Bearer <key>");
 
   if (path === "/mcp") {
@@ -188,11 +188,11 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
           if (typeof name !== "string" || typeof type !== "string" || (typeof text === "string") === (typeof base64 === "string"))
             return fail("invalid", "Send name and type, and either text or base64");
           const body = new Uint8Array(typeof text === "string" ? Buffer.from(text) : Buffer.from(base64 as string, "base64"));
-          return keep(shop, blobs, actor, name, type, body, body.byteLength);
+          return keep(workspace, blobs, actor, name, type, body, body.byteLength);
         },
       } : {}),
     };
-    const reply = await handleMcp(shop, known.actor, await readJson(request, JSON_MAX), extras, (n) => request.headers.get(n));
+    const reply = await handleMcp(workspace, known.actor, await readJson(request, JSON_MAX), extras, (n) => request.headers.get(n));
     return reply.body ? json(reply.body, reply.status, reply.session ? { "Mcp-Session-Id": reply.session } : {}) : new Response(null, { status: reply.status, headers: CORS });
   }
 
@@ -200,7 +200,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (known && !["all", "cli"].includes(known.scope)) fail("forbidden", "This key only works for MCP");
   const actor: Actor = known ? (known.scope === "cli" ? asAgent(known.actor) : known.actor) : visitor;
   const signed = path.startsWith("/files/") && url.searchParams.has("sign");
-  if (!known && !signed && !shop.role(actor)) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
+  if (!known && !signed && !workspace.role(actor)) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
   if (/^\/(api\/)?(files|uploads)(\/|$)/.test(path) && !(path === "/api/files" && request.method === "GET")) {
     const answer = await files(actor, !known);
     if (answer) {
@@ -213,17 +213,17 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (!op) return fail("not_found", "There is nothing here", "Operations are at /api/<name>. GET /api/describe lists them.");
   if (request.method === "GET" && !SAFE.has(op)) return json({ error: { code: "invalid", message: "Use POST for this operation" } }, 405, { Allow: "POST" });
   if (request.method !== "GET" && request.method !== "POST") return json({ error: { code: "invalid", message: "Use GET or POST" } }, 405, { Allow: "GET, POST" });
-  const input = request.method === "GET" ? fromQuery(shop, actor, op, url.searchParams) : await readJson(request, op === "load" ? LOAD_MAX : JSON_MAX);
-  const result = (await callAndWait(shop, actor, op, input)) as Data;
+  const input = request.method === "GET" ? fromQuery(workspace, actor, op, url.searchParams) : await readJson(request, op === "load" ? LOAD_MAX : JSON_MAX);
+  const result = (await callAndWait(workspace, actor, op, input)) as Data;
   return json(linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
 }
 
-/** Sends queued messages and clears files that can go. Whoever runs the shop calls it regularly. */
+/** Sends queued messages and clears files that can go. Whoever runs the workspace calls it regularly. */
 export async function work(backend: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
-  const { shop } = backend;
-  shop.tick();
+  const { workspace } = backend;
+  workspace.tick();
   await Promise.all(
-    shop.dueMessages().map(async (message) => {
+    workspace.dueMessages().map(async (message) => {
       let error: string | null = null;
       try {
         const url = message.url.startsWith("$") ? secrets[message.url.slice(1)] : message.url;
@@ -231,7 +231,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
         const at = Math.floor(Date.now() / 1000);
         const response = await send(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Banto-Message": message.id, "Banto-Signature": `t=${at},v1=${await sign(shop.secretOf(message.hook), `${at}.${message.body}`)}` },
+          headers: { "Content-Type": "application/json", "Banto-Message": message.id, "Banto-Signature": `t=${at},v1=${await sign(workspace.secretOf(message.hook), `${at}.${message.body}`)}` },
           body: message.body,
           redirect: "manual",
           signal: AbortSignal.timeout(10_000),
@@ -241,7 +241,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
       }
-      shop.settleMessage(message.id, message.attempts, error);
+      workspace.settleMessage(message.id, message.attempts, error);
     }),
   );
   await tidy(backend);

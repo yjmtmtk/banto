@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { validate } from "../src/blueprint.ts";
 import { PLUGINS } from "../src/plugins.ts";
-import { PUBLIC } from "../src/shop.ts";
+import { PUBLIC } from "../src/workspace.ts";
 import type { Actor, Blueprint } from "../src/types.ts";
 import { banto, open, owner, preset, refuses } from "./helpers.ts";
 
@@ -39,5 +39,5 @@ test("what AIs and programs read is in English", () => {
   const t = open();
   const seen = JSON.stringify([t.do({ ...owner, name: "Owner" }, "describe"), t.do(owner, "members")]);
   assert.equal(JAPANESE.test(seen), false, seen);
-  for (const path of ["src/ops.ts", "src/mcp.ts", "src/cli.ts", "src/shop.ts", "src/blueprint.ts", "src/expr.ts"]) assert.equal(JAPANESE.test(read(path)), false, path);
+  for (const path of ["src/ops.ts", "src/mcp.ts", "src/cli.ts", "src/workspace.ts", "src/blueprint.ts", "src/expr.ts"]) assert.equal(JAPANESE.test(read(path)), false, path);
 });

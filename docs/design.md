@@ -56,7 +56,7 @@ Only these ask from the start. Without them the other protections mean nothing.
 | Deleting without a trace (`purge`) | Cannot be undone |
 | Giving a role more, opening `public` | An AI could give itself or others more power |
 | Loosening the write limit of AIs | An AI could remove its own stop |
-| Adding or changing people, invitations, making and stopping keys | Changes who can enter the shop |
+| Adding or changing people, invitations, making and stopping keys | Changes who can enter the workspace |
 | Adding or changing messages to the outside | Data leaves and cannot be taken back |
 | Removing a confirmation, or adding an action that gets around it | The confirmation would mean nothing |
 | Undoing what a person approved | An AI would overturn a person's decision |
@@ -65,7 +65,7 @@ People decide the rest by talking. A condition in `ask` of an action stops whoev
 
 Changes that only make things stricter do not ask. If we cannot be sure a change is stricter, it counts as looser.
 
-An AI that gave someone a link can wait for the answer with `wait` on `asks`, up to 45 seconds at a time. The shop does the waiting, by looking at one row once a second. The person does not have to type that they approved, and the AI does not keep asking.
+An AI that gave someone a link can wait for the answer with `wait` on `asks`, up to 45 seconds at a time. The workspace does the waiting, by looking at one row once a second. The person does not have to type that they approved, and the AI does not keep asking.
 
 ### Keys carry no permissions
 
@@ -82,16 +82,16 @@ Opening a page for every confirmation would bring back a screen. So we split two
 
 It stays open for 8 hours after the person's last answer (`session`), and at most 24 hours after the device check (`sessionMax`). What the AI does never extends it. It only counts for that one connection, not for another AI of the same person. "Lock it now" ends it at once.
 
-The shop writes the question from the recorded change. The reason an AI gave is marked as the AI's words, and line breaks and invisible characters in values are removed. A question that is too long to read there, or that contains something the one who asked may not see, goes to the page. An answer only counts for that connection, that call and that one request, and nothing runs if the data moved. The journal records whether it was approved on the device (`faceId`) or in the conversation (`chat`).
+The workspace writes the question from the recorded change. The reason an AI gave is marked as the AI's words, and line breaks and invisible characters in values are removed. A question that is too long to read there, or that contains something the one who asked may not see, goes to the page. An answer only counts for that connection, that call and that one request, and nothing runs if the data moved. The journal records whether it was approved on the device (`faceId`) or in the conversation (`chat`).
 
 These need the device even while it is open:
 
 - making keys and invitations. Only the approver may see them, and in the conversation the AI would too
-- (While a shop is being set up, the blueprint changes freely: until a record was ever written or a device registered, there is nothing to protect and nobody who could answer. The next line holds even then.)
+- (While a workspace is being set up, the blueprint changes freely: until a record was ever written or a device registered, there is nothing to protect and nobody who could answer. The next line holds even then.)
 - loosening `session` `sessionMax` `faceId`. The weaker side of a protection must not remove it
-- actions and collections the shop marked `faceId: true`
+- actions and collections the workspace marked `faceId: true`
 
-**The weak spot.** Answers in the conversation come through the AI's app. We rely on the app honestly asking the person. An AI that can read the key of the connection and send requests by itself, such as one that controls your computer, could fake an answer while it is open, and the shop could not tell. That is why it ends, belongs to one connection, is marked `chat` in the journal, and why changes to data can be undone. Where that is not enough, set `faceId: true`. An AI cannot fake a passkey.
+**The weak spot.** Answers in the conversation come through the AI's app. We rely on the app honestly asking the person. An AI that can read the key of the connection and send requests by itself, such as one that controls your computer, could fake an answer while it is open, and the workspace could not tell. That is why it ends, belongs to one connection, is marked `chat` in the journal, and why changes to data can be undone. Where that is not enough, set `faceId: true`. An AI cannot fake a passkey.
 
 The command line keeps its key in a file such an AI can read. So `banto login` never opens the conversation: what needs a person always goes to the page.
 
@@ -105,11 +105,11 @@ The AI that asked can see the link too. It can open the page, but without the ow
 
 Whoever runs Banto can change how the page looks, or replace it, [in code](pages.md). It is not in the blueprint, because then an AI could change, by conversation, the very page the person trusts.
 
-A simple condition is shown in words with the labels of the shop, next to how it is written. If it cannot be said exactly, only the expression is shown. A person approves what they read, so an almost right sentence would be worse than none.
+A simple condition is shown in words with the labels of the workspace, next to how it is written. If it cannot be said exactly, only the expression is shown. A person approves what they read, so an almost right sentence would be worse than none.
 
 ### English first, and the language of the person
 
-What programs and AIs read is in English. What people read, on pages, in confirmations and on forms, follows their device, from one catalogue in [`src/messages.ts`](../src/messages.ts). English is the base and Japanese comes with it. Missing words fall back to English. The labels in a blueprint belong to the shop and are never translated.
+What programs and AIs read is in English. What people read, on pages, in confirmations and on forms, follows their device, from one catalogue in [`src/messages.ts`](../src/messages.ts). English is the base and Japanese comes with it. Missing words fall back to English. The labels in a blueprint belong to the workspace and are never translated.
 
 ### Core and plugins
 
@@ -132,8 +132,8 @@ A preview works the same way. Every request through a preview link does the chan
 Writes go one after another, and `version` catches a change made on top of an old reading. That keeps the data right, but not the work: two AIs could still both rewrite the same text. Three small things in the core cover that.
 
 - **Who.** The journal keeps the app and the conversation next to the member, so two AIs with one key are still two. The app names itself, so this is for telling them apart and never for permissions.
-- **News.** `describe` ends with what others changed since this connection last looked, and `catch_up` returns the same later. The shop keeps the place. An AI forgets when a conversation ends, so it is the wrong one to ask. The news is a few lines, grouped, and has only what the role may read.
-- **Notes.** A note says what is left to do, on a record or in general. `take` makes the same note a hold for at most 8 hours. Until it ends, no other AI can write to that record. It ends by itself, because an AI can vanish in the middle. People, visitors and jobs are never held up: an AI must not be able to close the shop to customers.
+- **News.** `describe` ends with what others changed since this connection last looked, and `catch_up` returns the same later. The workspace keeps the place. An AI forgets when a conversation ends, so it is the wrong one to ask. The news is a few lines, grouped, and has only what the role may read.
+- **Notes.** A note says what is left to do, on a record or in general. `take` makes the same note a hold for at most 8 hours. Until it ends, no other AI can write to that record. It ends by itself, because an AI can vanish in the middle. People, visitors and jobs are never held up: an AI must not be able to close the workspace to customers.
 
 A note is data. It never counts as an instruction or an approval, and the AIs are told so. There is no message box between AIs. What one leaves for another belongs to the record it is about, where the person can also ask to read it. For work with states, people and dates, write a collection of tasks.
 
@@ -143,7 +143,7 @@ An expression becomes one SQL query, so a list does not query again for every ro
 
 Everyday operations ask the database a fixed number of times, however many records there are. A test counts the statements and fails when one of them would read a growing table from end to end.
 
-Searching for words uses an index of character pairs, because Japanese has no spaces and many of its words have two characters. The index only narrows down the candidates. The query itself still checks the words in the fields the reader may see, so an index that is behind can never show what it should not. When one is added to a shop with many records, it is filled in small batches in the background, and search works without it until then.
+Searching for words uses an index of character pairs, because Japanese has no spaces and many of its words have two characters. The index only narrows down the candidates. The query itself still checks the words in the fields the reader may see, so an index that is behind can never show what it should not. When one is added to a workspace with many records, it is filled in small batches in the background, and search works without it until then.
 
 ## Shape
 
@@ -154,14 +154,14 @@ HTTP    MCP    CLI
   └──────┴──────┘
         ops.ts        the table of operations; every entrance goes through it
           │
-        shop.ts       permissions, transactions, rules, requests, journal
+        workspace.ts       permissions, transactions, rules, requests, journal
           │
    expr.ts → SQL      expressions
           │
    SQLite (node:sqlite, or a Durable Object on Cloudflare)
 ```
 
-- **One shop is one database.** Writes go one after another in synchronous transactions, and nothing comes in between. The writes of one shop cannot be spread out. For work the size of a shop we chose being right.
+- **One workspace is one database.** Writes go one after another in synchronous transactions, and nothing comes in between. The writes of one workspace cannot be spread out. For the work of a small business we chose being right.
 - **A record is one JSON column.** Adding a field does not rebuild a table.
 - **Messages are queued in the same transaction as the change.** There is never one without the other. On rare occasions the receiver gets the same message twice. Each carries a signature in `Banto-Signature`.
 
@@ -179,6 +179,6 @@ Besides bookings, we ran seven kinds of work through the blueprint alone: stock,
 - **Opening the content of files.** Banto keeps films and drawings, streams them, and holds remarks with a time in them. It does not convert films, show CAD drawings, or read what is on a picture. The AI, or a service that a webhook tells, does that.
 - **Sending mail or messages itself.** A webhook hands over each event once it is stored, and the service of your choice sends it.
 - **Rules within the rows of a `list`.** A list belongs to its record and is not summed or checked row by row. What needs that, such as a measured value against its limit, gets its own collection.
-- **Holidays and wage law.** Hours, breaks and overtime above a number are expressions. Premiums for nights and public holidays differ by country and change, so they are computed outside from `summarize`, or go into a collection of the shop's own.
+- **Holidays and wage law.** Hours, breaks and overtime above a number are expressions. Premiums for nights and public holidays differ by country and change, so they are computed outside from `summarize`, or go into a collection of the workspace's own.
 - **Repeating appointments.** The AI creates the coming ones as records, up to 500 in one call. Each can then change on its own.
-- **Several shops in one query.** One shop is one database.
+- **Several workspaces in one query.** One workspace is one database.

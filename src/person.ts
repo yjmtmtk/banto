@@ -5,7 +5,7 @@ import { newSecret, sha256 } from "./ids.ts";
 import { lasting, type Messages, type Voice, voice } from "./messages.ts";
 import { linked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
-import type { Shop } from "./shop.ts";
+import type { Workspace } from "./workspace.ts";
 import type { Actor, Data } from "./types.ts";
 import { moment, view } from "./view.ts";
 
@@ -20,29 +20,29 @@ const LIVE_MS = 15 * 60_000;
 const decode = (text: unknown) => Buffer.from(String(text ?? ""), "base64url");
 const digest = (data: Uint8Array | string) => createHash("sha256").update(data).digest();
 
-const seal = (shop: Shop, purpose: string, nonce: string, until: string) =>
-  createHmac("sha256", shop.hookSecret).update(`prove:${purpose}:${nonce}:${until}`).digest("base64url");
+const seal = (workspace: Workspace, purpose: string, nonce: string, until: string) =>
+  createHmac("sha256", workspace.hookSecret).update(`prove:${purpose}:${nonce}:${until}`).digest("base64url");
 
 /** A challenge tied to its purpose (which request, which answer), good for 15 minutes. Nothing is stored until it is used. */
-export function challenge(shop: Shop, purpose: string): string {
+export function challenge(workspace: Workspace, purpose: string): string {
   const nonce = newSecret("n");
   const until = String(Date.now() + LIVE_MS);
-  return `${nonce}.${until}.${seal(shop, purpose, nonce, until)}`;
+  return `${nonce}.${until}.${seal(workspace, purpose, nonce, until)}`;
 }
 
-function spend(shop: Shop, purpose: string, text: string) {
+function spend(workspace: Workspace, purpose: string, text: string) {
   const [nonce = "", until = "", sign = ""] = text.split(".");
-  const right = Buffer.from(seal(shop, purpose, nonce, until));
+  const right = Buffer.from(seal(workspace, purpose, nonce, until));
   const given = Buffer.from(sign);
   if (right.length !== given.length || !timingSafeEqual(right, given) || !(Number(until) > Date.now()))
     failTo("expired", "unauthorized", "The challenge is not valid or has expired");
   const id = sha256(nonce);
-  if (shop.db.all("SELECT 1 FROM oauth WHERE id = ?", id).length) failTo("used", "unauthorized", "The challenge has already been used");
-  shop.db.all("INSERT INTO oauth(id,kind,body,expires_at) VALUES(?,'used','{}',?)", id, new Date(Number(until)).toISOString());
+  if (workspace.db.all("SELECT 1 FROM oauth WHERE id = ?", id).length) failTo("used", "unauthorized", "The challenge has already been used");
+  workspace.db.all("INSERT INTO oauth(id,kind,body,expires_at) VALUES(?,'used','{}',?)", id, new Date(Number(until)).toISOString());
 }
 
 /** What registering and answering have in common: the place, that the person was verified, then the challenge. */
-function inspect(shop: Shop, url: URL, origins: readonly string[], purpose: string, type: "webauthn.get" | "webauthn.create", passkey: Data) {
+function inspect(workspace: Workspace, url: URL, origins: readonly string[], purpose: string, type: "webauthn.get" | "webauthn.create", passkey: Data) {
   const clientData = decode(passkey.clientData);
   const authData = decode(passkey.authData);
   let client: Data = {};
@@ -56,17 +56,17 @@ function inspect(shop: Shop, url: URL, origins: readonly string[], purpose: stri
   if (client.type !== type || !origins.includes(String(client.origin)) || client.crossOrigin === true || authData.length < 37 ||
     !authData.subarray(0, 32).equals(digest(url.hostname)) || (authData[32]! & present) === 0 || (authData[32]! & verified) === 0)
     failTo("unproven", "unauthorized", "The person could not be verified");
-  spend(shop, purpose, decode(client.challenge).toString());
+  spend(workspace, purpose, decode(client.challenge).toString());
   return { clientData, authData };
 }
 
 /** Checks the signature of a registered device and says whose it is. origins are the sites it may be made on. */
-export function proven(shop: Shop, url: URL, purpose: string, passkey: unknown, origins: readonly string[] = [url.origin]): Actor {
+export function proven(workspace: Workspace, url: URL, purpose: string, passkey: unknown, origins: readonly string[] = [url.origin]): Actor {
   if (!passkey || typeof passkey !== "object") return failTo("unproven", "unauthorized", "A passkey is required");
   const p = passkey as Data;
-  const known = shop.passkey(String(p.id), url.hostname);
+  const known = workspace.passkey(String(p.id), url.hostname);
   if (!known) return failTo("unregistered", "unauthorized", "This device is not registered");
-  const { clientData, authData } = inspect(shop, url, origins, purpose, "webauthn.get", p);
+  const { clientData, authData } = inspect(workspace, url, origins, purpose, "webauthn.get", p);
   const key = createPublicKey({ key: Buffer.from(known.publicKey, "base64url"), format: "der", type: "spki" });
   if (!createVerify("SHA256").update(Buffer.concat([authData, digest(clientData)])).verify(key, decode(p.signature)))
     return failTo("unproven", "unauthorized", "The person could not be verified");
@@ -79,8 +79,8 @@ function deviceName(agent: string, apart: boolean): string {
   return apart ? `phone or security key${found ? `, added on ${found}` : ""}` : (found ?? "device");
 }
 
-function register(shop: Shop, url: URL, secret: string, member: Actor, passkey: Data, agent: string) {
-  const { authData } = inspect(shop, url, [url.origin], `join:${member.id}`, "webauthn.create", passkey);
+function register(workspace: Workspace, url: URL, secret: string, member: Actor, passkey: Data, agent: string) {
+  const { authData } = inspect(workspace, url, [url.origin], `join:${member.id}`, "webauthn.create", passkey);
   const id = String(passkey.id);
   const length = authData.length > 55 ? authData.readUInt16BE(53) : 0;
   if (!length || authData.subarray(55, 55 + length).toString("base64url") !== id) failTo("device", "invalid", "The reply from the device could not be read");
@@ -90,7 +90,7 @@ function register(shop: Shop, url: URL, secret: string, member: Actor, passkey: 
   } catch {
     failTo("device", "invalid", "This kind of key is not supported");
   }
-  return shop.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: deviceName(agent, passkey.apart === true) }, secret);
+  return workspace.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: deviceName(agent, passkey.apart === true) }, secret);
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -99,26 +99,26 @@ const script = (body: string) =>
   new Response(body, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } });
 
 /** What a page needs to show one request. docs/pages.md describes it; keep the two in step. */
-function shown(shop: Shop, url: URL, id: string, person: Actor | null, speak: Voice) {
-  const slip = shop.slip(id, person);
+function shown(workspace: Workspace, url: URL, id: string, person: Actor | null, speak: Voice) {
+  const slip = workspace.slip(id, person);
   const waiting = slip.state === "waiting";
   return {
     id: slip.id,
     state: slip.state,
     lang: speak.lang,
-    shop: slip.shop.name,
-    from: speak.t(slip.by.app ? "fromApp" : slip.by.kind === "agent" ? "fromAi" : "from", { name: slip.by.name, app: slip.by.app ?? "", time: moment(slip.at, slip.shop.timezone, speak) }),
+    workspace: slip.workspace.name,
+    from: speak.t(slip.by.app ? "fromApp" : slip.by.kind === "agent" ? "fromAi" : "from", { name: slip.by.name, app: slip.by.app ?? "", time: moment(slip.at, slip.workspace.timezone, speak) }),
     reason: slip.reason,
     ...view(slip, speak),
     hidden: slip.hidden,
     session: slip.session ? lasting(slip.session, speak) : null,
-    registered: shop.hasPasskeys(url.hostname),
+    registered: workspace.hasPasskeys(url.hostname),
     ...(waiting ? { changes: slip.changes } : {}),
     ...(slip.problem ? { problem: slip.problem } : {}),
   };
 }
 
-export async function handlePerson(shop: Shop, request: Request, url: URL, read: () => Promise<unknown>, pages: Pages, recover?: string): Promise<Response | null> {
+export async function handlePerson(workspace: Workspace, request: Request, url: URL, read: () => Promise<unknown>, pages: Pages, recover?: string): Promise<Response | null> {
   const path = url.pathname;
   const get = request.method === "GET";
   if (path === "/person.js" && get) return script(PERSON);
@@ -155,34 +155,34 @@ export async function handlePerson(shop: Shop, request: Request, url: URL, read:
     const input = (await read()) as Data;
     // The device that was just registered makes the link for the second one.
     if (input.another === true) {
-      const person = proven(shop, url, "another", input.passkey);
-      return { url: `${url.origin}/join#${shop.newKey(person.id, "second device", "join", 3).key}` };
+      const person = proven(workspace, url, "another", input.passkey);
+      return { url: `${url.origin}/join#${workspace.newKey(person.id, "second device", "join", 3).key}` };
     }
     const secret = String(input.key ?? "");
     const lost = recover && recover.length >= 16 && sha256(secret) === sha256(recover);
-    const { actor, scope } = lost ? { actor: shop.recovering(secret), scope: "all" } : shop.authenticate(secret);
+    const { actor, scope } = lost ? { actor: workspace.recovering(secret), scope: "all" } : workspace.authenticate(secret);
     if (actor.kind !== "person" || !["all", "join"].includes(scope)) return failTo("joinPerson", "forbidden", "Only a person's key or an invitation can register a device");
-    shop.speaks(actor.id, accept);
+    workspace.speaks(actor.id, accept);
     if (input.passkey) {
-      const done = register(shop, url, secret, actor, input.passkey as Data, request.headers.get("User-Agent") ?? "");
-      if (lost) shop.recovered(secret);
-      return { ...done, ...(shop.passkeysOf(actor.id, url.hostname) === 1 ? { another: challenge(shop, "another") } : {}) };
+      const done = register(workspace, url, secret, actor, input.passkey as Data, request.headers.get("User-Agent") ?? "");
+      if (lost) workspace.recovered(secret);
+      return { ...done, ...(workspace.passkeysOf(actor.id, url.hostname) === 1 ? { another: challenge(workspace, "another") } : {}) };
     }
-    return { name: actor.name, shop: shop.blueprint.name, user: digest(`${url.hostname}:${actor.id}`).toString("base64url"), challenge: challenge(shop, `join:${actor.id}`) };
+    return { name: actor.name, workspace: workspace.blueprint.name, user: digest(`${url.hostname}:${actor.id}`).toString("base64url"), challenge: challenge(workspace, `join:${actor.id}`) };
   }
 
   async function decide(id: string) {
     const input = (await read()) as Data;
     const answer = input.answer;
     if (answer === undefined)
-      return { ...shown(shop, url, id, null, speak), site: url.hostname, challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(shop, `${id}:${a}`)])) };
+      return { ...shown(workspace, url, id, null, speak), site: url.hostname, challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(workspace, `${id}:${a}`)])) };
     if (answer !== "view" && answer !== "approve" && answer !== "decline") return fail("invalid", "answer must be view, approve or decline");
-    const person = proven(shop, url, `${id}:${answer}`, input.passkey, origins);
-    shop.speaks(person.id, accept);
-    if (answer === "view") return { ...shown(shop, url, id, person, speak), full: true };
+    const person = proven(workspace, url, `${id}:${answer}`, input.passkey, origins);
+    workspace.speaks(person.id, accept);
+    if (answer === "view") return { ...shown(workspace, url, id, person, speak), full: true };
     const note = typeof input.note === "string" && input.note ? { note: input.note.slice(0, 500) } : {};
-    const done = shop.decide(person, { id, approve: answer === "approve", ...note }, "faceId");
-    if (answer === "approve") shop.startAfter(id, person);
+    const done = workspace.decide(person, { id, approve: answer === "approve", ...note }, "faceId");
+    if (answer === "approve") workspace.startAfter(id, person);
     return { state: done.state, ...(done.result ? { result: linked(done.result as Data, url.origin) } : {}) };
   }
 }
@@ -194,7 +194,7 @@ const STYLE = `:root{--paper:#fdfdfb;--back:#e6e9e4;--ink:#1c2126;--dim:#626a72;
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--back);color:var(--ink);font:16px/1.7 var(--font);overflow-wrap:anywhere}
 main{background:var(--paper);width:min(460px,calc(100vw - 24px));margin:12px;padding:26px 24px max(24px,env(safe-area-inset-bottom));border-radius:var(--radius)}
 h1{font-size:23px;line-height:1.4;margin:2px 0 4px;text-wrap:balance}h2{font-size:15px;margin:0 0 6px}p{margin:8px 0;text-wrap:pretty}ul{padding-left:1.2em;font-size:15px}
-.logo{display:block;max-width:160px;max-height:44px;margin:0 0 16px}.shop,.sub{color:var(--dim);font-size:14px;margin:0}a{color:inherit}
+.logo{display:block;max-width:160px;max-height:44px;margin:0 0 16px}.workspace,.sub{color:var(--dim);font-size:14px;margin:0}a{color:inherit}
 .key{margin:20px 0 4px;display:grid;gap:12px}.key dt{font-size:14px}.key dd{font-size:32px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums}.key del{font-size:18px;font-weight:400}
 .reason{margin:18px 0 4px;padding:2px 0 2px 14px;border-left:3px solid var(--line)}section{border-top:1px solid var(--line);padding:14px 0 6px;margin-top:16px}
 dl{display:grid;grid-template-columns:minmax(76px,max-content) 1fr;gap:4px 16px;margin:0}dl.key{grid-template-columns:1fr;gap:0}dt{color:var(--dim);font-size:15px}dd{margin:0;white-space:pre-wrap}

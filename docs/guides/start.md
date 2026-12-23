@@ -1,14 +1,14 @@
-# Set up a shop by talking
+# Set up a workspace by talking
 
-For: someone wants to keep track of something, and the shop is empty or lacks it.
+For: someone wants to keep track of something, and the workspace is empty or lacks it.
 
 1. **Ask little.** What do they keep track of, who works with it, and what must never happen (overbooking, selling more than there is, paying without approval)? Three questions at most. If they have a list, a file or a photo of a paper form, start from that.
 2. **Read** `blueprint` with `guide: true` (`banto blueprint --guide`), and look at the current one. If it came from a preset, look at its `jobs` too: they act by themselves.
 3. **Draft** the collections, in the words the person uses, as labels in their language. Prefer few. Whatever can be computed is a `rollup` or `formula`: never a number someone must remember to change. What must never happen becomes a `rule`, `unique` or `noOverlap`, not an instruction.
 4. **Actions** are what people say they do: "book", "ship", "send back". Make one when several records change together, or when a field may only change in one way (make it `locked`).
 5. **Roles** last: only for people or programs who are really there. `ask` only where the person said they want to decide.
-6. `plan`, then `apply`. Until the first record or device is there, any change goes through without asking, so reshape freely now. Try the rules that must never break with `preview: true`, which leaves no trace: `create` with several `records` at once shows what happens when it fills up. If the person is there, make two or three real records with them. If not, leave the shop empty.
-7. **Say it back** in a few sentences: what is kept, what the shop refuses, what you will ask about. Not the blueprint itself.
+6. `plan`, then `apply`. Until the first record or device is there, any change goes through without asking, so reshape freely now. Try the rules that must never break with `preview: true`, which leaves no trace: `create` with several `records` at once shows what happens when it fills up. If the person is there, make two or three real records with them. If not, leave the workspace empty.
+7. **Say it back** in a few sentences: what is kept, what the workspace refuses, what you will ask about. Not the blueprint itself.
 
 Later wishes are small patches: read the blueprint again, send only what changes. A mistake goes back with `apply` and `revision`.
 

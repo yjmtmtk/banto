@@ -24,7 +24,7 @@ const bucket = new Map<string, { version: string; body: Buffer; gone?: boolean }
 const pending = new Map<string, Map<number, Buffer>>();
 let store: Server;
 let broken = false;
-let settings = { endpoint: "", bucket: "shop files", keyId: "id", key: "secret", prefix: "banto" };
+let settings = { endpoint: "", bucket: "workspace files", keyId: "id", key: "secret", prefix: "banto" };
 before(async () => {
   store = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -68,7 +68,7 @@ before(async () => {
       return send(204);
     }
     if (url.searchParams.has("versions")) {
-      const all = [...bucket].map(([key, list]) => [key.replace("/shop files/", ""), list] as const).filter(([key]) => key.startsWith(url.searchParams.get("prefix") ?? ""));
+      const all = [...bucket].map(([key, list]) => [key.replace("/workspace files/", ""), list] as const).filter(([key]) => key.startsWith(url.searchParams.get("prefix") ?? ""));
       return send(200, `<ListVersionsResult>${all.flatMap(([key, list]) => list.map((v) => `<${v.gone ? "DeleteMarker" : "Version"}><Key>${key}</Key><VersionId>${v.version}</VersionId></${v.gone ? "DeleteMarker" : "Version"}>`)).join("")}</ListVersionsResult>`);
     }
     if (!last || last.gone) return send(404);
@@ -99,13 +99,13 @@ const media = {
 let made = 0;
 function studio(blobs: Blobs = fileBlobs(join(folder, `s${made++}`)), others: Blobs[] = []) {
   const s = open(media);
-  const backend: Backend = { shop: s.shop, blobs, others };
-  s.shop.stores = [blobs, ...others].map((b) => b.name);
-  call(s.shop, owner, "save_member", { id: "ed", role: "editor" });
-  call(s.shop, owner, "save_member", { id: "boss", role: "banto", kind: "agent" });
-  const keys = { ed: s.shop.newKey("ed", "t", "all", null).key, boss: s.shop.newKey("boss", "t", "all", null).key };
+  const backend: Backend = { workspace: s.workspace, blobs, others };
+  s.workspace.stores = [blobs, ...others].map((b) => b.name);
+  call(s.workspace, owner, "save_member", { id: "ed", role: "editor" });
+  call(s.workspace, owner, "save_member", { id: "boss", role: "banto", kind: "agent" });
+  const keys = { ed: s.workspace.newKey("ed", "t", "all", null).key, boss: s.workspace.newKey("boss", "t", "all", null).key };
   const http = async (method: string, path: string, key: keyof typeof keys | "" | `up_${string}`, body?: Uint8Array | string, headers: Record<string, string> = {}) => {
-    const res = await handle(new Request(`http://shop.example${path}`, {
+    const res = await handle(new Request(`http://workspace.example${path}`, {
       method, headers: { ...(key ? { Authorization: `Bearer ${keys[key as "ed"] ?? key}` } : {}), ...(body === undefined ? {} : { "Content-Length": String(Buffer.byteLength(body)) }), ...headers }, ...(body === undefined ? {} : { body: body as BodyInit }),
     }), backend);
     const bytes = Buffer.from(await res.arrayBuffer());
@@ -162,7 +162,7 @@ for (const where of ["folder", "S3"])
 
 test("sizes: no limit for members, what the role says for others, and a small one for visitors", async () => {
   const s = studio();
-  inUse(s.shop);
+  inUse(s.workspace);
   const TB = 1024 ** 4;
   assert.equal((await s.start("raw.mov", TB / 2)).status, 200);
   assert.ok(partSize(TB / 2) * 10_000 > TB / 2);
@@ -207,12 +207,12 @@ test("a file stays while anything uses it, then for 90 days, and coming back int
   s.do(owner, "apply", { patch: { plugins: { site: { pages: { "/": { html: `<video src="/files/${page}">` } } } } } });
   const pass = async (days: number) => {
     s.advance(days * DAY);
-    s.shop.tick();
+    s.workspace.tick();
     await s.tidy();
   };
   // A mention in plain text keeps the file, but does not show it to those who read the text.
   const guest = s.member("g", "guest");
-  refuses("not_found", () => s.shop.file(guest, plain));
+  refuses("not_found", () => s.workspace.file(guest, plain));
   await pass(8);
   assert.deepEqual([await s.has(never), await s.has(plain), await s.has(page)], [false, true, true]);
   s.do(owner, "delete", { collection: "cuts", id: a });
@@ -237,7 +237,7 @@ test("a file stays while anything uses it, then for 90 days, and coming back int
   // The rest of the earlier version comes back, and the answer says which file did not.
   const back = s.do(owner, "undo", { tx: change });
   assert.deepEqual([back.lost[0].file, back.lost[0].name, typeof back.lost[0].deletedAt], [twice, "twice", "string"]);
-  assert.match(refuses("not_found", () => s.shop.file(owner, twice)).message, /was deleted on 2027-/);
+  assert.match(refuses("not_found", () => s.workspace.file(owner, twice)).message, /was deleted on 2027-/);
   assert.ok(await s.has(paper), "contracts keep their files forever");
   assert.ok(s.do(banto, "apply", { patch: { collections: { contracts: { keepFiles: "30d" } } } }).asked, "keeping files for less asks");
   s.do(owner, "apply", { patch: { collections: { contracts: { keepFiles: "30d" } } } });
@@ -254,7 +254,7 @@ test("deleting one file for good: at once, everywhere, with one question unless 
   const link = s.do(boss, "file_link", { id }).path;
   const record = s.do(owner, "create", { collection: "cuts", data: { title: "open", film: id, stills: [id] } }).record.id;
   const { asked } = s.do(boss, "delete_file", { id });
-  const shown = s.shop.slip(asked.id, owner).changes!;
+  const shown = s.workspace.slip(asked.id, owner).changes!;
   assert.equal((shown.find((c) => c.deletedFile) as Data).name, "Taro.mp4");
   assert.deepEqual([(shown.find((c) => c.record) as Data).before, (shown.find((c) => c.record) as Data).after], [{ film: id, stills: [id] }, { film: null, stills: null }]);
   s.do(owner, "decide", { id: asked.id, approve: true });
@@ -291,11 +291,11 @@ test("purging a record also deletes files that only its earlier versions had, bu
 test("what was only half sent is cleared, and nothing else in the bucket is touched", async () => {
   const place = s3(settings);
   const s = studio(place);
-  bucket.set("/shop files/mine.txt", [{ version: "1", body: Buffer.from("not Banto's") }]);
+  bucket.set("/workspace files/mine.txt", [{ version: "1", body: Buffer.from("not Banto's") }]);
   const begun = (await s.start("film.mp4", film.length)).json;
   await s.http("PUT", `/api/uploads/${begun.upload}/1`, "boss", cut(1, PART));
   // The content arrived, but the process ended before it was on record.
-  s.shop.beginUpload(owner, { id: "file_lost", name: "lost", type: "a/b", size: 1, partSize: 1, token: "", store: place.name, kind: "new", mark: "" });
+  s.workspace.beginUpload(owner, { id: "file_lost", name: "lost", type: "a/b", size: 1, partSize: 1, token: "", store: place.name, kind: "new", mark: "" });
   await place.put("file_lost", Buffer.from("x"), "a/b", 1);
   s.advance(5 * DAY);
   await s.tidy();
@@ -304,7 +304,7 @@ test("what was only half sent is cleared, and nothing else in the bucket is touc
   await s.tidy();
   assert.equal(await s.has("file_lost"), false);
   assert.equal((await s.http("PUT", `/api/uploads/${begun.upload}/2`, "boss", cut(2, PART))).status, 404);
-  assert.ok(bucket.has("/shop files/mine.txt"));
+  assert.ok(bucket.has("/workspace files/mine.txt"));
 });
 
 test("moving to another store: files are served all along, and an outage only delays it", async () => {
@@ -325,7 +325,7 @@ test("moving to another store: files are served all along, and an outage only de
   assert.match(s.do(banto, "files", {}).problem, /503 SlowDown/);
   assert.ok(!JSON.stringify(s.do(banto, "files", {})).includes("secret"));
   assert.equal(String((await s.http("GET", `/files/${small}`, "boss")).bytes), "small");
-  assert.ok(s.shop.nextWake()! > s.clock.now.getTime());
+  assert.ok(s.workspace.nextWake()! > s.clock.now.getTime());
   s.advance(11 * 60_000);
   // One part at a time: with no time left it stops and goes on later.
   await tidy(s.backend, 0);
@@ -339,7 +339,7 @@ test("moving to another store: files are served all along, and an outage only de
   await s.tidy();
   assert.ok((await s.http("GET", `/files/${begun.upload}`, "boss")).bytes.equals(film));
   assert.equal([...bucket.keys()].some((k) => k.includes(small)), false, "no version is left behind");
-  // A mistake in the settings never closes the shop, and never shows a value.
+  // A mistake in the settings never closes the workspace, and never shows a value.
   const wrong = places(disk, { BANTO_FILES: '{"endpoint":"https://x","bucket":"b","key":"hush"}' });
   assert.equal(wrong.blobs, disk);
   assert.equal(wrong.problem, "BANTO_FILES needs keyId");
@@ -355,7 +355,7 @@ test("a link for sending files opens nothing else", async () => {
   const s = studio();
   const link = s.do(as("banto", "boss", "agent"), "upload_link", {});
   const key = link.path.split("#")[1] as `up_${string}`;
-  assert.deepEqual((await s.http("GET", "/api/uploads", key)).json, { shop: "Studio", max: null });
+  assert.deepEqual((await s.http("GET", "/api/uploads", key)).json, { workspace: "Studio", max: null });
   const { file } = (await s.http("POST", "/api/files?name=a.txt", key, "hi", { "Content-Type": "text/plain" })).json;
   assert.equal(s.do(as("banto", "boss", "agent"), "files", {}).files[0].id, file.id);
   for (const path of ["/api/find", "/api/describe", "/mcp"]) assert.equal((await s.http("POST", path, key, "{}", { "Content-Type": "application/json" })).status, 403);
@@ -387,7 +387,7 @@ test("CLI: a large file goes in and out, through an export too", () => {
   assert.equal(JSON.parse(run(to, "import", out)).files, 1);
   const next = openLocal(to);
   try {
-    assert.equal(next.shop.file(owner, file.id).store, "own");
+    assert.equal(next.workspace.file(owner, file.id).store, "own");
   } finally {
     next.close();
   }

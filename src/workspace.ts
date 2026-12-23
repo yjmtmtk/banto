@@ -198,16 +198,16 @@ const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 export const appName = (name: string) => name.replace(/[\p{C}\p{Z}\s]+/gu, " ").replace(/[^\p{L}\p{N} ._#-]/gu, "").trim().slice(0, 30);
 
 /**
- * A shop. One per database.
+ * A workspace. One per database.
  *
  * Every write goes through write(). One call is one transaction: rules, journal and outgoing messages
  * are committed together or not at all. It is synchronous, so nothing can come in between.
  */
-export class Shop {
+export class Workspace {
   readonly db: Db;
   /** Only peek() swaps it, for the time of one synchronous call. */
   private clock: () => Date;
-  /** Plugins this shop may use. Only those in the blueprint do anything. */
+  /** Plugins this workspace may use. Only those in the blueprint do anything. */
   readonly plugins: readonly AnyPlugin[];
   private loaded: { rev: number; blueprint: Blueprint } | null = null;
 
@@ -221,7 +221,7 @@ export class Shop {
     this.upgrade();
   }
 
-  /** Brings a shop from an earlier version up to date, once. A confirmation the owner decided on must not silently stop working. */
+  /** Brings a workspace from an earlier version up to date, once. A confirmation the owner decided on must not silently stop working. */
   private upgrade() {
     const format = Number(this.db.all("SELECT value FROM meta WHERE key = 'format'")[0]?.value ?? 1);
     if (format >= 3) return;
@@ -311,7 +311,7 @@ export class Shop {
   }
 
   private isOwner = (actor: Actor) => actor.role === "owner" || actor.role === "system";
-  private runsShop = (actor: Actor) => this.isOwner(actor) || actor.role === "banto";
+  private runsWorkspace = (actor: Actor) => this.isOwner(actor) || actor.role === "banto";
 
   grant(actor: Actor, collection: string, verb: Verb): Grant | null {
     if (this.isOwner(actor)) return {};
@@ -324,7 +324,7 @@ export class Shop {
   }
 
   runGrant(actor: Actor, action: string): Grant | null {
-    if (this.runsShop(actor)) return {};
+    if (this.runsWorkspace(actor)) return {};
     const run = this.role(actor)?.run ?? {};
     return normalizePermission(Object.hasOwn(run, action) ? run[action] : run["*"]);
   }
@@ -638,7 +638,7 @@ export class Shop {
         return {
           preview: true,
           ...(tx.asks.length ? { needsApproval: tx.asks } : {}),
-          changes: this.runsShop(actor) ? changes : changes.map((c) => this.previewFor(actor, c)),
+          changes: this.runsWorkspace(actor) ? changes : changes.map((c) => this.previewFor(actor, c)),
         };
       return this.db.tx(() => {
         const id = newId("ask", tx.now.getTime());
@@ -821,7 +821,7 @@ export class Shop {
       speak,
       record: (to, id) => {
         const key = `${to}/${id}`;
-        const there = found.has(key) || (actor && !this.runsShop(actor)
+        const there = found.has(key) || (actor && !this.runsWorkspace(actor)
           ? this.visible(actor, to, id) !== null
           : exists(`SELECT 1 FROM ${table(to)} WHERE id = ? AND deleted_at IS NULL`, id));
         if (there) found.add(key);
@@ -893,7 +893,7 @@ export class Shop {
     const readable = this.readable(actor, collection);
     for (const name of Object.keys(data)) {
       const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
-      const hidden = grant.fields ? !grant.fields.includes(name) : !this.runsShop(actor) && field && readable.size > 0 && !readable.has(name);
+      const hidden = grant.fields ? !grant.fields.includes(name) : !this.runsWorkspace(actor) && field && readable.size > 0 && !readable.has(name);
       if (hidden)
         fail("forbidden", `You may not write ${name}`, grant.fields ? `You can write: ${grant.fields.join(", ")}` : undefined);
       if (field?.locked) {
@@ -1327,14 +1327,14 @@ export class Shop {
     const full = person !== null && this.mayDecide(person, ask);
     if (person && !full) return failTo("notYours", "forbidden", "You cannot decide this request");
     const by = ask.actor.kind === "public" ? ask.actor : (this.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
-    const seen = full || this.runsShop({ ...by, role: ask.actor.role }) ? ask.preview : ask.preview.map((c) => this.previewFor(by, c));
+    const seen = full || this.runsWorkspace({ ...by, role: ask.actor.role }) ? ask.preview : ask.preview.map((c) => this.previewFor(by, c));
     const bp = this.blueprint;
     const words = this.wordsFor(ask.preview);
     const hidden = !full && canonical(seen) !== canonical(ask.preview);
     return {
       id: ask.id, state: ask.state, at: ask.at, reason: ask.reason,
       ...(ask.op.startsWith("run.") ? { action: this.opName(ask.op) } : {}),
-      by: { name: ask.actor.name, kind: ask.actor.kind, ...(ask.actor.kind === "agent" && ask.actor.app ? { app: ask.actor.app } : {}) }, shop: { name: bp.name, timezone: this.zone },
+      by: { name: ask.actor.name, kind: ask.actor.kind, ...(ask.actor.kind === "agent" && ask.actor.app ? { app: ask.actor.app } : {}) }, workspace: { name: bp.name, timezone: this.zone },
       op: ask.op, why: ask.why, now: ask.basis.now, target: ask.input.id as string | undefined,
       ...(ask.op.startsWith("run.") && !hidden ? { given: { input: (ask.input.input as Data | undefined) ?? {}, fields: bp.actions?.[ask.op.slice(4)]?.input ?? {} } } : {}),
       ...(ask.state === "waiting" ? { changes: seen.map((c) => this.withFile(c)), names: this.namesIn(seen), words } : {}),
@@ -1375,7 +1375,7 @@ export class Shop {
         : this.db.all("SELECT id FROM asks WHERE state = ? ORDER BY id DESC LIMIT 200", state!);
     const asks = rows.map((r) => this.readAsk(String(r.id))!).flatMap((ask) => {
       const decides = this.mayDecide(actor, ask);
-      if (!decides && ask.actor.id !== actor.id && !this.runsShop(actor)) return [];
+      if (!decides && ask.actor.id !== actor.id && !this.runsWorkspace(actor)) return [];
       const { basis: _, actor: by, preview, proof, input, ...rest } = ask;
       return [{
         ...rest,
@@ -1383,7 +1383,7 @@ export class Shop {
         ...(ask.op === "apply" ? {} : { input }),
         ...(proof ? { proof } : {}),
         by: { id: by.id, name: by.name, kind: by.kind, ...(by.kind === "agent" && by.app ? { via: by.app } : {}) },
-        ...(decides || this.runsShop(actor) ? { changes: preview, names: this.namesIn(preview) } : {}),
+        ...(decides || this.runsWorkspace(actor) ? { changes: preview, names: this.namesIn(preview) } : {}),
         youCanDecide: decides && ask.state === "waiting",
       }];
     });
@@ -1471,7 +1471,7 @@ export class Shop {
   decide(actor: Actor, input: Data, proof: Proof = "key"): Data {
     const { id, approve, note } = input as { id: string; approve: boolean; note?: string };
     const ask = this.readAsk(id);
-    if (!ask || (!this.mayDecide(actor, ask) && ask.actor.id !== actor.id && !this.runsShop(actor)))
+    if (!ask || (!this.mayDecide(actor, ask) && ask.actor.id !== actor.id && !this.runsWorkspace(actor)))
       return failTo("noAsk", "not_found", `There is no request "${id}"`);
     if (!this.mayDecide(actor, ask))
       return failTo("notYours", "forbidden", "You cannot decide this request", actor.kind === "person" ? undefined : "Only a person can decide. Ask the one in charge.");
@@ -1487,7 +1487,7 @@ export class Shop {
     }
     try {
       return this.db.tx(() => {
-        const as = this.asNow(ask.actor) ?? fail("refused", "The one who asked is no longer a member of this shop");
+        const as = this.asNow(ask.actor) ?? fail("refused", "The one who asked is no longer a member of this workspace");
         const tx: Tx = { ...this.begin(as, ask.op, ask.reason, actor.id), proof };
         const result = this.replay(tx, ask);
         this.settle(tx);
@@ -1587,7 +1587,7 @@ export class Shop {
   // ---- Journal ----
 
   journal(actor: Actor, input: Data) {
-    if (!this.runsShop(actor) && !this.role(actor)?.journal) fail("forbidden", "You may not read the journal");
+    if (!this.runsWorkspace(actor) && !this.role(actor)?.journal) fail("forbidden", "You may not read the journal");
     const { collection, id, tx, by, before } = input as { collection?: string; id?: string; tx?: string; by?: string; before?: number };
     const limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX);
     const where: string[] = [];
@@ -1632,7 +1632,7 @@ export class Shop {
 
   /**
    * What others did since this connection last looked, short enough to read at the start of any work.
-   * The shop keeps the place, so an AI has nothing to remember.
+   * The workspace keeps the place, so an AI has nothing to remember.
    */
   catchUp(actor: Actor): Data {
     const now = this.clock();
@@ -1645,7 +1645,7 @@ export class Shop {
     const end = Number(this.db.all("SELECT max(seq) n FROM journal")[0]?.n ?? 0);
     const rows = this.db.all(
       `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session') ORDER BY seq DESC LIMIT ${PAGE_MAX}`, seq, end, work);
-    const keeper = this.runsShop(actor);
+    const keeper = this.runsWorkspace(actor);
     const lines = new Map<string, Data & { records?: Data[]; count?: number }>();
     let setup = false;
     for (const r of rows) {
@@ -1696,7 +1696,7 @@ export class Shop {
     return Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([, f]) => f.type === "text")?.[0] ?? "";
   }
 
-  /** Whoever may read a record reads its notes. A note on nothing in particular stays with the writer's role and those who run the shop. */
+  /** Whoever may read a record reads its notes. A note on nothing in particular stays with the writer's role and those who run the workspace. */
   private openNotes(actor: Actor, only?: { collection: string; record: string }): Data[] {
     const now = this.clock().toISOString();
     const rows = this.db.all(
@@ -1705,7 +1705,7 @@ export class Shop {
     return rows.filter((r) => this.seesNote(actor, r)).map((r) => {
       const collection = r.collection as string | null;
       const row = collection && this.blueprint.collections[collection] ? this.raw(collection, r.record) : null;
-      const title = row && (this.runsShop(actor) || this.readable(actor, collection!).has(this.titleField(collection!))) ? this.titleOf(collection!, row.data) : "";
+      const title = row && (this.runsWorkspace(actor) || this.readable(actor, collection!).has(this.titleField(collection!))) ? this.titleOf(collection!, row.data) : "";
       const held = r.held_until && String(r.held_until) > now;
       return {
         note: r.id, at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.text ? { text: r.text } : {}),
@@ -1716,7 +1716,7 @@ export class Shop {
   }
 
   private seesNote(actor: Actor, row: SqlRow): boolean {
-    if (this.runsShop(actor)) return true;
+    if (this.runsWorkspace(actor)) return true;
     if (!row.collection) return row.role === actor.role;
     return !!this.blueprint.collections[String(row.collection)] && this.visible(actor, String(row.collection), String(row.record)) !== null;
   }
@@ -1794,11 +1794,11 @@ export class Shop {
 
   undo(actor: Actor, input: Data, options: WriteOptions) {
     const id = String(input.tx);
-    if (!this.runsShop(actor) && !this.role(actor)?.undo) fail("forbidden", "You may not undo");
+    if (!this.runsWorkspace(actor) && !this.role(actor)?.undo) fail("forbidden", "You may not undo");
     return this.write(actor, "undo", input, options, (tx) => {
       const first = this.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0];
       const own = first?.actor === actor.id;
-      if (!first || (!own && !this.runsShop(actor))) return fail("not_found", `There is no transaction "${id}"`);
+      if (!first || (!own && !this.runsWorkspace(actor))) return fail("not_found", `There is no transaction "${id}"`);
       // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
       if (!this.isOwner(actor) && first.approver) tx.asks.push("undoing what a person approved");
       return this.revert(tx, id);
@@ -1857,7 +1857,7 @@ export class Shop {
   /** Every version is in the journal. Whoever may change a record reads its history, in the fields they may read. */
   history(actor: Actor, input: Data): Data {
     const { collection, id, version, compare, before } = input as { collection: string; id: string; version?: number; compare?: number; before?: number };
-    const all = this.runsShop(actor) || !!this.role(actor)?.journal;
+    const all = this.runsWorkspace(actor) || !!this.role(actor)?.journal;
     if (!all) this.need(actor, collection, "read");
     this.collection(collection);
     const row = this.raw(collection, id);
@@ -1927,7 +1927,7 @@ export class Shop {
   private bringBack(tx: Tx, input: Data): Data {
     const { collection, id, version } = input as { collection: string; id: string; version: number };
     const grant = this.need(tx.actor, collection, "update");
-    if (this.runsShop(tx.actor) && this.raw(collection, id)?.deletedAt) {
+    if (this.runsWorkspace(tx.actor) && this.raw(collection, id)?.deletedAt) {
       const last = this.db.all("SELECT tx FROM journal WHERE collection = ? AND record = ? ORDER BY seq DESC LIMIT 1", collection, id)[0];
       fail("refused", "It is deleted", `Bring it back first, with undo of ${String(last?.tx)}.`);
     }
@@ -2048,10 +2048,10 @@ export class Shop {
     };
   }
 
-  /** Those who run the shop, whoever prepared it, and their role, unless that role sees only some of the records. */
+  /** Those who run the workspace, whoever prepared it, and their role, unless that role sees only some of the records. */
   private sharesPrepared(actor: Actor, p: Prepared): boolean {
     if (actor.kind === "public") return false;
-    if (this.runsShop(actor) || p.actor === actor.id) return true;
+    if (this.runsWorkspace(actor) || p.actor === actor.id) return true;
     return p.role === actor.role && p.changes.every((c) => {
       const collection = c.op.startsWith("run.") ? this.blueprint.actions?.[c.op.slice(4)]?.on : String(c.input.collection);
       return !collection || !this.grant(actor, collection, "read")?.where;
@@ -2267,16 +2267,16 @@ export class Shop {
 
   // ---- Looking before the release ----
 
-  /** Someone who does not run the shop could see what is planned for later by choosing a time. Only for those who may read it anyway. */
+  /** Someone who does not run the workspace could see what is planned for later by choosing a time. Only for those who may read it anyway. */
   private seesAhead(actor: Actor): boolean {
-    return this.runsShop(actor) || Object.keys(this.blueprint.collections).every((c) => {
+    return this.runsWorkspace(actor) || Object.keys(this.blueprint.collections).every((c) => {
       if (!this.grant(PUBLIC, c, "read")?.where) return true;
       const own = this.grant(actor, c, "read");
       return !!own && !own.where;
     });
   }
 
-  /** A link that shows the shop to anyone who has it, as a visitor would see it then. */
+  /** A link that shows the workspace to anyone who has it, as a visitor would see it then. */
   lookLink(actor: Actor, input: Data): { look: Look; until: string } {
     const p = input.id === undefined ? null : this.preparedOf(actor, String(input.id));
     if (!p && input.at === undefined) return fail("invalid", "Send id for prepared changes, at for a time, or both");
@@ -2303,7 +2303,7 @@ export class Shop {
     return { token, set: row ? String(row.id) : null, actor, at: at !== "0" ? new Date(Number.parseInt(at, 36)) : (planned ?? this.clock()), list: kind === "c" };
   }
 
-  /** Runs fn in the shop as the link shows it. Whatever fn writes is gone afterwards, so a form can be tried. */
+  /** Runs fn in the workspace as the link shows it. Whatever fn writes is gone afterwards, so a form can be tried. */
   inside<T>(look: Look, fn: (records: { collection: string; id: string }[]) => T): T {
     return this.peek(() => {
       const tx = this.begin(look.actor, "release", null, look.actor.id);
@@ -2318,8 +2318,8 @@ export class Shop {
     return this.peek(() => {
       const tx = this.begin(look.actor, "release", null, look.actor.id);
       this.carry(tx, p.changes, { authors: true, clashes: [] });
-      const changes = this.runsShop(look.actor) ? this.net(tx) : this.net(tx).map((c) => this.previewFor(look.actor, c));
-      return { name: p.name, releaseAt: p.releaseAt, op: "release", why: [] as string[], now: tx.now.toISOString(), shop: { name: this.blueprint.name, timezone: this.zone }, changes, names: this.namesIn(changes), words: this.wordsFor(changes) };
+      const changes = this.runsWorkspace(look.actor) ? this.net(tx) : this.net(tx).map((c) => this.previewFor(look.actor, c));
+      return { name: p.name, releaseAt: p.releaseAt, op: "release", why: [] as string[], now: tx.now.toISOString(), workspace: { name: this.blueprint.name, timezone: this.zone }, changes, names: this.namesIn(changes), words: this.wordsFor(changes) };
     }, look.at);
   }
 
@@ -2329,7 +2329,7 @@ export class Shop {
       const id = String(input.id);
       const row = this.db.all("SELECT by, used FROM files WHERE id = ? AND gone = 0", id)[0];
       const slip = row?.by === sender(actor) && !row.used;
-      if (!row || (!slip && !this.runsShop(actor))) return fail("not_found", `There is no file "${id}"`);
+      if (!row || (!slip && !this.runsWorkspace(actor))) return fail("not_found", `There is no file "${id}"`);
       // Something sent by mistake and never used can go without asking.
       if (!slip && !this.isOwner(actor)) tx.asks.push("deleting for good");
       return this.dropFile(tx, id);
@@ -2367,7 +2367,7 @@ export class Shop {
 
   /** For when the content must go from the journal too, such as erasing personal data. Cannot be undone. */
   purge(actor: Actor, input: Data, options: WriteOptions) {
-    if (!this.runsShop(actor)) fail("forbidden", "You may not purge");
+    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not purge");
     return this.write(actor, "purge", input, options, (tx) => {
       if (!this.isOwner(actor)) tx.asks.push("deleting for good");
       return this.erase(tx, input.collection as string, input.id as string);
@@ -2460,7 +2460,7 @@ export class Shop {
   }
 
   plan(actor: Actor, input: Data) {
-    if (!this.runsShop(actor)) fail("forbidden", "You may not change the blueprint");
+    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");
     const next = this.next(input);
     const { changes, misfits } = this.survey(next, (input.rename as Record<string, string>) ?? {});
     const notes = this.notesOn(next);
@@ -2471,7 +2471,7 @@ export class Shop {
   }
 
   /**
-   * While a shop is being set up there is nothing to protect, and nobody could answer: no record was ever written, and no device
+   * While a workspace is being set up there is nothing to protect, and nobody could answer: no record was ever written, and no device
    * is registered. Until then the blueprint changes freely, except for how a person confirms, which someone asked for.
    */
   private needsOwner(changes: Change[]) {
@@ -2481,7 +2481,7 @@ export class Shop {
   }
 
   apply(actor: Actor, input: Data, options: WriteOptions) {
-    if (!this.runsShop(actor)) fail("forbidden", "You may not change the blueprint");
+    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");
     return this.write(actor, "apply", input, options, (tx) => {
       const base = input.baseRevision;
       if (base !== undefined && base !== this.rev)
@@ -2526,7 +2526,7 @@ export class Shop {
   }
 
   readBlueprint(actor: Actor, input: Data) {
-    if (!this.runsShop(actor)) fail("forbidden", "You may not read the blueprint");
+    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not read the blueprint");
     if (typeof input.path === "string") {
       const from = input.revision === undefined ? this.blueprint : this.revision(Number(input.revision));
       // A name can contain "." (/feed.xml). If all the rest is a name, use it.
@@ -2565,7 +2565,7 @@ export class Shop {
   }
 
   members(actor: Actor) {
-    if (!this.runsShop(actor)) fail("forbidden", "You may not see the members");
+    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not see the members");
     const keys = this.db.all(`SELECT id, member, label, scope, created_at, expires_at, revoked_at FROM keys
       UNION ALL SELECT id, member, label, 'device', created_at, NULL, NULL FROM passkeys ORDER BY created_at`);
     return {
@@ -2627,7 +2627,7 @@ export class Shop {
     if (!["person", "agent"].includes(kind)) fail("invalid", "kind is person, or agent for an AI or a program");
     if (!["owner", "banto"].includes(role) && !Object.hasOwn(this.blueprint.roles ?? {}, role))
       fail("invalid", `There is no role "${role}"`, `Roles you can use: ${["owner", "banto", ...Object.keys(this.blueprint.roles ?? {})].join(", ")}`);
-    if (role === "owner" && kind === "agent") fail("invalid", "An AI cannot be owner", "The role of the AI that runs the shop is banto.");
+    if (role === "owner" && kind === "agent") fail("invalid", "An AI cannot be owner", "The role of the AI that runs the workspace is banto.");
     const member = { id, name: String(input.name ?? old?.name ?? id).slice(0, 100), role, kind, disabled: disabled === true };
     this.db.all(
       `INSERT INTO members(id,name,role,kind,disabled,created_at) VALUES(?,?,?,?,?,?)
@@ -2635,7 +2635,7 @@ export class Shop {
       id, member.name, role, kind, member.disabled ? 1 : 0, this.clock().toISOString(),
     );
     if (!this.db.all("SELECT 1 FROM members WHERE role = 'owner' AND disabled = 0").length)
-      fail("refused", "This would leave the shop without an owner");
+      fail("refused", "This would leave the workspace without an owner");
     return member;
   }
 
@@ -2685,7 +2685,7 @@ export class Shop {
     return { revoked: id };
   }
 
-  /** Registered devices (passkeys). site is where it was registered; it does not work once the shop has moved. */
+  /** Registered devices (passkeys). site is where it was registered; it does not work once the workspace has moved. */
   addPasskey(member: Actor, passkey: { id: string; publicKey: string; site: string; label: string }, invite: string) {
     if (member.kind !== "person") return fail("forbidden", "Only a person can register a device");
     return this.db.tx(() => {
@@ -2711,7 +2711,7 @@ export class Shop {
   /** Whoever runs the server can let the owner back in, by setting a secret there. Each secret works once. */
   recovering(secret: string): Actor {
     if (this.db.all("SELECT 1 FROM meta WHERE key = 'recovered' AND value = ?", sha256(secret)).length) failTo("recovered", "unauthorized", "This recovery secret was already used");
-    return this.member(String(this.db.all("SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1")[0]?.id)) ?? fail("refused", "This shop is not open yet");
+    return this.member(String(this.db.all("SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1")[0]?.id)) ?? fail("refused", "This workspace is not open yet");
   }
   recovered(secret: string) {
     this.db.all("INSERT INTO meta(key,value) VALUES('recovered',?1) ON CONFLICT(key) DO UPDATE SET value = ?1", sha256(secret));
@@ -2723,7 +2723,7 @@ export class Shop {
 
   private lastBase = "";
 
-  /** Where the shop is. Remembers the URL used by someone we know, to put links in messages. */
+  /** Where the workspace is. Remembers the URL used by someone we know, to put links in messages. */
   get base(): string {
     return String(this.db.all("SELECT value FROM meta WHERE key = 'base'")[0]?.value ?? "");
   }
@@ -2744,7 +2744,7 @@ export class Shop {
   /** Makes the keys of the owner and banto, once. */
   open(owner = "Owner"): { owner: string; banto: string; invite: string } {
     return this.db.tx(() => {
-      if (this.db.all("SELECT 1 FROM members LIMIT 1").length) fail("refused", "This shop is already open");
+      if (this.db.all("SELECT 1 FROM members LIMIT 1").length) fail("refused", "This workspace is already open");
       this.putMember({ id: "owner", name: owner, role: "owner", kind: "person" });
       this.putMember({ id: "banto", name: "Banto", role: "banto", kind: "agent" });
       return { owner: this.newKey("owner", "first key", "all", null).key, banto: this.newKey("banto", "first key", "all", null).key, invite: this.newKey("owner", "first invitation", "join", 3).key };
@@ -2763,7 +2763,7 @@ export class Shop {
 
   /** The largest file this actor may send. 0 is none, null has no limit. */
   uploadMax(actor: Actor): number | null {
-    if (this.runsShop(actor)) return null;
+    if (this.runsWorkspace(actor)) return null;
     const may = this.role(actor)?.upload;
     if (!may) return 0;
     return may === true ? (actor.kind === "public" ? PUBLIC_FILE : null) : fileSize(may);
@@ -2857,9 +2857,9 @@ export class Shop {
     return actor ?? failTo("linkEnded", "unauthorized", "This link no longer works");
   }
 
-  /** What is stored: everything for those who run the shop, their own uploads for others. */
+  /** What is stored: everything for those who run the workspace, their own uploads for others. */
   files(actor: Actor, input: Data): Data {
-    const all = this.runsShop(actor);
+    const all = this.runsWorkspace(actor);
     if (!all && !this.canUpload(actor)) fail("forbidden", "You may not upload files");
     const limit = Math.min(Number(input.limit ?? 20), PAGE_MAX);
     const mine = all ? "" : " AND by = ?1";
@@ -2884,7 +2884,7 @@ export class Shop {
 
   /** A file is visible to whoever can read the field that uses it, and to the one who uploaded it. */
   canOpen(actor: Actor, id: string): boolean {
-    if (this.runsShop(actor)) return true;
+    if (this.runsWorkspace(actor)) return true;
     const own = this.db.all("SELECT by, at FROM files WHERE id = ?", id)[0];
     if (this.shown(id)) return true;
     const links = this.db.all("SELECT collection, record, field FROM links WHERE file = ?", id);
@@ -2954,14 +2954,14 @@ export class Shop {
       else this.db.all("UPDATE files SET gone = 1 WHERE id = ?", id!);
   }
 
-  // Where contents are. The one in use comes first. Set by whoever runs the shop, never by the blueprint.
+  // Where contents are. The one in use comes first. Set by whoever runs the workspace, never by the blueprint.
   stores: string[] = [];
   /** What is wrong with the settings of the file store. */
   storeProblem: string | null = null;
   /** A store that has a check, and has not passed it yet. Until then files stay where they were going. */
   unproven: string | null = null;
 
-  /** Says where files go. The shop itself never talks to a store. */
+  /** Says where files go. The workspace itself never talks to a store. */
   useStores({ blobs, others = [], problem }: { blobs: { name: string; check?: unknown } | null; others?: { name: string }[]; problem?: string }) {
     this.stores = [blobs, ...others].filter((b) => b !== null).map((b) => b.name);
     this.storeProblem = problem ?? null;
@@ -3054,12 +3054,12 @@ export class Shop {
       }
   }
 
-  /** What the receiver of one hook checks signatures with. Knowing it says nothing about the others, or about what the shop signs for itself. */
+  /** What the receiver of one hook checks signatures with. Knowing it says nothing about the others, or about what the workspace signs for itself. */
   secretOf(hook: string): string {
     return `whs_${createHmac("sha256", this.hookSecret).update(`hook:${hook}`).digest("base64url")}`;
   }
 
-  /** Signs everything of this shop: links, confirmations, uploads. Never leaves it. */
+  /** Signs everything of this workspace: links, confirmations, uploads. Never leaves it. */
   get hookSecret(): string {
     const known = this.db.all("SELECT value FROM meta WHERE key = 'hook_secret'")[0];
     if (known) return String(known.value);
@@ -3088,7 +3088,7 @@ export class Shop {
   }
 
   messages(actor: Actor) {
-    if (!this.runsShop(actor)) fail("forbidden", "You may not see the messages");
+    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not see the messages");
     return { messages: this.db.all("SELECT id, at, hook, state, attempts, next_at AS nextAt, error FROM outbox ORDER BY id DESC LIMIT 100") };
   }
 
@@ -3141,7 +3141,7 @@ export class Shop {
   /** true while an index is still being built. Call tick again soon. */
   busy = false;
 
-  /** When a tick or a delivery is next needed. On Cloudflare the shop wakes itself then. */
+  /** When a tick or a delivery is next needed. On Cloudflare the workspace wakes itself then. */
   nextWake(): number | null {
     const row = this.db.all(
       "SELECT min(at) at FROM (SELECT min(next_at) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(release_at) FROM prepared WHERE done_at IS NULL)",
@@ -3173,13 +3173,13 @@ export class Shop {
     return { table: input.table, rows, next: rows.length === PAGE_MAX ? offset + PAGE_MAX : null };
   }
 
-  /** Only loads into an empty shop. The hashes of the keys move too, so the keys people have keep working. */
+  /** Only loads into an empty workspace. The hashes of the keys move too, so the keys people have keep working. */
   load(actor: Actor, input: Data) {
     this.onlyOwner(actor);
     const tables = input.tables as Record<string, SqlRow[]>;
     const done = this.db.tx(() => {
       const busy = this.rev > 0;
-      if (busy) return fail("refused", "Cannot load into a shop that already has a blueprint", "Start with a new shop.");
+      if (busy) return fail("refused", "Cannot load into a workspace that already has a blueprint", "Start with a new workspace.");
       const insert = (name: string, rows: SqlRow[]) => {
         const known = new Set(this.db.all(`SELECT name FROM pragma_table_info(?)`, name).map((r) => String(r.name)));
         for (const row of rows) {

@@ -4,9 +4,9 @@ import { handle } from "../src/http.ts";
 import type { Data } from "../src/types.ts";
 import { banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
-const site = "https://shop.example";
+const site = "https://workspace.example";
 const visit = async (t: ReturnType<typeof open>, path: string, headers: Record<string, string> = {}) => {
-  const res = await handle(new Request(site + path, { headers }), { shop: t.shop, blobs: null });
+  const res = await handle(new Request(site + path, { headers }), { workspace: t.workspace, blobs: null });
   return { status: res.status, headers: res.headers, text: await res.text() };
 };
 const write = (t: ReturnType<typeof open>, data: Data) => t.do(owner, "create", { collection: "news", data }).record.id as string;
@@ -35,7 +35,7 @@ test("pages: only what is public, as HTML search engines can read", async () => 
   assert.equal((await visit(t, "/", { "If-None-Match": top.headers.get("ETag")! })).status, 304);
   const map = (await visit(t, "/sitemap.xml")).text;
   assert.ok(map.includes(`<loc>${site}/news/${shown}</loc>`) && !map.includes(draft) && !map.includes("feed.xml"));
-  assert.match((await visit(t, "/robots.txt")).text, /Sitemap: https:\/\/shop\.example\/sitemap\.xml/);
+  assert.match((await visit(t, "/robots.txt")).text, /Sitemap: https:\/\/workspace\.example\/sitemap\.xml/);
   const rss = (await visit(t, "/feed.xml")).text;
   assert.ok(rss.includes(`<link>${site}/news/${shown}</link>`) && !rss.includes("まだ秘密"));
   assert.match(rss, /<pubDate>Wed, 23 Dec 2026 00:00:00 GMT<\/pubDate>/);
@@ -88,7 +88,7 @@ test("pages: a value used in a list's condition cannot rewrite the expression", 
 
 test("pages: only a page with ask is confirmed when it changes", () => {
   const t = open(preset("news"));
-  inUse(t.shop);
+  inUse(t.workspace);
   t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: true }, "/about": { html: "a" } } } } } });
   assert.ok(t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: null } } } } } }).asked);
   assert.ok(!t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/about": { html: "b" } } } } } }).asked);
@@ -97,32 +97,32 @@ test("pages: only a page with ask is confirmed when it changes", () => {
 
 test("files: pictures in published text are public; unused ones go after 7 days", () => {
   const t = open(preset("news"));
-  const add = (id: string, by = owner) => t.shop.addFile(by, { id, name: `${id}.png`, type: "image/png", size: 3 });
+  const add = (id: string, by = owner) => t.workspace.addFile(by, { id, name: `${id}.png`, type: "image/png", size: 3 });
   ["file_a", "file_b", "file_c", "file_d", "file_e"].forEach((id) => add(id));
   const id = write(t, { title: "a", body: "![写真](/files/file_a)", image: "file_b" });
   t.do(owner, "apply", { patch: { plugins: { site: { pages: { "/": { html: "<img src='/files/file_c'>" } } } } } });
   const visitor = { id: "public", name: "", role: "public", kind: "public" as const };
-  refuses("not_found", () => t.shop.file(visitor, "file_a"));
+  refuses("not_found", () => t.workspace.file(visitor, "file_a"));
   t.do(owner, "publish", { id });
-  for (const f of ["file_a", "file_b", "file_c"]) assert.equal(t.shop.file(visitor, f).id, f);
+  for (const f of ["file_a", "file_b", "file_c"]) assert.equal(t.workspace.file(visitor, f).id, f);
   const writer = t.member("w", "writer");
   t.do(writer, "create", { collection: "news", data: { title: "x", body: "/files/file_d" } });
-  refuses("not_found", () => t.shop.file(writer, "file_d"));
+  refuses("not_found", () => t.workspace.file(writer, "file_d"));
   t.do(owner, "delete", { collection: "news", id });
-  assert.ok(t.shop.nextWake()! > t.clock.now.getTime());
-  const gone = () => t.shop.goneFiles().map((f) => f.id);
+  assert.ok(t.workspace.nextWake()! > t.clock.now.getTime());
+  const gone = () => t.workspace.goneFiles().map((f) => f.id);
   t.advance(8 * 86_400_000);
-  t.shop.tick();
+  t.workspace.tick();
   assert.deepEqual(gone(), ["file_e"], "never used");
   t.advance(84 * 86_400_000);
-  t.shop.tick();
+  t.workspace.tick();
   assert.deepEqual(gone().sort(), ["file_a", "file_b", "file_e"], "90 days after their record was deleted; a page and a text that only mentions one keep theirs");
 });
 
-test("a page on another site is checked against this shop: names, what visitors may see, and what forms send", () => {
+test("a page on another site is checked against this workspace: names, what visitors may see, and what forms send", () => {
   const t = open(preset("news"));
   const check = (text: string) => t.do(banto, "check", { text }) as { ok: boolean; problems: string[] };
-  const script = '<script src="https://shop.example/banto.js" defer></script>';
+  const script = '<script src="https://workspace.example/banto.js" defer></script>';
   const list = (inner: string, more = "") => `<!doctype html><ul data-banto="news" ${more}>${inner}</ul>${script}`;
   assert.deepEqual(check(list("<template><li>{title} {publishAt|date}</li></template>", 'data-sort="-publishAt" data-limit="3"')), { ok: true, problems: [] });
   assert.match(check("<p>Hello</p>").problems[0]!, /Nothing here uses Banto/);
@@ -131,13 +131,13 @@ test("a page on another site is checked against this shop: names, what visitors 
   assert.match(check(list("<template>{headline}</template>")).problems.join(), /news has no field headline/);
   assert.match(check(list("<template>{title}</template>", "data-where=\"nope == 'x'\"")).problems.join(), /nope/);
   assert.match(check(`<ul data-banto="inquiries"><template>{name}</template></ul>${script}`).problems.join(), /cannot read inquiries/);
-  const fields = Object.entries(t.shop.blueprint.collections.inquiries!.fields).filter(([, f]) => f.required).map(([n]) => `<input name="${n}">`).join("");
+  const fields = Object.entries(t.workspace.blueprint.collections.inquiries!.fields).filter(([, f]) => f.required).map(([n]) => `<input name="${n}">`).join("");
   assert.deepEqual(check(`<form data-banto-create="inquiries">${fields}</form>${script}`).problems, []);
   assert.match(check(`<form data-banto-create="inquiries">${fields}<input name="fax"></form>${script}`).problems.join(), /takes no "fax"/);
   assert.match(check(`<form data-banto-create="inquiries"></form>${script}`).problems.join(), /requires/);
   assert.match(check(`<form data-banto-create="news">${fields}</form>${script}`).problems.join(), /may not create in news/);
   assert.match(check(`<form data-banto-run="vanish"></form>${script}`).problems.join(), /no such action/);
-  // The pages of the shop itself hear the same.
+  // The pages of the workspace itself hear the same.
   assert.match(t.do(banto, "plan", { patch: { plugins: { site: { pages: { "/x": { html: "<form data-banto-run='vanish'></form>" } } } } } }).notes.join(), /\/x: the form names vanish/);
   assert.equal(t.do(banto, "guide").topics.site, "site");
   assert.match(t.do(banto, "guide", { topic: "import" }).guide, /^# Bring records in/);

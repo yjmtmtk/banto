@@ -42,8 +42,8 @@ before(async () => {
   bp.collections.sessions!.fields.about = { type: "markdown" };
   bp.roles!.public!.limit = "1000/minute";
   (bp.roles!.public!.can!.sessions as any).read.fields.push("photo", "about");
-  call(local.shop, owner, "apply", { blueprint: bp });
-  session = (call(local.shop, owner, "create", { collection: "sessions", data: { title: "a", startsAt: "2099-01-01", capacity: 10, price: 3000 } }) as any).record.id;
+  call(local.workspace, owner, "apply", { blueprint: bp });
+  session = (call(local.workspace, owner, "create", { collection: "sessions", data: { title: "a", startsAt: "2099-01-01", capacity: 10, price: 3000 } }) as any).record.id;
 });
 after(async () => {
   await running.stop();
@@ -79,7 +79,7 @@ test("HTTP: a request returns 202 and the page to approve it on; the owner's key
 test("approval: only the person with a registered device decides, once, the request they saw, with that answer", async () => {
   const phone = device(running.url);
   const { invite } = keys;
-  assert.equal((await post("/api/find", { collection: "sessions" }, invite)).status, 403, "an invitation does not open the shop");
+  assert.equal((await post("/api/find", { collection: "sessions" }, invite)).status, 403, "an invitation does not open the workspace");
   assert.equal((await post("/mcp", { jsonrpc: "2.0", id: 1, method: "ping" }, invite)).status, 403);
   assert.equal((await post("/join", { key: keys.banto })).status, 403, "an AI's key cannot register a device");
   const who = (await post("/join", { key: invite })).body;
@@ -187,7 +187,7 @@ test("MCP: refuses a version that does not match the header", async () => {
   assert.equal((await post("/mcp", { jsonrpc: "2.0", id: 1, method: "ping" }, keys.banto, { Origin: "https://evil.example" })).status, 403);
 });
 
-test("MCP over stdio: connects to a local shop as banto", async () => {
+test("MCP over stdio: connects to a local workspace as banto", async () => {
   const client = new Client({ name: "t", version: "1" });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "--dir", folder] }));
   const me = (await client.callTool({ name: "describe", arguments: {} })).structuredContent as any;
@@ -242,20 +242,20 @@ test("messages: signed, and sent again later when they fail", async () => {
   });
   await new Promise<void>((r) => receiver.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${(receiver.address() as { port: number }).port}/`;
-  call(local.shop, owner, "apply", { patch: { hooks: { tell: { on: "run.book", url: "$TELL", body: { text: "=actor.name & ' が予約'" } } } } });
+  call(local.workspace, owner, "apply", { patch: { hooks: { tell: { on: "run.book", url: "$TELL", body: { text: "=actor.name & ' が予約'" } } } } });
   await post("/api/book", { session, name: "通知", seats: 1 });
   await work(local, { TELL: url });
-  assert.equal((call(local.shop, owner, "messages", {}) as any).messages[0].error, "HTTP 500");
+  assert.equal((call(local.workspace, owner, "messages", {}) as any).messages[0].error, "HTTP 500");
   status = 200;
-  local.shop.db.all("UPDATE outbox SET next_at = '2000'");
+  local.workspace.db.all("UPDATE outbox SET next_at = '2000'");
   await work(local, { TELL: url });
-  assert.equal((call(local.shop, owner, "messages", {}) as any).messages[0].state, "sent");
+  assert.equal((call(local.workspace, owner, "messages", {}) as any).messages[0].state, "sent");
   assert.equal(got.length, 2);
   assert.deepEqual(JSON.parse(got[1]!.body), { text: "Visitor が予約" });
   const [, at, v1] = /^t=(\d+),v1=(\w+)$/.exec(got[1]!.signature)!;
   const { createHmac } = await import("node:crypto");
-  assert.equal(createHmac("sha256", (call(local.shop, owner, "hook_secret", { hook: "tell" }) as any).secret).update(`${at}.${got[1]!.body}`).digest("hex"), v1);
-  refuses("not_found", () => call(local.shop, banto, "hook_secret", { hook: "tell" }));
+  assert.equal(createHmac("sha256", (call(local.workspace, owner, "hook_secret", { hook: "tell" }) as any).secret).update(`${at}.${got[1]!.body}`).digest("hex"), v1);
+  refuses("not_found", () => call(local.workspace, banto, "hook_secret", { hook: "tell" }));
   receiver.close();
 });
 
@@ -291,10 +291,10 @@ test("CLI: turns words into types; mistakes give exit code 1 and go to standard 
 });
 
 test("two processes booking at once never go over capacity", async () => {
-  const id = (call(local.shop, owner, "create", { collection: "sessions", data: { title: "競争", startsAt: "2099-01-01", capacity: 5 } }) as any).record.id;
+  const id = (call(local.workspace, owner, "create", { collection: "sessions", data: { title: "競争", startsAt: "2099-01-01", capacity: 5 } }) as any).record.id;
   const script = `import { openLocal } from ${JSON.stringify(new URL("../src/node.ts", import.meta.url).href)};
-    const { shop } = openLocal(${JSON.stringify(folder)}); let n = 0;
-    for (let i = 0; i < 10; i++) try { shop.run({ id: "banto", name: "b", role: "banto", kind: "agent" }, { action: "book", input: { session: ${JSON.stringify(id)}, name: "x", seats: 1 } }, {}); n++; } catch (e) { if (e.code !== "refused") throw e; }
+    const { workspace } = openLocal(${JSON.stringify(folder)}); let n = 0;
+    for (let i = 0; i < 10; i++) try { workspace.run({ id: "banto", name: "b", role: "banto", kind: "agent" }, { action: "book", input: { session: ${JSON.stringify(id)}, name: "x", seats: 1 } }, {}); n++; } catch (e) { if (e.code !== "refused") throw e; }
     console.log(n);`;
   const counts = await Promise.all([0, 1, 2].map(() => new Promise<number>((resolve) => {
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
@@ -304,7 +304,7 @@ test("two processes booking at once never go over capacity", async () => {
   assert.equal(counts.reduce((a, b) => a + b), 5);
 });
 
-test("moving: an export has the files too, and opens as it is in another shop", async () => {
+test("moving: an export has the files too, and opens as it is in another workspace", async () => {
   const photo = randomBytes(3000);
   const sent = await fetch(`${running.url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: photo });
   const id = ((await sent.json()) as any).file.id;
@@ -321,28 +321,28 @@ test("moving: an export has the files too, and opens as it is in another shop", 
     assert.ok(JSON.parse(run(next, "import", file)).files >= 1);
     const moved = openLocal(next);
     assert.deepEqual(Buffer.from(await new Response((await moved.blobs.get(id)) as BodyInit).arrayBuffer()), photo);
-    assert.throws(() => moved.shop.awaits(owner, id, 1), /file size/);
+    assert.throws(() => moved.workspace.awaits(owner, id, 1), /file size/);
     moved.close();
   } finally {
     rmSync(next, { recursive: true });
   }
 });
 
-test("a shop from an earlier version, with an AI the owner connected by passkey: a refund over the limit always asks the owner", async () => {
+test("a workspace from an earlier version, with an AI the owner connected by passkey: a refund over the limit always asks the owner", async () => {
   const dir = mkdtempSync(join(tmpdir(), "banto-old-"));
   // Earlier versions only had confirmations on roles.
   const bp = preset("booking");
   delete bp.actions!.cancel_booking!.ask;
   bp.roles!.staff!.run!.cancel_booking = { ask: "input.refund > 5000" };
   const old = openLocal(dir, true);
-  call(old.shop, owner, "apply", { blueprint: bp });
-  const s = (call(old.shop, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 9, price: 5500 } }) as any).record.id;
-  const [big, small] = [0, 1].map(() => (call(old.shop, owner, "book", { session: s, name: "田中", seats: 2 }) as any).made.booking.id);
-  old.shop.db.all("DELETE FROM meta WHERE key = 'format'");
+  call(old.workspace, owner, "apply", { blueprint: bp });
+  const s = (call(old.workspace, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 9, price: 5500 } }) as any).record.id;
+  const [big, small] = [0, 1].map(() => (call(old.workspace, owner, "book", { session: s, name: "田中", seats: 2 }) as any).made.booking.id);
+  old.workspace.db.all("DELETE FROM meta WHERE key = 'format'");
   old.close();
 
-  const shop = openLocal(dir);
-  const web = await serve(shop, { every: 1e8 });
+  const workspace = openLocal(dir);
+  const web = await serve(workspace, { every: 1e8 });
   try {
     const send = async (path: string, body: unknown, key?: string) =>
       (await (await fetch(web.url + path, { method: "POST", headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) })).json()) as any;
@@ -377,10 +377,10 @@ test("a shop from an earlier version, with an AI the owner connected by passkey:
     assert.equal((await tool("get", { collection: "bookings", id: big })).record.refund, 11000);
     const entry = (await tool("journal", { collection: "bookings", id: big })).entries[0];
     assert.deepEqual([entry.by, entry.viaAi, entry.approvedBy], ["owner", true, "owner"], "shows what the AI did and who approved");
-    assert.equal(shop.shop.rev, 2, "brought up to date only once");
+    assert.equal(workspace.workspace.rev, 2, "brought up to date only once");
   } finally {
     await web.stop();
-    shop.close();
+    workspace.close();
     rmSync(dir, { recursive: true });
   }
 });

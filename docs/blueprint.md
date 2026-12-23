@@ -1,6 +1,6 @@
 # Writing a blueprint
 
-A blueprint is one JSON that says everything about a shop: the shape of its data, its rules, the actions people can take, and who may do what.
+A blueprint is one JSON that says everything about a workspace: the shape of its data, its rules, the actions people can take, and who may do what.
 An action works over HTTP, MCP and the CLI as soon as it is written.
 
 ```json
@@ -12,7 +12,7 @@ An action works over HTTP, MCP and the CLI as soon as it is written.
 }
 ```
 
-Names use letters, digits and `_`. What people see goes in `label`, what an AI should know in `description`. Write both in the language of the shop.
+Names use letters, digits and `_`. What people see goes in `label`, what an AI should know in `description`. Write both in the language of the workspace.
 Use `description` for what the values cannot tell: what the sign of a number means, how to write something, what not to do.
 
 ## collections: data and rules
@@ -140,7 +140,7 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 - `approve`: may approve requests (`true`, or an array of collection and action names). Only works for people.
 - `journal`: may read the journal. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
 - A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise.
-- `owner` and `banto`, the AI that runs the shop, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
+- `owner` and `banto`, the AI that runs the workspace, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
 
 **Confirming in the conversation** works on a connection where the person has shown once, on their device, that it is them. It ends `"session": "8h"` after their last answer, and at most `"sessionMax": "24h"` after the device check. Both go at the top of the blueprint, and these are the defaults. `"session": "0m"` means the device every time. Making them longer needs the device.
 

@@ -6,7 +6,7 @@ import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import type { AnyPlugin } from "../src/plugin.ts";
 import { PLUGINS } from "../src/plugins.ts";
-import { Shop } from "../src/shop.ts";
+import { Workspace } from "../src/workspace.ts";
 import type { Actor, Blueprint, Data } from "../src/types.ts";
 
 export const preset = (name: string) =>
@@ -16,24 +16,24 @@ export const owner: Actor = { id: "owner", name: "旦那", role: "owner", kind: 
 export const banto: Actor = { id: "banto", name: "番頭", role: "banto", kind: "agent" };
 export const as = (role: string, id = role, kind: Actor["kind"] = "person"): Actor => ({ id, name: id, role, kind });
 
-/** Makes a shop one that is in use: from here on, changes that need a person ask. */
-export const inUse = (shop: Shop) => void shop.db.all("INSERT INTO passkeys(id,member,public_key,site,label,created_at) VALUES('k','owner','','else.where','phone','2026-01-01')");
+/** Makes a workspace one that is in use: from here on, changes that need a person ask. */
+export const inUse = (workspace: Workspace) => void workspace.db.all("INSERT INTO passkeys(id,member,public_key,site,label,created_at) VALUES('k','owner','','else.where','phone','2026-01-01')");
 
-/** A shop in memory with a clock moved by hand. */
+/** A workspace in memory with a clock moved by hand. */
 export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z", plugins: readonly AnyPlugin[] = PLUGINS) {
   const clock = { now: new Date(start) };
   const db = openDb(":memory:");
-  const shop = new Shop(db, () => new Date(clock.now), plugins);
-  shop.open();
-  if (blueprint) call(shop, owner, "apply", { blueprint });
+  const workspace = new Workspace(db, () => new Date(clock.now), plugins);
+  workspace.open();
+  if (blueprint) call(workspace, owner, "apply", { blueprint });
   return {
-    shop,
+    workspace,
     db,
     clock,
     // biome-ignore lint: tests do not need the exact shape of results
-    do: (actor: Actor, op: string, input: Data = {}) => call(shop, actor, op, input) as any,
+    do: (actor: Actor, op: string, input: Data = {}) => call(workspace, actor, op, input) as any,
     member: (id: string, role: string, kind: "person" | "agent" = "person") => {
-      call(shop, owner, "save_member", { id, role, kind });
+      call(workspace, owner, "save_member", { id, role, kind });
       return as(role, id, kind);
     },
     advance: (ms: number) => void (clock.now = new Date(clock.now.getTime() + ms)),

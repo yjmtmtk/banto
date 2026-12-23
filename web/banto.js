@@ -7,7 +7,7 @@
  *   </ul>
  *   <article data-banto="news" data-id="?id"><template><h1>{title}</h1><div data-html="body"></div></template></article>
  *   <form data-banto-run="book">…<p data-message></p></form>
- *   <script src="https://your-shop.example/banto.js" defer></script>
+ *   <script src="https://your-workspace.example/banto.js" defer></script>
  */
 (() => {
   "use strict";

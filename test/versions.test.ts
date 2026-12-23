@@ -15,7 +15,7 @@ const news = () => {
     s.do(owner, "publish", { id });
     return id;
   };
-  const web = (path: string, init?: RequestInit & { blobs?: Blobs }) => handle(new Request(`https://shop.test${path}`, init), { shop: s.shop, blobs: init?.blobs ?? null });
+  const web = (path: string, init?: RequestInit & { blobs?: Blobs }) => handle(new Request(`https://workspace.test${path}`, init), { workspace: s.workspace, blobs: init?.blobs ?? null });
   const page = async (path: string) => (await web(path)).text();
   return { ...s, make, live, web, page };
 };
@@ -160,25 +160,25 @@ test("a price list switches at midnight, with the approval given beforehand", as
   assert.ok(needsApproval.length);
   const { asked } = s.do(staff, "release", { id: prepared, at: "2027-04-01T00:00", reason: "値上げ" });
   assert.ok(asked.id);
-  const slip = s.shop.slip(asked.id, owner);
+  const slip = s.workspace.slip(asked.id, owner);
   assert.equal(slip.changes!.filter((c: Data) => c.collection === "prices").length, 2, "the person sees the prices");
-  assert.equal(s.shop.nextWake(), null);
+  assert.equal(s.workspace.nextWake(), null);
   s.do(owner, "decide", { id: asked.id, approve: true });
   assert.equal(s.do(staff, "prepared", { id: prepared }).releaseAt, "2027-03-31T15:00:00.000Z");
-  assert.equal(s.shop.nextWake(), Date.parse("2027-03-31T15:00:00Z"));
+  assert.equal(s.workspace.nextWake(), Date.parse("2027-03-31T15:00:00Z"));
   const yen = () => s.do(staff, "find", { collection: "prices", sort: "yen" }).records.map((r: Data) => r.yen);
   assert.deepEqual(yen(), [1000, 2000]);
   s.clock.now = new Date("2027-03-31T14:59:00Z");
-  s.shop.tick();
+  s.workspace.tick();
   assert.deepEqual(yen(), [1000, 2000]);
   s.clock.now = new Date("2027-03-31T15:00:01Z");
-  await work({ shop: s.shop, blobs: null }, {});
+  await work({ workspace: s.workspace, blobs: null }, {});
   assert.deepEqual(yen(), [1100, 2200]);
   const [entry] = s.do(owner, "journal", { limit: 1 }).entries;
   assert.equal(entry.by, "jiro");
   assert.equal(entry.approvedBy, "owner");
   assert.equal(entry.reason, "値上げ");
-  assert.equal(s.shop.nextWake(), null);
+  assert.equal(s.workspace.nextWake(), null);
 
   // What was approved is what happens. A change after the plan needs a new one, and a clash leaves a note.
   const again = s.do(staff, "prepare", { changes: [{ op: "update", collection: "prices", id: ids[0], data: { yen: 1 } }] }).prepared;
@@ -188,7 +188,7 @@ test("a price list switches at midnight, with the approval given beforehand", as
   s.do(owner, "release", { id: again, at: "2027-05-01" });
   s.do(owner, "update", { collection: "prices", id: ids[0], data: { yen: 5 } });
   s.clock.now = new Date("2027-05-02T00:00:00Z");
-  s.shop.tick();
+  s.workspace.tick();
   assert.deepEqual(yen(), [5, 2200]);
   assert.match(s.do(staff, "catch_up").notes[0].text, /could not be released.*yen/);
 });
@@ -205,13 +205,13 @@ test("who sees prepared changes, and that a prepared file stays", async () => {
     plugins: { site: { pages: { "/": { html: "<ul data-banto='items'><template><li>{name}<img src='{photo|file}'></li></template></ul>" } } } },
   });
   const [a, b, c, d] = [s.member("a", "staff"), s.member("b", "staff"), s.member("c", "partner"), s.member("d", "partner")];
-  s.shop.addFile(a, { id: "file_pic", name: "p.png", type: "image/png", size: 3 });
+  s.workspace.addFile(a, { id: "file_pic", name: "p.png", type: "image/png", size: 3 });
   const { prepared } = s.do(a, "prepare", { changes: [{ op: "create", collection: "items", data: { name: "新", photo: "file_pic", openAt: "2027-01-10" } }] });
   s.advance(30 * 86_400_000);
-  s.shop.tick();
+  s.workspace.tick();
   assert.equal(s.db.all("SELECT gone FROM files")[0]!.gone, 0);
   assert.equal(s.do(b, "prepared", {}).prepared.length, 1, "a colleague sees it");
-  assert.equal(s.shop.canOpen(b, "file_pic"), true);
+  assert.equal(s.workspace.canOpen(b, "file_pic"), true);
   assert.equal(s.do(c, "prepared", {}).prepared.length, 0);
   refuses("not_found", () => s.do(c, "release", { id: prepared }));
   const own = s.do(c, "prepare", { changes: [{ op: "create", collection: "items", data: { name: "x", who: "c" } }] }).prepared;
@@ -221,15 +221,15 @@ test("who sees prepared changes, and that a prepared file stays", async () => {
   s.clock.now = new Date("2026-12-24T00:00:00Z");
   const blobs = { name: "own", get: async () => new Uint8Array([1, 2, 3]) } as unknown as Blobs;
   const now = s.do(b, "preview_link", { id: prepared });
-  assert.doesNotMatch(await (await handle(new Request(`https://x.test${now.path}`), { shop: s.shop, blobs })).text(), /新/);
+  assert.doesNotMatch(await (await handle(new Request(`https://x.test${now.path}`), { workspace: s.workspace, blobs })).text(), /新/);
   const later = s.do(b, "preview_link", { id: prepared, at: "2027-01-11" });
-  const html = await (await handle(new Request(`https://x.test${later.path}`), { shop: s.shop, blobs })).text();
+  const html = await (await handle(new Request(`https://x.test${later.path}`), { workspace: s.workspace, blobs })).text();
   assert.match(html, /新/);
   const src = /src="([^"]+file_pic)"/.exec(html)![1]!;
   assert.match(src, /^\/preview\//);
-  const picture = await handle(new Request(`https://x.test${src}`), { shop: s.shop, blobs });
+  const picture = await handle(new Request(`https://x.test${src}`), { workspace: s.workspace, blobs });
   assert.equal(picture.status, 200);
-  assert.equal((await handle(new Request("https://x.test/files/file_pic"), { shop: s.shop, blobs })).status, 404);
+  assert.equal((await handle(new Request("https://x.test/files/file_pic"), { workspace: s.workspace, blobs })).status, 404);
   s.do(b, "release", { id: prepared });
   s.do(a, "prepare", { id: s.do(a, "prepare", { changes: [{ op: "create", collection: "items", data: { name: "y" } }] }).prepared, discard: true });
   // Erasing a record erases it here too.

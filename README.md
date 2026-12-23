@@ -15,14 +15,14 @@ You answer in the conversation. Once at the start you show it is you, the way yo
 ## What it does
 
 - **One blueprint decides everything.** The shape of the data, the rules, the actions and who may do what are one JSON. An action you write works over HTTP, MCP (the tools of an AI) and the CLI, with no code and no deployment.
-- **The AI can change the shop too.** Ask for a new field and it edits the blueprint. Ordinary changes do not ask, because you can go back. It asks before giving a role more, or loosening a confirmation you set.
+- **The AI can change the workspace too.** Ask for a new field and it edits the blueprint. Ordinary changes do not ask, because you can go back. It asks before giving a role more, or loosening a confirmation you set.
 - **You set confirmations by talking.** Say "check with me on refunds over 50" and the AI writes `"ask": "input.refund > 50"` on the action. Smaller refunds go through. Saying so removes it too, after one confirmation. If the data moved after you approved and the outcome would differ, it does not run. No AI can approve, whatever its role.
 - **It does not store counts.** Seats left and stock are computed every time. Write `left >= 0` and you never go over capacity, even with bookings arriving together.
 - **A journal.** Who changed what, when and why, and every transaction can be undone.
 - **Go back, or prepare what comes next.** Any record returns to any earlier version, also after later changes, and two versions can be compared. The next version of a page, new prices or new terms can wait while the current ones stay in use. A private link shows how it will look, and everything switches in one go, now or at a time you set.
 - **Several AIs at once.** The journal tells Claude Code from Codex, even with the same key. Each AI hears at the start what the others changed, and can leave notes on a record or take work for a while so that two do not do the same thing.
 - **Files of any size.** Films and drawings go up in parts and go on after a stop. They live in R2, a folder, or any S3-compatible store such as Backblaze B2, and what nobody uses any more clears itself. See [Files](docs/files.md).
-- **Plugins add uses.** The core only has what every kind of work needs. Serving a website is a plugin that a shop adds if it wants one.
+- **Plugins add uses.** The core only has what every kind of work needs. Serving a website is a plugin that a workspace adds if it wants one.
 - **Your language.** Pages and confirmations follow your device, in English and Japanese, and you can [add others](docs/pages.md). You talk to the AI in any language.
 - **Runs where you like.** The same engine runs on Node.js and on Cloudflare. It has no runtime dependencies.
 - **Stays fast.** Permissions and computed fields become one SQLite query, and rollups get their own index. See "Speed" below.
@@ -39,20 +39,20 @@ Say what you want to keep track of in your own words. You type no commands and c
 
 You need git and Node.js 22.18 or later. There is nothing to install.
 
-1. **Get the engine**, in a place that stays: the shop runs from it. Skip this if it is there already.
+1. **Get the engine**, in a place that stays: the workspace runs from it. Skip this if it is there already.
    ```sh
    git clone https://github.com/yjmtmtk/banto ~/banto
    ```
    Below, `banto` means `node ~/banto/src/cli.ts`.
-2. **Open a shop.** If the person already has one online, use [login](#from-the-command-line) instead. Otherwise make a folder for it, outside the engine:
+2. **Open a workspace.** If the person already has one online, use [login](#from-the-command-line) instead. Otherwise make a folder for it, outside the engine:
    ```sh
-   banto init ~/myshop                      # empty
-   banto init ~/myshop --preset booking     # or start from booking, stock (stock and orders), approval (expense claims), news (a website)
+   banto init ~/my-workspace                      # empty
+   banto init ~/my-workspace --preset booking     # or start from booking, stock (stock and orders), approval (expense claims), news (a website)
    ```
    A preset is for when nearly all of it fits as it is. Otherwise start empty and read it as an example: `blueprints/`. `--lang ja` gives it in Japanese.
-3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `banto guide start`, which says how to talk the shop into shape.
-4. **For next time**, Claude Code finds the shop by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/banto/src/cli.ts mcp --dir ~/myshop` as an MCP server over stdio.
-5. **Tell the person** what you made, how to come back to it, and that everyday work asks nothing. The first thing that needs them, such as an invitation, prints the link that registers this computer. A shop kept on this computer opens only there: to let other people in, it has to go online first. Offer to put it [on Cloudflare](#on-cloudflare) when they need it on their phone or for other people. Ask before you do that.
+3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `banto guide start`, which says how to talk the workspace into shape.
+4. **For next time**, Claude Code finds the workspace by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/banto/src/cli.ts mcp --dir ~/my-workspace` as an MCP server over stdio.
+5. **Tell the person** what you made, how to come back to it, and that everyday work asks nothing. The first thing that needs them, such as an invitation, prints the link that registers this computer. A workspace kept on this computer opens only there: to let other people in, it has to go online first. Offer to put it [on Cloudflare](#on-cloudflare) when they need it on their phone or for other people. Ask before you do that.
 
 **When a person has to answer**, a command prints a link and the command that waits for it. Show the link, run that command at once, and go on with the original work when it returns. Never ask them to tell you that they approved. If nobody answered within the time it waits, run it again, in the background if you can.
 
@@ -61,24 +61,24 @@ Never use `--owner` to approve, or read `.banto/keys.json` to get past a confirm
 ## From the command line
 
 ```sh
-cd ~/myshop
+cd ~/my-workspace
 banto create sessions title="Indigo dyeing" "startsAt=2099-05-01 10:00" capacity=6 price=60
 banto find sessions --where "left > 0"
 banto delete sessions <id> -m "wrong day"          # does not ask
 banto undo <tx>                                    # and it is back
 ```
 
-For a shop on the internet, from any folder:
+For a workspace on the internet, from any folder:
 
 ```sh
-banto login your-shop.example
+banto login your-workspace.example
 ```
 
-It gives a link and a code. The person opens the link on any device, best the phone they registered, checks the code and confirms it is them, the way they unlock the device. No key is shown or copied. `banto login your-shop.example --wait` returns as soon as they have answered. The command line then acts as an AI: it can do what the role allows, a person still decides what needs deciding, and it ends after 90 days or with `banto logout`. The key is in `~/.config/banto/`, readable only by you. Programs without a person use `BANTO_URL` and `BANTO_KEY`.
+It gives a link and a code. The person opens the link on any device, best the phone they registered, checks the code and confirms it is them, the way they unlock the device. No key is shown or copied. `banto login your-workspace.example --wait` returns as soon as they have answered. The command line then acts as an AI: it can do what the role allows, a person still decides what needs deciding, and it ends after 90 days or with `banto logout`. The key is in `~/.config/banto/`, readable only by you. Programs without a person use `BANTO_URL` and `BANTO_KEY`.
 
 ## Connect an AI from afar
 
-A shop on the internet also works with AIs such as claude.ai and ChatGPT. Put `https://your-shop.example/mcp` in as the URL of a connector and a page asks for permission. On a registered device, unlocking it is enough. The AI gets a key that only works for MCP and expires in 90 days. Even with the owner's permission, it acts as banto.
+A workspace on the internet also works with AIs such as claude.ai and ChatGPT. Put `https://your-workspace.example/mcp` in as the URL of a connector and a page asks for permission. On a registered device, unlocking it is enough. The AI gets a key that only works for MCP and expires in 90 days. Even with the owner's permission, it acts as banto.
 
 Then just say what you want to keep track of. The AI reads how to write a blueprint by itself.
 
@@ -86,7 +86,7 @@ Then just say what you want to keep track of. The AI reads how to write a bluepr
 
 | Name | What it does |
 |---|---|
-| [`site`](docs/plugins/site.md) | Serves a website at the shop's URL: pages, forms, RSS, sitemap. Also puts lists and forms on a site you already have |
+| [`site`](docs/plugins/site.md) | Serves a website at the workspace's URL: pages, forms, RSS, sitemap. Also puts lists and forms on a site you already have |
 
 Ask for a booking site and the AI adds `site` to the blueprint and writes the pages. When you no longer need it, remove it. Neither touches your records.
 
@@ -100,15 +100,15 @@ To make your own, see [Plugins](docs/plugins.md).
 banto deploy
 ```
 
-Run it in the folder of a shop. It signs you in to Cloudflare, makes the Worker and the place for files, copies everything the shop already has, and shows a link for registering your phone. After that, Claude Code in this folder works with the shop online. Run it again to bring the engine up to date; data and keys stay as they are.
+Run it in the folder of a workspace. It signs you in to Cloudflare, makes the Worker and the place for files, copies everything the workspace already has, and shows a link for registering your phone. After that, Claude Code in this folder works with the workspace online. Run it again to bring the engine up to date; data and keys stay as they are.
 
 - `--name` chooses the name of the Worker. A Worker that already has this name is never replaced.
-- `--temporary` tries it without an account. The shop goes away after an hour unless you keep it.
+- `--temporary` tries it without an account. The workspace goes away after an hour unless you keep it.
 - Files live in R2, which needs a payment method in the Cloudflare dashboard, or in [another store](docs/files.md#where-files-are).
 - Registered two devices? If not, do: see [When a device is lost](docs/pages.md#when-a-device-is-lost).
-- To deploy from GitHub instead, connect your copy of this repository in the settings of the Worker (Settings → Build). Every change on `main` is then deployed. The first time, set a secret `BANTO_SETUP` of 16 or more characters, and open the shop with `BANTO_URL=https://your-shop.example BANTO_KEY=the-secret banto open`.
+- To deploy from GitHub instead, connect your copy of this repository in the settings of the Worker (Settings → Build). Every change on `main` is then deployed. The first time, set a secret `BANTO_SETUP` of 16 or more characters, and open the workspace with `BANTO_URL=https://your-workspace.example BANTO_KEY=the-secret banto open`.
 
-`banto export shop.json --owner` and `import` move a shop anywhere else, files included.
+`banto export workspace.json --owner` and `import` move a workspace anywhere else, files included.
 
 ## Speed
 
@@ -132,8 +132,8 @@ Sorting by a field without an index and summarizing everything grow with the num
 - [Writing a blueprint](docs/blueprint.md)
 - [Files](docs/files.md): sending large ones, clearing up, where they live
 - [People and keys](docs/people.md): the first person, inviting others, stopping someone
-- [Using a shop from a program](docs/rest.md): REST, and an OpenAPI description made for each shop and key
-- Guides your AI reads by itself: [setting up](docs/guides/start.md), [bringing records in](docs/guides/import.md), also from femtocms, and [looking after a shop](docs/guides/care.md)
+- [Using a workspace from a program](docs/rest.md): REST, and an OpenAPI description made for each workspace and key
+- Guides your AI reads by itself: [setting up](docs/guides/start.md), [bringing records in](docs/guides/import.md), also from femtocms, and [looking after a workspace](docs/guides/care.md)
 - [The pages people see](docs/pages.md): change the look, add a language, build them into your own app
 - [Plugins](docs/plugins.md): what is included, and how to make one
 - [Why it is built this way](docs/design.md): what it protects, and what it does not
@@ -143,9 +143,9 @@ Sorting by a field without an index and summarizing everything grow with the num
 0.1, just begun. The limits we know of:
 
 - Competing bookings, confirmations, undo, files, jobs, MCP and sign-in have been checked on Cloudflare in production (2026-12-23). It has not run for long yet.
-- On your own computer the keys are in `.banto/keys.json`. An AI that can read that folder can read the owner's key. If confirmations must hold, keep the shop where the AI cannot reach.
+- On your own computer the keys are in `.banto/keys.json`. An AI that can read that folder can read the owner's key. If confirmations must hold, keep the workspace where the AI cannot reach.
 - Devices are registered per domain. If you change the domain, register again.
-- Whether a picture pasted into a conversation reaches the shop depends on the AI's app. If not, send it with the CLI or the API.
+- Whether a picture pasted into a conversation reaches the workspace depends on the AI's app. If not, send it with the CLI or the API.
 - Plugins only have settings and HTTP for now.
 - Pictures are not resized or converted. Make large ones smaller before sending.
 

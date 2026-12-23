@@ -1,6 +1,6 @@
 import { canonical } from "./blueprint.ts";
 import type { Messages, Voice } from "./messages.ts";
-import type { Shop } from "./shop.ts";
+import type { Workspace } from "./workspace.ts";
 import type { Blueprint, Data } from "./types.ts";
 import { inWords, type Named, namesAt } from "./words.ts";
 
@@ -27,7 +27,7 @@ export interface View {
   /** Fields that only record the current time. Not hidden, but kept out of the way. */
   stamps: Row[];
 }
-export type Slip = ReturnType<Shop["slip"]>;
+export type Slip = ReturnType<Workspace["slip"]>;
 type Def = { label?: string; type?: string; labels?: Record<string, string>; fields?: Record<string, Def> };
 
 /** Characters that change the reading direction could make one value look like another. */
@@ -54,7 +54,7 @@ function value(def: Def | undefined, v: unknown, slip: Slip, speak: Voice): stri
   if (typeof v === "number") return `${v.toLocaleString(locale)}${named("", def).unit}`;
   if (typeof v === "object") return Object.entries(v as Data).map(([n, x]) => value(def?.fields?.[n], x, slip, speak)).join(" / ");
   const text = String(v);
-  if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(text)) return moment(text, slip.shop.timezone, speak);
+  if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(text)) return moment(text, slip.workspace.timezone, speak);
   return safe(def?.labels?.[text] ?? slip.names?.[text] ?? text);
 }
 
@@ -157,7 +157,7 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
   if (c.invited) return [{ title: t(c.added ? "invitedNew" : "invited"), rows: [only("memberName", c.name), only("role", c.role)], note: t("invitedNote") }];
   if (c.issuedKey) return [{ title: t("newKey"), rows: [only("keyFor", c.member)], note: t("newKeyNote") }];
   if (c.revokedKey) return [{ title: t("oldKey"), rows: [only("keyFor", c.member), only("key", c.revokedKey)] }];
-  if (c.scheduled) return [{ title: t("scheduled"), rows: [...((c.scheduled as Data).name ? [only("memberName", (c.scheduled as Data).name)] : []), { label: t("scheduledAt"), before: null, after: moment(String((c.scheduled as Data).at), slip.shop.timezone, speak) }] }];
+  if (c.scheduled) return [{ title: t("scheduled"), rows: [...((c.scheduled as Data).name ? [only("memberName", (c.scheduled as Data).name)] : []), { label: t("scheduledAt"), before: null, after: moment(String((c.scheduled as Data).at), slip.workspace.timezone, speak) }] }];
   if (c.deletedFile) return [{ title: t("fileDeleted"), rows: [only("file", c.size ? `${String(c.name)} (${String(c.size)})` : c.deletedFile), ...(c.stillNamed ? [only("content", t("fileStillNamed", { n: Number(c.stillNamed) }))] : [])], note: t("fileDeletedNote") }];
   if (c.purged) return [{ title: t("purged"), rows: [only("content", c.purged)], note: t("purgedNote") }];
   return [{ title: t("content"), rows: [only("content", JSON.stringify(c))] }];

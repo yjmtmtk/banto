@@ -26,7 +26,7 @@ function tree(source: string) {
   return known;
 }
 
-/** A refused query is drawn as nothing found. Visitors do not see the inside of the shop. */
+/** A refused query is drawn as nothing found. Visitors do not see the inside of the workspace. */
 function quietly<T>(fn: () => T, otherwise: T): T {
   try {
     return fn();
@@ -53,10 +53,10 @@ const address = (route: string, record: Data) =>
   route.split("/").map((s) => (s.startsWith("{") ? encodeURIComponent(String(record[s.slice(1, -1)] ?? "")) : encodeURI(s))).join("/");
 
 /** Where visitors find one record. */
-export function pageOf(shop: Host<Site>, collection: string, id: string): string | null | undefined {
-  const route = Object.entries(shop.config.pages ?? {}).find(([, p]) => p.of === collection)?.[0];
+export function pageOf(workspace: Host<Site>, collection: string, id: string): string | null | undefined {
+  const route = Object.entries(workspace.config.pages ?? {}).find(([, p]) => p.of === collection)?.[0];
   if (!route) return undefined;
-  return quietly(() => address(route, (shop.visit("get", { collection, id }) as { record: Data }).record), null);
+  return quietly(() => address(route, (workspace.visit("get", { collection, id }) as { record: Data }).record), null);
 }
 
 const send = (body: string, type: string, request: Request, status = 200, more: Record<string, string> = {}) => {
@@ -66,8 +66,8 @@ const send = (body: string, type: string, request: Request, status = 200, more: 
   return new Response(request.method === "HEAD" ? null : body, { status, headers });
 };
 
-export function handlePages(shop: Host<Site>, request: Request, url: URL): Response | null {
-  const pages = shop.config.pages ?? {};
+export function handlePages(workspace: Host<Site>, request: Request, url: URL): Response | null {
+  const pages = workspace.config.pages ?? {};
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   if (url.pathname === "/banto.js")
     return new Response(EMBED, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } });
@@ -78,15 +78,15 @@ export function handlePages(shop: Host<Site>, request: Request, url: URL): Respo
   } catch {
     return null;
   }
-  const zone = shop.blueprint.timezone ?? "UTC";
+  const zone = workspace.blueprint.timezone ?? "UTC";
   if (path === "/robots.txt")
     return send(`User-agent: *\nDisallow: /ask/\nDisallow: /join\nDisallow: /oauth/\nDisallow: /api/\nDisallow: /preview/\n\nSitemap: ${url.origin}/sitemap.xml\n`, "text/plain", request);
-  if (path === "/sitemap.xml") return send(sitemap(shop, pages, url.origin), "application/xml", request);
+  if (path === "/sitemap.xml") return send(sitemap(workspace, pages, url.origin), "application/xml", request);
 
   const found = match(pages, path);
   if (!found && path.length > 1 && path.endsWith("/") && match(pages, path.replace(/\/+$/, "")))
     return new Response(null, { status: 301, headers: { Location: `${encodeURI(path.replace(/\/+$/, "").replace(/^\/+/, "/"))}${url.search}` } });
-  if (found?.page.feed) return send(feed(shop, found.page, url.origin, found.route, zone), "application/rss+xml", request);
+  if (found?.page.feed) return send(feed(workspace, found.page, url.origin, found.route, zone), "application/rss+xml", request);
 
   let record: Data | null = null;
   let safe: string[] = [];
@@ -95,28 +95,28 @@ export function handlePages(shop: Host<Site>, request: Request, url: URL): Respo
     const parts = tree([found.page.html, pages["*"]?.html, found.page.title, found.page.description, found.page.image].filter(Boolean).join("\n"));
     const input = { collection: found.page.of, html: true, expand: expands(parts) };
     const got = quietly<{ record?: Data; html?: string[] }>(() => {
-      if (field === "id") return shop.visit("get", { ...input, id: value }) as { record: Data; html: string[] };
-      const many = shop.visit("find", { ...input, where: `${field} == '${value.replace(/[\\']/g, "\\$&")}'`, limit: 1 }) as { records: Data[]; html: string[] };
+      if (field === "id") return workspace.visit("get", { ...input, id: value }) as { record: Data; html: string[] };
+      const many = workspace.visit("find", { ...input, where: `${field} == '${value.replace(/[\\']/g, "\\$&")}'`, limit: 1 }) as { records: Data[]; html: string[] };
       return { ...(many.records[0] ? { record: many.records[0] } : {}), html: many.html };
     }, {});
     record = got.record ?? null;
     safe = got.html ?? [];
   }
-  if (found && (record || !found.param)) return send(draw(shop, pages, found.route, found.page, record, safe, url, zone), "text/html", request);
+  if (found && (record || !found.param)) return send(draw(workspace, pages, found.route, found.page, record, safe, url, zone), "text/html", request);
   const lost: Page = pages["/404"] ?? (languageOf(Object.values(pages).map((p) => p.html).join("")) === "ja"
     ? { title: "見つかりません", html: "<h1>見つかりません</h1><p>このページは、ないか、なくなりました。</p>" }
     : { title: "Not found", html: "<h1>Not found</h1><p>This page does not exist, or it is gone.</p>" });
-  return send(draw(shop, pages, "/404", { ...lost, noindex: true }, null, [], url, zone), "text/html", request, 404, { "Cache-Control": "no-store" });
+  return send(draw(workspace, pages, "/404", { ...lost, noindex: true }, null, [], url, zone), "text/html", request, 404, { "Cache-Control": "no-store" });
 }
 
 /** The language of a page that does not say so with <html lang>. */
 const languageOf = (text: string) => (/[\u3041-\u30ff]/.test(text) ? "ja" : "en");
 
-function draw(shop: Host<Site>, pages: Record<string, Page>, route: string, page: Page, record: Data | null, safe: string[], url: URL, zone: string): string {
+function draw(workspace: Host<Site>, pages: Record<string, Page>, route: string, page: Page, record: Data | null, safe: string[], url: URL, zone: string): string {
   const layout = pages["*"]?.html;
   const source = layout ? layout.replace("{content}", () => page.html ?? "") : (page.html ?? "");
   const nodes = tree(source);
-  const lang = /<html[^>]*\slang=["']?([\w-]+)/i.exec(source)?.[1] ?? languageOf(source + shop.blueprint.name);
+  const lang = /<html[^>]*\slang=["']?([\w-]+)/i.exec(source)?.[1] ?? languageOf(source + workspace.blueprint.name);
   let left = LISTS_MAX;
   const context: Context = {
     record, safe, zone, lang,
@@ -126,15 +126,15 @@ function draw(shop: Host<Site>, pages: Record<string, Page>, route: string, page
       const input = { collection, html: true, expand };
       return quietly(() => {
         if (id !== undefined) {
-          const one = shop.visit("get", { ...input, id }) as { record: Data; html: string[] };
+          const one = workspace.visit("get", { ...input, id }) as { record: Data; html: string[] };
           return { records: [one.record], html: one.html };
         }
-        const many = shop.visit("find", { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}) }) as { records: Data[]; html: string[] };
+        const many = workspace.visit("find", { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}) }) as { records: Data[]; html: string[] };
         return { records: many.records, html: many.html };
       }, { records: [], html: [] });
     },
   };
-  const name = shop.blueprint.name;
+  const name = workspace.blueprint.name;
   const put = (text: string | undefined) => (text ? fill(text, context) : "").trim();
   const title = put(page.title) || name;
   const description = excerpt(put(page.description), 160);
@@ -164,7 +164,7 @@ function draw(shop: Host<Site>, pages: Record<string, Page>, route: string, page
   return end < 0 ? withHead + script : withHead.slice(0, end) + script + withHead.slice(end);
 }
 
-function sitemap(shop: Host<Site>, pages: Record<string, Page>, origin: string) {
+function sitemap(workspace: Host<Site>, pages: Record<string, Page>, origin: string) {
   const urls: string[] = [];
   const add = (path: string, record?: Data) =>
     urls.push(`<url><loc>${escape(origin + path)}</loc>${typeof record?.updatedAt === "string" ? `<lastmod>${record.updatedAt}</lastmod>` : ""}</url>`);
@@ -174,7 +174,7 @@ function sitemap(shop: Host<Site>, pages: Record<string, Page>, origin: string) 
     else
       quietly(() => {
         for (let cursor: string | null | undefined; cursor !== null && urls.length < SITEMAP_MAX; ) {
-          const got = shop.visit("find", { collection: page.of, limit: 500, ...(cursor ? { cursor } : {}) }) as { records: Data[]; next: string | null };
+          const got = workspace.visit("find", { collection: page.of, limit: 500, ...(cursor ? { cursor } : {}) }) as { records: Data[]; next: string | null };
           got.records.forEach((r) => add(address(route, r), r));
           cursor = got.next;
         }
@@ -183,11 +183,11 @@ function sitemap(shop: Host<Site>, pages: Record<string, Page>, origin: string) 
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
 }
 
-function feed(shop: Host<Site>, page: Page, origin: string, route: string, zone: string) {
+function feed(workspace: Host<Site>, page: Page, origin: string, route: string, zone: string) {
   const { feed: collection, link, body, date = "createdAt", title } = page;
-  const name = shop.blueprint.name;
+  const name = workspace.blueprint.name;
   const field = page.item ?? "title";
-  const got = quietly(() => shop.visit("find", { collection, html: true, limit: 30, sort: `-${date}` }) as { records: Data[]; html: string[] }, { records: [], html: [] });
+  const got = quietly(() => workspace.visit("find", { collection, html: true, limit: 30, sort: `-${date}` }) as { records: Data[]; html: string[] }, { records: [], html: [] });
   const clean = (text: string) => escape(text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ""));
   const items = got.records.map((r) => {
     const at = r[date];
@@ -202,6 +202,6 @@ function feed(shop: Host<Site>, page: Page, origin: string, route: string, zone:
     ].join("");
   });
   return `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
-<title>${clean(title ?? name)}</title><link>${escape(origin)}/</link><description>${clean(page.description ?? shop.blueprint.description ?? name)}</description><atom:link href="${escape(origin + encodeURI(route))}" rel="self" type="application/rss+xml"/>
+<title>${clean(title ?? name)}</title><link>${escape(origin)}/</link><description>${clean(page.description ?? workspace.blueprint.description ?? name)}</description><atom:link href="${escape(origin + encodeURI(route))}" rel="self" type="application/rss+xml"/>
 ${items.join("\n")}\n</channel></rss>\n`;
 }

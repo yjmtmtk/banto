@@ -1,6 +1,6 @@
 /**
  * Draws HTML with the same marks as web/banto.js, on the server.
- * Values go in only as text or attribute values. Only fields the shop made from Markdown go in as HTML.
+ * Values go in only as text or attribute values. Only fields the workspace made from Markdown go in as HTML.
  */
 import type { Data } from "../../types.ts";
 

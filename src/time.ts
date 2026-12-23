@@ -38,7 +38,7 @@ export function isDate(value: string): boolean {
 
 /**
  * Turns a time into ISO 8601 in UTC, so that text order is time order.
- * Without an offset it is read as local time in the shop's time zone.
+ * Without an offset it is read as local time in the workspace's time zone.
  */
 export function normalizeDateTime(value: string, zone: string): string | null {
   const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2}(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(

@@ -14,7 +14,7 @@ export type ErrorCode = keyof typeof STATUS;
 
 /**
  * The one error shape every entrance returns. code is for machines, message for people, hint says what to do next.
- * refused means a rule of the shop says no, so trying again will not help. conflict means it changed after it was read.
+ * refused means a rule of the workspace says no, so trying again will not help. conflict means it changed after it was read.
  */
 export class BantoError extends Error {
   readonly code: ErrorCode;

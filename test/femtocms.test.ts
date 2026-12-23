@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { openLocal } from "../src/node.ts";
 import { call } from "../src/ops.ts";
-import { PUBLIC } from "../src/shop.ts";
+import { PUBLIC } from "../src/workspace.ts";
 import type { Data } from "../src/types.ts";
 import { owner, refuses } from "./helpers.ts";
 
@@ -41,27 +41,27 @@ test("a site from femtocms moves in: shape, entries, files, references, and who 
       media: [{ id: "m_aaaaaaaaaaaa", filename: "sea.png", mimeType: "image/png", size: 3, private: false, url: "https://old.example/media/m_aaaaaaaaaaaa/sea.png" }],
       users: [{ name: "Owner" }, { name: "Ken" }], keys: [],
     }));
-    const shop = join(folder, "new");
+    const workspace = join(folder, "new");
     const banto = (...args: string[]) => execFileSync(process.execPath, [cli, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    banto("init", shop);
-    const out = JSON.parse(banto("import", join(folder, "old"), "--owner", "--dir", shop));
+    banto("init", workspace);
+    const out = JSON.parse(banto("import", join(folder, "old"), "--owner", "--dir", workspace));
     assert.deepEqual([out.collections, out.records, out.files], [4, 6, 1]);
     assert.ok(out.notes.some((n: string) => n.includes("/blog/{slug}")) && out.notes.some((n: string) => n.includes("Ken")));
 
-    const local = openLocal(shop);
-    const all = (collection: string, who = owner) => call(local.shop, who, "find", { collection, sort: "addedAt" }) as { records: any[] };
+    const local = openLocal(workspace);
+    const all = (collection: string, who = owner) => call(local.workspace, who, "find", { collection, sort: "addedAt" }) as { records: any[] };
     const [one, two] = all("blog_posts").records;
     assert.match(one.body, new RegExp(`^!\\[sea\\]\\(/files/${one.photo}\\) and /media/m_z`));
     const [aya] = all("people").records;
     assert.deepEqual([one.author, one.rows[0].who, one.related, two.related, one.state_, one.addedAt], [aya.id, aya.id, [two.id], [one.id], "kept", "2025-01-01T00:00:00.000Z"]);
-    assert.deepEqual((call(local.shop, PUBLIC, "find", { collection: "blog_posts" }) as any).records.map((r: any) => r.title), ["One"], "drafts stay hidden");
-    assert.ok(local.shop.canOpen(PUBLIC, one.photo));
-    refuses("not_found", () => call(local.shop, PUBLIC, "find", { collection: "people" }));
+    assert.deepEqual((call(local.workspace, PUBLIC, "find", { collection: "blog_posts" }) as any).records.map((r: any) => r.title), ["One"], "drafts stay hidden");
+    assert.ok(local.workspace.canOpen(PUBLIC, one.photo));
+    refuses("not_found", () => call(local.workspace, PUBLIC, "find", { collection: "people" }));
     const [boat] = all("events").records;
     assert.equal(boat.seats_count, 2);
-    refuses("refused", () => call(local.shop, owner, "create", { collection: "seats", data: { event: boat.id, count: -3 } }));
+    refuses("refused", () => call(local.workspace, owner, "create", { collection: "seats", data: { event: boat.id, count: -3 } }));
     local.close();
-    assert.throws(() => banto("import", join(folder, "old"), "--owner", "--dir", shop), /already has/);
+    assert.throws(() => banto("import", join(folder, "old"), "--owner", "--dir", workspace), /already has/);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

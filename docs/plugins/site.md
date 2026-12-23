@@ -1,10 +1,10 @@
 # Plugin: site
 
-Serves the pages in `plugins.site.pages` of the blueprint at the shop's URL. The HTML is drawn on the server, so search engines and link previews see it.
+Serves the pages in `plugins.site.pages` of the blueprint at the workspace's URL. The HTML is drawn on the server, so search engines and link previews see it.
 
 ```json
 "plugins": { "site": { "pages": {
-"*": { "html": "<style>…</style><header>Shop name</header><main>{content}</main>" },
+"*": { "html": "<style>…</style><header>Site name</header><main>{content}</main>" },
 "/": { "title": "News", "html": "<h1>News</h1><ul data-banto='news' data-limit='20'><template><li><time>{publishAt|date}</time> <a href='/news/{id}'>{title}</a></li></template><li data-empty>Nothing yet</li></ul>" },
 "/news/{id}": { "of": "news", "title": "{title}", "description": "{body|excerpt}", "image": "{image|file}",
   "html": "<h1>{title}</h1><img data-if='image' src='{image|file}' alt=''><div data-html='body'></div>" },
@@ -22,7 +22,7 @@ Serves the pages in `plugins.site.pages` of the blueprint at the shop's URL. The
 - A form is `data-banto-run="action"` or `data-banto-create="collection"`. The outcome appears in the element with `data-message`.
 - Link previews (OGP), canonical, `/sitemap.xml` and `/robots.txt` come by themselves. Keep a page out with `"noindex": true`. `/404` is the page for what is not found.
 - Send pictures with `upload` (a form takes files too: `<input type="file" name="photo">`, if `public` has `upload`) and use `/files/<id>`. Visitors only see files used in pages or in published text.
-- Scripts on pages run isolated from the shop. `localStorage` and cookies do not work.
+- Scripts on pages run isolated from the workspace. `localStorage` and cookies do not work.
 - To change one page, read just that one: `blueprint` with `path: "plugins.site.pages./news"`. A page with `"ask": true` asks a person the next time it changes.
 
 ## On a site you already have
@@ -40,7 +40,7 @@ Any HTML, anywhere, can load `banto.js` and use the same lists and forms. `"plug
   <button>Book</button> <p data-message></p>
 </form>
 
-<script src="https://your-shop.example/banto.js" defer></script>
+<script src="https://your-workspace.example/banto.js" defer></script>
 ```
 
 Before it goes live, pass the HTML to `check` (or `banto check @page.html`). It names collections, fields and conditions that do not exist, what visitors may not see, and forms that would be refused.

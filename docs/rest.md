@@ -1,15 +1,15 @@
-# Using a shop from a program
+# Using a workspace from a program
 
 Every operation is `POST /api/<name>` with JSON in and JSON out. The actions of the blueprint are operations too: an action `book` is `POST /api/book`.
 
 ```sh
-curl -X POST "$SHOP/api/find" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+curl -X POST "$WORKSPACE/api/find" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{ "collection": "news", "where": "category == '\''event'\''", "sort": "-publishedAt", "limit": 10 }'
 ```
 
 ```js
 const banto = async (name, input = {}) => {
-  const response = await fetch(`${SHOP}/api/${name}`, {
+  const response = await fetch(`${WORKSPACE}/api/${name}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(KEY ? { Authorization: `Bearer ${KEY}` } : {}) },
     body: JSON.stringify(input),
@@ -21,8 +21,8 @@ const banto = async (name, input = {}) => {
 const { records, next } = await banto("find", { collection: "news" });
 ```
 
-- **What there is.** `GET /api/openapi` describes this shop for the key you send, in OpenAPI 3.1: only the collections, fields and actions that key may use. Make a client or types from it. It changes with the blueprint. `GET /api/describe` says the same in short.
-- **Keys.** Ask the AI of the shop for a member of kind `agent` with a role of its own, and a key for it. The owner approves and sees the key once. Keep it on a server, never in a page. What the role `public` may do needs no key and works from any website.
+- **What there is.** `GET /api/openapi` describes this workspace for the key you send, in OpenAPI 3.1: only the collections, fields and actions that key may use. Make a client or types from it. It changes with the blueprint. `GET /api/describe` says the same in short.
+- **Keys.** Ask the AI of the workspace for a member of kind `agent` with a role of its own, and a key for it. The owner approves and sees the key once. Keep it on a server, never in a page. What the role `public` may do needs no key and works from any website.
 - **Reading.** `find` takes `where` `search` `sort` `limit` `expand` `html`. For the next page send the same with `cursor` set to `next`, until it is `null`. `get` takes one `id`. `summarize` counts and adds up. With `expand`, a reference comes back as a record instead of an id. Reading also works with GET: `/api/find?collection=news&limit=10`.
 - **Writing.** `create` takes `data`, or up to 500 `records`. `update` takes `id` and `data`, or `records` of `{ id, data }`. A call happens completely or not at all. `"preview": true` shows the outcome without changing anything.
 - **Sending again.** After a timeout, send the same call with the same `requestId`. It never runs twice.
@@ -38,7 +38,7 @@ const { records, next } = await banto("find", { collection: "news" });
 | 422 | `invalid` | The input is wrong. `details` names each field |
 | 401, 403 | `unauthorized`, `forbidden` | The key or its role does not allow it |
 | 404 | `not_found` | Not there, or not for you |
-| 409 | `refused` | A rule of the shop says no. Trying again does not help. Show `message` to the person |
+| 409 | `refused` | A rule of the workspace says no. Trying again does not help. Show `message` to the person |
 | 409 | `conflict` | It changed after you read it |
 | 429 | `too_many` | `hint` says in how many seconds to try again |
 | 500 and others | `internal` | Try again with the same `requestId`, waiting longer each time |
@@ -47,4 +47,4 @@ const { records, next } = await banto("find", { collection: "news" });
 
 ## Hearing about changes
 
-A hook in the blueprint sends a POST after something happened (see [hooks](blueprint.md#hooks-telling-the-outside)). Check that it is from the shop: `Banto-Signature: t=<time>,v1=<sign>`, where `sign` is the HMAC-SHA256 in hex of `<time>.<body>`. The secret for it is what `banto hook_secret <hook> --owner` shows. Refuse a `<time>` in seconds that is more than five minutes old. The same message can come twice, so remember `Banto-Message`.
+A hook in the blueprint sends a POST after something happened (see [hooks](blueprint.md#hooks-telling-the-outside)). Check that it is from the workspace: `Banto-Signature: t=<time>,v1=<sign>`, where `sign` is the HMAC-SHA256 in hex of `<time>.<body>`. The secret for it is what `banto hook_secret <hook> --owner` shows. Refuse a `<time>` in seconds that is more than five minutes old. The same message can come twice, so remember `Banto-Message`.

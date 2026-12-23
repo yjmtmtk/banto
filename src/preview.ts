@@ -7,12 +7,12 @@ import { call, linked } from "./ops.ts";
 import { PAGES } from "./pages.ts";
 import { escape, page } from "./person.ts";
 import { active, apart } from "./plugin.ts";
-import type { Look } from "./shop.ts";
+import type { Look } from "./workspace.ts";
 import type { Actor, Data } from "./types.ts";
 import { moment, type Row, type Slip, view } from "./view.ts";
 
 /**
- * The shop as it will be, for whoever has the link: prepared changes done, at the planned time, seen by a visitor.
+ * The workspace as it will be, for whoever has the link: prepared changes done, at the planned time, seen by a visitor.
  * Every request does the changes, answers, and takes them back. So lists, sums, search and forms are all as they will be,
  * and nothing that happens here stays.
  */
@@ -22,24 +22,24 @@ const PRIVATE = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex
 export async function handlePreview(request: Request, url: URL, backend: Backend, visitor: Actor, read: () => Promise<unknown>, json: (body: unknown, status?: number) => Response): Promise<Response | null> {
   const [, token, rest] = PATH.exec(url.pathname) ?? [];
   if (!token) return null;
-  const { shop, pages = PAGES } = backend;
+  const { workspace, pages = PAGES } = backend;
   const speak = voice(visitor.lang, pages.languages);
   const api = /^\/api\/([a-z][a-z0-9_]*)$/.exec(rest ?? "")?.[1];
   try {
     if (api) {
       if (request.method !== "POST") return fail("invalid", "Use POST here");
       const input = await read();
-      const look = shop.look(token);
-      return json(shop.inside(look, () => linked(call(shop, visitor, api, input) as Data, url.origin)));
+      const look = workspace.look(token);
+      return json(workspace.inside(look, () => linked(call(workspace, visitor, api, input) as Data, url.origin)));
     }
     if (request.method !== "GET" && request.method !== "HEAD") return fail("refused", speak.t("previewOnly"));
-    const look = shop.look(token);
-    if (look.list) return changes(shop.comparison(look) as unknown as Slip, look, speak, pages);
+    const look = workspace.look(token);
+    if (look.list) return changes(workspace.comparison(look) as unknown as Slip, look, speak, pages);
     const file = /^\/files\/(?:([\w-]+)|([a-z][a-z0-9_]*)\/([\w-]+)\/([A-Za-z]\w*))$/.exec(rest ?? "");
     if (file) {
-      const info = shop.inside(look, () => (file[1] ? shop.file(visitor, file[1]) : shop.fileAt(visitor, file[2]!, file[3]!, file[4]!)));
+      const info = workspace.inside(look, () => (file[1] ? workspace.file(visitor, file[1]) : workspace.fileAt(visitor, file[2]!, file[3]!, file[4]!)));
       // Whether they may see it is decided. The content goes out the usual way, ranges included.
-      const to = new URL(shop.fileLink(look.actor, info.id).path, url.origin);
+      const to = new URL(workspace.fileLink(look.actor, info.id).path, url.origin);
       return await handleFiles(request, to, backend, visitor, read, json, true);
     }
     const answer = await visit(request, new URL(`${rest ?? "/"}${url.search}`, url.origin), backend, visitor, look);
@@ -57,12 +57,12 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
   }
 }
 
-async function visit(request: Request, url: URL, { shop }: Backend, visitor: Actor, look: Look): Promise<Response | null> {
-  for (const { plugin, config } of active(shop.plugins, shop.blueprint)) {
+async function visit(request: Request, url: URL, { workspace }: Backend, visitor: Actor, look: Look): Promise<Response | null> {
+  for (const { plugin, config } of active(workspace.plugins, workspace.blueprint)) {
     // What a plugin reads before it first waits is read in one go. Anything later does the changes again.
     let together = true;
-    const ask = (op: string, input: Data) => call(shop, visitor, op, input) as Data;
-    const answer = shop.inside(look, () => plugin.fetch?.({ config, blueprint: shop.blueprint, visit: (op, input) => (together ? ask(op, input) : shop.inside(look, () => ask(op, input))) }, request, url));
+    const ask = (op: string, input: Data) => call(workspace, visitor, op, input) as Data;
+    const answer = workspace.inside(look, () => plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => (together ? ask(op, input) : workspace.inside(look, () => ask(op, input))) }, request, url));
     together = false;
     const done = await answer;
     if (done) return done;
@@ -70,7 +70,7 @@ async function visit(request: Request, url: URL, { shop }: Backend, visitor: Act
   return null;
 }
 
-/** Keeps the person inside the preview: addresses of the shop get the link in front, and a line says what this is. */
+/** Keeps the person inside the preview: addresses of the workspace get the link in front, and a line says what this is. */
 async function inPreview(answer: Response, base: string, origin: string, speak: Voice): Promise<Response> {
   const headers = new Headers(answer.headers);
   for (const [name, value] of Object.entries(PRIVATE)) headers.set(name, value);
@@ -101,7 +101,7 @@ function changes(slip: Slip & { name?: string | null; releaseAt?: string | null 
   };
   const { sections, stamps } = view(slip, speak);
   return page(slip.name ?? t("previewTitle"),
-    `<p class="shop">${escape(slip.shop.name)}</p><h1>${escape(slip.name ?? t("previewTitle"))}</h1><p class="sub">${escape(slip.releaseAt ? t("previewPlanned", { time: moment(slip.releaseAt, slip.shop.timezone, speak) }) : t("previewNotYet"))}</p>` +
+    `<p class="workspace">${escape(slip.workspace.name)}</p><h1>${escape(slip.name ?? t("previewTitle"))}</h1><p class="sub">${escape(slip.releaseAt ? t("previewPlanned", { time: moment(slip.releaseAt, slip.workspace.timezone, speak) }) : t("previewNotYet"))}</p>` +
     sections.map((s) => `<section>${s.title ? `<h2>${escape(s.title)}</h2>` : ""}<dl>${s.rows.map(line).join("")}</dl></section>`).join("") +
     (stamps.length ? `<p class="stamps">${escape(t("stamps", { fields: stamps.map((r) => r.label).join(t("comma")) }))}</p>` : ""),
     { speak, pages });

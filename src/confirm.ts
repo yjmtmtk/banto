@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { canonical } from "./blueprint.ts";
 import { newSecret } from "./ids.ts";
 import type { Voice } from "./messages.ts";
-import type { Shop } from "./shop.ts";
+import type { Workspace } from "./workspace.ts";
 import { type Row, view } from "./view.ts";
 
 /**
@@ -21,7 +21,7 @@ const clean = (v: unknown) => String(v).replace(/[\p{C}\p{Z}\s]+/gu, " ").replac
 const heading = (v: string) => v.replace(/[\p{C}\p{Z}\s]+/gu, " ").trim();
 
 /** The question shown inside a conversation, or null when it is too long to read there or part of it is hidden. */
-export function question(slip: ReturnType<Shop["slip"]>, speak: Voice): string | null {
+export function question(slip: ReturnType<Workspace["slip"]>, speak: Voice): string | null {
   if (slip.hidden || !slip.changes) return null;
   const { t } = speak;
   const stop = speak.lang === "ja" ? "。" : ". ";
@@ -46,17 +46,17 @@ export function question(slip: ReturnType<Shop["slip"]>, speak: Voice): string |
 
 export type Mode = "form" | "url";
 /** Ties an answer to one request, one connection and one call. If any differs, it does not count. */
-const seal = (shop: Shop, parts: string[], call: unknown) =>
-  createHmac("sha256", shop.hookSecret).update(`confirm:${parts.join(":")}:${canonical(call)}`).digest("base64url");
+const seal = (workspace: Workspace, parts: string[], call: unknown) =>
+  createHmac("sha256", workspace.hookSecret).update(`confirm:${parts.join(":")}:${canonical(call)}`).digest("base64url");
 
-export function issue(shop: Shop, ask: string, mode: Mode, connection: string, call: unknown): string {
+export function issue(workspace: Workspace, ask: string, mode: Mode, connection: string, call: unknown): string {
   const parts = [ask, mode, String(Date.now()), newSecret("n")];
-  return [...parts, seal(shop, [...parts, connection], call)].join(".");
+  return [...parts, seal(workspace, [...parts, connection], call)].join(".");
 }
 
-export function redeem(shop: Shop, state: unknown, connection: string, call: unknown): { ask: string; mode: Mode; fast: boolean; expired: boolean } | null {
+export function redeem(workspace: Workspace, state: unknown, connection: string, call: unknown): { ask: string; mode: Mode; fast: boolean; expired: boolean } | null {
   const [ask = "", mode = "", at = "", nonce = "", sign = ""] = String(state).split(".");
-  const [right, given] = [Buffer.from(seal(shop, [ask, mode, at, nonce, connection], call)), Buffer.from(sign)];
+  const [right, given] = [Buffer.from(seal(workspace, [ask, mode, at, nonce, connection], call)), Buffer.from(sign)];
   if (right.length !== given.length || !timingSafeEqual(right, given)) return null;
   const age = Date.now() - Number(at);
   return { ask, mode: mode as Mode, fast: age < TOO_FAST_MS, expired: age > LIVE_MS };
