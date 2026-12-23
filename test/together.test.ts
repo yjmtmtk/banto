@@ -75,7 +75,7 @@ test("taken work: other AIs wait, people do not, and it ends by itself", () => {
   // Only one of them has it, and only when told may the other take it over.
   refuses("conflict", () => s.do(claude, "note", { ...at, take: "10m" }));
   s.do(claude, "note", { ...at, take: "10m", over: true });
-  refuses("conflict", () => s.do(codex, "update", change));
+  refuses("conflict", () => s.do(codex, "update", { ...at, data: { capacity: 8 } }));
   s.do(claude, "note", { ...at, take: "0m" });
   s.do(codex, "update", change);
 });

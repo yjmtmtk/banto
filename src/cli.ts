@@ -102,7 +102,11 @@ function parseArgs(argv: string[]): Parsed {
       const name = arg === "-m" ? "reason" : arg === "-h" ? "help" : long![1]!;
       if (long?.[2] !== undefined) out.flags[name] = long[2];
       // asks takes a number of seconds here, login takes nothing.
-      else if (SWITCHES.has(name) || (name === "wait" && !/^\d+$/.test(argv[i + 1] ?? ""))) out.flags[name] = true;
+      else if (SWITCHES.has(name) || (name === "wait" && !/^\d+$/.test(argv[i + 1] ?? ""))) {
+        // --hooks true is how some write it. false is as if it were not there.
+        const said = /^(true|false)$/.test(argv[i + 1] ?? "") ? argv[++i] : "true";
+        if (said === "true") out.flags[name] = true;
+      }
       else if (argv[i + 1] === undefined) fail("invalid", `${arg} needs a value`);
       else out.flags[name] = argv[++i]!;
       continue;
@@ -626,6 +630,11 @@ Ctrl+C stops it`);
       // Nobody could answer yet. One link does both: register this computer, then decide. It takes the place of the usual one.
       const { url } = await api(workspace.owner!, "invite", { member: "owner" }) as { url: string };
       const asked = result.asked as Data;
+      if (name === "invite" && input.member === "owner") {
+        // The link that would register a device to approve the invitation is already the invitation.
+        await api(workspace.request, "withdraw", { id: asked.id });
+        return print({ url, member: "owner", message: "No device is registered yet. This link registers the first one. It works once, within 3 days." });
+      }
       asked.url = url.replace("/join#", `/join?next=/ask/${String(asked.id)}#`);
     }
     print(typeof result.guide === "string" ? result.guide : result);

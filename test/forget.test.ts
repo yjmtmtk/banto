@@ -20,6 +20,7 @@ test("a purge leaves the words of a record nowhere", async () => {
     actions: {
       careful: { on: "people", input: { words: { type: "text" } }, ask: true, steps: [{ set: { memo: "=input.words" } }] },
       add: { input: { words: { type: "text" } }, ask: "input.words != 'free'", steps: [{ create: "people", set: { name: "=input.words" }, as: "made" }] },
+      same: { on: "people", ask: true, steps: [{ set: { memo: "=target.memo" } }] },
       tells: { on: "people", steps: [{ set: { state: "told" } }, { tell: "owner", title: "=name", text: "=memo" }] },
       came: { input: { who: { type: "text" } }, steps: [{ create: "people", set: { name: "=input.who" } }] },
       late: { on: "people", input: { who: { type: "text" } }, require: [{ check: "name == 'nobody'", message: "No" }], steps: [{ set: { name: "=input.who" } }] },
@@ -58,6 +59,7 @@ test("a purge leaves the words of a record nowhere", async () => {
   // Written, sent again with a mark, changed, told, noted, and with a file whose name says it.
   const first = keep(s.do(banto, "create", { collection: "people", requestId: "r1", reason: `${WORD} came by`, data: { name: `${WORD} One`, code: `${WORD}-1`, memo: `${WORD} says hello`, tags: ["a"], doc: file("file_one", `${WORD}.pdf`, "x") } }).record.id);
   s.do(banto, "tells", { id: first });
+  s.do(banto, "same", { id: first, reason: `Look at ${WORD}` });
   s.do(banto, "note", { collection: "people", id: first, text: `Call ${WORD}` });
   s.do(banto, "update", { collection: "people", id: first, data: { name: `${WORD} Two` }, requestId: "r2" });
   // A message that went out, one that did not get through, and one that waits.

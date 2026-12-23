@@ -12,8 +12,8 @@
 (() => {
   "use strict";
   const words = /^ja\b/i.test(document.documentElement.lang || navigator.language)
-    ? ["送信しています…", "受け付けました。", "送信できませんでした。もう一度お試しください。"]
-    : ["Sending…", "Received. Thank you.", "It could not be sent. Please try again."];
+    ? ["送信しています…", "受け付けました。", "送信できませんでした。もう一度お試しください。", "受け取りました。担当者が確認してから決まります。"]
+    : ["Sending…", "Received. Thank you.", "It could not be sent. Please try again.", "Received. It is settled once someone here has confirmed it."];
   // In a preview the script comes from under the link, and so does the data.
   const base = document.currentScript.src.replace(/\/banto\.js([?#].*)?$/, "");
   const at = (record, path) => path.split(".").reduce((v, k) => (v == null ? v : v[k]), record);
@@ -136,7 +136,9 @@
         const result = await call(input[0], { ...input[1], requestId: request });
         // Pressing again after a lost connection does not send twice. Once it has arrived, the next is a new one.
         request = crypto.randomUUID();
-        say(el.dataset.done || words[1], "done");
+        // Where a person has to agree first, nothing has happened yet.
+        if (result.asked) say(el.dataset.asked || words[3], "asked");
+        else say(el.dataset.done || words[1], "done");
         el.reset();
         // What an action answers, such as the state of a repair.
         el.querySelectorAll("[data-answer]").forEach((n) => (n.textContent = show(at(result.answer || {}, n.dataset.answer))));

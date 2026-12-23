@@ -374,3 +374,23 @@ test("a trial does not refuse a row for what comes far above it in the file", as
   assert.match(JSON.stringify([bad, bad.message]), /Not enough stock/);
   assert.equal(s.do(owner, "summarize", { collection: "moves" }).rows[0].count, 300);
 });
+
+test("taking back an import asks what taking back each of its records would ask", async () => {
+  const n = { n: { type: "number" }, closed: { type: "boolean", default: true } };
+  const s = setup({ collections: { a: { fields: n, ask: { delete: "before.closed and before.n > 1" } } }, roles: {} });
+  const imported = async (...numbers: number[]) => (await s.go(banto, "import_csv", { file: s.file(["n", ...numbers].join("\n")), collection: "a" })).tx as string;
+  assert.equal((await s.go(banto, "undo", { tx: await imported(0, 1) })).asked, undefined, "the condition meets none of them");
+  assert.equal(s.count("a"), 0);
+  const tx = await imported(1, 2, 3);
+  assert.equal((await s.go(banto, "undo", { tx, preview: true })).needsApproval.length, 1);
+  const { asked } = await s.go(banto, "undo", { tx });
+  await runImports(s.workspace, 0);
+  assert.equal(s.count("a"), 3, "nothing happens before the answer");
+  s.do(owner, "decide", { id: asked.id, approve: true });
+  while (s.count("a")) await runImports(s.workspace, 0);
+  // Of a long one every record is not tried first. It asks where a confirmation could apply.
+  const long = await imported(...Array.from({ length: 501 }, () => 0));
+  assert.ok((await s.go(banto, "undo", { tx: long })).asked);
+  assert.equal((await s.go(owner, "undo", { tx: long })).asked, undefined);
+  assert.equal(s.count("a"), 0);
+});

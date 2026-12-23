@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { callAndWait } from "../src/ops.ts";
 import type { Blobs } from "../src/store.ts";
-import type { Data } from "../src/types.ts";
-import { banto, open, owner, refuses } from "./helpers.ts";
+import type { Actor, Data } from "../src/types.ts";
+import { as, banto, open, owner, refuses } from "./helpers.ts";
 
 /** A change is one per record, however many steps wrote it. Whatever tells of it goes by that. */
 const shop = {
@@ -240,4 +240,46 @@ test("what AIs kept writing works: not in, and sort in a step that looks up", ()
   assert.deepEqual(prices("price > 1 and price not in [2] or price == 1"), [1, 3]);
   assert.deepEqual(prices("not price in [1]"), [2, 3]);
   refuses("invalid", () => prices("price not 3"));
+});
+
+test("a visitor hears the message written for them, and nothing of the conditions behind it", () => {
+  const t = open({ name: "x", collections: { s: { fields: { token: { type: "text" }, n: { type: "number", default: 1 }, limit: { type: "number", default: 5 } }, rules: [{ check: "n < limit * 2", message: "Too much" }] } },
+    actions: {
+      look: { input: { t: { type: "text" } }, steps: [{ find: "s", where: "token == input.t and limit > 3", as: "q", message: "Not known" }], answer: { n: "=q.n" } },
+      bump: { on: "s", require: [{ check: "target.n < target.limit", message: "Full" }], steps: [{ set: { n: "=target.n + 5" } }] },
+      over: { on: "s", steps: [{ set: { n: 99 } }] }, held: { on: "s", ask: "target.limit > 2", steps: [{ set: { n: 2 } }] },
+    }, roles: { public: { run: { look: true, bump: true, over: true, held: true } } } });
+  const visitor: Actor = { id: "public", name: "visitor", role: "public", kind: "public" };
+  const id = t.do(owner, "create", { collection: "s", data: { token: "abc" } }).record.id;
+  const heard = [refuses("refused", () => t.do(visitor, "look", { t: "x" }), /Not known/), refuses("refused", () => t.do(visitor, "over", { id }), /Too much/)].map((e) => e.toJSON());
+  t.do(visitor, "bump", { id });
+  heard.push(refuses("refused", () => t.do(visitor, "bump", { id }), /Full/).toJSON());
+  const held = t.do(visitor, "held", { id });
+  assert.deepEqual(Object.keys(held.asked), ["id"], "it waits, and the condition is not told");
+  assert.doesNotMatch(JSON.stringify([heard, held]), /limit|token|target/);
+  assert.match(refuses("refused", () => t.do(owner, "bump", { id })).hint!, /target\.limit/, "whoever builds the workspace still hears it");
+});
+
+test("a preview shows what a record read through a reference does to the ones that read it", () => {
+  const t = open({ name: "x", collections: { r: { fields: { v: { type: "number" }, prev: { type: "ref", to: "r" }, used: { type: "formula", expr: "v - prev.v" } } } } });
+  const make = (data: Data) => t.do(owner, "create", { collection: "r", data }).record.id;
+  const first = make({ v: 10 });
+  const next = make({ v: 25, prev: first });
+  assert.deepEqual(t.do(owner, "update", { collection: "r", id: first, data: { v: 9 }, preview: true }).computed, [{ collection: "r", record: next, before: { used: 15 }, after: { used: 16 } }]);
+});
+
+test("what ends as it was is no change: nobody is asked, nothing is set off, and the version stays", () => {
+  const t = open({ name: "x", collections: { a: { fields: { n: { type: "number" }, c: { type: "boolean", default: true } }, ask: { update: "before.c" } }, log: { fields: { a: { type: "text" } } } },
+    actions: { mark: { on: "a", steps: [{ create: "log", set: { a: "=target.id" } }] }, there_and_back: { on: "a", steps: [{ set: { n: "=target.n + 1" } }, { set: { n: "=target.n - 1" } }] } },
+    when: { w: { on: "a.update", run: "mark" } }, roles: { clerk: { can: { a: { read: true, update: { ask: "n > 0" } } }, run: { there_and_back: true } } } });
+  const { record } = t.do(owner, "create", { collection: "a", data: { n: 1 } });
+  for (const [actor, op, input] of [[banto, "update", { collection: "a", id: record.id, data: { n: 1 } }], [banto, "there_and_back", { id: record.id }], [as("clerk"), "update", { collection: "a", id: record.id, data: { n: 1 } }], [as("clerk"), "there_and_back", { id: record.id }]] as const) {
+    const done = t.do(actor, op, input);
+    assert.equal(done.asked, undefined, op);
+    assert.equal(done.tx, undefined, op);
+    assert.deepEqual(done.record, record, op);
+  }
+  assert.equal(t.do(owner, "find", { collection: "log" }).records.length, 0);
+  assert.equal(t.do(owner, "history", { collection: "a", id: record.id }).versions.length, 1);
+  assert.ok(t.do(banto, "update", { collection: "a", id: record.id, data: { n: 2 } }).asked);
 });

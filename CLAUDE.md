@@ -15,6 +15,9 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 - Fix causes, not places. When something is wrong, look for the same cause elsewhere, repair it where it is decided, and add a test that would find the next one by itself.
 - Some things are decided in one place, and only there:
   - What a change is: `tx.entries`, one per record, from what it was to what it is. The preview, the journal, undo, hooks, `when` and requests read it. Never work out "the change" again.
+  - What counts as a change: `isChange()`. What came and went, or ends as it was, is none, so nobody is asked and no version is made.
+  - That nothing is saved over an open confirmation: `commit()`. Work that goes on in batches has to ask before it begins.
+  - What a visitor hears of a refusal: `call()` in src/ops.ts.
   - What a reader sees of a change: `glimpse()`.
   - What waits until a change is complete, such as notices and the confirmations of a role: `tx.last`. Answers are functions, called at the very end.
   - Where copies of a record's words are: `COPIES` in src/schema.ts. `purge` goes through it, and a new table must be put there or in `NO_COPIES`.

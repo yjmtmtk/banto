@@ -28,7 +28,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, daysOf, isCondition, listed, type Scope, scope, sentVar, summed, table, valuesOf, type Var } from "./expr.ts";
+import { actorVar, column, compile, daysOf, isCondition, listed, pathsOf, type Scope, scope, sentVar, summed, table, valuesOf, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -96,6 +96,8 @@ interface Tx {
   proof?: Proof;
   /** One change for each record, however many steps wrote it: from what it was to what it is now. Whatever tells of the change goes by this. */
   entries: Map<string, Entry>;
+  /** The records as they were before all of it. */
+  was: Map<string, Row>;
   asks: string[];
   subjects: Set<string>;
   events: { event: string; collection?: string; record?: string }[];
@@ -308,6 +310,8 @@ const differing = (a: Data | null | undefined, b: Data | null | undefined) =>
 const change = (r: SqlRow): Data => ({ collection: r.collection, record: r.record, before: r.before ? JSON.parse(String(r.before)) : null, after: r.after ? JSON.parse(String(r.after)) : null, reason: r.reason });
 /** Of several rows of the journal about one record in one transaction, the last. */
 const LAST_IN_TX = "NOT EXISTS (SELECT 1 FROM journal l WHERE l.collection = j.collection AND l.record = j.record AND l.tx = j.tx AND l.seq > j.seq)";
+/** What came and went is no change, and neither is what ends up as it was. */
+const isChange = ({ before, after }: { before: Data | null; after: Data | null }) => (before && after ? differing(before, after).length > 0 : Boolean(before || after));
 /** One change for each record, from a list that can have several of it, the oldest first. */
 const netOf = (list: Entry[]): Entry[] => {
   const found = new Map<string, Entry>();
@@ -315,10 +319,10 @@ const netOf = (list: Entry[]): Entry[] => {
     const first = found.get(`${e.collection}/${e.record}`);
     found.set(`${e.collection}/${e.record}`, first ? { ...e, version: first.version, before: first.before } : e);
   }
-  return [...found.values()].filter((e) => e.before || e.after);
+  return [...found.values()].filter(isChange);
 };
-/** The changes of a transaction. What came and went within it is none. */
-const changesOf = (tx: Tx) => [...tx.entries.values()].filter((e) => e.before || e.after);
+/** The changes of a transaction. */
+const changesOf = (tx: Tx) => [...tx.entries.values()].filter(isChange);
 
 /** What a write answers. Where records are shown, it is worked out once the change is complete. */
 type Reply = Data | (() => Data);
@@ -830,7 +834,8 @@ export class Workspace {
         const { result, around } = this.concluded(tx, fn(tx));
         if (options.preview) {
           tx.answer = result.answer as Data | undefined;
-          tx.around = { places: around, after: this.totalsOf(actor, around) };
+          const places = [...around, ...this.readersOf(around)];
+          tx.around = { places, after: this.totalsOf(actor, places) };
         }
         if (options.preview || tx.asks.length) throw new Rollback(tx);
         const alsoRan = tx.ran.names.size && actor.kind !== "public" ? { alsoRan: [...tx.ran.names] } : {};
@@ -867,13 +872,34 @@ export class Workspace {
         this.enqueue({ ...tx, events: [{ event: "ask.create" }] }, { id, url: `${this.base}/ask/${id}`, title: this.opName(op), reason: tx.reason });
         this.phones.ringFor({ actor, op, subject: [...tx.subjects] }, tx.now);
         const response = {
-          asked: { id, why: tx.asks },
+          // A visitor can ask with the id how it stands. The condition is the business of the workspace.
+          asked: actor.kind === "public" ? { id } : { id, why: tx.asks },
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
         };
         remember(response);
         return response;
       });
     }
+  }
+
+  /** Records whose computed fields read one of these through a reference, such as the reading after a meter reading. */
+  private readersOf(places: { collection: string; id: string }[]): { collection: string; id: string }[] {
+    const seen = new Set(places.map((p) => `${p.collection}/${p.id}`));
+    const found: { collection: string; id: string }[] = [];
+    for (const [collection, { fields }] of Object.entries(this.blueprint.collections)) {
+      const through = new Set(Object.values(fields).flatMap((f) => (f.type === "formula" ? pathsOf(f.expr) : [])).filter((path) => path.length > 1).map(([name]) => name!));
+      for (const name of through) {
+        const field = fields[name];
+        if (field?.type !== "ref") continue;
+        for (const { id } of places.filter((p) => p.collection === field.to).slice(0, TOTALS_MAX))
+          for (const row of this.db.all(`SELECT id FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${column("r", name)} = ? LIMIT ${TOTALS_MAX}`, id)) {
+            const key = `${collection}/${String(row.id)}`;
+            if (!seen.has(key)) found.push({ collection, id: String(row.id) });
+            seen.add(key);
+          }
+      }
+    }
+    return found;
   }
 
   /** The computed fields of records around a change, as this reader sees them. */
@@ -906,7 +932,7 @@ export class Workspace {
 
   private begin(actor: Actor, op: string, reason: string | null = null, approver: string | null = null): Tx {
     const now = this.clock();
-    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), fresh: new Set(), ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
+    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), was: new Map(), fresh: new Set(), ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
   }
 
   private countWrite(actor: Actor, op = "", count = 1) {
@@ -1085,8 +1111,18 @@ export class Workspace {
     const live = before && !before.deletedAt ? before.data : null;
     const key = `${collection}/${id}`;
     const known = tx.entries.get(key);
-    const version = known?.version ?? (before?.version ?? 0) + 1;
     const at = tx.now.toISOString();
+    tx.subjects.add(collection);
+    const uses = after ? this.filesIn(collection, after) : [];
+    const use = () => {
+      if (before || uses.length) this.useFiles(collection, id, uses, at, { by: tx.author ? [tx.actor, tx.author] : [tx.actor], again: tx.op === "undo" || tx.op === "restore" });
+    };
+    if (!known && before && live && after && !isChange({ before: live, after })) {
+      use();
+      return before.version;
+    }
+    const version = known?.version ?? (before?.version ?? 0) + 1;
+    if (before && !tx.was.has(key)) tx.was.set(key, before);
     this.db.all(
       `INSERT INTO ${table(collection)}(id,version,created_at,created_by,updated_at,updated_by,deleted_at,data) VALUES(?,?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at,
@@ -1096,10 +1132,7 @@ export class Workspace {
     indexRecord(this.db, this.blueprint.collections[collection], collection, id, live, after);
     tx.entries.set(key, { collection, record: id, version, before: known ? known.before : live, after });
     tx.fresh.add(key);
-    tx.subjects.add(collection);
-
-    const uses = after ? this.filesIn(collection, after) : [];
-    if (before || uses.length) this.useFiles(collection, id, uses, at, { by: tx.author ? [tx.actor, tx.author] : [tx.actor], again: tx.op === "undo" || tx.op === "restore" });
+    use();
     return version;
   }
 
@@ -1269,7 +1302,11 @@ export class Workspace {
     // Something the change sets off can still fill in what the condition looks at. Of what is deleted, nothing is left to look at then.
     const judge = () => this.maybeAsk(tx, grant, `${verb} in ${collection}`, make, { collection, id });
     if (verb === "delete") judge();
-    else if (grant.ask) tx.last.push(judge);
+    else if (grant.ask)
+      tx.last.push(() => {
+        const change = tx.entries.get(`${collection}/${id}`);
+        if (change && isChange(change)) judge();
+      });
   }
 
   private maybeAsk(tx: Tx, grant: Grant, what: string, make: (p: Params) => Scope, record?: { collection: string; id: string }) {
@@ -1622,7 +1659,7 @@ export class Workspace {
         const { collection, record, before: old, after } = tx.entries.get(key)!;
         // What is written to a new record after this first looked at it is an update, from how it was made.
         const before = old ?? ran.made.get(key) ?? null;
-        if (!before && !after) continue;
+        if (!isChange({ before, after })) continue;
         if (!before) ran.made.set(key, after!);
         const event = `${collection}.${!before ? "create" : !after ? "delete" : "update"}`;
         for (const [name, when] of all) {
@@ -1696,6 +1733,11 @@ export class Workspace {
       }
       parents(collection, row.data);
       this.judge(tx, collection, id, row.data, written.has(key));
+    }
+    // What was written and written back is as if nobody had touched it.
+    for (const [key, e] of tx.entries) {
+      const was = tx.was.get(key);
+      if (was && !was.deletedAt && e.after && !isChange(e)) this.db.all(`UPDATE ${table(e.collection)} SET version = ?, updated_at = ?, updated_by = ? WHERE id = ?`, was.version, was.updatedAt, was.updatedBy, e.record);
     }
     return queue;
   }
@@ -1846,6 +1888,8 @@ export class Workspace {
   }
 
   private commit(tx: Tx) {
+    // Whoever commits has to have asked first. What only shows halfway through long work is not done without an answer.
+    if (tx.asks.length && !tx.approver) fail("refused", `A person has to approve this first: ${[...new Set(tx.asks)].join(", ")}`);
     const at = tx.now.toISOString();
     const log = (e: Partial<Entry> & { after?: unknown }) =>
       this.db.all(
@@ -3072,7 +3116,7 @@ export class Workspace {
     const clear: Record<(typeof COPIES)[number], () => void> = {
       journal: () => this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id),
       asks: () => {
-        asked.push(...this.db.all(`${drop} instr(basis, ?) > 0 RETURNING at`, id));
+        asked.push(...this.db.all(`${drop} (instr(basis, ?1) > 0 OR instr(input, ?1) > 0) RETURNING at`, id));
         asked.push(...this.db.all(`${drop} EXISTS (SELECT 1 FROM json_each(?) j WHERE instr(result, j.value) > 0) RETURNING at`, made));
         asked.push(...this.db.all("DELETE FROM asks WHERE id IN (SELECT ask FROM imports WHERE tx IN (SELECT value FROM json_each(?))) RETURNING at", made));
       },
@@ -4598,8 +4642,67 @@ export class Workspace {
     if (changed === total) return fail("conflict", "Every record has changed since, or it was undone already");
     if (changed && !leave) return fail("conflict", `${changed} of ${total} records have changed since`, "Undo the newer transactions first, or pass leaveChanged: true to take back all the others.");
     tx.subjects.add(job.collection);
+    if (!tx.approver) tx.asks.push(...this.asksBefore(tx, job.tx, total));
     tx.shown.push({ imported: { file: job.input.name, collection: job.collection, returned: total - changed } });
     return { import: this.addImport(tx, "undo", job.collection, { name: job.input.name }, "returning", { other: job.tx, total }) };
+  }
+
+  /**
+   * What a person has to say before an import is taken back. That happens in batches later, when nobody can be asked any more, so it is found out now:
+   * by trying, or for a long one by asking wherever a confirmation could apply.
+   */
+  private asksBefore(tx: Tx, imported: string, total: number): string[] {
+    const verbs = this.db.all(`SELECT DISTINCT collection, CASE WHEN before IS NULL THEN 'delete' WHEN after IS NULL THEN 'create' ELSE 'update' END AS verb FROM journal WHERE tx = ?`, imported);
+    const could = verbs.flatMap((r) => {
+      const [collection, verb] = [String(r.collection), String(r.verb) as Verb & "create"];
+      const ask = this.blueprint.collections[collection]?.ask?.[verb];
+      return !ask || this.approves(tx.actor, [collection]) ? [] : [`${verb} in ${collection}${typeof ask === "string" ? ` (${ask})` : ""}`];
+    });
+    if (!could.length || total > PAGE_MAX) return could;
+    return this.orSlowly((slow) => {
+      const trial = { ...this.partOf(tx), asks: [] as string[], was: new Map(), id: newId("tx", tx.now.getTime()) };
+      try {
+        this.db.tx(() => {
+          this.takeBack(trial, this.changesIn(imported), slow, false);
+          throw new Undone();
+        });
+      } catch (e) {
+        if (!(e instanceof Undone)) throw e;
+      }
+      return trial.asks;
+    });
+  }
+
+  /** Puts back what these rows of the journal changed. slow goes one by one and leaves what cannot go back. answered refuses what a person would have to be asked about now. */
+  private takeBack(tx: Tx, rows: SqlRow[], slow: boolean, answered: boolean): Misfit[] {
+    const left: Misfit[] = [];
+    const back = (part: Tx, r: SqlRow) => {
+      const collection = String(r.collection);
+      const row = this.raw(collection, r.record!);
+      if (!row || row.version !== r.version) return fail("conflict", "It has changed since");
+      this.put(part, collection, row.id, row, r.before ? this.restorable(collection, JSON.parse(String(r.before)) as Data, []) : null);
+    };
+    if (!slow) {
+      for (const r of rows) back(tx, r);
+      this.settle(tx);
+      return left;
+    }
+    for (const r of rows) {
+      const part = { ...this.partOf(tx), asks: [] as string[] };
+      try {
+        this.db.tx(() => {
+          back(part, r);
+          this.settle(part);
+          if (answered && part.asks.length) fail("refused", `A person has to approve this now: ${part.asks.join(", ")}`);
+        });
+        this.join(tx, part);
+        tx.asks.push(...part.asks);
+      } catch (e) {
+        if (!(e instanceof BantoError)) throw e;
+        left.push({ line: 0, record: String(r.record), problem: e.message });
+      }
+    }
+    return left;
   }
 
   /** Takes back one batch, the newest first. true while there is more. What others have used or changed since stays, and is listed. */
@@ -4616,32 +4719,10 @@ export class Workspace {
     const actor = this.importer(job);
     this.orSlowly((slow) => this.db.tx(() => {
       const tx: Tx = { ...this.begin(actor, "undo", undo ? job.reason : "The import broke off", job.approver), id: as, ...(job.proof ? { proof: job.proof } : {}) };
-      const left: Misfit[] = [];
-      const back = (part: Tx, r: SqlRow) => {
-        const collection = String(r.collection);
-        const row = this.raw(collection, r.record!);
-        if (!row || row.version !== r.version) return fail("conflict", "It has changed since");
-        this.put(part, collection, row.id, row, r.before ? this.restorable(collection, JSON.parse(String(r.before)) as Data, []) : null);
-      };
-      for (const r of rows) {
-        if (!slow) {
-          back(tx, r);
-          continue;
-        }
-        const part = this.partOf(tx);
-        try {
-          this.db.tx(() => {
-            back(part, r);
-            this.settle(part);
-          });
-          this.join(tx, part);
-        } catch (e) {
-          if (!(e instanceof BantoError)) throw e;
-          left.push({ line: 0, record: String(r.record), problem: e.message });
-        }
-      }
-      if (!slow) this.settle(tx);
+      const left = this.takeBack(tx, rows, slow, undo && !job.approver);
       tx.silent = true;
+      // What broke off was never whole. Nobody is asked whether it may go.
+      if (!undo) tx.asks.length = 0;
       this.commit(tx);
       const { counts, problems } = job;
       this.setImport(id, {

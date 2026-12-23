@@ -1,5 +1,5 @@
 import { describe } from "./describe.ts";
-import { fail } from "./errors.ts";
+import { BantoError, fail } from "./errors.ts";
 import { jsonSchema } from "./fields.ts";
 import { GUIDE, GUIDES } from "./assets.gen.ts";
 import { finished, readCsv } from "./imports.ts";
@@ -477,6 +477,17 @@ const FIGURES = new Set(["find", "get", "summarize"]);
 
 /** Every entrance comes through here. Checks that the caller sees the operation and the shape of the input, then hands it to the workspace. */
 export function call(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp = false): unknown {
+  if (actor.kind !== "public") return carryOut(workspace, actor, name, input, viaMcp);
+  try {
+    return carryOut(workspace, actor, name, input, viaMcp);
+  } catch (e) {
+    // A visitor hears the message somebody wrote for them, not the condition behind it, which names fields nobody showed them.
+    if (e instanceof BantoError && ["refused", "conflict", "forbidden"].includes(e.code)) throw new BantoError(e.code, e.message, undefined, undefined, e.say);
+    throw e;
+  }
+}
+
+function carryOut(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp: boolean): unknown {
   const all = available(workspace, actor).filter((o) => o.mcp || !viaMcp);
   const found = all.find((o) => o.name === name);
   if (!found) {

@@ -19,7 +19,7 @@ Serves the pages in `plugins.site.pages` of the blueprint at the workspace's URL
 - `/news/{id}` with `of` is the page of one record. Another field works too, such as `{slug}` (make it `unique`).
 - A list is `data-banto="collection"` with a `<template>` directly inside. Narrow it with `data-where` `data-sort` `data-limit`. On the page of one record, a condition can use its values, like `data-where="session == {id}"`. `data-id="?id"` is the record in `?id=` of the URL.
 - `{field}` goes in as text. `|date` `|datetime` `|time` `|number` `|file` (URL of the file) `|excerpt` (the first 120 characters) change its form. One step along a reference works, like `{session.title}`. Markdown goes in with `data-html="field"`. `data-if="field"` removes the element when it is empty.
-- A form is `data-banto-run="action"` or `data-banto-create="collection"`. The outcome appears in the element with `data-message`.
+- A form is `data-banto-run="action"` or `data-banto-create="collection"`. The outcome appears in the element with `data-message`: the text in `data-done`, or the reason it was refused. When the action waits for a person (`ask`), nothing is saved yet, and `data-asked` is shown instead, such as "We will confirm by email".
 - Link previews (OGP), canonical, `/sitemap.xml` and `/robots.txt` come by themselves. Keep a page out with `"noindex": true`. `/404` is the page for what is not found.
 - Send pictures with `upload` (a form takes files too: `<input type="file" name="photo">`, if `public` has `upload`) and use `/files/<id>`. Visitors only see files used in pages or in published text.
 - Scripts on pages run isolated from the workspace. `localStorage` and cookies do not work.

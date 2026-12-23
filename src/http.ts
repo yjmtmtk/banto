@@ -227,7 +227,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const large = op === "load" && available(workspace, actor).some((o) => o.name === op);
   const input = request.method === "GET" ? fromQuery(workspace, actor, op, url.searchParams) : await readJson(request, large ? LOAD_MAX : JSON_MAX);
   const result = (await callAndWait(workspace, actor, op, input)) as Data;
-  return json(linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
+  return json(!known && result.asked ? result : linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
 }
 
 /** A notice from another service. It says to the sender only what the sender needs. */
