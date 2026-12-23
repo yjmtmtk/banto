@@ -16,10 +16,13 @@
     : ["Sending…", "Received. Thank you.", "It could not be sent. Please try again.", "Received. It is settled once someone here has confirmed it."];
   // In a preview the script comes from under the link, and so does the data.
   const base = document.currentScript.src.replace(/\/banto\.js([?#].*)?$/, "");
-  const at = (record, path) => path.split(".").reduce((v, k) => (v == null ? v : v[k]), record);
+  const at = (record, path) => path.split(".").reduce((v, k) => (v === null || typeof v !== "object" || !Object.hasOwn(v, k) ? undefined : v[k]), record);
+  // Within data-each="photos", {item.size} is the size of one of the photos.
+  const within = (path, each) => (each !== undefined && /^item(\.|$)/.test(path) ? each + path.slice(4) : path);
 
-  function show(value, style) {
+  function show(value, style, words = {}) {
     if (value === null || value === undefined) return "";
+    if (style === "label") return [value].flat().map((v) => (Object.hasOwn(words, v) ? words[v] : show(v))).join(", ");
     if (style === "date" || style === "datetime") {
       const date = new Date(/^\d{4}-\d\d-\d\d$/.test(value) ? value + "T00:00:00" : value);
       return date.toLocaleString(document.documentElement.lang || undefined, style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" });
@@ -32,38 +35,49 @@
     }
     if (style === "file") return base + "/files/" + encodeURIComponent(value);
     if (style === "number") return Number(value).toLocaleString();
-    return String(value);
+    return Array.isArray(value) ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value);
   }
   // Values go in only as text or attribute values, never as HTML.
-  const fill = (text, record, encode) => text.replace(/\{([\w.]+)(?:\|(\w+))?\}/g, (_, path, style) => {
-    const v = show(at(record, path), style);
+  const fill = (text, c, encode) => text.replace(/\{([A-Za-z]\w*(?:\.\w+)*)(?:\|(\w+))?\}/g, (_, path, style) => {
+    const v = show(at(c.record, path), style, c.labels[within(path, c.each)]);
     return encode && style !== "file" ? encodeURIComponent(v) : v;
   });
-  function stamp(template, record, safe) {
-    const node = template.content.cloneNode(true);
-    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-    const drop = [];
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (n.nodeType === Node.TEXT_NODE) { n.data = fill(n.data, record); continue; }
-      if (n.dataset.if !== undefined && !at(record, n.dataset.if)) drop.push(n);
-      for (const a of [...n.attributes]) {
-        if (!a.value.includes("{") || /^(on|srcdoc$)/i.test(a.name)) continue;
-        const link = /^(href|src|action|srcset|formaction|poster)$/i.test(a.name);
-        // A link that is only a value, like {url}, is used as it is, but only http(s) and relative addresses.
-        const whole = link && /^\{[^{}]+\}$/.test(a.value);
-        let v = fill(a.value, record, link && !whole);
-        if (whole && !/^(https?:\/\/|\/|\.|#|[\w-]+(\/|\.|$))/i.test(v)) v = "#";
-        n.setAttribute(a.name, v);
+  // c is what the marks inside stand for: the record, which fields are HTML, the words of options, and what {item} is one of.
+  function draw(parent, c) {
+    for (const n of [...parent.childNodes]) {
+      if (n.nodeType === Node.TEXT_NODE) n.data = fill(n.data, c);
+      if (n.nodeType !== Node.ELEMENT_NODE) continue;
+      const each = n.dataset?.each;
+      if (!each) { element(n, c); continue; }
+      n.removeAttribute("data-each");
+      for (const item of [at(c.record, each) ?? []].flat()) {
+        const one = n.cloneNode(true);
+        n.before(one);
+        element(one, { ...c, record: { ...c.record, item }, each: within(each, c.each), safe: c.safe.filter((name) => name !== "item") });
       }
+      n.remove();
     }
-    // Only fields that Banto says it made from Markdown go in as HTML.
-    node.querySelectorAll("[data-html]").forEach((n) => {
-      const name = n.dataset.html;
-      if (safe.includes(name)) n.innerHTML = record[name] || "";
-      else n.textContent = show(at(record, name));
-    });
-    drop.forEach((n) => n.remove());
-    return node;
+  }
+  function element(n, c) {
+    const condition = n.dataset?.if;
+    if (condition) {
+      const value = at(c.record, condition.replace(/^!/, ""));
+      if (condition.startsWith("!") === (Array.isArray(value) ? value.length > 0 : !!value)) return n.remove();
+    }
+    for (const a of [...n.attributes]) {
+      if (!a.value.includes("{") || /^(on|srcdoc$)/i.test(a.name)) continue;
+      const link = /^(href|src|action|srcset|formaction|poster)$/i.test(a.name);
+      // A link that is only a value, like {url}, is used as it is, but only http(s) and relative addresses.
+      const whole = link && /^\{[^{}]+\}$/.test(a.value);
+      let v = fill(a.value, c, link && !whole);
+      if (whole && !/^(https?:\/\/|\/|\.|#|[\w-]+(\/|\.|$))/i.test(v)) v = "#";
+      n.setAttribute(a.name, v);
+    }
+    const name = n.dataset?.html;
+    if (!name) draw(n, c);
+    // Only fields that Banto says it made from Markdown go in as HTML. Pictures in it are in the workspace, not on this site.
+    else if (c.safe.includes(name)) n.innerHTML = String(c.record[name] ?? "").replace(/(\s(?:src|href)=")\/(?!\/)/g, `$1${base}/`);
+    else n.textContent = show(at(c.record, name));
   }
 
   async function call(op, input) {
@@ -80,19 +94,25 @@
     const more = { html: true, ...(expand ? { expand: expand.split(",") } : {}) };
     el.setAttribute("aria-busy", "true");
     try {
-      let records, safe = [];
+      let records, safe = [], labels = {};
       if (id !== undefined) {
         const value = id.startsWith("?") ? new URLSearchParams(location.search).get(id.slice(1)) : id;
         const found = value ? await call("get", { collection, id: value, ...more }) : null;
         records = found ? [found.record] : [];
         safe = found?.html || [];
+        labels = found?.labels || {};
       } else {
         const found = await call("find", { collection, ...more, ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit ? { limit: Number(limit) } : {}) });
         records = found.records;
         safe = found.html;
+        labels = found.labels || {};
       }
       el.querySelectorAll(":scope > [data-empty]").forEach((n) => (n.hidden = records.length > 0));
-      records.forEach((r) => el.append(stamp(template, r, safe)));
+      for (const record of records) {
+        const node = template.content.cloneNode(true);
+        draw(node, { record, safe, labels });
+        el.append(node);
+      }
       el.dispatchEvent(new CustomEvent("banto:ready", { bubbles: true, detail: { records } }));
     } catch (e) {
       el.dispatchEvent(new CustomEvent("banto:error", { bubbles: true, detail: e }));

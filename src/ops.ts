@@ -14,6 +14,8 @@ export interface Op {
   title: string;
   description: string;
   effect: "read" | "write" | "danger";
+  /** The collection an action of the blueprint works on. */
+  on?: string;
   /** Arguments the CLI takes in order, without names. */
   args: string[];
   input: Record<string, Schema>;
@@ -54,6 +56,7 @@ const WRITE: Record<string, Schema> = {
 export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "asks", "journal", "blueprint", "members", "messages", "file_link", "files", "history", "prepared", "shortcuts"]);
 const collection = text("Name of the collection");
 const id = text("id of the record");
+const itsId = text("id of the record. Leave it out where describe says single, since there is only one");
 const version = number("The version you read. If it has changed since, you get conflict");
 const WHERE = "A condition, such as state == 'open' and total >= 1000";
 
@@ -99,9 +102,10 @@ const writes = (workspace: Workspace, actor: Actor) => actor.kind !== "public" &
 
 /** Reads one change of prepare the way the operation itself would. */
 function planned(workspace: Workspace, actor: Actor, change: Data, i: number): Data {
-  const { op: name, ...input } = change;
+  const { op: name, ...sent } = change;
   const found = [...STANDARD.filter((o) => ["create", "update", "delete"].includes(o.name) && o.open(workspace, actor)), ...custom(workspace, actor)].find((o) => o.name === name);
   if (!found) return fail("invalid", `Change ${i + 1}: op must be create, update, delete or an action you can run`);
+  const input = named(workspace, actor, found, sent);
   for (const key of Object.keys(WRITE)) if (key in input) fail("invalid", `Change ${i + 1}: ${key} goes with prepare, not with one change`);
   assertInput(found, input);
   if ((name === "update" || name === "delete") && typeof input.id !== "string") fail("invalid", `Change ${i + 1}: ${name} needs one id here`);
@@ -163,8 +167,8 @@ export const STANDARD: Op[] = [
   }, ["collection"], verb("read"), (workspace, actor, input) => workspace.find(actor, input)),
 
   op("get", "Read one record", "Returns one record.", "read",
-    { collection, id, fields: strings("Only these fields. Everything you may read unless set"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML") },
-    ["collection", "id"], verb("read"), (workspace, actor, input) => workspace.get(actor, input)),
+    { collection, id: itsId, fields: strings("Only these fields. Everything you may read unless set"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML") },
+    ["collection"], verb("read"), (workspace, actor, input) => workspace.get(actor, input), { args: ["collection", "id"] }),
 
   op("summarize", "Summarize", "Returns counts, sums, averages and the like, by group. Use this instead of reading records and adding them up.", "read", {
     collection, where: text(WHERE), group: strings("What to group by, such as [\"category\", \"month(soldAt)\", \"product.name\"]"),
@@ -184,11 +188,11 @@ export const STANDARD: Op[] = [
     ["collection"], verb("create"), (workspace, actor, input, options) => workspace.create(actor, input, options)),
 
   op("update", "Update", "Changes only the fields you send. null empties a field. One record with id and data, or up to 500 with records (all of them or none).", "write",
-    { collection, id, version, data: object("Fields to change and their values"), records: { type: "array", items: { type: "object" }, description: 'Each is { "id": "…", "data": {…} }' } }, ["collection"], verb("update"),
+    { collection, id: itsId, version, data: object("Fields to change and their values"), records: { type: "array", items: { type: "object" }, description: 'Each is { "id": "…", "data": {…} }' } }, ["collection"], verb("update"),
     (workspace, actor, input, options) => workspace.update(actor, input, options), { args: ["collection", "id"] }),
 
   op("delete", "Delete", "Deletes a record, or up to 500 with ids (all of them or none). undo brings them back.", "danger",
-    { collection, id, version, ids: { type: "array", items: { type: "string" }, description: "Ids of several records" } }, ["collection"],
+    { collection, id: itsId, version, ids: { type: "array", items: { type: "string" }, description: "Ids of several records" } }, ["collection"],
     verb("delete"), (workspace, actor, input, options) => workspace.delete(actor, input, options), { args: ["collection", "id"] }),
 
   op("asks", "See requests", "Returns the requests waiting for a person, and how they ended. yourPersonCanDecide marks those the person you work for decides: give them the url. state is waiting, approved, declined, withdrawn, failed or all. With id and wait, waits for the person and returns as soon as they decide.", "read",
@@ -252,11 +256,11 @@ export const STANDARD: Op[] = [
   }, [], has("journal"), (workspace, actor, input) => workspace.journal(actor, input), { args: ["collection", "id"] }),
 
   op("history", "See the versions of a record", "Returns who changed one record, when and what, newest first. With version, returns the record as it was then. With version and compare, returns only what differs between the two.", "read", {
-    collection, id, version: number("Return this version"), compare: number("Compare version with this one. 0 is the current one"), before: number("next from the last answer"), limit: number("How many. 20 unless set", 1),
-  }, ["collection", "id"], verb("update"), (workspace, actor, input) => workspace.history(actor, input)),
+    collection, id: itsId, version: number("Return this version"), compare: number("Compare version with this one. 0 is the current one"), before: number("next from the last answer"), limit: number("How many. 20 unless set", 1),
+  }, ["collection"], verb("update"), (workspace, actor, input) => workspace.history(actor, input), { args: ["collection", "id"] }),
 
   op("restore", "Go back to an earlier version", "Puts one record back to an earlier version, even when it changed several times since. It becomes a new version, so nothing is lost and undo works. States and other locked fields stay as they are now.", "write",
-    { collection, id, version: number("The version to go back to, from history") }, ["collection", "id", "version"], verb("update"), (workspace, actor, input, options) => workspace.restore(actor, input, options)),
+    { collection, id: itsId, version: number("The version to go back to, from history") }, ["collection", "version"], verb("update"), (workspace, actor, input, options) => workspace.restore(actor, input, options), { args: ["collection", "id", "version"] }),
 
   op("prepare", "Prepare changes for later", "Puts changes aside without doing them: the next version of a page, new prices, new terms. Everyone keeps seeing the current state until release does them all at once. The changes are tried right away, and problems come back.", "write", {
     id: text("id of prepared changes, to add to them. Left out, starts new ones"), name: text("What they are for, such as Spring prices"),
@@ -320,13 +324,15 @@ export const STANDARD: Op[] = [
     baseRevision: number("The revision you read. If it has changed since, you get conflict"),
   }, [], keeper, (workspace, actor, input, options) => workspace.apply(actor, input, options)),
 
-  op("check", "Check a page of another website", "Only for something made outside the workspace, such as the HTML of another website that shows records with banto.js: says what does not fit this workspace. It does not check the workspace itself. plan and apply do that, pages in plugins.site.pages included.", "read", {
-    text: text("The content, such as the HTML of a page"), plugin: text("Name of the plugin. Only needed when several can check"),
+  op("check", "Check a page of another website", "Only for something made outside the workspace, such as the HTML of another website that shows records with banto.js or /draw: says what does not fit this workspace. It does not check the workspace itself. plan and apply do that, pages in plugins.site.pages included.", "read", {
+    text: text("The content, such as the HTML of a page"), of: text("The collection, when the page is about one record of it"),
+    plugin: text("Name of the plugin. Only needed when several can check"),
   }, ["text"], keeper, (workspace, _, input) => {
     const all = checkers(workspace).filter(({ plugin }) => input.plugin === undefined || plugin.name === input.plugin);
     if (!checkers(workspace).length) fail("refused", "No plugin that checks such things is in use here", "For a website, add plugins.site to the blueprint first.");
     if (all.length !== 1) fail("invalid", `plugin must be one of ${checkers(workspace).map(({ plugin }) => plugin.name).join(", ")}`);
-    const problems = all[0]!.plugin.inspect!(all[0]!.config, workspace.blueprint, String(input.text));
+    if (input.of !== undefined && !Object.hasOwn(workspace.blueprint.collections, String(input.of))) fail("not_found", `There is no collection "${String(input.of)}"`);
+    const problems = all[0]!.plugin.inspect!(all[0]!.config, workspace.blueprint, String(input.text), input.of as string | undefined);
     return { ok: !problems.length, problems };
   }, { args: ["text"] }),
 
@@ -382,14 +388,15 @@ function custom(workspace: Workspace, actor: Actor): Op[] {
       title: action.label ?? name,
       description: [action.description ?? action.label ?? name, asks].filter(Boolean).join(" "),
       effect: action.steps.some((s) => s.delete) ? "danger" as const : "write" as const,
-      args: action.on ? ["id"] : [],
+      ...(action.on ? { on: action.on } : {}),
+      args: action.on && !workspace.blueprint.collections[action.on]?.single ? ["id"] : [],
       input: {
         ...(action.on ? { id: text(`id of the record in ${action.on}`), version } : {}),
         ...Object.fromEntries(Object.entries(fields).map(([n, f]) => [n, jsonSchema(f)])),
         ...WRITE,
         ...(keeper(workspace, actor) && !Object.hasOwn(fields, "as") ? TRY_AS : {}),
       },
-      required: [...(action.on ? ["id"] : []), ...Object.entries(fields).filter(([, f]) => f.required && f.default === undefined).map(([n]) => n)],
+      required: [...(action.on && !workspace.blueprint.collections[action.on]?.single ? ["id"] : []), ...Object.entries(fields).filter(([, f]) => f.required && f.default === undefined).map(([n]) => n)],
       open: () => true,
       mcp: true,
       run: (s: Workspace, a: Actor, { id: target, version: v, ...input }: Data, options: WriteOptions) =>
@@ -476,6 +483,19 @@ function unlike(schema: Schema, value: unknown): string | null {
   return wrong ? `every value ${wrong}` : null;
 }
 
+/** Where a collection has one record only, the id may be left out. Here it is put in, so that everything after knows the record. */
+function named(workspace: Workspace, actor: Actor, found: Op, input: Data): Data {
+  if (input.id !== undefined || input.ids !== undefined || input.records !== undefined || !(ONE.has(found.name) || found.on)) return input;
+  const collection = found.on ?? (typeof input.collection === "string" ? input.collection : "");
+  // Whoever has nothing to do with a collection does not hear whether it is there.
+  if (!found.on && !(["read", "create", "update", "delete"] as const).some((v) => workspace.grant(actor, collection, v))) return input;
+  const id = workspace.only(collection);
+  if (id === null) return fail("not_found", `There is no record in ${collection} yet`, "Make the one there will be with create.");
+  return id === undefined ? input : { ...input, id };
+}
+/** The standard operations on one record of a collection, and whether they always are. Their schema does not require the id, because of collections with one record. */
+const ONE = new Map([["get", true], ["history", true], ["restore", true], ["update", false], ["delete", false]]);
+
 function assertInput(found: Op, input: Data) {
   const problems: { field: string; message: string }[] = [];
   const standard = STANDARD.includes(found);
@@ -488,7 +508,7 @@ function assertInput(found: Op, input: Data) {
       if (wrong) problems.push({ field: key, message: wrong });
     }
   }
-  for (const key of found.required) if (input[key] === undefined && (standard || key === "id")) problems.push({ field: key, message: "is required" });
+  for (const key of ONE.get(found.name) ? ["collection", "id", ...found.required.slice(1)] : found.required) if (input[key] === undefined && (standard || key === "id")) problems.push({ field: key, message: "is required" });
   if (problems.length)
     fail("invalid", `The input of ${found.name} is not right (${problems.map((p) => `${p.field}: ${p.message}`).join(" / ")})`, undefined, problems);
 }
@@ -508,7 +528,7 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
   }
 }
 
-function carryOut(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp: boolean, triedBy?: Actor): unknown {
+function carryOut(workspace: Workspace, actor: Actor, name: string, sent: unknown, viaMcp: boolean, triedBy?: Actor): unknown {
   const all = available(workspace, actor).filter((o) => o.mcp || !viaMcp);
   const found = all.find((o) => o.name === name);
   if (!found) {
@@ -519,7 +539,8 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, input: unkno
     if (STANDARD.some((o) => o.name === name)) return fail("forbidden", `Your role cannot use ${name} here`, `You can use: ${all.map((o) => o.name).join(", ")}`);
     return fail("not_found", `There is no operation "${name}"`, `You can use: ${all.map((o) => o.name).join(", ")}`);
   }
-  if (!TYPES.object!(input)) return fail("invalid", "The input must be an object");
+  if (!TYPES.object!(sent)) return fail("invalid", "The input must be an object");
+  const input = named(workspace, actor, found, sent as Data);
   if (deeper(input, DEEP)) return fail("invalid", `The input is nested more than ${DEEP} levels deep`);
   assertInput(found, input as Data);
   if ((input as Data).as !== undefined && (AS_OTHERS.has(name) || found.input.as === TRY_AS.as)) {

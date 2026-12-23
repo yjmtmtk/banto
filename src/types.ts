@@ -49,6 +49,10 @@ export interface Collection {
   /** Two records with the same values in by may not take the same time. */
   noOverlap?: NoOverlap[];
   sort?: string;
+  /** Fields to find by, then the order to find them in, such as ["group", "-price"], for lists that would otherwise read much. */
+  index?: string[][];
+  /** There is exactly one record, such as the opening hours. Its id may be left out. */
+  single?: boolean;
   /** When a person must approve. Applies to every way of writing, and to everyone, banto included, except people who may approve it themselves. */
   ask?: Partial<Record<"create" | "update" | "delete", true | string>>;
   /** true asks for the person's device at every confirmation. */

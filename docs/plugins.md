@@ -11,7 +11,7 @@ The core of Banto is collections, rules, actions, confirmations and the journal.
 
 | Name | What it does |
 |---|---|
-| [`site`](plugins/site.md) | Serves a website at the workspace's URL. Puts lists and forms on a site you already have |
+| [`site`](plugins/site.md) | Serves a website at the workspace's URL. Puts lists and forms on a site you already have, in the browser or before a server of its own answers |
 
 The core with `site` is called **Banto CMS**. It is not another product, just the name of the combination that `banto init --preset news` starts with.
 

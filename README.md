@@ -92,7 +92,7 @@ Then just say what you want to keep track of. The AI reads how to write a bluepr
 
 | Name | What it does |
 |---|---|
-| [`site`](docs/plugins/site.md) | Serves a website at the workspace's URL: pages, forms, RSS, sitemap. Also puts lists and forms on a site you already have |
+| [`site`](docs/plugins/site.md) | Serves a website at the workspace's URL: pages, forms, RSS, sitemap. Also puts lists and forms on a site you already have, in the browser or before a server of its own answers |
 
 Ask for a booking site and the AI adds `site` to the blueprint and writes the pages. When you no longer need it, remove it. Neither touches your records.
 

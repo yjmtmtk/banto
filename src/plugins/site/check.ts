@@ -86,16 +86,24 @@ export function check(site: Site, bp: Blueprint, bad: Bad) {
   }
 }
 
+const several = (field: Field) => field.type === "list" || ("multiple" in field && !!field.multiple);
+
 /** Whether every { } and every list in the template names fields that exist. */
 function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | null, bad: Bad) {
   if (collection) {
     const fields = bp.collections[collection]!.fields;
-    for (const { path, style } of holes(nodes)) {
+    for (const { path, style, as } of holes(nodes)) {
       const [name, next, ...more] = path.split(".") as [string, ...string[]];
       const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
+      if (as === "each") {
+        if (!field || next !== undefined || !several(field)) bad(at, `data-each="${path}": must be a field of ${collection} that holds several, a list or one with multiple`);
+        continue;
+      }
+      // Within data-each it is one of them. Anywhere else a step only leads along a single reference.
+      const steps = field?.type === "ref" && (as === "one" || !field.multiple) ? bp.collections[field.to]?.fields : field?.type === "list" && as === "one" ? field.fields : undefined;
       if (!field && !isSystemField(name)) bad(at, `{${path}}: ${collection} has no field ${name}`);
-      else if (next !== undefined && (field?.type !== "ref" || field.multiple || more.length || !(bp.collections[field.to]?.fields[next] || isSystemField(next))))
-        bad(at, `{${path}}: only one step along a reference works (such as session.title)`);
+      else if (next !== undefined && (!steps || more.length || !(steps[next] || (field!.type === "ref" && isSystemField(next)))))
+        bad(at, as === "one" ? `data-each="${name}": there is no {item.${[next, ...more].join(".")}}` : `{${path}}: ${field && several(field) ? `${name} holds several. Repeat an element with data-each="${name}" and use {item.${next}}` : "only one step along a reference works (such as session.title)"}`);
       if (style && !STYLES.includes(style)) bad(at, `{${path}|${style}}: the forms are ${STYLES.join(", ")}`);
     }
   }
@@ -114,7 +122,7 @@ function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | n
           if (!(error instanceof BantoError)) throw error;
           bad(at, `data-banto="${from}": ${error.message}`);
         }
-    for (const name of new Set([...(attr(e, "data-expand")?.split(",").map((s) => s.trim()) ?? []), ...expands(inner.children)]))
+    for (const name of attr(e, "data-expand")?.split(",").map((s) => s.trim()) ?? [])
       if (bp.collections[from]!.fields[name]?.type !== "ref") bad(at, `data-banto="${from}": ${name} is not a reference`);
     blanks(bp, at, inner.children, from, bad);
     return false;
@@ -131,8 +139,10 @@ function visitors(bp: Blueprint, found: Set<string>) {
   const look = (route: string, collection: string, nodes: Node[]) => {
     const seen = grant(collection, "read");
     if (!seen) return void found.add(`${route}: visitors (public) cannot read ${collection}, so nothing shows`);
-    for (const { path } of holes(nodes)) {
+    for (const { path, style, as, test } of holes(nodes)) {
       const name = path.split(".")[0]!;
+      const field = bp.collections[collection]!.fields[name];
+      if (field && !as && !test && path === name && several(field) && (field.type === "list" || field.type === "ref" || (style && style !== "label"))) found.add(`${route}: ${name} of ${collection} holds several, so {${path}${style ? `|${style}` : ""}} shows nothing useful. Repeat an element with data-each="${name}" and use {item}`);
       if (seen.fields && name !== "id" && !seen.fields.includes(name)) found.add(`${route}: visitors (public) cannot read ${collection}.${name}, so it is empty`);
     }
   };
@@ -143,7 +153,7 @@ function visitors(bp: Blueprint, found: Set<string>) {
     if (run !== undefined ? !action : !bp.collections[what]) return void found.add(`${route}: the form names ${what}, and there is no such ${run === undefined ? "collection" : "action"}`);
     const may = run === undefined ? grant(what, "create") : role?.run?.[what] || role?.run?.["*"];
     if (!may) found.add(`${route}: visitors (public) may not ${run === undefined ? "create in" : "run"} ${what}, so the form is refused`);
-    const fields = action ? { ...(action.input ?? {}), ...(action.on ? { id: { type: "text", required: true } as Field } : {}) } : bp.collections[what]!.fields;
+    const fields = action ? { ...(action.input ?? {}), ...(action.on && !bp.collections[action.on]?.single ? { id: { type: "text", required: true } as Field } : {}) } : bp.collections[what]!.fields;
     const allowed = typeof may === "object" && may && "fields" in may ? (may.fields as string[] | undefined) : undefined;
     const names = new Set<string>();
     elements(e.children, (i) => {
@@ -187,19 +197,28 @@ export function notes(site: Site, bp: Blueprint): string[] {
 }
 
 /** Checks HTML that lives on another site and uses banto.js. */
-export function inspect(_: Site, bp: Blueprint, html: string): string[] {
+export function inspect(_: Site, bp: Blueprint, html: string, of?: string): string[] {
   const nodes = parseHtml(html);
   const found = new Set<string>();
   let [parts, script] = [0, false];
   elements(nodes, (e) => {
     if (["data-banto", "data-banto-run", "data-banto-create"].some((name) => attr(e, name) !== undefined)) parts++;
+    const inner = lists(e) ? template(e) : undefined;
+    const from = bp.collections[attr(e, "data-banto") ?? ""];
+    if (inner && from && !of) {
+      const along = (attr(e, "data-expand") ?? "").split(",").map((s) => s.trim());
+      const missing = expands(inner.children).filter((name) => from.fields[name]?.type === "ref" && !along.includes(name));
+      if (missing.length) found.add(`data-banto="${attr(e, "data-banto")}": needs data-expand="${[...along.filter(Boolean), ...missing].join(",")}" for the browser to show ${missing.join(", ")}`);
+    }
     if (e.name === "script" && /\/banto\.js(\?|$)/.test(attr(e, "src") ?? "")) script = true;
     if (attr(e, "data-banto") !== undefined && !lists(e)) found.add(`data-banto="${attr(e, "data-banto")}": needs a <template> directly inside`);
   });
-  if (!parts) return ["Nothing here uses Banto. This checks the HTML of another website; plan and apply check the workspace itself. A list is data-banto=\"collection\" with a <template> inside, a form is data-banto-run or data-banto-create"];
-  if (!script) found.add("The page does not load banto.js from the workspace, so nothing shows. Add <script src=\"https://your-workspace.example/banto.js\" defer></script>. A page in plugins.site.pages needs neither that nor this check: plan and apply check it");
-  blanks(bp, "page", nodes, null, (_at, message) => void found.add(message));
-  visitors(bp, found).nested("page", nodes);
+  if (!parts && !of) return ["Nothing here uses Banto. This checks the HTML of another website; plan and apply check the workspace itself. A list is data-banto=\"collection\" with a <template> inside, a form is data-banto-run or data-banto-create"];
+  if (!script && !of) found.add("The page does not load banto.js from the workspace, so nothing shows, unless a server of the site has it drawn through POST /draw. Add <script src=\"https://your-workspace.example/banto.js\" defer></script>. A page in plugins.site.pages needs neither that nor this check: plan and apply check it");
+  blanks(bp, "page", nodes, of ?? null, (_at, message) => void found.add(message));
+  const seen = visitors(bp, found);
+  if (of) seen.look("page", of, nodes);
+  seen.nested("page", nodes);
   return [...found].map((line) => line.replace(/^page: /, ""));
 }
 

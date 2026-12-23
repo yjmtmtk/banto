@@ -9,6 +9,8 @@ export interface Element {
   t: "el";
   name: string;
   attrs: [name: string, value: string | null][];
+  /** The opening tag as it was written. It goes out like this unless a value goes in. */
+  source: string;
   children: Node[];
   /** Whether it had a closing tag. If not, it goes out without one. */
   closed: boolean;
@@ -16,6 +18,8 @@ export interface Element {
 
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 const RAW = new Set(["script", "style", "textarea", "title"]);
+/** Shapes of an SVG end like this: <path d="…"/>. In <a href=/news/> the slash belongs to the value. */
+const ENDED = /(?:^|["'\s]|\s[^\s=]+)\/\s*$/;
 const ATTR = /([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
 
 export const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -66,7 +70,7 @@ export function parseHtml(source: string): Node[] {
       }
     } else {
       const attrs = [...inside.matchAll(ATTR)].map((m): [string, string | null] => [m[1]!, m[2] ?? m[3] ?? m[4] ?? null]);
-      const element: Element = { t: "el", name, attrs, children: [], closed: false };
+      const element: Element = { t: "el", name, attrs, source: whole, children: [], closed: false };
       put(element);
       if (RAW.has(name)) {
         const close = source.slice(at).search(new RegExp(`</${name}\\s*>`, "i"));
@@ -74,7 +78,7 @@ export function parseHtml(source: string): Node[] {
         if (stop > at) element.children.push({ t: name === "title" || name === "textarea" ? "text" : "raw", s: source.slice(at, stop) });
         element.closed = true;
         at = close < 0 ? stop : source.indexOf(">", stop) + 1;
-      } else if (!VOID.has(name)) open.push(element);
+      } else if (!VOID.has(name) && !ENDED.test(inside)) open.push(element);
     }
   }
   return root;
@@ -92,23 +96,47 @@ export function walk(nodes: Node[], visit: (e: Element) => boolean | void) {
 export const HOLE = /\{([A-Za-z]\w*(?:\.\w+)*)(?:\|(\w+))?\}/g;
 /** {name} in a condition. Quotes around it are replaced along with it. */
 export const QUOTED = /(?<q>['"]?)\{([A-Za-z]\w*(?:\.\w+)*)(?:\|\w+)?\}\k<q>/g;
-export const STYLES = ["date", "datetime", "time", "number", "file", "excerpt"];
+export const STYLES = ["date", "datetime", "time", "number", "file", "excerpt", "label"];
 
+/** Within data-each="photos", {item.size} is the size of one of the photos. */
+const within = (path: string, each: string | undefined) => (each !== undefined && /^item(\.|$)/.test(path) ? each + path.slice(4) : path);
+
+export interface Hole {
+  /** From the record on. Within data-each="photos", {item} is found as photos, with one. */
+  path: string;
+  style?: string;
+  /** What data-each repeats over, or what stands for one of them. */
+  as?: "each" | "one";
+  /** It only decides whether something is there. */
+  test?: true;
+}
 /** Names used in a template, for checking the blueprint and reading references in one go. */
-export function holes(nodes: Node[]): { path: string; style?: string }[] {
-  const found: { path: string; style?: string }[] = [];
+export function holes(nodes: Node[], around?: string): Hole[] {
+  const found: Hole[] = [];
+  let each = around;
+  const add = (path: string, more: Partial<Hole> = {}) => {
+    const full = within(path, each);
+    found.push({ path: full, ...(full === path ? {} : { as: "one" as const }), ...more });
+  };
   const scan = (s: string) => {
-    for (const m of s.matchAll(HOLE)) found.push({ path: m[1]!, ...(m[2] ? { style: m[2] } : {}) });
+    for (const m of s.matchAll(HOLE)) add(m[1]!, m[2] ? { style: m[2] } : {});
   };
   for (const n of nodes) {
     if (n.t === "text") scan(n.s);
     if (n.t !== "el") continue;
-    for (const [name, value] of n.attrs) {
-      if (/^on/i.test(name)) continue;
-      if (/^data-(html|if)$/i.test(name) && value) found.push({ path: value });
-      else if (value) scan(value);
+    each = around;
+    const several = attr(n, "data-each");
+    if (several) {
+      add(several, { as: "each" });
+      each = within(several, around);
     }
-    if (!lists(n) && n.name !== "template") found.push(...holes(n.children));
+    for (const [name, value] of n.attrs) {
+      if (/^(on|data-each$)/i.test(name) || !value) continue;
+      if (/^data-(html|if)$/i.test(name)) add(value.replace(/^!/, ""), /if$/i.test(name) ? { test: true } : {});
+      else scan(value);
+    }
+    if (!lists(n) && n.name !== "template") found.push(...holes(n.children, each));
+    each = around;
   }
   return found;
 }
@@ -116,13 +144,22 @@ export function holes(nodes: Node[]): { path: string; style?: string }[] {
 export const lists = (e: Element) => e.name !== "form" && attr(e, "data-banto") !== undefined;
 export const template = (e: Element) => e.children.find((c): c is Element => c.t === "el" && c.name === "template");
 
+export type Labels = Record<string, Record<string, string>>;
 export interface Context {
   record: Data | null;
   /** Fields that may go in as HTML. */
   safe: string[];
   zone: string;
   lang: string;
-  list(collection: string, options: { id?: string; where?: string; sort?: string; limit?: number; expand: string[] }): { records: Data[]; html: string[] };
+  /** The words for the options of a field, for |label. */
+  labels: Labels;
+  /** What {item} is one of. */
+  each?: string;
+  /** Where files are, when the page is somewhere else. */
+  base: string;
+  /** How much what repeats may still add to the page. */
+  room: { left: number };
+  list(collection: string, options: { id?: string; where?: string; sort?: string; limit?: number; expand: string[] }): { records: Data[]; html: string[]; labels: Labels };
   query(name: string): string;
 }
 
@@ -139,8 +176,12 @@ export function excerpt(value: unknown, length = 120) {
   return letters.length > length ? `${letters.slice(0, length).join("")}…` : plain;
 }
 
-export function show(value: unknown, style: string | undefined, c: Pick<Context, "zone" | "lang">): string {
+export function show(value: unknown, style: string | undefined, c: Pick<Context, "zone" | "lang" | "labels" | "base">, path = ""): string {
   if (value === null || value === undefined) return "";
+  if (style === "label") {
+    const words = c.labels[path] ?? {};
+    return [value].flat().map((v) => (Object.hasOwn(words, String(v)) ? words[String(v)]! : show(v, undefined, c))).join(", ");
+  }
   if (style === "date" || style === "datetime" || style === "time") {
     const day = /^\d{4}-\d\d-\d\d$/.test(String(value));
     const date = new Date(String(value));
@@ -148,14 +189,23 @@ export function show(value: unknown, style: string | undefined, c: Pick<Context,
     const form: Intl.DateTimeFormatOptions = style === "time" ? { timeStyle: "short" } : style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
     return date.toLocaleString(c.lang, { ...form, timeZone: day ? "UTC" : c.zone });
   }
-  if (style === "file") return `/files/${encodeURIComponent(String(value))}`;
+  if (style === "file") return `${c.base}/files/${encodeURIComponent(String(value))}`;
   if (style === "number") return Number(value).toLocaleString(c.lang);
   if (style === "excerpt") return excerpt(value);
   return Array.isArray(value) ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
 export const fill = (text: string, c: Context, encode: (value: string, style?: string) => string = (v) => v) =>
-  text.replace(HOLE, (_, path: string, style?: string) => encode(show(read(c.record, path), style, c), style));
+  text.replace(HOLE, (_, path: string, style?: string) => encode(show(read(c.record, path), style, c, within(path, c.each)), style));
+
+/** Addresses of the workspace inside HTML made from Markdown, for a page that is somewhere else. */
+export const absolute = (html: string, base: string) => (base ? html.replace(/(\s(?:src|href)=")\/(?!\/)/g, `$1${base}/`) : html);
+
+/** Whether data-if="field" keeps the element. An empty list is empty too, and with ! it is the other way around. */
+const holds = (record: Data, condition: string) => {
+  const value = read(record, condition.replace(/^!/, ""));
+  return condition.startsWith("!") !== (Array.isArray(value) ? value.length > 0 : !!value);
+};
 
 /** Values go into a condition as text or numbers. What is in them is never read as an expression. */
 const literal = (value: unknown) =>
@@ -172,8 +222,17 @@ function fillAttr(name: string, value: string, c: Context): string {
   return whole && !/^(https?:\/\/|\/|\.|&#35;|#|[\w-]+(\/|\.|$))/i.test(out) ? "#" : out;
 }
 
-/** Finds the references to read along, from names such as session.title. */
+/** Finds what stands before a dot, such as session in session.title: the references to read along, and lists. */
 export const expands = (nodes: Node[]) => [...new Set(holes(nodes).filter((h) => h.path.includes(".")).map((h) => h.path.split(".")[0]!))];
+
+/** Draws what repeats, as long as there is room. A page made of loops in loops must not grow without end. */
+const repeat = <T>(items: T[], c: Context, draw: (item: T) => string) =>
+  items.map((item) => {
+    if (c.room.left <= 0) return "";
+    const html = draw(item);
+    c.room.left -= html.length + 100;
+    return html;
+  }).join("");
 
 export function render(nodes: Node[], c: Context): string {
   return nodes.map((n) => {
@@ -182,10 +241,17 @@ export function render(nodes: Node[], c: Context): string {
   }).join("");
 }
 
-function element(e: Element, c: Context): string {
+function element(e: Element, c: Context, single = false): string {
   if (e.name === "template") return tag(e, e.attrs, plain(e.children));
+  const several = single || !c.record ? undefined : attr(e, "data-each");
+  if (several) {
+    const each = within(several, c.each);
+    // The name item now stands for one of these, so what it was before is no longer HTML.
+    const safe = c.safe.filter((name) => name !== "item");
+    return repeat([read(c.record, several) ?? []].flat(), c, (item) => element(e, { ...c, record: { ...c.record, item }, each, safe }, true));
+  }
   const condition = attr(e, "data-if");
-  if (c.record && condition && !read(c.record, condition)) return "";
+  if (c.record && condition && !holds(c.record, condition)) return "";
   const inner = lists(e) ? template(e) : undefined;
   if (inner) {
     const option = (name: string) => {
@@ -196,24 +262,31 @@ function element(e: Element, c: Context): string {
     const id = option("id");
     const limit = Number(option("limit"));
     const sort = option("sort");
-    const { records, html } = c.list(attr(e, "data-banto")!, {
+    const { records, html, labels } = c.list(attr(e, "data-banto")!, {
       ...(id === undefined ? {} : { id: id.startsWith("?") ? c.query(id.slice(1)) : id }),
       ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit > 0 ? { limit } : {}),
       expand: [...new Set([...(option("expand")?.split(",").map((x) => x.trim()) ?? []), ...expands(inner.children)])],
     });
     const rest = e.children.filter((x) => x !== inner && (x.t !== "el" || !records.length || attr(x, "data-empty") === undefined));
-    const body = render(rest, c) + records.map((record) => render(inner.children, { ...c, record, safe: html })).join("");
-    return tag(e, e.attrs.filter(([n]) => !/^data-(banto|id|where|sort|limit|expand|if)$/i.test(n)).map(([n, v]) => [n, v === null ? v : fillAttr(n, v, c)]), body);
+    const { each: _, ...own } = c;
+    const body = render(rest, c) + repeat(records, c, (record) => render(inner.children, { ...own, record, safe: html, labels }));
+    return tag(e, filled(e, c, /^data-(banto|id|where|sort|limit|expand|if|each)$/i), body);
   }
-  const attrs = e.attrs.map(([n, v]): [string, string | null] => [n, v === null ? v : fillAttr(n, v, c)]);
+  const attrs = filled(e, c, c.record ? /^data-(if|each)$/i : /^$/);
   const field = c.record ? attr(e, "data-html") : undefined;
   if (field) {
     const value = read(c.record, field);
-    return tag({ ...e, closed: true }, attrs.filter(([n]) => !/^data-html$/i.test(n)), c.safe.includes(field) ? String(value ?? "") : escape(show(value, undefined, c)));
+    return tag({ ...e, closed: true }, attrs.filter(([n]) => !/^data-html$/i.test(n)), c.safe.includes(field) ? absolute(String(value ?? ""), c.base) : escape(show(value, undefined, c)));
   }
   return tag(e, attrs, render(e.children, c));
 }
 
+/** The attributes with their values in. What nothing changes stays the same array, so that the tag goes out as it was written. */
+function filled(e: Element, c: Context, without: RegExp): Element["attrs"] {
+  const attrs = e.attrs.filter(([n]) => !without.test(n)).map(([n, v]): [string, string | null] => [n, v === null ? v : fillAttr(n, v, c)]);
+  return attrs.length === e.attrs.length && attrs.every(([, v], i) => v === e.attrs[i]![1]) ? e.attrs : attrs;
+}
 const tag = (e: Element, attrs: Element["attrs"], body: string) =>
+  attrs === e.attrs ? `${e.source}${body}${e.closed ? `</${e.name}>` : ""}` :
   `<${e.name}${attrs.map(([n, v]) => (v === null ? ` ${n}` : ` ${n}="${v.replace(/"/g, "&#34;")}"`)).join("")}>${body}${e.closed ? `</${e.name}>` : ""}`;
 const plain = (nodes: Node[]): string => nodes.map((n) => (n.t === "el" ? tag(n, n.attrs, plain(n.children)) : n.s)).join("");

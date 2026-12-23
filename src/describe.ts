@@ -26,6 +26,7 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
     collections[name] = {
       ...(c.label ? { label: c.label } : {}),
       ...(c.description ? { description: c.description } : {}),
+      ...(c.single ? { single: true } : {}),
       fields,
       can: { ...Object.fromEntries(verbs.map(([v, g]) => [v, allowance(g!)])), ...(free ? { free: true } : {}) },
       ...(c.ask ? { ask: c.ask } : {}),

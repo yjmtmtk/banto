@@ -854,7 +854,13 @@ export class Workspace {
     const records = rows.slice(0, limit);
     const cursor = more ? writeCursor(records.at(-1)!.$sort!, sealed === null ? null : { key: this.hookSecret, about: sealed }) : null;
     this.expand(actor, collection, records, expand);
-    return { records: records as Record_[], next: cursor, ...(html ? { html: this.htmlFields(actor, collection) } : {}) };
+    return { records: records as Record_[], next: cursor, ...(html ? this.showing(actor, collection, expand) : {}) };
+  }
+
+  /** The id of the one record of a collection with single, or null while there is none. undefined when the collection is another kind. */
+  only(collection: string): string | null | undefined {
+    if (!Object.hasOwn(this.blueprint.collections, collection) || !this.blueprint.collections[collection]!.single) return undefined;
+    return (this.db.all(`SELECT id FROM ${table(collection)} WHERE deleted_at IS NULL LIMIT 1`)[0]?.id as string | undefined) ?? null;
   }
 
   get(actor: Actor, input: Data) {
@@ -863,13 +869,29 @@ export class Workspace {
     const found = this.visible(actor, collection, id, { html: html === true, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined });
     if (!found) return fail("not_found", `There is no "${id}" in ${collection}`);
     this.expand(actor, collection, [found], expand);
-    return { record: found, ...(html ? { html: this.htmlFields(actor, collection) } : {}) };
+    return { record: found, ...(html ? this.showing(actor, collection, expand) : {}) };
   }
 
-  /** The fields turned into HTML when html was asked for. The rest is to be treated as plain text. */
-  private htmlFields(actor: Actor, collection: string) {
-    const readable = this.readable(actor, collection);
-    return Object.entries(this.collection(collection).fields).filter(([n, f]) => f.type === "markdown" && readable.has(n)).map(([n]) => n);
+  /**
+   * What a page needs to show the answer, when html was asked for: which fields are HTML now, while the rest is to be treated as plain text,
+   * and the words people chose for the options of a field, by its path such as state, product.kind or sizes.colour.
+   */
+  private showing(actor: Actor, collection: string, expand: string[] = []) {
+    const seen = (name: string) => {
+      const readable = this.readable(actor, name);
+      return Object.entries(this.collection(name).fields).filter(([n]) => readable.has(n));
+    };
+    const labels: Record<string, Record<string, string>> = {};
+    const collect = (fields: [string, Field][], before = "") => {
+      for (const [name, field] of fields) {
+        if (field.type === "select" && field.labels) labels[before + name] = field.labels;
+        if (field.type === "list") collect(Object.entries(field.fields), `${before}${name}.`);
+      }
+    };
+    const own = seen(collection);
+    collect(own);
+    for (const [name, field] of own) if (field.type === "ref" && expand.includes(name) && this.grant(actor, field.to, "read")) collect(seen(field.to), `${name}.`);
+    return { html: own.filter(([, f]) => f.type === "markdown").map(([n]) => n), labels };
   }
 
   summarize(actor: Actor, input: Data, vars: Record<string, Var> = {}) {
@@ -1942,6 +1964,8 @@ export class Workspace {
     const uniques: Unique[] = [
       ...Object.entries(def.fields).filter(([, f]) => f.unique).map(([name]) => ({ fields: [name] })),
       ...(def.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)),
+      // The same with nothing in common.
+      ...(def.single ? [{ fields: [] }] : []),
     ];
     for (const { fields: set, where: only, message } of uniques) {
       const values = set.map((name) => data[name] ?? null);
@@ -1951,9 +1975,10 @@ export class Workspace {
       const params = new Params();
       const where = set.map((name, n) => `${column("r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
       const clash = this.query(
-        `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where} AND r.id != ${params.add(id)}${only ? ` AND (${compile(only, make(params))})` : ""} LIMIT 1`, params);
+        `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where || "1"} AND r.id != ${params.add(id)}${only ? ` AND (${compile(only, make(params))})` : ""} LIMIT 1`, params);
       if (clash.length) {
         const speak = voiceOf(tx.actor);
+        if (!set.length) return fail("refused", speak.t("single", { what: def.label ?? collection }), `${collection} is single: change the one there is with update, without id.`, undefined, { entry: "single", values: { what: def.label ?? collection } });
         const values = { what: def.label ?? collection, fields: set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma")) };
         fail("refused", message ?? speak.t("taken", values), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`, undefined, message ? { words: message } : { entry: "taken", values });
       }

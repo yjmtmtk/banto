@@ -217,3 +217,30 @@ test("a CSV file goes in with a few questions for a batch, not for a row", async
     assert.equal((await new Response(csvStream(s.workspace, actor, query)).text()).split("\r\n").length, 402);
   });
 });
+
+test("a filter and an order together are found by one index, without sorting", () => {
+  const db = openDb(":memory:");
+  let last = "";
+  const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
+  made.open();
+  const run = (op: string, input: Data) => call(made, owner, op, input) as any;
+  const kind = { type: "select", options: ["a", "b"] };
+  run("apply", { blueprint: { name: "x", collections: {
+    parts: { sort: "-top,code", index: [["group", "code"], ["kind", "-price", "code"], ["-createdAt", "code"]], fields: { code: { type: "text" }, group: { type: "text" }, kind, top: { type: "boolean" }, price: { type: "number" } } },
+    plain: { fields: { kind } },
+  } } });
+  run("create", { collection: "parts", records: Array.from({ length: 200 }, (_, i) => ({ code: `c${i}`, group: `g${i % 9}`, kind: "ab"[i % 2], price: i % 7 })) });
+  const plan = (input: Data) => {
+    run("find", { limit: 5, ...input });
+    return db.all(`EXPLAIN QUERY PLAN ${last}`).map((r) => String(r.detail)).join(" / ");
+  };
+  for (const input of [
+    { collection: "parts", where: "kind == 'a'" }, { collection: "plain", where: "kind == 'a'" },
+    { collection: "parts", where: "group == 'g1' and code != 'c1'", sort: "code" }, { collection: "parts", where: "group == 'g1'", sort: "-code" },
+    { collection: "parts", where: "kind == 'a' and group != 'g1'", sort: "-price,code" }, { collection: "parts", sort: "-createdAt,code" },
+  ]) assert.doesNotMatch(plan(input), /TEMP B-TREE/, JSON.stringify(input));
+  // Taken out of the blueprint, it is gone, and a mistake in one is said.
+  run("apply", { patch: { collections: { parts: { index: null } } } });
+  assert.match(plan({ collection: "parts", where: "group == 'g1'", sort: "code" }), /TEMP B-TREE/);
+  assert.throws(() => run("apply", { patch: { collections: { parts: { index: [["nope"]] } } } }), /mistake/);
+});

@@ -2,7 +2,19 @@
 
 [English](../../plugins/site.md)（AI が読むのは英語版です）
 
-設計図の `plugins.site.pages` に書いたページが、ワークスペースの URL で、そのまま出る。HTML はサーバーで描くので、検索エンジンや共有の画面にも載る。
+記録をウェブサイトに出す。使い方は 3 つあり、HTML に書く印（`data-banto` や `{項目}` など。下で説明する）は、どれも同じ。
+
+| | ページの置き場所 | データを入れるのは | 向いているもの |
+|---|---|---|---|
+| 1. [ワークスペースのページ](#ワークスペースのページ) | 設計図の中。ワークスペースの URL で出る | ワークスペース。返す前に入れる | ほかに何も動かさずに作るサイト |
+| 2. [banto.js](#すでにあるサイトに載せる) | どこのサイトでもよい。ただのファイルでもよい | 見る人のブラウザ。ページが開いたあとに入れる | すでにあるサイトに、一覧やフォームを足す |
+| 3. [`/draw`](#自分のサーバーがあるサイト) | 自分のサーバーがあるサイト。Astro で作って Worker で出すものなど | ワークスペース。そのサーバーが、返す前に頼む | ほかの道具で作り、検索エンジンに全部読ませたいサイト |
+
+1 と 3 では、検索エンジンや共有の画面にもデータが載る。2 では、少し遅れて出る。2 と 3 は、1 つのページで一緒に使える。一覧は `/draw`、フォームは `banto.js` にする。
+
+## ワークスペースのページ
+
+設計図の `plugins.site.pages` に書く。
 
 ```json
 "plugins": { "site": { "pages": {
@@ -20,7 +32,8 @@
 - 枠に `<html lang="…">` を書くと、日付とお知らせの言語が決まる。書かなければ、かなのあるページは日本語、ほかは英語とみなす。
 - `of` を付けた `/news/{id}` は、1 件のページ。`{slug}` のように、ほかの項目でも選べる（`unique` を付けておく）。
 - 一覧は `data-banto="コレクション"` と、その直下の `<template>`。`data-where` `data-sort` `data-limit` で絞る。1 件のページの中では、`data-where="session == {id}"` のように、その 1 件の値を条件に使える。`data-id="?id"` は、URL の `?id=` の 1 件。
-- `{項目}` は文字として入る。`|date` `|datetime` `|time` `|number` `|file`（ファイルの URL） `|excerpt`（はじめの 120 文字）で形を変える。参照は `{session.title}` のように 1 つたどれる。Markdown は `data-html="項目"` で入れる。`data-if="項目"` は、空なら要素ごと消える。
+- `{項目}` は文字として入る。`|date` `|datetime` `|time` `|number` `|file`（ファイルの URL） `|excerpt`（はじめの 120 文字） `|label`（`select` の `labels` に書いた、選択肢の呼び名）で形を変える。参照は `{session.title}` のように 1 つたどれる。Markdown は `data-html="項目"` で入れる。`data-if="項目"` は、空なら要素ごと消える。`data-if="!項目"` は、空でなければ消える。
+- **1 件の中の、いくつもの値**: `data-each="項目"` を付けた要素が、値の数だけ繰り返される。`{item}` が、その 1 つ。写真なら `<img data-each="photos" src="{item|file}" alt="{name}">`。`list` の価格表なら `<table data-if="sizes"><tr data-each="sizes"><td>{item.size}</td><td>{item.price|number}</td></tr></table>`。タグ（`multiple` の `ref`）なら `<a data-each="tags" href="/tag/{item.id}">{item.name}</a>`。
 - フォームは `data-banto-run="操作"` か `data-banto-create="コレクション"`。結果は `data-message` の要素に出る。うまくいけば `data-done` の言葉、断られたらその理由。操作が人の確認（`ask`）を待つときは、まだ何も保存していないので、`data-asked` の言葉を代わりに出す（「確認してメールでお知らせします」など）。
 - 共有用の情報（OGP）、canonical、`/sitemap.xml`、`/robots.txt` は自動で付く。載せたくないページは `"noindex": true`。見つからないときのページは `/404`。
 - 写真は `upload` で送り（`public` に `upload` があれば、フォームの `<input type="file" name="photo">` でも受け取れる）、`/files/<id>` で使う。ページや公開中の本文に書いたものだけが、訪問者に見える。
@@ -29,7 +42,7 @@
 
 ## すでにあるサイトに載せる
 
-どこに置いた HTML でも、`banto.js` を読み込めば、同じ書き方の一覧とフォームが動く。`"plugins": { "site": {} }` だけで使える。こちらはブラウザで描く。
+どこに置いた HTML でも、`banto.js` を読み込めば、同じ書き方の一覧とフォームが動く。`"plugins": { "site": {} }` だけで使える。こちらはブラウザで描く。`{session.title}` や `{item.name}` のように参照の先を使うときは、`data-expand="session,tags"` と名前を書いておく。
 
 ```html
 <ul data-banto="news" data-limit="5">
@@ -47,7 +60,38 @@
 
 `answer` のある操作なら、フォームの中の `<output data-answer="state"></output>` に、答えのその部分が出ます。同じ `name` のチェック欄や `<select multiple>` は、値をいくつも持つ 1 つの項目として送られます。
 
-公開する前に、HTML を `check` に渡します（命令なら `banto check @page.html`）。ないコレクションや項目、間違った条件、訪問者に見えないもの、断られるフォームを教えます。 `check` は、ほかのサイトのページだけのもの。ワークスペースとそのページは、`plan` と `apply` が確かめる。
+公開する前に、HTML を `check` に渡します（命令なら `banto check @page.html`）。1 件の記録のページなら、`of` でコレクションも伝えます。ないコレクションや項目、間違った条件、訪問者に見えないもの、断られるフォームを教えます。 `check` は、ほかのサイトのページだけのもの。ワークスペースとそのページは、`plan` と `apply` が確かめる。
+
+## 自分のサーバーがあるサイト
+
+サイトのサーバーが、できあがった HTML をワークスペースに送ると、データの入った HTML が返る。ページにいくつ一覧があっても、1 回で済む。どの言語からでも使え、何も入れなくてよい。設計図は `"plugins": { "site": {} }` だけでよい。
+
+- 一覧のあるページは、HTML を本文にして `POST /draw`。`/draw?id=…` とすると、`data-id="?id"` に使われる。
+- 1 件の記録のページは `POST /draw/news/slug/opening`。`news` のうち、`slug` が `opening` のもの。項目の代わりに `id` でもよい。`{title}` がページのどこでも使える。`<title>` や `<meta>` の中でもよい。訪問者に見える記録がなければ 404。
+- 印のないところは、送ったまま返る。出るのは `public` に読ませたものだけなので、鍵は要らない。ファイルへのリンクには、ワークスペースの住所が付く。2 MB まで。
+
+Astro などで作ったページを、Worker のファイルとして出すとき:
+
+```js
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const slug = /^\/news\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+    const page = await env.ASSETS.fetch(new URL(slug ? "/news/record" : url.pathname, url));
+    if (!page.ok || !page.headers.get("Content-Type")?.startsWith("text/html")) return page;
+    const html = await page.text();
+    const drawn = await env.BANTO.fetch(`https://your-workspace.example/draw${slug ? `/news/slug/${slug}` : ""}${url.search}`, { method: "POST", body: html }).catch(() => null);
+    if (slug && drawn?.status === 404) return new Response("Not found", { status: 404 });
+    return new Response(drawn?.ok ? await drawn.text() : html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=60" } });
+  },
+};
+```
+
+- この例の `/news/record` は、印を入れて作った 1 枚のページで、`news` のどの記録にも使う。
+- ワークスペースが同じ Cloudflare アカウントにあれば、上のように service としてつなぐ（`"services": [{ "binding": "BANTO", "service": "banto" }]`。service はワークスペースの Worker の名前）。同じゾーンの Worker に普通の `fetch` で頼むと、Cloudflare が断る（エラー 1042）。ほかの場所からは `fetch` でよい。
+- ファイルを出す Worker では `run_worker_first` を付ける。付けないと、Worker を通らずにファイルが出る。
+- ワークスペースが答えないときは、作ったままのページを出す。`banto.js` も入れておけば、ブラウザが一覧を描く。
+- 直したものがいつ出るかは `Cache-Control` で決まる。ファイルの `ETag` は渡さない。データが変わっても、ファイルは同じだから。
 
 ## フォームを守る
 

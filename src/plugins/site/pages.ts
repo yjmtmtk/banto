@@ -1,10 +1,10 @@
-import { BantoError } from "../../errors.ts";
+import { BantoError, fail } from "../../errors.ts";
 import { sha256 } from "../../ids.ts";
 import type { Host } from "../../plugin.ts";
 import type { Data } from "../../types.ts";
 import { EMBED } from "./assets.gen.ts";
 import type { Page, Site } from "./check.ts";
-import { attr, type Context, escape, excerpt, expands, fill, type Node, parseHtml, render, show, walk } from "./template.ts";
+import { absolute, attr, type Context, escape, excerpt, expands, fill, type Labels, type Node, parseHtml, render, show, walk } from "./template.ts";
 
 /**
  * Serves the pages in the blueprint as a website.
@@ -13,6 +13,10 @@ import { attr, type Context, escape, excerpt, expands, fill, type Node, parseHtm
 
 /** Lists on one page. Lists inside lists must not multiply queries without end. */
 const LISTS_MAX = 60;
+/** What repeats may add this many characters to a page. */
+const ROOM = 5_000_000;
+/** How long the HTML of a page made elsewhere may be. */
+const DRAW_MAX = 2_000_000;
 const SITEMAP_MAX = 5000;
 const STYLE = `<style>body{margin:0 auto;padding:32px 20px 64px;max-width:44rem;font:17px/1.9 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#1d2226;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto;border-radius:6px}h1,h2,h3{line-height:1.45}a{color:#1c4f8a}time{color:#5d6770;font-size:.9em}input,textarea,select,button{font:inherit;padding:.5em .7em;max-width:100%}@media(prefers-color-scheme:dark){body{background:#14181c;color:#e6e8e5}a{color:#8fbcf0}time{color:#9ba4ad}}</style>`;
 
@@ -66,8 +70,10 @@ const send = (body: string, type: string, request: Request, status = 200, more: 
   return new Response(request.method === "HEAD" ? null : body, { status, headers });
 };
 
-export function handlePages(workspace: Host<Site>, request: Request, url: URL): Response | null {
+export function handlePages(workspace: Host<Site>, request: Request, url: URL): Response | null | Promise<Response> {
   const pages = workspace.config.pages ?? {};
+  const drawn = request.method === "POST" ? /^\/draw(?:\/(\w+)\/(\w+)\/([^/]+))?$/.exec(url.pathname) : null;
+  if (drawn) return drawElsewhere(workspace, request, url, drawn);
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   if (url.pathname === "/banto.js")
     return new Response(EMBED, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } });
@@ -88,54 +94,94 @@ export function handlePages(workspace: Host<Site>, request: Request, url: URL): 
     return new Response(null, { status: 301, headers: { Location: `${encodeURI(path.replace(/\/+$/, "").replace(/^\/+/, "/"))}${url.search}` } });
   if (found?.page.feed) return send(feed(workspace, found.page, url.origin, found.route, zone), "application/rss+xml", request);
 
-  let record: Data | null = null;
-  let safe: string[] = [];
-  if (found?.param) {
-    const { field, value } = found.param;
-    const parts = tree([found.page.html, pages["*"]?.html, found.page.title, found.page.description, found.page.image].filter(Boolean).join("\n"));
-    const input = { collection: found.page.of, html: true, expand: expands(parts) };
-    const got = quietly<{ record?: Data; html?: string[] }>(() => {
-      if (field === "id") return workspace.visit("get", { ...input, id: value }) as { record: Data; html: string[] };
-      const many = workspace.visit("find", { ...input, where: `${field} == '${value.replace(/[\\']/g, "\\$&")}'`, limit: 1 }) as { records: Data[]; html: string[] };
-      return { ...(many.records[0] ? { record: many.records[0] } : {}), html: many.html };
-    }, {});
-    record = got.record ?? null;
-    safe = got.html ?? [];
-  }
-  if (found && (record || !found.param)) return send(draw(workspace, pages, found.route, found.page, record, safe, url, zone), "text/html", request);
+  const about = found?.param
+    ? one(workspace, found.page.of!, found.param, tree([found.page.html, pages["*"]?.html, found.page.title, found.page.description, found.page.image].filter(Boolean).join("\n")))
+    : null;
+  if (found && (about || !found.param)) return send(draw(workspace, pages, found.route, found.page, about, url), "text/html", request);
   const lost: Page = pages["/404"] ?? (languageOf(Object.values(pages).map((p) => p.html).join("")) === "ja"
     ? { title: "見つかりません", html: "<h1>見つかりません</h1><p>このページは、ないか、なくなりました。</p>" }
     : { title: "Not found", html: "<h1>Not found</h1><p>This page does not exist, or it is gone.</p>" });
-  return send(draw(workspace, pages, "/404", { ...lost, noindex: true }, null, [], url, zone), "text/html", request, 404, { "Cache-Control": "no-store" });
+  return send(draw(workspace, pages, "/404", { ...lost, noindex: true }, null, url), "text/html", request, 404, { "Cache-Control": "no-store" });
 }
 
 /** The language of a page that does not say so with <html lang>. */
 const languageOf = (text: string) => (/[\u3041-\u30ff]/.test(text) ? "ja" : "en");
 
-function draw(workspace: Host<Site>, pages: Record<string, Page>, route: string, page: Page, record: Data | null, safe: string[], url: URL, zone: string): string {
+/** A record a page is about, with what goes in as HTML and the words for its options. */
+interface About {
+  record: Data;
+  html: string[];
+  labels: Labels;
+}
+/** The references among the names before a dot. Rows of a list come along anyway. */
+const references = (workspace: Host<Site>, collection: string, names: string[]) =>
+  names.filter((name) => workspace.blueprint.collections[collection]?.fields[name]?.type === "ref");
+
+function one(workspace: Host<Site>, collection: string, { field, value }: { field: string; value: string }, nodes: Node[]): About | null {
+  const input = { collection, html: true, expand: references(workspace, collection, expands(nodes)) };
+  return quietly(() => {
+    if (field === "id") return workspace.visit("get", { ...input, id: value }) as unknown as About;
+    const { records, html, labels } = workspace.visit("find", { ...input, where: `${field} == '${value.replace(/[\\']/g, "\\$&")}'`, limit: 1 }) as unknown as { records: Data[] } & Omit<About, "record">;
+    return records[0] ? { record: records[0], html, labels } : null;
+  }, null);
+}
+
+const languageIn = (source: string, otherwise = "") => /<html[^>]*\slang=["']?([\w-]+)/i.exec(source)?.[1] ?? languageOf(source + otherwise);
+
+/** What the marks in a template need to be drawn. */
+function context(workspace: Host<Site>, about: About | null, url: URL, lang: string, base = ""): Context {
+  let left = LISTS_MAX;
+  const none = { records: [], html: [], labels: {} };
+  return {
+    record: about?.record ?? null, safe: about?.html ?? [], labels: about?.labels ?? {},
+    zone: workspace.blueprint.timezone ?? "UTC", lang, base, room: { left: ROOM },
+    query: (name) => url.searchParams.get(name) ?? "",
+    list(collection, { id, where, sort, limit, expand }) {
+      if (left-- <= 0) return none;
+      const input = { collection, html: true, expand: references(workspace, collection, expand) };
+      return quietly(() => {
+        if (id !== undefined) {
+          const { record, html, labels } = workspace.visit("get", { ...input, id }) as unknown as About;
+          return { records: [record], html, labels };
+        }
+        return workspace.visit("find", { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}) }) as unknown as { records: Data[]; html: string[]; labels: Labels };
+      }, none);
+    },
+  };
+}
+
+/**
+ * Puts the data into a page made elsewhere, for a site with a server of its own: it sends its HTML with the usual marks and gets it back drawn.
+ * POST /draw is for a page with lists, POST /draw/news/slug/opening for a page about one record.
+ */
+async function drawElsewhere(workspace: Host<Site>, request: Request, url: URL, [, collection, field, value]: RegExpExecArray): Promise<Response> {
+  if (Number(request.headers.get("Content-Length")) > DRAW_MAX) return fail("too_large", `The HTML can have at most ${DRAW_MAX.toLocaleString("en")} bytes`);
+  const source = await request.text();
+  if (source.length > DRAW_MAX) return fail("too_large", `The HTML can have at most ${DRAW_MAX.toLocaleString("en")} bytes`);
+  const nodes = parseHtml(source);
+  let about: About | null = null;
+  if (collection && field) {
+    let wanted: string;
+    try {
+      wanted = decodeURIComponent(value!);
+    } catch {
+      return fail("invalid", "The address is not written correctly");
+    }
+    about = one(workspace, collection, { field, value: wanted }, nodes);
+    if (!about) return fail("not_found", "Visitors see no such record");
+  }
+  return new Response(render(nodes, context(workspace, about, url, languageIn(source), url.origin)), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+function draw(workspace: Host<Site>, pages: Record<string, Page>, route: string, page: Page, about: About | null, url: URL): string {
   const layout = pages["*"]?.html;
   const source = layout ? layout.replace("{content}", () => page.html ?? "") : (page.html ?? "");
   const nodes = tree(source);
-  const lang = /<html[^>]*\slang=["']?([\w-]+)/i.exec(source)?.[1] ?? languageOf(source + workspace.blueprint.name);
-  let left = LISTS_MAX;
-  const context: Context = {
-    record, safe, zone, lang,
-    query: (name) => url.searchParams.get(name) ?? "",
-    list(collection, { id, where, sort, limit, expand }) {
-      if (left-- <= 0) return { records: [], html: [] };
-      const input = { collection, html: true, expand };
-      return quietly(() => {
-        if (id !== undefined) {
-          const one = workspace.visit("get", { ...input, id }) as { record: Data; html: string[] };
-          return { records: [one.record], html: one.html };
-        }
-        const many = workspace.visit("find", { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}) }) as { records: Data[]; html: string[] };
-        return { records: many.records, html: many.html };
-      }, { records: [], html: [] });
-    },
-  };
+  const lang = languageIn(source, workspace.blueprint.name);
+  const record = about?.record ?? null;
+  const c = context(workspace, about, url, lang);
   const name = workspace.blueprint.name;
-  const put = (text: string | undefined) => (text ? fill(text, context) : "").trim();
+  const put = (text: string | undefined) => (text ? fill(text, c) : "").trim();
   const title = put(page.title) || name;
   const description = excerpt(put(page.description), 160);
   const image = put(page.image);
@@ -155,7 +201,7 @@ function draw(workspace: Host<Site>, pages: Record<string, Page>, route: string,
   let form = false;
   walk(nodes, (e) => void (form ||= e.name === "form" && (attr(e, "data-banto-run") ?? attr(e, "data-banto-create")) !== undefined));
   const script = form && !/banto\.js/.test(source) ? '<script src="/banto.js" defer></script>' : "";
-  const body = render(nodes, context);
+  const body = render(nodes, c);
   if (!/<html[\s>]/i.test(source)) return `<!doctype html>\n<html lang="${lang}">\n<head>\n<meta charset="utf-8">\n${head}\n</head>\n<body>\n${body}\n${script}</body>\n</html>\n`;
   // Only the author's own tags are matched. A "</head>" inside a value has been escaped.
   const withHead = /<\/head\s*>/i.test(body) ? body.replace(/<\/head\s*>/i, () => `${head}\n</head>`) : body.replace(/<html[^>]*>/i, (all) => `${all}\n<head>\n<meta charset="utf-8">\n${head}\n</head>`);
@@ -193,9 +239,9 @@ function feed(workspace: Host<Site>, page: Page, origin: string, route: string, 
     const at = r[date];
     const to = link ? origin + address(link, r) : "";
     const text = body ? r[body] : undefined;
-    const html = body && got.html.includes(body) ? String(text ?? "").replace(/(\s(?:src|href)=")\/(?!\/)/g, `$1${origin}/`) : "";
+    const html = body && got.html.includes(body) ? absolute(String(text ?? ""), origin) : "";
     return [
-      "<item>", `<title>${clean(show(r[field], undefined, { zone, lang: "ja" }))}</title>`,
+      "<item>", `<title>${clean(show(r[field], undefined, { zone, lang: "ja", labels: {}, base: origin }))}</title>`,
       to ? `<link>${escape(to)}</link>` : "", `<guid isPermaLink="${to ? "true" : "false"}">${escape(to || String(r.id))}</guid>`,
       typeof at === "string" ? `<pubDate>${new Date(at).toUTCString()}</pubDate>` : "",
       text ? `<description>${clean(excerpt(text, 200))}</description>` : "", html ? `<content:encoded>${clean(html)}</content:encoded>` : "", "</item>",

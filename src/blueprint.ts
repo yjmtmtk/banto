@@ -42,6 +42,7 @@ export const RESERVED = new Set([
   "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "retry", "help", "invite", "join", "ask", "open",
 ]);
 
+const INDEX_MAX = 8;
 type Shape = Record<string, "string" | "boolean" | "number" | "object" | "array" | "any">;
 const COMMON: Shape = {
   type: "string", label: "string", description: "string", required: "boolean", default: "any",
@@ -192,7 +193,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", index: "array", single: "boolean", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
@@ -225,6 +226,16 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
         else if (types[0] === "datetime" && !rule.closed.to) bad(`${path}.closed.to`, "is required with times. Only days can do without");
       }
       if (rule.amount !== undefined && (rule.max === undefined || c.fields[rule.amount]?.type !== "number")) bad(`${path}.amount`, "must be a number field of this collection, and goes with max");
+    });
+    if ((c.index?.length ?? 0) > INDEX_MAX) bad(`${at}.index`, `takes up to ${INDEX_MAX}, because each makes every change a little slower`);
+    c.index?.forEach((set, i) => {
+      const plain = (f: unknown) => {
+        const field = typeof f === "string" ? f.replace(/^-/, "") : "";
+        const def = Object.hasOwn(c.fields, field) ? c.fields[field] : undefined;
+        return def ? !isComputed(def) && !["markdown", "json", "list"].includes(def.type) && !("multiple" in def && def.multiple) : isSystemField(field);
+      };
+      if (!Array.isArray(set) || !set.length || set.length > 6 || !set.every(plain) || new Set(set.map((f) => f.replace(/^-/, ""))).size < set.length)
+        bad(`${at}.index[${i}]`, 'must be up to 6 stored fields with one value each: first those compared with ==, then the order, such as ["group", "-price"]');
     });
     for (const key of (c.sort ?? "").split(",").filter(Boolean)) {
       const field = key.trim().replace(/^-/, "");

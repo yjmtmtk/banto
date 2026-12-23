@@ -159,3 +159,111 @@ test("the guide's key for a form sends that form and nothing else, and visitors 
   for (const [op, body] of [["find", { collection: "inquiries" }], ["create", { collection: "news", data: { title: "x" } }], ["blueprint", {}], ["journal", {}], ["members", {}]] as const)
     assert.ok([403, 404].includes(await send(op, body, key)), op);
 });
+
+const shop = () => {
+  const t = open({
+    name: "Tools", timezone: "Asia/Tokyo",
+    collections: {
+      makers: { fields: { name: { type: "text" }, phone: { type: "text" } } },
+      tags: { fields: { name: { type: "text" } } },
+      tools: { sort: "code", fields: {
+        code: { type: "text", unique: true }, name: { type: "text" }, note: { type: "markdown" }, price: { type: "number" },
+        state: { type: "select", options: ["on", "off"], labels: { on: "In stock", off: "Sold out" } },
+        colours: { type: "select", options: ["r", "g"], labels: { r: "Red", g: "Green" }, multiple: true },
+        photos: { type: "file", multiple: true }, maker: { type: "ref", to: "makers" }, tags: { type: "ref", to: "tags", multiple: true },
+        sizes: { type: "list", fields: { size: { type: "text" }, price: { type: "number" }, kind: { type: "select", options: ["s"], labels: { s: "Small" } } } },
+      } },
+    },
+    plugins: { site: {} },
+    roles: { public: { can: { tools: "read", tags: "read", makers: { read: { fields: ["name"] } } } } },
+  });
+  const make = (collection: string, data: Data) => t.do(owner, "create", { collection, data }).record.id as string;
+  const [maker, a, b] = [make("makers", { name: "Oak", phone: "1" }), make("tags", { name: "new" }), make("tags", { name: "<b>" })];
+  const saw = make("tools", { code: "s1", name: "Saw", note: "**Sharp**\n\n![x](/files/file_z)", price: 0, state: "on", colours: ["r", "g"], maker, tags: [a, b], sizes: [{ size: "10 cm", price: 1200, kind: "s" }, { size: "20 cm" }] });
+  make("tools", { code: "s2", name: "Axe", price: 900, state: "off" });
+  return { t, saw };
+};
+const draw = async (t: ReturnType<typeof open>, html: string, path = "") => {
+  const res = await handle(new Request(`${site}/draw${path}`, { method: "POST", body: html }), { workspace: t.workspace, blobs: null });
+  return { status: res.status, headers: res.headers, text: await res.text() };
+};
+
+test("inside one record: what repeats, what is empty, and the words of an option", async () => {
+  const { t } = shop();
+  const html = `<table data-if="sizes"><tr data-each="sizes"><td>{item.size}</td><td data-if="item.price">{item.price|number}</td><td data-if="!item.price">ask</td><td>{item.kind|label} {name}</td></tr></table>`
+    + `<i data-each="tags">{item.name},</i><b data-each="colours">{item|label};</b><u>{state|label}/{state}/{colours|label}</u><s data-if="!sizes">one size</s><em>{maker.name}{maker.phone}</em><p data-if="!price">free</p>`;
+  const saw = '<table><tr><td>10 cm</td><td>1,200</td><td>Small Saw</td></tr><tr><td>20 cm</td><td>ask</td><td> Saw</td></tr></table>'
+    + '<i>new,</i><i>&#60;b&#62;,</i><b>Red;</b><b>Green;</b><u>In stock/on/Red, Green</u><em>Oak</em><p>free</p>';
+  const axe = "<u>Sold out/off/</u><s>one size</s><em></em>";
+  assert.equal((await draw(t, `<main data-banto="tools"><template>${html}</template></main>`)).text, `<main>${saw}${axe}</main>`);
+  // A page about one record, by a field of it, and one of the workspace's own.
+  assert.equal((await draw(t, html, "/tools/code/s1")).text, saw);
+  t.do(owner, "apply", { patch: { plugins: { site: { pages: { "/t/{code}": { of: "tools", html } } } } } });
+  assert.ok((await visit(t, "/t/s1")).text.includes(saw) && (await visit(t, "/t/s2")).text.includes(axe));
+});
+
+test("mistakes in what repeats show before publishing", () => {
+  const { t } = shop();
+  const plan = (html: string) => t.do(owner, "plan", { patch: { plugins: { site: { pages: { "/": { html: `<ul data-banto="tools"><template>${html}</template></ul>` } } } } } }) as { notes?: string[] };
+  const bad = (html: string) => (refuses("invalid", () => plan(html)).details as { message: string }[]).map((d) => d.message).join();
+  assert.match(bad(`<li data-each="name">{item}</li>`), /holds several/);
+  assert.match(bad(`<li data-each="sizes">{item.weight}</li>`), /there is no \{item\.weight\}/);
+  assert.match(bad(`<li data-each="tags">{item.nome}</li>`), /item\.nome/);
+  assert.match(bad(`<li>{sizes.size}</li>`), /data-each="sizes"/);
+  assert.match(bad(`<li data-if="!prise">x</li>`), /no field prise/);
+  assert.match(bad(`<li>{item}</li>`), /no field item/);
+  assert.match(plan(`<img src="{photos|file}">`).notes!.join(), /photos of tools holds several.*data-each="photos"/);
+  assert.ok(!plan(`<div data-if="photos"><img data-each="photos" src="{item|file}"></div>{colours|label}`).notes);
+  // The browser has to be told what to read along; a server that draws knows.
+  const elsewhere = '<div data-banto="tools"><template>{maker.name}<i data-each="tags">{item.name}</i></template></div><script src="https://workspace.example/banto.js"></script>';
+  assert.match(t.do(banto, "check", { text: elsewhere }).problems.join(), /data-expand="maker,tags"/);
+  assert.deepEqual(t.do(banto, "check", { text: "<h1>{name}</h1>", of: "tools" }).problems, []);
+  assert.match(t.do(banto, "check", { text: "<h1>{nam}</h1>", of: "tools" }).problems.join(), /no field nam/);
+});
+
+test("a site with a server of its own gets its HTML back with the data in, and nothing else in it changes", async () => {
+  const { t, saw } = shop();
+  const frame = (list: string) => `<!DOCTYPE html>\n<html lang='en'><head><title>A &amp; B</title><script>let a = {name: 1}</script></head><body class=x onclick="go({name})">\n<svg viewBox="0 0 1 1"><path d="M0"/><linearGradient id=a /><path d='M1' /></svg><a href=/news/>News</a>${list}<br/><p>{name} {"a":1}</p></body></html>\n`;
+  assert.equal((await draw(t, frame(""))).text, frame(""), "without marks it comes back as it was");
+  const list = (inner: string) => `<ul class="l"${inner}</ul>`;
+  const drawn = await draw(t, frame(list(` data-banto="tools" data-where="state == 'on'"><template><li><a href="/tools/{code}">{name}</a><div data-html="note"></div></li></template><li data-empty>None</li>`)));
+  assert.equal(drawn.text, frame(list(`><li><a href="/tools/s1">Saw</a><div><p><strong>Sharp</strong></p>\n<p><img src="${site}/files/file_z" alt="x" loading="lazy"></p>\n</div></li>`)));
+  assert.match(drawn.headers.get("Content-Security-Policy")!, /^sandbox/, "whoever posts HTML here cannot act as the workspace");
+  // The record by its id, a value in the address of the page, and a file with the address of the workspace.
+  assert.equal((await draw(t, `<title>{name}</title>`, `/tools/id/${saw}`)).text, "<title>Saw</title>");
+  assert.equal((await draw(t, `<b data-banto="tools" data-id="?id"><template>{name}</template></b>`, `?id=${saw}`)).text, "<b>Saw</b>");
+  assert.equal((await draw(t, "{name|file}", "/tools/code/s2")).text, `${site}/files/Axe`);
+  // What visitors cannot see is not there, and a value cannot become part of a condition.
+  assert.equal((await draw(t, "{phone}", "/makers/phone/1")).status, 404);
+  assert.equal((await draw(t, "x", `/tools/code/${encodeURIComponent("' or 1 == 1 or '")}`)).status, 404);
+  assert.equal((await draw(t, "x", "/nothing/id/1")).status, 404);
+  assert.equal((await draw(t, "x".repeat(2_000_001))).status, 413);
+});
+
+test("loops in loops do not make a page without end", async () => {
+  const { t } = shop();
+  t.do(owner, "create", { collection: "tools", data: { code: "z", sizes: Array.from({ length: 100 }, () => ({ size: "x".repeat(50) })) } });
+  const deep = (n: number): string => (n ? `<p data-each="sizes">${deep(n - 1)}</p>` : "{item.size}");
+  const started = performance.now();
+  assert.ok((await draw(t, deep(8), "/tools/code/z")).text.length < 10_000_000);
+  assert.ok(performance.now() - started < 3000);
+});
+
+test("the guide's server for a site made with other tools works as written", async () => {
+  const t = open({ name: "x", collections: { news: { fields: { slug: { type: "text", unique: true }, title: { type: "text" } } } }, plugins: { site: {} }, roles: { public: { can: { news: "read" } } } });
+  t.do(owner, "create", { collection: "news", data: { slug: "opening", title: "We open" } });
+  const code = /```js\n([\s\S]+?)```/.exec(t.do(banto, "guide", { topic: "site" }).guide)![1]!;
+  const server = (await import(`data:text/javascript,${encodeURIComponent(code)}`)).default;
+  const files: Record<string, string> = { "/": '<ul data-banto="news"><template><li>{title}</li></template></ul>', "/news/record": "<title>{title}</title>" };
+  let up = true;
+  const env = {
+    ASSETS: { fetch: async (url: URL) => (files[url.pathname] ? new Response(files[url.pathname], { headers: { "Content-Type": "text/html" } }) : new Response("", { status: 404 })) },
+    BANTO: { fetch: async (url: string, init: RequestInit) => { if (!up) throw new Error("down"); return handle(new Request(url, init), { workspace: t.workspace, blobs: null }); } },
+  };
+  const get = async (path: string) => { const res = await server.fetch(new Request(`https://my-site.example${path}`), env); return `${res.status} ${await res.text()}`; };
+  assert.equal(await get("/"), "200 <ul><li>We open</li></ul>");
+  assert.equal(await get("/news/opening?x=1"), "200 <title>We open</title>");
+  assert.match(await get("/news/none"), /^404/);
+  up = false;
+  assert.equal(await get("/"), `200 ${files["/"]}`);
+});
