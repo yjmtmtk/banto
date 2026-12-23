@@ -4,6 +4,18 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.9
+
+2026-12-23
+
+- **A time in a condition is read rightly wherever it stands**, also inside `if()`, `coalesce()` and `add()`, and beside a value that is a day for one record and a moment for another. `coalesce(at, '2027-04-09 09:30') == '2027-04-09 09:30'` found nothing.
+- **`misfits` counts values that a new type keeps in another form**, such as days in a field that became a `datetime`, or `"12"` in one that became a `number`. Conditions and sums miss them until they are written again, and nothing said so.
+- **What a computed field reads no longer counts against whoever asks for it.** Some could be read but not used in `where`, `sort` or `summarize`.
+- `if(n > 3, n > 4, false)` in a formula gives true or false, not 1 or 0, and so does a formula that names a boolean.
+- A step that looks up a record takes `sort`, and conditions take `not in`. AIs kept writing both.
+- `create` with `unless`, and the list in `tell`, go by the `sort` of the collection when several match.
+- Messages say what is the case: a long chain of computed fields is no longer called a circle, new records that set each other off name the limit of 10, `as: "public"` says that visitors may not, and a preview of many records says for how many it shows computed fields.
+
 ## 0.8.8
 
 2026-12-23
