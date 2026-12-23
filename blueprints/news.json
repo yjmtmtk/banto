@@ -1,0 +1,82 @@
+{
+  "name": "お知らせのあるサイト",
+  "description": "サイトに載せるお知らせと、問い合わせの受付。",
+  "timezone": "Asia/Tokyo",
+  "collections": {
+    "news": {
+      "label": "お知らせ",
+      "description": "短い題名と、Markdown の本文。書いた人とは別の人が公開する。",
+      "sort": "-publishAt",
+      "fields": {
+        "title": { "type": "text", "label": "題名", "required": true, "maxLength": 80 },
+        "category": { "type": "select", "label": "分類", "options": ["お知らせ", "催し", "休業"], "default": "お知らせ" },
+        "image": { "type": "file", "label": "写真", "accept": ["image/*"] },
+        "body": { "type": "markdown", "label": "本文" },
+        "state": { "type": "select", "label": "状態", "options": ["draft", "published"], "default": "draft", "locked": true },
+        "publishAt": { "type": "datetime", "label": "公開日時", "locked": true },
+        "endAt": { "type": "datetime", "label": "掲載終了" }
+      }
+    },
+    "inquiries": {
+      "label": "問い合わせ",
+      "fields": {
+        "name": { "type": "text", "label": "お名前", "required": true, "maxLength": 80 },
+        "email": { "type": "text", "label": "メール", "required": true, "maxLength": 200, "pattern": "[^@\\s]+@[^@\\s]+\\.[^@\\s]+" },
+        "message": { "type": "text", "label": "内容", "required": true, "maxLength": 4000 },
+        "done": { "type": "boolean", "label": "対応済み", "default": false, "locked": true }
+      }
+    }
+  },
+  "actions": {
+    "publish": {
+      "label": "公開する",
+      "description": "お知らせを公開する。at に先の日時を入れると、その時刻に出る。",
+      "on": "news",
+      "input": { "at": { "type": "datetime", "label": "公開日時", "default": "=now()" } },
+      "require": [
+        { "check": "state == 'draft'", "message": "すでに公開しています" },
+        { "check": "not empty(body)", "message": "本文がありません" }
+      ],
+      "steps": [{ "set": { "state": "published", "publishAt": "=input.at" } }]
+    },
+    "unpublish": {
+      "label": "下書きに戻す",
+      "on": "news",
+      "require": [{ "check": "state == 'published'", "message": "公開していません" }],
+      "steps": [{ "set": { "state": "draft", "publishAt": null } }]
+    },
+    "close_inquiry": {
+      "label": "対応済みにする",
+      "on": "inquiries",
+      "steps": [{ "set": { "done": true } }]
+    }
+  },
+  "roles": {
+    "public": {
+      "label": "訪問者",
+      "can": {
+        "news": {
+          "read": {
+            "where": "state == 'published' and publishAt <= now() and (endAt == null or endAt > now())",
+            "fields": ["title", "category", "image", "body", "publishAt"]
+          }
+        },
+        "inquiries": { "create": { "fields": ["name", "email", "message"] } }
+      },
+      "limit": "10/hour"
+    },
+    "writer": {
+      "label": "書く人",
+      "description": "下書きを書く。公開は、人に伺う。",
+      "can": { "news": { "read": true, "create": true, "update": { "where": "state == 'draft'" } } },
+      "run": { "publish": "ask" },
+      "upload": true
+    },
+    "editor": {
+      "label": "編集長",
+      "can": { "*": true },
+      "run": { "*": true },
+      "approve": true, "journal": true, "undo": true, "upload": true
+    }
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "name": "体験予約の店",
+  "description": "体験の開催回と、その予約を受け付ける。残席は予約から自動で計算する。",
+  "timezone": "Asia/Tokyo",
+  "collections": {
+    "sessions": {
+      "label": "開催回",
+      "description": "体験 1 回ごとの日時と定員。残席は書き込まない。予約から計算される。",
+      "sort": "startsAt",
+      "fields": {
+        "title": { "type": "text", "label": "体験名", "required": true, "maxLength": 80 },
+        "startsAt": { "type": "datetime", "label": "開始", "required": true },
+        "capacity": { "type": "number", "label": "定員", "integer": true, "min": 1, "required": true },
+        "price": { "type": "number", "label": "1 人の料金（円）", "integer": true, "min": 0, "default": 0 },
+        "open": { "type": "boolean", "label": "受付中", "default": true },
+        "booked": { "type": "rollup", "label": "予約済み", "from": "bookings", "via": "session", "op": "sum", "field": "seats", "where": "state != 'cancelled'" },
+        "left": { "type": "formula", "label": "残席", "expr": "capacity - booked" }
+      },
+      "rules": [{ "check": "left >= 0", "message": "満席です。残席より多い予約は受けられません" }]
+    },
+    "bookings": {
+      "label": "予約",
+      "description": "お客様 1 組の予約。取り消すと、席は自動で戻る。",
+      "fields": {
+        "name": { "type": "text", "label": "お名前", "required": true, "maxLength": 80 },
+        "session": { "type": "ref", "label": "開催回", "to": "sessions", "required": true },
+        "seats": { "type": "number", "label": "人数", "integer": true, "min": 1, "max": 20, "required": true },
+        "email": { "type": "text", "label": "メール", "maxLength": 200, "pattern": "[^@\\s]+@[^@\\s]+\\.[^@\\s]+" },
+        "note": { "type": "text", "label": "連絡事項", "maxLength": 1000 },
+        "state": { "type": "select", "label": "状態", "options": ["requested", "confirmed", "cancelled"], "default": "requested", "locked": true },
+        "cancelledAt": { "type": "datetime", "label": "取消日時", "locked": true },
+        "refund": { "type": "number", "label": "返金額（円）", "integer": true, "min": 0, "locked": true },
+        "amount": { "type": "formula", "label": "金額（円）", "expr": "seats * session.price" }
+      }
+    }
+  },
+  "actions": {
+    "book": {
+      "label": "予約する",
+      "description": "開催回に予約を入れる。満席や受付終了なら断られる。",
+      "input": {
+        "session": { "type": "ref", "to": "sessions", "required": true },
+        "name": { "type": "text", "required": true, "maxLength": 80 },
+        "seats": { "type": "number", "integer": true, "min": 1, "max": 20, "required": true },
+        "email": { "type": "text", "maxLength": 200 },
+        "note": { "type": "text", "maxLength": 1000 }
+      },
+      "require": [
+        { "check": "input.session.open == true", "message": "この回の受付は終わっています" },
+        { "check": "input.session.startsAt > now()", "message": "もう始まっている回です" }
+      ],
+      "steps": [
+        {
+          "create": "bookings",
+          "as": "booking",
+          "set": { "session": "=input.session", "name": "=input.name", "seats": "=input.seats", "email": "=input.email", "note": "=input.note" }
+        }
+      ]
+    },
+    "confirm_booking": {
+      "label": "予約を確定する",
+      "on": "bookings",
+      "require": [{ "check": "state == 'requested'", "message": "確定できるのは、申し込み中の予約だけです" }],
+      "steps": [{ "set": { "state": "confirmed" } }]
+    },
+    "cancel_booking": {
+      "label": "予約を取り消す",
+      "description": "予約を取り消し、席を戻す。返金があれば refund に円で入れる。",
+      "on": "bookings",
+      "input": { "refund": { "type": "number", "label": "返金額（円）", "integer": true, "min": 0, "default": 0 } },
+      "require": [
+        { "check": "state != 'cancelled'", "message": "すでに取り消されています" },
+        { "check": "input.refund <= amount", "message": "返金額が、予約の金額を超えています" }
+      ],
+      "steps": [{ "set": { "state": "cancelled", "cancelledAt": "=now()", "refund": "=input.refund" } }]
+    }
+  },
+  "roles": {
+    "public": {
+      "label": "訪問者",
+      "description": "サイトを見ている人。受付中の回を見て、予約を申し込める。",
+      "can": {
+        "sessions": { "read": { "where": "open == true and startsAt > now()", "fields": ["title", "startsAt", "price", "left"] } }
+      },
+      "run": { "book": true },
+      "limit": "10/hour"
+    },
+    "staff": {
+      "label": "受付",
+      "description": "予約を扱う。返金が 5,000 円を超える取り消しは、人に伺う。",
+      "can": {
+        "sessions": "read",
+        "bookings": { "read": true, "update": { "fields": ["name", "email", "note"] } }
+      },
+      "run": { "book": true, "confirm_booking": true, "cancel_booking": { "ask": "input.refund > 5000" } }
+    },
+    "manager": {
+      "label": "店長",
+      "can": { "sessions": true, "bookings": true },
+      "run": { "*": true },
+      "approve": true,
+      "journal": true,
+      "undo": true
+    }
+  },
+  "jobs": {
+    "expire_requests": {
+      "every": "1h",
+      "run": "cancel_booking",
+      "where": "state == 'requested' and createdAt < now('-2d')"
+    }
+  }
+}

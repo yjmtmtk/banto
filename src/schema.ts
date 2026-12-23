@@ -1,0 +1,87 @@
+import type { Db } from "./sql.ts";
+import { table } from "./expr.ts";
+import type { Blueprint } from "./types.ts";
+
+const SYSTEM = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS blueprints (
+  rev INTEGER PRIMARY KEY, at TEXT NOT NULL, by TEXT NOT NULL, reason TEXT, body TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS members (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, kind TEXT NOT NULL,
+  disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS keys (
+  id TEXT PRIMARY KEY, member TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, label TEXT, scope TEXT NOT NULL,
+  created_at TEXT NOT NULL, expires_at TEXT, revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS journal (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, tx TEXT NOT NULL, at TEXT NOT NULL, actor TEXT NOT NULL,
+  approver TEXT, op TEXT NOT NULL, collection TEXT, record TEXT, version INTEGER,
+  before TEXT, after TEXT, reason TEXT
+);
+CREATE INDEX IF NOT EXISTS journal_tx ON journal(tx);
+CREATE INDEX IF NOT EXISTS journal_record ON journal(collection, record, seq);
+CREATE TABLE IF NOT EXISTS asks (
+  id TEXT PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, op TEXT NOT NULL, subject TEXT NOT NULL,
+  input TEXT NOT NULL, reason TEXT, why TEXT NOT NULL, preview TEXT NOT NULL, basis TEXT NOT NULL,
+  state TEXT NOT NULL, decided_by TEXT, decided_at TEXT, note TEXT, result TEXT
+);
+CREATE INDEX IF NOT EXISTS asks_state ON asks(state, id);
+CREATE TABLE IF NOT EXISTS requests (
+  actor TEXT NOT NULL, id TEXT NOT NULL, hash TEXT NOT NULL, response TEXT NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY (actor, id)
+);
+CREATE TABLE IF NOT EXISTS files (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL,
+  by TEXT NOT NULL, at TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS links (
+  collection TEXT NOT NULL, record TEXT NOT NULL, field TEXT NOT NULL, file TEXT NOT NULL,
+  PRIMARY KEY (collection, record, field, file)
+);
+CREATE INDEX IF NOT EXISTS links_file ON links(file);
+CREATE TABLE IF NOT EXISTS outbox (
+  id TEXT PRIMARY KEY, at TEXT NOT NULL, hook TEXT NOT NULL, url TEXT NOT NULL, body TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0, next_at TEXT NOT NULL, state TEXT NOT NULL, error TEXT
+);
+CREATE INDEX IF NOT EXISTS outbox_due ON outbox(state, next_at);
+CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, next_at TEXT NOT NULL, error TEXT);
+CREATE TABLE IF NOT EXISTS rates (key TEXT PRIMARY KEY, since INTEGER NOT NULL, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
+`;
+
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "journal", "asks", "files", "links"] as const;
+
+export function createSystem(db: Db) {
+  db.tx(() => {
+    for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
+  });
+}
+
+/**
+ * コレクションごとの表と、参照・一意・並べ替えのための索引をそろえる。
+ * 設計図から消えたコレクションの表は残す。書き戻せば、中身も戻る。
+ */
+export function createCollections(db: Db, bp: Blueprint) {
+  const wanted = new Set<string>();
+  const index = (name: string, target: string, columns: string) => {
+    wanted.add(name);
+    db.all(`CREATE INDEX IF NOT EXISTS "${name}" ON ${target}(${columns})`);
+  };
+  for (const [name, collection] of Object.entries(bp.collections)) {
+    const target = table(name);
+    db.all(
+      `CREATE TABLE IF NOT EXISTS ${target} (id TEXT PRIMARY KEY, version INTEGER NOT NULL, created_at TEXT NOT NULL,` +
+        ` created_by TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, deleted_at TEXT, data TEXT NOT NULL)`,
+    );
+    index(`i_${name}__recent`, target, "created_at DESC, id DESC");
+    const at = (field: string) => `json_extract(data,'$.${field}')`;
+    for (const [field, def] of Object.entries(collection.fields))
+      if ((def.type === "ref" && !def.multiple) || def.type === "member" || def.type === "select" && !def.multiple || def.unique)
+        index(`i_${name}_${field}`, target, at(field));
+    collection.unique?.forEach((set) => index(`i_${name}_u_${set.join("_")}`, target, set.map(at).join(",")));
+  }
+  for (const row of db.all(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'i!_%' ESCAPE '!'`))
+    if (!wanted.has(String(row.name))) db.all(`DROP INDEX IF EXISTS "${row.name}"`);
+}
