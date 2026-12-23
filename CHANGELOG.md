@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.12.2
+
+2026-12-24
+
+- What visitors may ask for in a minute is now measured, not estimated. The page of one product counted for much more than it took, so that a busy site with 100,000 records could be turned away.
+- A yes/no field written alone, such as `where: "off"`, uses its index as `off == true` does.
+- A day that does not exist, such as `2027-02-29 10:00` in a text, is no time in an expression. It counted as the first of March.
+- In templates: `|day` gives `12 Jan`, and `{makers.name}` gives the names of several, with commas between.
+
 ## 0.12.1
 
 2026-12-24
