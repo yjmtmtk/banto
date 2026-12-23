@@ -4,7 +4,7 @@ import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, 
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { deploy } from "./deploy.ts";
+import { deploy, onlineAt } from "./deploy.ts";
 import { BantoError, fail } from "./errors.ts";
 import { moveFemtocms } from "./femtocms.ts";
 import { PART, partSize } from "./files.ts";
@@ -15,6 +15,8 @@ import { loggedIn, login, WAIT, logout, workspacesKnown, workspaceUrl } from "./
 import { hasLocal, type LocalWorkspace, localKeys, openLocal, serve } from "./node.ts";
 import { STANDARD, WAIT_MAX, waits } from "./ops.ts";
 import type { Data, Field } from "./types.ts";
+import { lookForNews, newer, upgrade } from "./upgrade.ts";
+import { VERSION } from "./version.ts";
 
 const SELF = fileURLToPath(import.meta.url);
 /** From npm it has a name. From a copy of the repository it is found by its path. */
@@ -31,7 +33,8 @@ Start
   banto init [folder] [--preset booking|stock|approval|news] [--lang ja]   make a workspace
   banto serve [--port 8787]                                                run it
   banto mcp                                                                run it as tools for an AI (stdio)
-  banto deploy [--name my-workspace] [--temporary]                               put it on Cloudflare, or bring it up to date there
+  banto deploy [--name my-workspace] [--temporary]                         put it on Cloudflare
+  banto upgrade [--look] [--to 0.2.0]                                      bring Banto and this workspace to the newest version
 
 Use
   banto describe [collection]
@@ -65,6 +68,7 @@ Files: banto upload film.mp4     any size; after a stop, run it again to go on (
 
 Which workspace
   In the folder of a workspace, that workspace, with the key of banto, the AI. --owner uses the owner's key.
+  After deploy, that is the one online. --here uses the one that stayed on this computer.
   Elsewhere, a workspace you logged in to:
     banto login workspace.example.com     gives a link a person says yes on; no key is copied
     banto login workspace.example.com --wait   returns as soon as they have
@@ -81,7 +85,7 @@ interface Parsed {
 }
 
 /** Flags without a value. Any other --name takes the next word. */
-const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary"]);
+const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "here"]);
 
 function parseArgs(argv: string[]): Parsed {
   const out: Parsed = { words: [], flags: {}, pairs: [] };
@@ -151,7 +155,7 @@ function tellAi(folder: string, server: Data): boolean {
 }
 
 /** A workspace here and a workspace far away are both used through HTTP, so both go through the same checks. */
-function connect(folder: string, owner: boolean, workspace?: string): { request: Request_; key: string; close: () => void; url: string; local?: LocalWorkspace; owner?: Request_ } {
+function connect(folder: string, owner: boolean, workspace?: string, here = false): { request: Request_; key: string; close: () => void; url: string; local?: LocalWorkspace; owner?: Request_ } {
   const { BANTO_URL, BANTO_KEY, BANTO_OWNER_KEY } = process.env;
   const named = workspace ?? BANTO_URL;
   const url = named ? workspaceUrl(named) : null;
@@ -161,6 +165,11 @@ function connect(folder: string, owner: boolean, workspace?: string): { request:
     if (known && owner && !given) fail("forbidden", "A login acts as an AI, never as the owner", "To decide on a request, the person opens its link.");
     if (known) return { ...known, close: () => {}, request: far(known.url, known.key) };
     if (url) fail("unauthorized", `Not logged in to ${url}`, `Run: ${BANTO} login ${url}`);
+  }
+  const online = here ? null : onlineAt(folder);
+  if (online) {
+    const key = online.keys[owner ? "owner" : "banto"];
+    return { url: online.url, key, close: () => {}, request: far(online.url, key) };
   }
   const local = openLocal(folder);
   const own = localKeys(folder)[owner ? "owner" : "banto"];
@@ -222,7 +231,10 @@ async function api(request: Request_, op: string, input: Data): Promise<Data> {
   const body = (await response.json()) as Data;
   if (body.error) {
     const e = body.error as { code: "invalid"; message: string; hint?: string; details?: unknown };
-    fail(e.code, e.message, e.hint, e.details);
+    const theirs = response.headers.get("Banto-Version");
+    // Most of the time this is not the reason, so it comes after the hint.
+    const apart = theirs === VERSION ? "" : `The workspace runs Banto ${theirs ?? "before 0.2.0"} and this command line is ${VERSION}. If something is unknown to one of them, that is why.`;
+    fail(e.code, e.message, [e.hint, apart].filter(Boolean).join(" ") || undefined, e.details);
   }
   return body;
 }
@@ -295,9 +307,12 @@ async function main(argv: string[]) {
   const [command, ...rest] = words;
   const folder = resolve(typeof flags.dir === "string" ? flags.dir : ".");
   const at = typeof flags.workspace === "string" ? flags.workspace : undefined;
+  const here = flags.here === true;
   const topic = command === "help" ? rest[0] : command;
   const about = flags.help || command === "help" ? STANDARD.find((o) => o.name === topic?.replace(/-/g, "_")) : undefined;
   if (about) return print(`banto ${about.name} ${about.args?.map((a) => `<${a}>`).join(" ") ?? ""}\n\n${about.description}\n\n${Object.entries(about.input).map(([n, s]) => `  --${n.padEnd(12)} ${s.description ?? s.type}${about.required.includes(n) ? " (required)" : ""}`).join("\n")}`);
+  if (command === "version") return print(VERSION);
+  if (command === "look-for-news") return lookForNews();
   if (!command || command === "help" || flags.help) return print(HELP);
 
   if (command === "init") {
@@ -345,9 +360,15 @@ The keys of the owner and banto are in .banto/keys.json (git ignores it).`);
     return print(await logout(workspaceUrl(rest[0] ?? known[0]!)));
   }
 
+  if (command === "upgrade")
+    return print(await upgrade(folder, {
+      self: BANTO, look: flags.look === true, yes: flags.yes === true, ...(typeof flags.to === "string" ? { to: flags.to } : {}),
+      ja: /^ja/i.test(process.env.LC_ALL || process.env.LANG || ""),
+    }));
+
   if (command === "deploy") {
     if (process.env.BANTO_URL || !hasLocal(folder)) fail("invalid", "deploy starts from the workspace in a folder", "Go to that folder and leave out BANTO_URL.");
-    const workspace = connect(folder, true);
+    const workspace = connect(folder, true, undefined, true);
     try {
       const { revision } = (await api(workspace.request, "blueprint", {})) as { revision: number };
       const temporary = flags.temporary === true;
@@ -399,7 +420,7 @@ Ctrl+C stops it`);
   }
 
   if (command === "mcp") {
-    const remote = at || process.env.BANTO_URL || !hasLocal(folder) ? connect(folder, false, at) : null;
+    const remote = at || process.env.BANTO_URL || !hasLocal(folder) || (onlineAt(folder) && !here) ? connect(folder, false, at) : null;
     const local = remote ? null : openLocal(folder);
     // The person at this computer started it, so it is the owner's AI. Each start is a connection of its own.
     const actor = local ? { ...local.workspace.authenticate(localKeys(folder).owner).actor, connection: newId("conn") } : null;
@@ -444,6 +465,9 @@ Ctrl+C stops it`);
             const text = await response.text();
             body = text ? JSON.parse(text) : null;
           }
+          const started = message.method === "initialize" ? ((body as Data).result as Data | undefined) : undefined;
+          const news = started && newer(BANTO);
+          if (news) started.instructions = `${started.instructions ?? ""}\n- ${news}`;
           if (body) console.log(JSON.stringify(body));
         } catch (e) {
           console.error(e);
@@ -459,7 +483,7 @@ Ctrl+C stops it`);
     return local?.close();
   }
 
-  const workspace = connect(folder, flags.owner === true, at);
+  const workspace = connect(folder, flags.owner === true, at, here);
   try {
     if (command === "upload") {
       const path = rest[0] ?? fail("invalid", "A file name is needed");
@@ -507,7 +531,7 @@ Ctrl+C stops it`);
     });
     if (rest.length > (op?.args ?? ["id"]).length) fail("invalid", `"${rest.at(-1)}" is left over`, "Write fields as name=value.");
     for (const [key, value] of Object.entries(flags)) {
-      if (["owner", "dir", "workspace"].includes(key)) continue;
+      if (["owner", "dir", "workspace", "here"].includes(key)) continue;
       const camel = key.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
       const type = op?.input[camel]?.type ?? (["preview"].includes(camel) ? "boolean" : camel === "version" ? "integer" : "string");
       input[camel] =
@@ -525,6 +549,8 @@ Ctrl+C stops it`);
       else Object.assign(input, values);
     }
     const result = await api(workspace.request, name, input);
+    const news = name === "describe" || name === "catch_up" ? newer(BANTO) : null;
+    if (news) console.error(news);
     print(typeof result.guide === "string" ? result.guide : result);
     if (workspace.local && result.asked && !workspace.local.workspace.hasPasskeys("localhost")) {
       // Nobody could answer yet. One link does both: register this computer, then decide.
@@ -541,7 +567,7 @@ Ctrl+C stops it`);
   }
 }
 
-main(process.argv.slice(2)).catch((e: unknown) => {
+main(process.argv.slice(2).map((word, i) => (!i && word === "--version" ? "version" : word))).catch((e: unknown) => {
   const body = e instanceof BantoError ? e.toJSON() : (e as { body?: unknown }).body ?? { error: { code: "internal", message: e instanceof Error ? e.message : String(e) } };
   console.error(JSON.stringify(body, null, 2));
   process.exitCode = 1;

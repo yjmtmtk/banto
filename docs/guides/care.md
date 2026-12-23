@@ -15,3 +15,5 @@ For: "is everything all right?", or once a week.
 **When it is slow.** A `where` on a field that is not a reference, `select` or `sort` reads everything. Sort by the usual order, page with `limit`, count with `summarize`, and search with `search`.
 
 **Personal data someone wants gone.** `delete` and then `purge`: the content leaves the journal too. A person confirms.
+
+**Bringing Banto itself up to date.** On the computer it was set up on, an AI runs `banto upgrade` in the folder of the workspace. From here it cannot be done; say so, and offer a sentence to give that AI: "Bring Banto up to date".

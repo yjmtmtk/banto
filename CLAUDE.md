@@ -13,6 +13,12 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 - Keep it fast. One operation asks the database few times, never once per row, and reads no growing table from end to end. test/speed.test.ts checks this with query plans; add new operations there. Measure at 100,000 rows. Add an index only when a measurement shows it pays. Background work goes in small batches. Never trade permission checks or the journal for speed.
 - Check with `npm run check` and `npm test`.
 
+## Releases
+
+- People upgrade from tag to tag with `banto upgrade`, so main reaches them only when a version is tagged.
+- To release: raise the version in src/version.ts, package.json and package-lock.json, add what changed for people to CHANGELOG.md and docs/ja/changelog.md, commit, `git tag v0.0.0`, push both. Never move a tag.
+- Raise FORMAT in src/version.ts only when an earlier engine could not work with the data any more. After that nobody can go back, so prefer additions an earlier engine ignores.
+
 ## Language
 
 - Code, comments, errors, the CLI, and everything an AI reads are in English.

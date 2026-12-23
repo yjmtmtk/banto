@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fail } from "./errors.ts";
 import type { Data } from "./types.ts";
+import { compareVersions, VERSION } from "./version.ts";
 
 /** What is known about the workspace on Cloudflare. setup is there only until the workspace is open. */
 interface Place {
@@ -53,6 +54,23 @@ function wrangler(args: string[], env: Record<string, string> = {}, quiet = fals
   });
 }
 
+/** The workspace that deploy put online from this folder, once it is open. */
+export function onlineAt(folder: string): { url: string; keys: { owner: string; banto: string } } | null {
+  const note = join(folder, ".banto", "cloudflare", "place.json");
+  const place = existsSync(note) ? (JSON.parse(readFileSync(note, "utf8")) as Place) : null;
+  return place?.url && place.keys && !place.setup && !place.moving ? { url: place.url, keys: place.keys } : null;
+}
+
+/** Which engine a workspace runs. Versions before 0.2.0 do not say. null when it does not answer as it should. */
+export async function versionAt(url: string): Promise<{ version: string | null; format: number | null } | null> {
+  try {
+    const health = (await (await fetch(`${url}/health`, { redirect: "error", signal: AbortSignal.timeout(10_000) })).json()) as Data;
+    return health.ok === true ? { version: typeof health.version === "string" ? health.version : null, format: typeof health.format === "number" ? health.format : null } : null;
+  } catch {
+    return null;
+  }
+}
+
 const say = (text: string) => console.error(`· ${text}`);
 
 export async function deploy(folder: string, options: Options): Promise<Deployed> {
@@ -64,6 +82,11 @@ export async function deploy(folder: string, options: Options): Promise<Deployed
   const name = options.name ?? known?.name ?? (basename(folder).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "banto");
   if (!/^[a-z0-9]([a-z0-9-]{0,52}[a-z0-9])?$/.test(name)) fail("invalid", "name takes small letters, digits and -, up to 54");
   if (known && known.name !== name) fail("refused", `This workspace is already on Cloudflare as "${known.name}"`, `Leave out --name. For a second workspace, use another folder.`);
+
+  if (known?.url && !process.env.BANTO_OLDER) {
+    const there = await versionAt(known.url);
+    if (there && compareVersions(there.version, VERSION) > 0) fail("refused", `${known.url} runs Banto ${there.version}, which is newer than this copy (${VERSION})`, "Bring this copy up to date instead: banto upgrade");
+  }
 
   const place: Place = known ?? { name, files: false, setup: randomBytes(24).toString("base64url"), moving: options.full };
   const keep = () => writeFileSync(note, `${JSON.stringify(place, null, 2)}\n`, { mode: 0o600 });
@@ -129,6 +152,8 @@ export async function deploy(folder: string, options: Options): Promise<Deployed
     }
     first = place.keys;
   }
+  say("Checking that it works");
+  await answers(url);
   const moved = !!place.moving;
   if (place.moving) {
     say("Copying the workspace of this computer");
@@ -143,6 +168,17 @@ export async function deploy(folder: string, options: Options): Promise<Deployed
     keep();
   }
   return { url, files: place.files, moved, ...(first ? { keys: first } : {}) };
+}
+
+/** The version before may go on answering for a few seconds. */
+async function answers(url: string) {
+  const until = Date.now() + Number(process.env.BANTO_PATIENCE ?? 60_000);
+  for (;;) {
+    const there = await versionAt(url);
+    if (there?.version === VERSION) return;
+    if (Date.now() > until) fail("internal", there ? `${url} still runs ${there.version ?? "the version before"}` : `${url} does not answer as it should`, "Run banto deploy again in a minute.");
+    await new Promise((next) => setTimeout(next, 2000));
+  }
 }
 
 /** A new address takes a moment until it is known everywhere. */

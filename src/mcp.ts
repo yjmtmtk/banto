@@ -7,6 +7,7 @@ import { appName, type Workspace } from "./workspace.ts";
 import { newSecret } from "./ids.ts";
 import { view } from "./view.ts";
 import type { Actor, Data } from "./types.ts";
+import { VERSION } from "./version.ts";
 
 /**
  * The MCP entrance. Keeps no state.
@@ -15,7 +16,7 @@ import type { Actor, Data } from "./types.ts";
 export const MODERN = "2026-07-28";
 const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const META = "io.modelcontextprotocol/";
-const SERVER = { name: "banto", title: "Banto", version: "0.1.0" };
+const SERVER = { name: "banto", title: "Banto", version: VERSION };
 
 export interface Reply {
   status: number;

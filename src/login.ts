@@ -17,7 +17,7 @@ interface Known {
 }
 type Workspaces = Record<string, Known>;
 
-const home = () => process.env.BANTO_HOME ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "banto");
+export const home = () => process.env.BANTO_HOME ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "banto");
 
 function workspaces(): Workspaces {
   try {

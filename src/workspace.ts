@@ -50,6 +50,7 @@ import {
   type Unique,
   type Verb,
 } from "./types.ts";
+import { FORMAT } from "./version.ts";
 
 /** One change. null in before means it did not exist, in after that it was deleted. */
 export interface Entry {
@@ -224,7 +225,8 @@ export class Workspace {
   /** Brings a workspace from an earlier version up to date, once. A confirmation the owner decided on must not silently stop working. */
   private upgrade() {
     const format = Number(this.db.all("SELECT value FROM meta WHERE key = 'format'")[0]?.value ?? 1);
-    if (format >= 3) return;
+    if (format > FORMAT) fail("refused", "This workspace was last used with a newer version of Banto", "Bring this copy up to date: banto upgrade");
+    if (format === FORMAT) return;
     this.db.tx(() => {
       const at = this.clock().toISOString();
       const next = format < 2 && this.rev ? liftAsks(this.blueprint) : null;
@@ -247,7 +249,7 @@ export class Workspace {
         this.db.all("UPDATE files SET used = 1 WHERE EXISTS(SELECT 1 FROM file_uses WHERE file = files.id)");
         for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0")) this.weigh(String(id), at);
       }
-      this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('format','3')");
+      this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('format',?)", String(FORMAT));
     });
     this.forget();
   }
@@ -3188,6 +3190,7 @@ export class Workspace {
           this.db.all(`INSERT OR REPLACE INTO "${name}"(${columns.map((c) => `"${c}"`).join(",")}) VALUES(${columns.map(() => "?").join(",")})`, ...columns.map((c) => row[c]!));
         }
       };
+      if (Number((tables.meta ?? []).find((r) => r.key === "format")?.value ?? 1) > FORMAT) fail("refused", "This export comes from a newer version of Banto", "Bring this copy up to date first: banto upgrade");
       for (const row of tables.blueprints ?? []) validate(JSON.parse(String(row.body)), this.plugins);
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
       this.db.all("UPDATE files SET store = ''");

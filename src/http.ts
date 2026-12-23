@@ -11,6 +11,7 @@ import { active, apart, CORE_PATH } from "./plugin.ts";
 import { PUBLIC, type Workspace } from "./workspace.ts";
 import { type Blobs, OWN } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
+import { FORMAT, VERSION } from "./version.ts";
 
 export interface Backend {
   workspace: Workspace;
@@ -43,7 +44,7 @@ const CORS = {
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...CORS, ...headers },
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Banto-Version": VERSION, ...CORS, ...headers },
   });
 
 /** Counts while reading instead of trusting the declared length. */
@@ -144,7 +145,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (path === "/" && request.method === "GET")
     return new Response(`${workspace.blueprint.name}\n\nThis is a Banto workspace. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   // Whoever sets the workspace up can see here whether their file store works. Nothing about it that is secret.
-  if (path === "/health") return json({ ok: true, ...(workspace.unproven || workspace.filesError ? { files: workspace.filesError ?? "checking the store" } : {}) });
+  if (path === "/health") return json({ ok: true, version: VERSION, format: FORMAT, ...(workspace.unproven || workspace.filesError ? { files: workspace.filesError ?? "checking the store" } : {}) });
   const preview = await handlePreview(request, url, backend, visitor, () => readJson(request, JSON_MAX), json);
   if (preview) return preview;
 

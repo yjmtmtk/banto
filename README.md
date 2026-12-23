@@ -51,6 +51,7 @@ You need git and Node.js 22.18 or later. There is nothing to install.
    ```
    A preset is for when nearly all of it fits as it is. Otherwise start empty and read it as an example: `blueprints/`. `--lang ja` gives it in Japanese.
 3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `banto guide start`, which says how to talk the workspace into shape.
+   If the person asks to bring Banto up to date, run [`banto upgrade`](#upgrade) in that folder. In a copy from before 0.2.0, run `git pull` in `~/banto` first.
 4. **For next time**, Claude Code finds the workspace by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/banto/src/cli.ts mcp --dir ~/my-workspace` as an MCP server over stdio.
 5. **Tell the person** what you made, how to come back to it, and that everyday work asks nothing. The first thing that needs them, such as an invitation, prints the link that registers this computer. A workspace kept on this computer opens only there: to let other people in, it has to go online first. Offer to put it [on Cloudflare](#on-cloudflare) when they need it on their phone or for other people. Ask before you do that.
 
@@ -100,7 +101,7 @@ To make your own, see [Plugins](docs/plugins.md).
 banto deploy
 ```
 
-Run it in the folder of a workspace. It signs you in to Cloudflare, makes the Worker and the place for files, copies everything the workspace already has, and shows a link for registering your phone. After that, Claude Code in this folder works with the workspace online. Run it again to bring the engine up to date; data and keys stay as they are.
+Run it in the folder of a workspace. It signs you in to Cloudflare, makes the Worker and the place for files, copies everything the workspace already has, and shows a link for registering your phone. After that, Claude Code in this folder works with the workspace online. So do the commands you type in it; `--here` reaches the copy that stayed on the computer.
 
 - `--name` chooses the name of the Worker. A Worker that already has this name is never replaced.
 - `--temporary` tries it without an account. The workspace goes away after an hour unless you keep it.
@@ -109,6 +110,24 @@ Run it in the folder of a workspace. It signs you in to Cloudflare, makes the Wo
 - To deploy from GitHub instead, connect your copy of this repository in the settings of the Worker (Settings → Build). Every change on `main` is then deployed. The first time, set a secret `BANTO_SETUP` of 16 or more characters, and open the workspace with `BANTO_URL=https://your-workspace.example BANTO_KEY=the-secret banto open`.
 
 `banto export workspace.json --owner` and `import` move a workspace anywhere else, files included.
+
+## Upgrade
+
+Tell your AI "bring Banto up to date". It runs one command in the folder of your workspace:
+
+```sh
+banto upgrade
+```
+
+It shows what is new, tries the new version on a copy of the data, and only then changes over. If the workspace is on Cloudflare it is deployed again and checked, and if the new version does not answer, the one before comes back by itself. Data, keys and registered devices stay as they are.
+
+- `--look` only shows what is new. `--to 0.2.0` chooses a version, also an earlier one.
+- Some versions change how data is kept, and then there is no way back. The command says so first, and on this computer it keeps a copy.
+- If you changed files of Banto yourself, it never overwrites them. It stops and says how to bring the two together.
+- An AI on your computer mentions a new version when there is one, once a week at most, and never upgrades without being asked. To find out, git asks this repository for the names of its versions once a day. Nothing about you or your workspace is sent. `BANTO_NEWS=off` turns it off.
+- A workspace you only use through `banto login` is upgraded by whoever put it online, in the folder they did it from.
+
+What changed: [Changes](CHANGELOG.md).
 
 ## Speed
 
@@ -140,7 +159,7 @@ Sorting by a field without an index and summarizing everything grow with the num
 
 ## Where it stands
 
-0.1, just begun. The limits we know of:
+0.2, just begun. The limits we know of:
 
 - Competing bookings, confirmations, undo, files, jobs, MCP and sign-in have been checked on Cloudflare in production (2026-12-23). It has not run for long yet.
 - On your own computer the keys are in `.banto/keys.json`. An AI that can read that folder can read the owner's key. If confirmations must hold, keep the workspace where the AI cannot reach.

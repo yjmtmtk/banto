@@ -1,0 +1,20 @@
+# Changes
+
+[日本語](docs/ja/changelog.md)
+
+`banto upgrade` shows what is new here and brings Banto up to date.
+
+## 0.2.0
+
+2026-12-23
+
+- **Upgrading is one command.** `banto upgrade` tries the new version on a copy first, then changes over. A workspace on Cloudflare is deployed again and checked, and goes back by itself if the new version does not answer. Data, keys and devices stay.
+- An AI that works from the command line mentions a new version when there is one. It never upgrades unless you say so.
+- In the folder of a workspace that you put online, commands now use the one online. Before, they went on using the copy that stayed on the computer. `--here` still reaches that one.
+- An installation is now called a workspace. Existing folders, logins and data stay as they are.
+
+## 0.1.0
+
+2026-12-23
+
+The first version: one blueprint, confirmations, undo, files of any size, several AIs at once, the website plugin, `banto deploy`, `banto login`, and moving in from femtocms.

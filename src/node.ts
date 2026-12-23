@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { pipeline as pipe, Readable } from "node:stream";
@@ -128,6 +128,22 @@ export interface LocalWorkspace {
 
 /** Folders made before 2026-12-24 have shop.db. It stays where it is. */
 const database = (folder: string) => ["workspace.db", "shop.db"].map((name) => join(folder, ".banto", name)).find((path) => existsSync(path)) ?? join(folder, ".banto", "workspace.db");
+/** Copies the data and keys of a workspace to another folder, also while something uses it. Contents of files stay behind. */
+export function copyLocal(folder: string, to: string) {
+  const home = join(to, ".banto");
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const path = join(home, "workspace.db");
+  rmSync(path, { force: true });
+  const db = new (loadSqlite().DatabaseSync)(database(folder));
+  try {
+    db.prepare("VACUUM INTO ?").run(path);
+  } finally {
+    db.close();
+  }
+  chmodSync(path, 0o600);
+  copyFileSync(join(folder, ".banto", "keys.json"), join(home, "keys.json"));
+}
+
 export const hasLocal = (folder: string) => existsSync(database(folder));
 
 /** Opens folder/.banto. Makes it if asked, and puts the keys of the owner and banto in keys.json. */
