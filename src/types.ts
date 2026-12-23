@@ -36,6 +36,8 @@ export interface Check {
   message: string;
 }
 export interface Collection {
+  /** Overrides keepFiles of the shop for files used here. */
+  keepFiles?: string;
   label?: string;
   description?: string;
   fields: Record<string, Field>;
@@ -84,7 +86,8 @@ export interface Role {
   approve?: boolean | string[];
   journal?: boolean;
   undo?: boolean;
-  upload?: boolean;
+  /** May send files. A size such as "50mb" is the largest file they may send. */
+  upload?: boolean | string;
   limit?: string;
 }
 export interface Hook {
@@ -109,6 +112,8 @@ export interface Blueprint {
   session?: string;
   /** It ends this long after the device check, however often the person answers. 24h unless set. */
   sessionMax?: string;
+  /** How long a file stays after its last use ends, such as "90d", or "forever". */
+  keepFiles?: string;
   collections: Record<string, Collection>;
   actions?: Record<string, Action>;
   roles?: Record<string, Role>;

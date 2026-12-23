@@ -54,6 +54,7 @@ const en = {
   op_delete: "Delete a record",
   op_undo: "Undo a transaction",
   op_purge: "Erase for good",
+  op_delete_file: "Delete a file for good",
   op_apply: "Change how the shop works",
   op_save_member: "Save a member",
   op_invite: "Invite a person",
@@ -76,6 +77,10 @@ const en = {
   key: "Key",
   purged: "Will be erased for good",
   purgedNote: "The history goes with it. This cannot be undone.",
+  fileDeleted: "File to be deleted for good",
+  file: "File",
+  fileDeletedNote: "It goes from earlier versions too. This cannot be undone.",
+  fileStillNamed: "{n} texts or pages still mention it",
   content: "Content",
 
   // Parts of the blueprint
@@ -86,6 +91,7 @@ const en = {
   part_jobs: "Scheduled job",
   part_plugins: "Plugin",
   part_agentLimit: "How much an AI may write",
+  part_keepFiles: "How long unused files stay",
   part_session: "How long you can answer in the conversation",
   part_sessionMax: "How long one Face ID check can last",
   part: "{kind} {label} ({name})",
@@ -98,6 +104,7 @@ const en = {
   term_when: "Condition",
   term_limit: "Limit",
   term_approve: "May approve",
+  term_keepFiles: "How long unused files stay",
   term_journal: "See the journal",
   term_undo: "Undo",
   term_upload: "Upload files",
@@ -155,6 +162,16 @@ const en = {
   joinNext: "Next, connect your AI",
   joinNextNote: "Add this address as a connector in claude.ai or another AI app.",
 
+  // Sending files
+  uploadTitle: "Send files",
+  uploadChoose: "Choose files",
+  uploadSending: "{name}: {percent}%",
+  uploadWaiting: "{name}: waiting",
+  uploadDone: "{name}: sent",
+  uploadFailed: "{name}: {reason}",
+  uploadAll: "Everything has arrived. Go back to the conversation and say so.",
+  uploadKeep: "Keep this page open until it is done. If it stops, choose the same file again and it goes on from there.",
+
   // Connecting an AI
   connectTitle: "Connect an AI",
   connectAsk: "{app} wants to connect to {shop}.",
@@ -172,6 +189,7 @@ const en = {
   connectMethod: "The app’s connection method (PKCE S256) doesn’t match.",
 
   // Problems a person can meet on these pages
+  error_linkEnded: "This link no longer works. Ask for a new one.",
   error_expired: "Too much time has passed. Please try again.",
   error_used: "This check has already been used. Please try again.",
   error_unproven: "We couldn’t confirm it’s you.",
@@ -224,6 +242,8 @@ const en = {
   notChanged: "Cannot change",
   badInput: "The input is not right",
   because: "{what} ({problems})",
+  fileTooLarge: "The file is too large. At most {size}.",
+  filesFull: "Files cannot be received right now. Please try again later.",
   tooOften: "Too many requests. Please try again in {n} seconds.",
 };
 
@@ -277,6 +297,7 @@ const ja: Messages = {
   op_delete: "記録を消す",
   op_undo: "取引を元に戻す",
   op_purge: "完全に消す",
+  op_delete_file: "ファイルを完全に消す",
   op_apply: "店の設定を変える",
   op_save_member: "メンバーを登録する",
   op_invite: "人を招く",
@@ -299,6 +320,10 @@ const ja: Messages = {
   key: "鍵",
   purged: "完全に消すもの",
   purgedNote: "帳簿の中身も含めて消します。元には戻せません。",
+  fileDeleted: "完全に消すファイル",
+  file: "ファイル",
+  fileDeletedNote: "前の版からも消えます。元には戻せません。",
+  fileStillNamed: "{n} 件の文章やページに、まだ名前が残ります",
   content: "内容",
 
   part_collections: "台帳",
@@ -308,6 +333,7 @@ const ja: Messages = {
   part_jobs: "定期実行",
   part_plugins: "部品",
   part_agentLimit: "AI の書き込みの上限",
+  part_keepFiles: "使わなくなったファイルを残す期間",
   part_session: "会話の中で答えられる時間",
   part_sessionMax: "1 度の Face ID が効く、いちばん長い時間",
   part: "{kind}{label}（{name}）",
@@ -320,6 +346,7 @@ const ja: Messages = {
   term_when: "条件",
   term_limit: "回数の上限",
   term_approve: "認められる伺い",
+  term_keepFiles: "使わなくなったファイルを残す期間",
   term_journal: "帳簿を見る",
   term_undo: "取り消す",
   term_upload: "ファイルを送る",
@@ -374,6 +401,15 @@ const ja: Messages = {
   joinNext: "次は、AI をつなぐ",
   joinNextNote: "claude.ai などのコネクタに、この URL を追加します。",
 
+  uploadTitle: "ファイルを送る",
+  uploadChoose: "ファイルを選ぶ",
+  uploadSending: "{name}: {percent}%",
+  uploadWaiting: "{name}: 待っています",
+  uploadDone: "{name}: 送りました",
+  uploadFailed: "{name}: {reason}",
+  uploadAll: "すべて届きました。会話に戻って、送ったと伝えてください。",
+  uploadKeep: "終わるまで、このページを開いたままにしてください。途中で止まったら、同じファイルをもう一度選ぶと続きから送ります。",
+
   connectTitle: "AI をつなぐ",
   connectAsk: "{app} が {shop} につなごうとしています。",
   connectBack: "戻り先: {host}",
@@ -389,6 +425,7 @@ const ja: Messages = {
   connectUnknown: "このアプリは、まだ登録されていないか、戻り先が登録と違います。アプリの側で、接続をやり直してください。",
   connectMethod: "アプリの接続の方式（PKCE S256）が合いません。",
 
+  error_linkEnded: "このリンクはもう使えません。新しいリンクを頼んでください。",
   error_expired: "時間が経ったため、もう一度やり直してください。",
   error_used: "この確認は、もう使われています。もう一度やり直してください。",
   error_unproven: "本人の確認ができませんでした。",
@@ -441,6 +478,8 @@ const ja: Messages = {
   notChanged: "変更できません",
   badInput: "入力を確かめてください",
   because: "{what}（{problems}）",
+  fileTooLarge: "ファイルが大きすぎます。{size} までです。",
+  filesFull: "いまはファイルを受け取れません。時間をおいてお試しください。",
   tooOften: "短い時間に多く送られています。{n} 秒後にもう一度お試しください。",
 };
 

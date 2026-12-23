@@ -37,13 +37,23 @@ CREATE TABLE IF NOT EXISTS requests (
 );
 CREATE TABLE IF NOT EXISTS files (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL,
-  by TEXT NOT NULL, at TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0, used INTEGER
+  by TEXT NOT NULL, at TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0, used INTEGER, store TEXT,
+  free_at TEXT, due_at TEXT, gone_at TEXT
 );
+CREATE TABLE IF NOT EXISTS uploads (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL,
+  part_size INTEGER NOT NULL, token TEXT NOT NULL, store TEXT NOT NULL, kind TEXT NOT NULL, mark TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS upload_parts (upload TEXT NOT NULL, n INTEGER NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (upload, n));
 CREATE TABLE IF NOT EXISTS links (
   collection TEXT NOT NULL, record TEXT NOT NULL, field TEXT NOT NULL, file TEXT NOT NULL,
   PRIMARY KEY (collection, record, field, file)
 );
 CREATE INDEX IF NOT EXISTS links_file ON links(file);
+CREATE TABLE IF NOT EXISTS file_uses (
+  file TEXT NOT NULL, collection TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (file, collection, record)
+);
+CREATE INDEX IF NOT EXISTS file_uses_record ON file_uses(collection, record);
 CREATE TABLE IF NOT EXISTS outbox (
   id TEXT PRIMARY KEY, at TEXT NOT NULL, hook TEXT NOT NULL, url TEXT NOT NULL, body TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0, next_at TEXT NOT NULL, state TEXT NOT NULL, error TEXT
@@ -61,12 +71,12 @@ CREATE TABLE IF NOT EXISTS seen (work TEXT PRIMARY KEY, connection TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "notes"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "file_uses", "notes"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
-    for (const [name, column, type] of [["files", "used", "INTEGER"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["asks", "proof", "TEXT"], ["members", "lang", "TEXT"]] as const)
+    for (const [name, column, type] of [["files", "used", "INTEGER"], ["files", "store", "TEXT"], ["files", "free_at", "TEXT"], ["files", "due_at", "TEXT"], ["files", "gone_at", "TEXT"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["asks", "proof", "TEXT"], ["members", "lang", "TEXT"]] as const)
       if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} ${type}`);
   });
 }

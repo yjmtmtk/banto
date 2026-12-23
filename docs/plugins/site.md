@@ -21,7 +21,7 @@ Serves the pages in `plugins.site.pages` of the blueprint at the shop's URL. The
 - `{field}` goes in as text. `|date` `|datetime` `|time` `|number` `|file` (URL of the file) `|excerpt` (the first 120 characters) change its form. One step along a reference works, like `{session.title}`. Markdown goes in with `data-html="field"`. `data-if="field"` removes the element when it is empty.
 - A form is `data-banto-run="action"` or `data-banto-create="collection"`. The outcome appears in the element with `data-message`.
 - Link previews (OGP), canonical, `/sitemap.xml` and `/robots.txt` come by themselves. Keep a page out with `"noindex": true`. `/404` is the page for what is not found.
-- Send pictures with `upload` and use `/files/<id>`. Visitors only see files used in pages or in published text.
+- Send pictures with `upload` (a form takes files too: `<input type="file" name="photo">`, if `public` has `upload`) and use `/files/<id>`. Visitors only see files used in pages or in published text.
 - Scripts on pages run isolated from the shop. `localStorage` and cookies do not work.
 - To change one page, read just that one: `blueprint` with `path: "plugins.site.pages./news"`. A page with `"ask": true` asks a person the next time it changes.
 

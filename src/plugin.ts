@@ -47,7 +47,7 @@ export interface Host<C = Data> {
 }
 
 /** Paths of the core. Plugins cannot have them. */
-export const CORE_PATH = /^\/(api|mcp|ask|join|oauth|files|health|person\.js|confirm\.js|\.well-known)(\/|$)/;
+export const CORE_PATH = /^\/(api|mcp|ask|join|upload|oauth|files|health|person\.js|confirm\.js|\.well-known)(\/|$)/;
 
 /** The plugins this shop uses, with their settings. */
 export const active = (plugins: readonly AnyPlugin[], bp: Blueprint) =>

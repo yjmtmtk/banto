@@ -1,5 +1,5 @@
 /*
- * The three small pages a person opens: one confirmation, registering a device, connecting an AI.
+ * The small pages a person opens: one confirmation, registering a device, connecting an AI, sending files.
  * Data only ever goes in as text. No HTML is made from strings, so tags inside the data do nothing.
  */
 import { open as openRequest, post, prove } from "./confirm.js";
@@ -136,6 +136,40 @@ async function join() {
 }
 
 
+/* ---- Sending files with a link from the AI ---- */
+// include send.js
+async function upload() {
+  const key = location.hash.slice(1);
+  const res = await fetch("/api/uploads", { headers: { Authorization: `Bearer ${key}` } });
+  const { shop, error } = await res.json();
+  if (error) throw new Error(error.code === "unauthorized" ? t("error_linkEnded") : error.message);
+  const list = h("ul", { role: "status" });
+  const end = h("p.done", {});
+  const input = h("input", { type: "file", multiple: true, onchange: send });
+  input.style.display = "none";
+  const button = h("button.go", { onclick: () => input.click() }, t("uploadChoose"));
+  show(h("p.shop", {}, shop), h("h1", {}, t("uploadTitle")), h("p.sub", {}, t("uploadKeep")), list, end, input, h("div.row", {}, button));
+  async function send() {
+    const files = [...input.files].map((file) => ({ file, line: h("li", {}, t("uploadWaiting", { name: file.name })) }));
+    input.value = "";
+    if (!files.length) return;
+    button.disabled = true;
+    end.textContent = "";
+    list.append(...files.map((f) => f.line));
+    let failed = false;
+    for (const { file, line } of files) {
+      const { name } = file;
+      try {
+        line.textContent = t("uploadSending", { name, percent: 0 });
+        await sendFile("", file, key, (part) => (line.textContent = t("uploadSending", { name, percent: Math.floor(part * 100) })));
+        line.textContent = t("uploadDone", { name });
+      } catch (e) { failed = true; line.textContent = t("uploadFailed", { name, reason: e.message }); }
+    }
+    button.disabled = false;
+    if (!failed) end.textContent = t("uploadAll");
+  }
+}
+
 /* ---- Connecting an AI: the server made the form, this only adds the passkey ---- */
 function connect() {
   const form = main.querySelector("form");
@@ -149,5 +183,5 @@ function connect() {
   });
 }
 
-const page = { ask, join, connect }[document.body.dataset.page];
+const page = { ask, join, connect, upload }[document.body.dataset.page];
 Promise.resolve(page?.()).catch((e) => show(h("h1", {}, t("cannotOpen")), h("p", {}, e.message)));

@@ -134,7 +134,7 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 
 - A collection also takes `true` (everything) or `"read"`. `"*"` stands for everything not named.
 - `approve`: may approve requests (`true`, or an array of collection and action names). Only works for people.
-- `journal`: may read the journal. `undo`: may undo their own transactions. `upload`: may send files.
+- `journal`: may read the journal. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
 - A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise.
 - `owner` and `banto`, the AI that runs the shop, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
 
@@ -167,6 +167,8 @@ Field names work when every event in `on` is about the same collection. A failed
 
 Runs the action on every record that matches, one at a time. Intervals are written `15m` `1h` `1d`.
 
+**Files** stay for 90 days after the last use, so that undo works, and then go by themselves. `"keepFiles": "30d"` or `"forever"`, at the top or on a collection, changes that.
+
 ## plugins: more uses
 
 That was the core. Plugins add other uses. Write a name and settings and it works; remove them and it stops.
@@ -183,7 +185,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
 2. `misfits` counts existing records that do not fit the new shape. That does not stop the change, but each must be fixed the next time it is written.
 3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
    - giving a role more, or opening `public`. Adding any other new role goes through
-   - loosening `agentLimit` `session` `sessionMax`, or removing `faceId`
+   - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
    - adding or changing `hooks`
    - changes that a plugin wants confirmed
    - changing an action that has `ask`, or the `locked` fields only it writes, so that nothing slips past. Adding an `ask` or making one stricter (`> 50` to `> 30`, or `old condition or new condition`) goes through

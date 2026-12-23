@@ -114,8 +114,18 @@ export const STANDARD: Op[] = [
   op("end_session", "Stop confirming in the conversation", "Ends the time in which confirmations can be answered in the conversation. The next one needs the person's device. Use it when they ask to lock or close it.", "write",
     {}, [], (_, actor) => actor.kind !== "public", (shop, actor, _, options) => (options.preview ? { preview: true } : shop.endSession(actor))),
 
-  op("file_link", "Show a file to a person", "Makes a link to a file that a person can open in a browser for 15 minutes.", "read", { id: text("id of the file") }, ["id"],
+  op("file_link", "Show a file to a person", "Makes a link to a file that a person can open in a browser for 15 minutes, or 4 hours for video and sound.", "read", { id: text("id of the file") }, ["id"],
     (_, actor) => actor.kind !== "public", (shop, actor, input) => shop.fileLink(actor, String(input.id))),
+
+  op("upload_link", "Let a person send files", "Makes a link to a page where a person chooses files on their phone or computer, of any size. For when a file cannot come through the conversation. Good for 24 hours.", "read", {}, [],
+    (shop, actor) => actor.kind !== "public" && shop.canUpload(actor), (shop, actor) => shop.uploadLink(actor)),
+
+  op("files", "See files", "Returns stored files, newest first, where each is used, when an unused one will be deleted, and how much space all take. Those who do not run the shop see what they sent.", "read",
+    { unused: flag("true returns only files that nothing uses"), largest: flag("true puts the largest first"), limit: number("How many. 20 if left out"), before: text("next from the last answer") }, [],
+    (shop, actor) => actor.kind !== "public" && shop.canUpload(actor), (shop, actor, input) => shop.files(actor, input)),
+
+  op("delete_file", "Delete a file for good", "Deletes the content of a file at once, also from earlier versions of records. Cannot be undone. A record that uses it goes on without it. For files sent by mistake. An unused file needs no deleting, because it goes by itself.", "danger",
+    { id: text("id of the file") }, ["id"], (shop, actor) => actor.kind !== "public" && shop.canUpload(actor), (shop, actor, input, options) => shop.deleteFile(actor, input, options), { args: ["id"] }),
 
   op("journal", "Read the journal", "Returns who changed what, when and why, newest first.", "read", {
     collection, id, tx: text("id of the transaction"), by: text("id of the member"), before: number("next from the last answer"), limit: number("How many. 50 unless set"),

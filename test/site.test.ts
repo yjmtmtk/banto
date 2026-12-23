@@ -106,10 +106,14 @@ test("files: pictures in published text are public; unused ones go after 7 days"
   for (const f of ["file_a", "file_b", "file_c"]) assert.equal(t.shop.file(visitor, f).id, f);
   const writer = t.member("w", "writer");
   t.do(writer, "create", { collection: "news", data: { title: "x", body: "/files/file_d" } });
-  assert.equal(t.db.all("SELECT 1 FROM links WHERE file = 'file_d'").length, 0, "writing the id of a hidden file does not attach it");
+  refuses("not_found", () => t.shop.file(writer, "file_d"));
   t.do(owner, "delete", { collection: "news", id });
   assert.ok(t.shop.nextWake()! > t.clock.now.getTime());
+  const gone = () => t.shop.goneFiles().map((f) => f.id);
   t.advance(8 * 86_400_000);
   t.shop.tick();
-  assert.deepEqual(t.shop.goneFiles(), ["file_e"], "what the journal or blueprint mentions stays");
+  assert.deepEqual(gone(), ["file_e"], "never used");
+  t.advance(84 * 86_400_000);
+  t.shop.tick();
+  assert.deepEqual(gone().sort(), ["file_a", "file_b", "file_e"], "90 days after their record was deleted; a page and a text that only mentions one keep theirs");
 });

@@ -1,5 +1,6 @@
 import { BantoError, fail } from "./errors.ts";
-import { newId, sha256 } from "./ids.ts";
+import { handleFiles, keep, tidy } from "./files.ts";
+import { sha256 } from "./ids.ts";
 import { type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
 import { available, call, callAndWait, linked } from "./ops.ts";
@@ -7,17 +8,15 @@ import { handlePerson } from "./person.ts";
 import { PAGES, type Pages } from "./pages.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
 import { PUBLIC, type Shop } from "./shop.ts";
+import type { Blobs } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
 
-/** Where file contents live: a folder on Node, R2 on Cloudflare. */
-export interface Blobs {
-  put(id: string, body: Uint8Array, type: string): Promise<void>;
-  get(id: string): Promise<ReadableStream | Uint8Array | null>;
-  delete(id: string): Promise<void>;
-}
 export interface Backend {
   shop: Shop;
+  /** Where new files go. */
   blobs: Blobs | null;
+  /** Other stores that still hold files. Their files move to blobs, bit by bit. */
+  others?: Blobs[];
   /** What visitors' writes are counted by. Only whoever runs it knows whether to trust a value set by a proxy. */
   origin?: string;
   /** A secret to open a new shop from afar, once. */
@@ -28,17 +27,13 @@ export interface Backend {
 
 const JSON_MAX = 2 * 1024 * 1024;
 const LOAD_MAX = 64 * 1024 * 1024;
-const FILE_MAX = 20 * 1024 * 1024;
 /** Operations that work with GET. None of them changes anything. */
-const SAFE = new Set(["describe", "find", "get", "summarize", "asks", "journal", "blueprint", "members", "messages", "file_link"]);
-/** Types a browser may open in place. HTML and SVG would run with the rights of the shop's pages. */
-const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|audio\/|video\/|text\/plain)/;
-
+const SAFE = new Set(["describe", "find", "get", "summarize", "asks", "journal", "blueprint", "members", "messages", "file_link", "files"]);
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type, Mcp-Method, Mcp-Name, MCP-Protocol-Version, Mcp-Session-Id",
-  "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, Mcp-Method, Mcp-Name, MCP-Protocol-Version, Mcp-Session-Id, Range, If-Range",
+  "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id, Accept-Ranges, Content-Range, Content-Length, ETag",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -124,7 +119,8 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
   }
 }
 
-async function route(request: Request, url: URL, { shop, blobs, origin, setup, pages = PAGES }: Backend): Promise<Response> {
+async function route(request: Request, url: URL, backend: Backend): Promise<Response> {
+  const { shop, blobs, origin, setup, pages = PAGES } = backend;
   const path = url.pathname;
   const lang = request.headers.get("Accept-Language");
   const visitor: Actor = { ...PUBLIC, ...(origin ? { origin } : {}), ...(lang ? { lang } : {}) };
@@ -150,20 +146,17 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup, p
     const { invite, ...keys } = shop.open();
     return json({ ...keys, join: `${url.origin}/join#${invite}` });
   }
+  const files = (actor: Actor, open: boolean) => handleFiles(request, url, backend, actor, () => readJson(request, 64 * 1024), json, open);
+  // A link for sending files opens nothing else.
+  if (key?.startsWith("up_")) {
+    const actor = shop.uploader(key);
+    if (path === "/api/uploads" && request.method === "GET") return json({ shop: shop.blueprint.name, max: shop.uploadMax(actor) });
+    return (/^\/api\/(files$|uploads(\/|$))/.test(path) ? await files(actor, false) : null) ?? fail("forbidden", "This link is only for sending files");
+  }
   const known = key ? shop.authenticate(key) : null;
   if (known?.scope === "join") fail("forbidden", "This is an invitation. It only registers a device at /join");
   if (known) shop.base = url.origin;
   if (header && !known) fail("unauthorized", "Send it as Authorization: Bearer <key>");
-
-  const upload = async (actor: Actor, name: string, type: string, read: () => Promise<Uint8Array>) => {
-    if (!blobs) return fail("refused", "This shop has nowhere to keep files");
-    // Permissions and limits first. Do not read a large body only to refuse it.
-    shop.assertUpload(actor);
-    const body = await read();
-    const file = { id: newId("file"), name: name.replace(/[\u0000-\u001f\\/]/g, "_") || "file", type: /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type.toLowerCase() : "application/octet-stream", size: body.byteLength };
-    await blobs.put(file.id, body, file.type);
-    return shop.addFile(actor, file);
-  };
 
   if (path === "/mcp") {
     if (request.method !== "POST") return json({ error: { code: "invalid", message: "Use POST" } }, 405, { Allow: "POST" });
@@ -180,7 +173,8 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup, p
           const { name, type, text, base64 } = input as Record<string, unknown>;
           if (typeof name !== "string" || typeof type !== "string" || (typeof text === "string") === (typeof base64 === "string"))
             return fail("invalid", "Send name and type, and either text or base64");
-          return upload(actor, name, type, async () => new Uint8Array(typeof text === "string" ? Buffer.from(text) : Buffer.from(base64 as string, "base64")));
+          const body = new Uint8Array(typeof text === "string" ? Buffer.from(text) : Buffer.from(base64 as string, "base64"));
+          return keep(shop, blobs, actor, name, type, body, body.byteLength);
         },
       } : {}),
     };
@@ -191,35 +185,14 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup, p
   // Keys given through OAuth are for MCP only. They do not open the API, where they would act as the person.
   if (known && known.scope !== "all") fail("forbidden", "This key only works for MCP");
   const actor: Actor = known?.actor ?? visitor;
-  const file = request.method === "GET" ? /^\/files\/([\w-]+)$/.exec(path) : null;
-  const signed = file ? url.searchParams.get("sign") : null;
+  const signed = path.startsWith("/files/") && url.searchParams.has("sign");
   if (!known && !signed && !shop.role(actor)) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
-
-  if (path === "/api/files" && request.method === "POST")
-    return json(await upload(actor, url.searchParams.get("name") ?? "file", request.headers.get("Content-Type") ?? "", () => readBody(request, FILE_MAX)));
-  // Receiving files in a move: only for ids on record whose content is missing.
-  const arriving = request.method === "PUT" ? /^\/api\/files\/([\w-]+)$/.exec(path)?.[1] : undefined;
-  if (arriving) {
-    const body = await readBody(request, FILE_MAX);
-    const info = shop.awaits(actor, arriving, body.byteLength);
-    if (!blobs) return fail("refused", "This shop has nowhere to keep files");
-    const there = await blobs.get(info.id);
-    if (there instanceof ReadableStream) await there.cancel();
-    if (!there) await blobs.put(info.id, body, info.type);
-    return json({ file: info, stored: !there });
-  }
-  if (file) {
-    const info = signed ? shop.linkedFile(file[1]!, Number(url.searchParams.get("until")), signed) : shop.file(actor, file[1]!);
-    const body = await blobs?.get(info.id);
-    if (!body) return fail("not_found", "The content of the file is missing");
-    return new Response(body as BodyInit, {
-      headers: {
-        "Content-Type": info.type, "Content-Length": String(info.size), "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": `${INLINE.test(info.type) ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(info.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
-        "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": known || signed ? "private, no-store" : "public, max-age=60",
-        "Cross-Origin-Resource-Policy": "cross-origin", ...CORS,
-      },
-    });
+  if (/^\/(api\/)?(files|uploads)(\/|$)/.test(path) && !(path === "/api/files" && request.method === "GET")) {
+    const answer = await files(actor, !known);
+    if (answer) {
+      for (const [name, value] of Object.entries(CORS)) if (!answer.headers.has(name)) answer.headers.set(name, value);
+      return answer;
+    }
   }
 
   const op = /^\/api\/([a-z][a-z0-9_]*)$/.exec(path)?.[1];
@@ -232,7 +205,7 @@ async function route(request: Request, url: URL, { shop, blobs, origin, setup, p
 }
 
 /** Sends queued messages and clears files that can go. Whoever runs the shop calls it regularly. */
-export async function work({ shop, blobs }: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
+export async function work({ shop, blobs, others = [] }: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
   shop.tick();
   await Promise.all(
     shop.dueMessages().map(async (message) => {
@@ -256,10 +229,7 @@ export async function work({ shop, blobs }: Backend, secrets: Record<string, str
       shop.settleMessage(message.id, message.attempts, error);
     }),
   );
-  for (const id of shop.goneFiles()) {
-    await blobs?.delete(id);
-    shop.forgetFile(id);
-  }
+  await tidy({ shop, blobs, others });
 }
 
 async function sign(secret: string, text: string) {

@@ -23,7 +23,7 @@
 - `{項目}` は文字として入る。`|date` `|datetime` `|time` `|number` `|file`（ファイルの URL） `|excerpt`（はじめの 120 文字）で形を変える。参照は `{session.title}` のように 1 つたどれる。Markdown は `data-html="項目"` で入れる。`data-if="項目"` は、空なら要素ごと消える。
 - フォームは `data-banto-run="操作"` か `data-banto-create="コレクション"`。結果は `data-message` の要素に出る。
 - 共有用の情報（OGP）、canonical、`/sitemap.xml`、`/robots.txt` は自動で付く。載せたくないページは `"noindex": true`。見つからないときのページは `/404`。
-- 写真は `upload` で送り、`/files/<id>` で使う。ページや公開中の本文に書いたものだけが、訪問者に見える。
+- 写真は `upload` で送り（`public` に `upload` があれば、フォームの `<input type="file" name="photo">` でも受け取れる）、`/files/<id>` で使う。ページや公開中の本文に書いたものだけが、訪問者に見える。
 - ページのスクリプトは、店の本体から切り離した場所で動く。`localStorage` と Cookie は使えない。
 - 直すときは、`blueprint` に `path: "plugins.site.pages./news"` を渡して、その 1 ページだけを読む。`"ask": true` を付けたページは、次に変えるとき、人に確かめる。
 

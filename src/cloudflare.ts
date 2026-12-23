@@ -1,14 +1,34 @@
 import { DurableObject } from "cloudflare:workers";
-import { type Blobs, handle, work } from "./http.ts";
+import { handle, work } from "./http.ts";
 import { PAGES, type Pages } from "./pages.ts";
 import { PLUGINS } from "./plugins.ts";
 import { Shop } from "./shop.ts";
 import type { Db, SqlRow } from "./sql.ts";
+import { type Blobs, type Content, OWN, places, type Sized } from "./store.ts";
 
 interface Env {
   SHOP: DurableObjectNamespace<BantoShop>;
   FILES?: R2Bucket;
   BANTO_SETUP?: string;
+  /** An S3-compatible store instead of R2, as JSON. See docs/files.md. */
+  BANTO_FILES?: string;
+  BANTO_FILES_FROM?: string;
+}
+
+function bucket(r2: R2Bucket, sized: Sized): Blobs {
+  const known = (body: Content, size: number) => (body instanceof ReadableStream ? sized(body, size) : body);
+  return {
+    name: OWN,
+    put: async (id, body, type, size) => void (await r2.put(id, known(body, size), { httpMetadata: { contentType: type } })),
+    get: async (id, range) => (await r2.get(id, range ? { range: { offset: range.from, length: range.to - range.from + 1 } } : {}))?.body ?? null,
+    delete: (id) => r2.delete(id),
+    begin: async (id, type) => (await r2.createMultipartUpload(id, { httpMetadata: { contentType: type } })).uploadId,
+    part: async (id, token, n, body, size) => (await r2.resumeMultipartUpload(id, token).uploadPart(n, known(body, size))).etag,
+    finish: async (id, token, tags) => {
+      await r2.resumeMultipartUpload(id, token).complete(tags.map((etag, i) => ({ partNumber: i + 1, etag })));
+    },
+    abort: (id, token) => r2.resumeMultipartUpload(id, token).abort(),
+  };
 }
 
 /**
@@ -20,6 +40,7 @@ export class BantoShop extends DurableObject<Env> {
   protected readonly pages: Pages = PAGES;
   private readonly shop: Shop;
   private readonly blobs: Blobs | null;
+  private readonly others: Blobs[];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -29,20 +50,17 @@ export class BantoShop extends DurableObject<Env> {
       tx: (fn) => storage.transactionSync(fn),
     };
     this.shop = new Shop(db, undefined, PLUGINS);
-    const files = env.FILES;
-    this.blobs = files
-      ? {
-          put: async (id, body, type) => void (await files.put(id, body, { httpMetadata: { contentType: type } })),
-          get: async (id) => (await files.get(id))?.body ?? null,
-          delete: (id) => files.delete(id),
-        }
-      : null;
+    const sized: Sized = (body, size) => body.pipeThrough(new FixedLengthStream(size));
+    const { blobs, others } = places(env.FILES ? bucket(env.FILES, sized) : null, env as unknown as Record<string, unknown>, sized);
+    this.blobs = blobs;
+    this.others = others;
   }
 
   override async fetch(request: Request): Promise<Response> {
     const response = await handle(request, {
       shop: this.shop,
       blobs: this.blobs,
+      others: this.others,
       pages: this.pages,
       origin: request.headers.get("CF-Connecting-IP") ?? "",
       ...(this.env.BANTO_SETUP ? { setup: this.env.BANTO_SETUP } : {}),
@@ -53,7 +71,7 @@ export class BantoShop extends DurableObject<Env> {
 
   /** Sends messages and runs jobs. Wakes only when needed, so an idle shop costs nothing. */
   override async alarm() {
-    await work({ shop: this.shop, blobs: this.blobs }, this.env as unknown as Record<string, string>);
+    await work({ shop: this.shop, blobs: this.blobs, others: this.others }, this.env as unknown as Record<string, string>);
     await this.wake();
   }
 

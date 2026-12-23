@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { pipeline as pipe, Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeStream } from "node:stream/web";
 import { createRequire } from "node:module";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { type Blobs, handle, work } from "./http.ts";
+import { handle, work } from "./http.ts";
+import { type Blobs, type Content, counted, OWN, places } from "./store.ts";
 import type { AnyPlugin } from "./plugin.ts";
 import type { Pages } from "./pages.ts";
 import { PLUGINS } from "./plugins.ts";
@@ -63,18 +65,50 @@ export function fileBlobs(folder: string): Blobs {
     if (!/^[\w-]+$/.test(id)) throw new Error("bad file id");
     return join(folder, id);
   };
+  const partial = (id: string) => join(folder, `.${id}.part`);
+  const write = async (path: string, body: Content, size: number, start?: number) => {
+    const from = body instanceof ReadableStream ? Readable.fromWeb(counted(body, size) as unknown as NodeStream) : Readable.from([body]);
+    await pipeline(from, createWriteStream(path, start === undefined ? { mode: 0o600 } : { flags: "r+", start }));
+  };
   return {
-    async put(id, body) {
+    name: OWN,
+    async put(id, body, _type, size) {
       // A half-written file must not keep the real name.
       const temporary = join(folder, `.${randomUUID()}`);
-      writeFileSync(temporary, body);
-      renameSync(temporary, at(id));
+      at(id);
+      try {
+        await write(temporary, body, size);
+        renameSync(temporary, at(id));
+      } catch (e) {
+        rmSync(temporary, { force: true });
+        throw e;
+      }
     },
-    async get(id) {
-      return existsSync(at(id)) ? new Uint8Array(readFileSync(at(id))) : null;
+    async get(id, range) {
+      if (!existsSync(at(id))) return null;
+      return Readable.toWeb(createReadStream(at(id), range ? { start: range.from, end: range.to } : {})) as unknown as ReadableStream;
     },
     async delete(id) {
       rmSync(at(id), { force: true });
+    },
+    // Parts go straight to their place in one file, so finishing is only a rename.
+    async begin(id) {
+      at(id);
+      writeFileSync(partial(id), "", { mode: 0o600 });
+      return "part";
+    },
+    async part(id, _token, _n, body, size, from) {
+      at(id);
+      await write(partial(id), body, size, from);
+      return "ok";
+    },
+    async finish(id) {
+      // Already renamed when the answer to an earlier try was lost.
+      if (existsSync(partial(id)) || !existsSync(at(id))) renameSync(partial(id), at(id));
+    },
+    async abort(id) {
+      at(id);
+      rmSync(partial(id), { force: true });
     },
   };
 }
@@ -83,6 +117,7 @@ export interface LocalShop {
   folder: string;
   shop: Shop;
   blobs: Blobs;
+  others: Blobs[];
   close(): void;
 }
 
@@ -98,7 +133,7 @@ export function openLocal(folder: string, create = false, plugins: readonly AnyP
   chmodSync(path, 0o600);
   const shop = new Shop(db, undefined, plugins);
   if (!shop.isOpen) writeFileSync(join(home, "keys.json"), `${JSON.stringify(shop.open(), null, 2)}\n`, { mode: 0o600 });
-  return { folder, shop, blobs: fileBlobs(join(home, "files")), created, close: () => db.close() };
+  return { folder, shop, ...(places(fileBlobs(join(home, "files")), process.env) as { blobs: Blobs; others: Blobs[] }), created, close: () => db.close() };
 }
 
 export function localKeys(folder: string): { owner: string; banto: string; invite: string } {
@@ -106,7 +141,7 @@ export function localKeys(folder: string): { owner: string; banto: string; invit
 }
 
 export async function serve(
-  local: Pick<LocalShop, "shop" | "blobs">,
+  local: Pick<LocalShop, "shop" | "blobs"> & { others?: Blobs[] },
   options: { port?: number; host?: string; publicUrl?: string; trustProxy?: boolean; every?: number; pages?: Pages } = {},
 ): Promise<{ url: string; server: Server; stop: () => Promise<void> }> {
   const host = options.host ?? "127.0.0.1";
@@ -121,7 +156,7 @@ export async function serve(
       const forwarded = options.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1)!.trim() : "";
       const response = await handle(request, { ...local, origin: forwarded || (req.socket.remoteAddress ?? ""), ...(options.pages ? { pages: options.pages } : {}) });
       res.writeHead(response.status, Object.fromEntries(response.headers));
-      if (response.body && req.method !== "HEAD") Readable.fromWeb(response.body as unknown as NodeStream).pipe(res);
+      if (response.body && req.method !== "HEAD") pipe(Readable.fromWeb(response.body as unknown as NodeStream), res, () => {});
       else res.end();
     } catch (e) {
       console.error(e);

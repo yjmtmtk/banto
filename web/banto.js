@@ -100,21 +100,31 @@
     el.removeAttribute("aria-busy");
   }
 
+  // include send.js
   function form(el) {
     const message = el.querySelector("[data-message]");
     const say = (text, state) => { el.dataset.state = state; if (message) message.textContent = text; };
     let request = crypto.randomUUID();
+    const sent = new WeakMap();
     el.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (el.dataset.state === "sending") return;
       say(words[0], "sending");
       const data = {};
+      const files = [];
       for (const [name, value] of new FormData(el, event.submitter)) {
         const type = el.elements[name]?.type;
+        if (value instanceof File && value.size) files.push([name, value, el.elements[name]?.multiple]);
         if (typeof value !== "string" || value === "") continue;
         data[name] = type === "number" || type === "range" ? Number(value) : type === "checkbox" && value === "on" ? true : value;
       }
       try {
+        for (const [name, file, many] of files) {
+          // A second try after a mistake elsewhere in the form does not send the file again.
+          const { id } = sent.get(file) || (await sendFile(base, file));
+          sent.set(file, { id });
+          data[name] = many ? [...(data[name] || []), id] : id;
+        }
         const input = el.dataset.bantoRun ? [el.dataset.bantoRun, data] : ["create", { collection: el.dataset.bantoCreate, data }];
         const result = await call(input[0], { ...input[1], requestId: request });
         // Pressing again after a lost connection does not send twice. Once it has arrived, the next is a new one.

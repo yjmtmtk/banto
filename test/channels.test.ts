@@ -303,7 +303,7 @@ test("moving: an export has the files too, and opens as it is in another shop", 
     openLocal(next, true).close();
     assert.ok(JSON.parse(run(next, "import", file)).files >= 1);
     const moved = openLocal(next);
-    assert.deepEqual(Buffer.from((await moved.blobs.get(id)) as Uint8Array), photo);
+    assert.deepEqual(Buffer.from(await new Response((await moved.blobs.get(id)) as BodyInit).arrayBuffer()), photo);
     assert.throws(() => moved.shop.awaits(owner, id, 1), /file size/);
     moved.close();
   } finally {

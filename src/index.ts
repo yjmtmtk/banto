@@ -1,8 +1,9 @@
 export { diff, mergePatch, validate } from "./blueprint.ts";
 export { BantoError, type ErrorCode } from "./errors.ts";
-export { type Backend, type Blobs, handle, work } from "./http.ts";
+export { type Backend, handle, work } from "./http.ts";
 export { handleMcp } from "./mcp.ts";
 export { fileBlobs, openDb, openLocal, serve } from "./node.ts";
+export { type Blobs, places, s3, type S3Settings } from "./store.ts";
 export type { Language, Messages } from "./messages.ts";
 export { PAGES, type Pages } from "./pages.ts";
 export { available, call, inputSchema } from "./ops.ts";

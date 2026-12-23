@@ -1,7 +1,8 @@
 /** Embeds the browser scripts and the guides, because Cloudflare has no files to read. */
 import { readFileSync, writeFileSync } from "node:fs";
 
-const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const read = (path: string): string =>
+  readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/^\s*\/\/ include (\S+)\n/gm, (_, name) => read(`web/${name}`));
 const write = (path: string, values: Record<string, string>) =>
   writeFileSync(
     new URL(`../${path}`, import.meta.url),

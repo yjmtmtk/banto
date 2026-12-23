@@ -1,9 +1,11 @@
 #!/usr/bin/env node
+import { open } from "node:fs/promises";
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { BantoError, fail } from "./errors.ts";
+import { PART, partSize } from "./files.ts";
 import { handle } from "./http.ts";
 import { newId } from "./ids.ts";
 import { handleMcp } from "./mcp.ts";
@@ -44,7 +46,7 @@ History
 
 Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|asks|decide|blueprint|plan|apply|journal|undo|load|dump)$/.test(n)).join(", ")}
 Move: banto export shop.json --owner / banto import shop.json --owner
-Files: banto upload photo.jpg
+Files: banto upload film.mp4     any size; after a stop, run it again to go on (--link sends with a link from upload_link)
 
 Which shop
   Opens the shop in the current folder with the key of banto, the AI. --owner uses the owner's key.
@@ -130,6 +132,54 @@ function connect(folder: string, owner: boolean): { request: Request_; key: stri
     request: (path, init) =>
       handle(new Request(`http://localhost:8787${path}`, { ...init, headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${own}` } }), local),
   };
+}
+
+/** fetch adds the length by itself, but a request answered inside this process has to carry it. */
+const sized = (body: Uint8Array): RequestInit => ({ body: body as BodyInit, headers: { "Content-Length": String(body.byteLength) } });
+
+const TYPES: Record<string, string> = {
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif", ".heic": "image/heic", ".svg": "image/svg+xml",
+  ".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".zip": "application/zip",
+};
+
+/** Sends one file, reading only one part at a time. Running it again after it stopped sends what is missing. */
+async function sendFile(request: Request_, path: string): Promise<Data> {
+  const file = await open(path);
+  try {
+    const { size, mtimeMs } = await file.stat();
+    const read = async (from: number, length: number) => {
+      const bytes = Buffer.alloc(length);
+      for (let at = 0; at < length; ) {
+        const { bytesRead } = await file.read(bytes, at, length - at, from + at);
+        if (!bytesRead) fail("conflict", "The file changed while it was being sent");
+        at += bytesRead;
+      }
+      return bytes;
+    };
+    const ask = async (to: string, init: RequestInit): Promise<Data> => {
+      for (let wait = 1000; ; wait *= 2) {
+        const body = await request(to, init).then((r) => r.json() as Promise<Data>).catch((e: Error) => ({ error: { code: "internal", message: e.message } }) as Data);
+        if (!body.error) return body;
+        if ((body.error as Data).code !== "internal" || wait > 16_000) throw Object.assign(new Error(), { body });
+        await new Promise((next) => setTimeout(next, wait));
+      }
+    };
+    const type = TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
+    if (size <= PART) {
+      const { body, headers } = sized(await read(0, size));
+      return await ask(`/api/files?name=${encodeURIComponent(basename(path))}`, { method: "POST", body: body!, headers: { ...(headers as Record<string, string>), "Content-Type": type } });
+    }
+    const { upload, partSize, parts, have } = (await ask("/api/uploads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: basename(path), type, size, mark: String(mtimeMs) }) })) as unknown as { upload: string; partSize: number; parts: number; have: number[] };
+    for (let n = 1; n <= parts; n++) {
+      if (have.includes(n)) continue;
+      const from = (n - 1) * partSize;
+      await ask(`/api/uploads/${upload}/${n}`, { method: "PUT", ...sized(await read(from, Math.min(partSize, size - from))) });
+      if (process.stderr.isTTY) process.stderr.write(`\r${Math.floor((n / parts) * 100)}%${n === parts ? "\n" : ""}`);
+    }
+    return await ask(`/api/uploads/${upload}`, { method: "POST" });
+  } finally {
+    await file.close();
+  }
 }
 
 async function api(request: Request_, op: string, input: Data): Promise<Data> {
@@ -260,13 +310,9 @@ Ctrl+C stops it`);
   try {
     if (command === "upload") {
       const path = rest[0] ?? fail("invalid", "A file name is needed");
-      const types: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif", ".pdf": "application/pdf", ".txt": "text/plain", ".csv": "text/csv", ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".zip": "application/zip" };
-      const response = await shop.request(`/api/files?name=${encodeURIComponent(basename(path))}`, {
-        method: "POST", headers: { "Content-Type": types[extname(path).toLowerCase()] ?? "application/octet-stream" }, body: readFileSync(path),
-      });
-      const body = (await response.json()) as Data;
-      if (body.error) throw Object.assign(new Error(), { body });
-      return print(body);
+      const link = typeof flags.link === "string" ? new URL(flags.link) : null;
+      const send: Request_ = link ? (to, init) => fetch(link.origin + to, { ...init, redirect: "error", headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${link.hash.slice(1)}` } }) : shop.request;
+      return print(await sendFile(send, path));
     }
     if (command === "open") {
       const keys = await api(shop.request, "open", {});
@@ -286,12 +332,19 @@ Ctrl+C stops it`);
       // The first line holds the tables, then one file per line. Even many pictures are never in memory all at once.
       const path = rest[0] ?? "banto-export.json";
       writeFileSync(path, `${JSON.stringify({ banto: 1, tables: out })}\n`, { mode: 0o600 });
-      const files = (out.files as { id: string; name: string; gone: number }[]).filter((f) => !f.gone);
+      const files = (out.files as { id: string; name: string; size: number; gone: number }[]).filter((f) => !f.gone);
       const lost: string[] = [];
       for (const file of files) {
-        const response = await shop.request(`/files/${file.id}`);
-        if (response.ok) appendFileSync(path, `${JSON.stringify({ file: file.id, base64: Buffer.from(await response.arrayBuffer()).toString("base64") })}\n`);
-        else lost.push(file.name);
+        // A large file takes several lines, one for each part.
+        const step = partSize(file.size);
+        for (let from = 0, n = 1; from < Math.max(file.size, 1); from += step, n++) {
+          const response = await shop.request(`/files/${file.id}`, file.size > step ? { headers: { Range: `bytes=${from}-${from + step - 1}` } } : {});
+          if (!response.ok) {
+            lost.push(file.name);
+            break;
+          }
+          appendFileSync(path, `${JSON.stringify({ file: file.id, ...(file.size > step ? { part: n } : {}), base64: Buffer.from(await response.arrayBuffer()).toString("base64") })}\n`);
+        }
       }
       return print(`Exported to ${path}.${files.length ? ` It has the content of ${files.length - lost.length} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
     }
@@ -301,10 +354,21 @@ Ctrl+C stops it`);
       let files = 0;
       for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
         if (!line.trim()) continue;
-        const part = JSON.parse(line) as { tables?: unknown; file?: string; base64?: string };
+        const part = JSON.parse(line) as { tables?: unknown; file?: string; part?: number; base64?: string };
         if (part.tables) loaded = await api(shop.request, "load", { tables: part.tables });
-        else if (part.file) {
-          const response = await shop.request(`/api/files/${part.file}`, { method: "PUT", body: Buffer.from(part.base64 ?? "", "base64") });
+        else if (part.file && part.part) {
+          const { upload, parts, have } = (await api(shop.request, "uploads", { restore: part.file })) as { upload?: string; parts: number; have: number[] };
+          if (!upload || have.includes(part.part)) continue;
+          const check = async (response: Response) => {
+            if (!response.ok) throw Object.assign(new Error(), { body: await response.json() });
+          };
+          await check(await shop.request(`/api/uploads/${upload}/${part.part}`, { method: "PUT", ...sized(Buffer.from(part.base64 ?? "", "base64")) }));
+          if (have.length + 1 === parts) {
+            await check(await shop.request(`/api/uploads/${upload}`, { method: "POST" }));
+            files++;
+          }
+        } else if (part.file) {
+          const response = await shop.request(`/api/files/${part.file}`, { method: "PUT", ...sized(Buffer.from(part.base64 ?? "", "base64")) });
           if (!response.ok) throw Object.assign(new Error(), { body: await response.json() });
           files++;
         }

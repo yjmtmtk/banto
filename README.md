@@ -20,6 +20,7 @@ You answer in the conversation. Once at the start you show it is you, with Face 
 - **It does not store counts.** Seats left and stock are computed every time. Write `left >= 0` and you never go over capacity, even with bookings arriving together.
 - **A journal.** Who changed what, when and why, and every transaction can be undone.
 - **Several AIs at once.** The journal tells Claude Code from Codex, even with the same key. Each AI hears at the start what the others changed, and can leave notes on a record or take work for a while so that two do not do the same thing.
+- **Files of any size.** Films and drawings go up in parts and go on after a stop. They live in R2, a folder, or any S3-compatible store such as Backblaze B2, and what nobody uses any more clears itself. See [Files](docs/files.md).
 - **Plugins add uses.** The core only has what every kind of work needs. Serving a website is a plugin that a shop adds if it wants one.
 - **Your language.** Pages and confirmations follow your device, in English and Japanese, and you can [add others](docs/pages.md). You talk to the AI in any language.
 - **Runs where you like.** The same engine runs on Node.js and on Cloudflare. It has no runtime dependencies.
@@ -76,7 +77,7 @@ npx wrangler secret put BANTO_SETUP        # a secret of 16 or more characters n
 BANTO_URL=https://your-shop.example BANTO_KEY=the-secret node src/cli.ts open
 ```
 
-Files live in R2, which needs a payment method in the Cloudflare dashboard. The last line shows the keys and a link for registering a device, once. Open the link on your phone and you will not need the keys again. Then `npx wrangler secret delete BANTO_SETUP` removes the secret. To move a shop from your computer, `banto export shop.json --owner` there and `import` here. Pictures and other files move too.
+Files live in R2, which needs a payment method in the Cloudflare dashboard, or in [another store](docs/files.md#where-files-are). The last line shows the keys and a link for registering a device, once. Open the link on your phone and you will not need the keys again. Then `npx wrangler secret delete BANTO_SETUP` removes the secret. To move a shop from your computer, `banto export shop.json --owner` there and `import` here. Pictures and other files move too.
 
 To keep the engine up to date, connect this repository, or your copy, in the settings of the Worker (Settings → Build). The defaults work, and every change on `main` is deployed. The shop's data and keys stay as they are.
 
@@ -98,6 +99,7 @@ Sorting by a field without an index and summarizing everything grow with the num
 ## Read more
 
 - [Writing a blueprint](docs/blueprint.md)
+- [Files](docs/files.md): sending large ones, clearing up, where they live
 - [The pages people see](docs/pages.md): change the look, add a language, build them into your own app
 - [Plugins](docs/plugins.md): what is included, and how to make one
 - [Why it is built this way](docs/design.md): what it protects, and what it does not

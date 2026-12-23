@@ -44,6 +44,18 @@ test("the same shop runs on workerd, the Cloudflare runtime", async () => {
     const file = await mf.dispatchFetch(`${url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: "png" });
     const id = ((await file.json()) as any).file.id;
     assert.equal(await (await mf.dispatchFetch(`${url}/files/${id}`, { headers: { Authorization: `Bearer ${keys.owner}` } })).text(), "png");
+    // Large files go to R2 in parts and play from the middle.
+    const film = new Uint8Array(16 * 1024 * 1024 + 5).map((_, i) => i % 251);
+    const files = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
+      mf.dispatchFetch(url + path, { method, headers: { Authorization: `Bearer ${keys.banto}`, ...headers }, ...(body === undefined ? {} : { body: body as string }) });
+    const begun = (await (await files("POST", "/api/uploads", JSON.stringify({ name: "f.mp4", type: "video/mp4", size: film.length }), { "Content-Type": "application/json" })).json()) as any;
+    for (const n of [2, 1]) {
+      const sent = await files("PUT", `/api/uploads/${begun.upload}/${n}`, film.slice((n - 1) * begun.partSize, n * begun.partSize));
+      assert.equal(sent.status, 200, await sent.text());
+    }
+    assert.equal((await files("POST", `/api/uploads/${begun.upload}`)).status, 200);
+    const middle = await files("GET", `/files/${begun.upload}`, undefined, { Range: "bytes=16777210-16777219" });
+    assert.deepEqual([middle.status, [...new Uint8Array(await middle.arrayBuffer())]], [206, [...film.slice(16777210, 16777220)]]);
     const { tables } = (await post("dump", {}, keys.owner)).body;
     assert.ok(tables.includes("c_bookings"));
     assert.equal((await mf.dispatchFetch(`${url}/ask/${asked}`)).status, 200);

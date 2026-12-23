@@ -31,7 +31,7 @@ const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 export const RESERVED = new Set([
   "describe", "find", "get", "summarize", "create", "update", "delete", "run", "journal", "undo",
   "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
-  "purge", "dump", "load", "files", "file_link", "upload", "messages", "help", "invite", "join", "ask", "open",
+  "purge", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "help", "invite", "join", "ask", "open",
 ]);
 
 type Shape = Record<string, "string" | "boolean" | "number" | "object" | "array" | "any">;
@@ -102,7 +102,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
 
   shape("", input, {
     name: "string", description: "string", timezone: "string", collections: "object",
-    actions: "object", roles: "object", hooks: "object", jobs: "object", plugins: "object", agentLimit: "string", session: "string", sessionMax: "string",
+    actions: "object", roles: "object", hooks: "object", jobs: "object", plugins: "object", agentLimit: "string", session: "string", sessionMax: "string", keepFiles: "string",
   }, ["name", "collections"]);
   if (kindOf((input as Data | null)?.collections) !== "object") throwProblems(problems);
   const bp = structuredClone(input) as unknown as Blueprint;
@@ -174,7 +174,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", sort: "string", ask: "object", faceId: "boolean",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", sort: "string", ask: "object", faceId: "boolean", keepFiles: "string",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
@@ -236,7 +236,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     if (BUILTIN_ROLES.includes(name)) bad(at, "owner, banto and system are built in and cannot be changed");
     if (!shape(at, value, {
       label: "string", description: "string", can: "object", run: "object", approve: "any",
-      journal: "boolean", undo: "boolean", upload: "boolean", limit: "string",
+      journal: "boolean", undo: "boolean", upload: "any", limit: "string",
     })) continue;
     const role = value as unknown as Role;
     for (const [c, grants] of Object.entries(role.can ?? {})) {
@@ -258,8 +258,11 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     }
     if (role.approve !== undefined && typeof role.approve !== "boolean" && !Array.isArray(role.approve))
       bad(`${at}.approve`, "must be true or an array of collection and action names");
+    if (role.upload !== undefined && typeof role.upload !== "boolean" && fileSize(role.upload) === null) bad(`${at}.upload`, "is true, or the largest file, such as 50mb or 2gb");
     if (role.limit !== undefined && !parseLimit(role.limit)) bad(`${at}.limit`, "is written like 10/minute (second minute hour day)");
   }
+  for (const [at, value] of [["keepFiles", bp.keepFiles], ...Object.entries(bp.collections).map(([n, c]) => [`collections.${n}.keepFiles`, c?.keepFiles])] as [string, unknown][])
+    if (typeof value === "string" && !(keepMs(value) >= 86_400_000)) bad(at, "is written like 90d, at least 1d, or forever");
   for (const key of ["session", "sessionMax"] as const) {
     const ms = typeof bp[key] === "string" ? duration(bp[key]) : 0;
     if (ms === null || ms < 0 || ms > SESSION_MAX_MS) bad(key, "is written like 8h, from 0m to 7d");
@@ -569,6 +572,18 @@ function narrowerGrant(before: Grant | null, after: Grant | null): boolean {
   return fields && (!before.where || before.where === after.where) && tighter(before.ask, after.ask);
 }
 
+/** How long the content of a file stays after its last use ends. */
+export const KEEP_FILES = "90d";
+export const keepMs = (text: string | undefined) => (text === "forever" ? Infinity : duration(text ?? KEEP_FILES)!);
+
+/** "50mb" in bytes. */
+export function fileSize(text: unknown): number | null {
+  const m = /^(\d{1,4}(?:\.\d+)?)\s*([kmgt])b$/i.exec(typeof text === "string" ? text.trim() : "");
+  return m ? Math.floor(Number(m[1]) * 1024 ** ("kmgt".indexOf(m[2]!.toLowerCase()) + 1)) : null;
+}
+
+const uploads = (role: Role) => (role.upload === true ? Infinity : fileSize(role.upload) ?? 0);
+
 /** Whether a role can only do less. */
 function narrower(before: Role, after: Role): boolean {
   const verbs = ["read", "create", "update", "delete"] as const;
@@ -581,7 +596,8 @@ function narrower(before: Role, after: Role): boolean {
   const approve = !after.approve || before.approve === true
     || (Array.isArray(before.approve) && Array.isArray(after.approve) && after.approve.every((x) => (before.approve as string[]).includes(x)));
   return approve
-    && (["journal", "undo", "upload"] as const).every((k) => !after[k] || before[k])
+    && (["journal", "undo"] as const).every((k) => !after[k] || before[k])
+    && uploads(after) <= uploads(before)
     && (before.limit === after.limit || (!!before.limit && !!after.limit && !looser(before.limit, after.limit)))
     && [...keys(before.run, after.run)].every((k) => narrowerGrant(normalizePermission(pick(before.run, k)), normalizePermission(pick(after.run, k))))
     && [...keys(before.can, after.can)].every((k) => verbs.every((v) => narrowerGrant(can(before, k, v), can(after, k, v))));
@@ -620,6 +636,8 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   if (before.agentLimit !== after.agentLimit)
     changes.push({ path: "agentLimit", kind: !before.agentLimit ? "add" : !after.agentLimit ? "remove" : "change", careful: looser(before.agentLimit, after.agentLimit) });
 
+  if (before.keepFiles !== after.keepFiles)
+    changes.push({ path: "keepFiles", kind: !before.keepFiles ? "add" : !after.keepFiles ? "remove" : "change", careful: keepMs(after.keepFiles) < keepMs(before.keepFiles) });
   for (const [key, usual] of [["session", SESSION], ["sessionMax", SESSION_MAX]] as const)
     if (before[key] !== after[key])
       changes.push({ path: key, kind: !before[key] ? "add" : !after[key] ? "remove" : "change", careful: duration(after[key] ?? usual)! > duration(before[key] ?? usual)! });
@@ -632,7 +650,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!same(a[key], b[key]))
-        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: (key === "faceId" && !!a.faceId) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
+        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
   });
   // Jobs run without asking, so a path from a job to anything that asks must not appear silently.
   const scheduled = new Set([before, after].flatMap((bp) => Object.values(bp.jobs ?? {}).map((j) => j.run)));

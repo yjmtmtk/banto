@@ -120,6 +120,10 @@ export async function handlePerson(shop: Shop, request: Request, url: URL, read:
   // Lets a passkey made here be used on the other sites the installer named.
   if (path === "/.well-known/webauthn" && get && pages.origins?.length) return json({ origins: [url.origin, ...pages.origins] });
 
+  if (path === "/upload" && get) {
+    const speak = voice(request.headers.get("Accept-Language"), pages.languages);
+    return page(speak.t("uploadTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "upload", speak, pages });
+  }
   const id = /^\/ask\/([\w-]+)$/.exec(path)?.[1];
   if (!id && path !== "/join") return null;
   const accept = request.headers.get("Accept-Language");
@@ -187,7 +191,7 @@ input:not([type=hidden]){display:block;width:100%;padding:11px 12px;margin-top:4
 /** Words the script on the page needs. JSON inside HTML, so "<" must not close the element. */
 const words = (speak: Voice) => JSON.stringify(speak.all).replace(/</g, "\\u003c");
 
-export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect"; status?: number; target?: URL }): Response {
+export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect" | "upload"; status?: number; target?: URL }): Response {
   const { name, status = 200, target, speak, pages } = options;
   const action = target ? ` ${target.host ? target.origin : target.protocol}` : "";
   // Pictures and fonts from elsewhere are allowed only when the installer added their own look.

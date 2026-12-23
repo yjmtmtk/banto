@@ -121,7 +121,7 @@ function instructions(shop: Shop, actor: Actor): string {
 const UPLOAD = {
   name: "upload",
   title: "Upload a file",
-  description: "Saves a file and returns its id. Put the id in a field of type file.",
+  description: "Saves a small file and returns its id. Put the id in a field of type file. For a large file, or one that only the person has, use upload_link.",
   inputSchema: {
     type: "object",
     properties: {
