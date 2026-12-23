@@ -323,6 +323,14 @@ test("a changed one leaves no copy behind, and the owner sees what it shows some
   for (let n = 0; n < 2; n++) t.do(owner, "decide", { id: t.do(t.agent(t.mori), "share_shortcut", { id: own, for: ["staff"] }).asked.id, approve: true });
   assert.equal(t.workspace.shortcuts.of(t.mori)[0]!.id, own);
 
+  // Nor does a yes to an earlier version take what the maker did since.
+  t.do(owner, "apply", { patch: { roles: { manager: { shortcuts: ["staff"] } } } });
+  const copy = t.do(t.ken, "save_shortcut", { id: shortcut.id, title: "E" }).shortcut.id;
+  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id: copy });
+  t.do(t.ken, "save_shortcut", { id: copy, title: "F" });
+  t.do(t.mori, "decide", { id: asked.id, approve: true });
+  assert.deepEqual([shortcut.id, copy].map((id) => t.do(t.ken, "shortcuts", { id }).shortcut.title), ["E", "F"]);
+
   const mine = t.do(owner, "save_shortcut", { ...card, data: { items: { collection: "items", sort: "name" } } }).shortcut.id;
   const { seen } = t.do(owner, "shortcuts", { id: mine, as: "ken" });
   assert.deepEqual([seen.data.items[0].name, "cost" in seen.data.items[0], seen.broken], ["Bread", false, undefined]);
@@ -460,4 +468,10 @@ test("after the device showed a person, a press decides for as long as in the co
   const four = waits();
   t.do(t.mori, "end_session", {});
   assert.equal((await view(four)).open, undefined, "Lock it now ends it here too");
+  // The AI in the folder of the workspace works for the owner, so it closes theirs.
+  const five = waits();
+  assert.equal((await o.send("/dashboard", { passkey: o.phone.get((await o.send("/dashboard", {}, { Cookie: "" })).body.challenge) }, { Cookie: "" })).status, 200);
+  assert.equal((await o.send(five, {})).body.open, true);
+  assert.ok(t.do(banto, "end_session", {}).ended > 0);
+  assert.equal((await o.send(five, {})).body.open, undefined);
 });

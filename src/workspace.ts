@@ -679,7 +679,7 @@ export class Workspace {
     time: () => on.time(),
     member: (id) => on.member(id),
     role: (actor) => on.role(actor),
-    personOf: (actor) => (actor.role === "banto" && on.member(actor.id)?.kind === "agent" ? on.head().id : actor.id),
+    personOf: (actor) => on.personOf(actor),
     grant: (...given) => on.grant(...given),
     runGrant: (...given) => on.runGrant(...given),
     find: (actor, input, vars) => on.find(actor, input, undefined, vars),
@@ -2295,10 +2295,15 @@ export class Workspace {
     if (by?.connection) this.startSession(person, by.connection, by.id);
   }
 
-  /** Closes every open connection of the person. It only makes things stricter, so an AI may do it. */
+  /** The id of the person someone works for: their own, and for the AI of the workspace itself the owner. What belongs to a person is looked up by this. */
+  personOf(actor: Actor): string {
+    return actor.role === "banto" && this.member(actor.id)?.kind === "agent" ? this.head().id : actor.id;
+  }
+
+  /** Closes every open connection of the person, the dashboard too. It only makes things stricter, so an AI may do it. */
   endSession(actor: Actor): Data {
     return this.db.tx(() => {
-      const ended = this.db.all("DELETE FROM sessions WHERE member = ? RETURNING connection", actor.id).length;
+      const ended = this.db.all("DELETE FROM sessions WHERE member IN (?, ?) RETURNING connection", actor.id, this.personOf(actor)).length;
       const now = this.clock();
       if (ended) this.db.all("INSERT INTO journal(tx,at,actor,op,after,agent) VALUES(?,?,?,'end_session',?,?)", newId("tx", now.getTime()), now.toISOString(), actor.id, JSON.stringify({ ended }), actor.kind === "agent" ? 1 : null);
       return { ended, message: "The next confirmation starts with the person's device." };

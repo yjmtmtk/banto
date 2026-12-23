@@ -252,9 +252,9 @@ export class Shortcuts {
     if (wrong.length) return fail("invalid", `The shortcut does not work for everyone who would get it: ${wrong.join(" / ")}`, "Nothing was shared. Change the shortcut or the role, or share it only with the roles it works for.");
     const kept = same ? { source: own.source, sourceVersion: own.sourceVersion } : { source: offer.source, sourceVersion: offer.version };
     const version = this.keep(actor, offer.id, card, { owner: null, roles: offer.for, ...kept });
-    // The copy a shared one was changed in has done its work, unless its owner would have none left.
+    // The copy a shared one was changed in has done its work, unless its maker went on with it or would have none left.
     const maker = own?.owner ? this.on.member(own.owner) : null;
-    const done = offer.again && maker && (offer.for.includes(maker.role) || this.mayPlace(maker, offer.for));
+    const done = offer.again && own?.version === offer.version && maker && (offer.for.includes(maker.role) || this.mayPlace(maker, offer.for));
     if (!same) this.on.db.all("UPDATE shortcuts SET source = ?, gone = ? WHERE id = ?", offer.id, done ? 1 : 0, offer.source);
     return { shortcut: { id: offer.id, title: offer.title, for: offer.for, version } };
   }
