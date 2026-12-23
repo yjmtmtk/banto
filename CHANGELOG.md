@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.14
+
+2026-12-23
+
+- **Blueprints that 0.8.13 found too deep or too long are accepted again.** It measured before it had shared everything: a discount for the second child, a list of parts with parts of their own, or office hours in a place where the clocks change were refused. Now nothing is written twice within one query, and sums that look at each other through references no longer pile up.
+- Reading records with many computed fields is faster: everything they share is computed once per record, and only for the records that come out. `summarize` does the same for several measures of one field.
+
 ## 0.8.13
 
 2026-12-23
