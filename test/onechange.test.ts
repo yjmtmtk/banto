@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { callAndWait } from "../src/ops.ts";
+import type { Blobs } from "../src/store.ts";
+import type { Data } from "../src/types.ts";
+import { banto, open, owner, refuses } from "./helpers.ts";
+
+/** A change is one per record, however many steps wrote it. Whatever tells of it goes by that. */
+const shop = {
+  name: "Shop",
+  collections: {
+    notes: { fields: { text: { type: "text", required: true }, state: { type: "text" }, seen: { type: "number" } } },
+    log: { fields: { line: { type: "text" } } },
+    counters: { fields: { n: { type: "number", default: 0 } } },
+  },
+  actions: {
+    twice: { on: "notes", steps: [{ set: { state: "a" } }, { set: { state: "b" } }] },
+    mark: { on: "notes", steps: [{ set: { state: "marked" } }] },
+    write: { on: "notes", input: { from: { type: "text" } }, steps: [{ create: "log", set: { line: "=input.from & '>' & target.state" } }] },
+    bye: { input: { note: { type: "text" } }, steps: [{ create: "log", set: { line: "=input.note" } }] },
+    passing: { on: "notes", steps: [{ create: "log", as: "l", set: { line: "gone" } }, { delete: "log", where: "id == l.id" }, { set: { state: "done" } }] },
+    count: { steps: [{ update: "counters", where: "true", set: { n: "=n + 1" } }] },
+  },
+  hooks: { out: { on: ["notes.create", "notes.update", "log.create", "log.delete"], url: "https://example.com/hook" } },
+};
+const lines = (s: ReturnType<typeof open>) => (s.do(owner, "find", { collection: "log", sort: "createdAt" }).records as Data[]).map((r) => r.line);
+const note = (s: ReturnType<typeof open>) => s.do(owner, "create", { collection: "notes", data: { text: "x" } }).record.id as string;
+
+test("a record written twice in one change is one change in the preview, the journal, the messages and the version", () => {
+  const s = open(shop);
+  const id = note(s);
+  const shown = s.do(banto, "twice", { id, preview: true }).changes as Data[];
+  assert.equal(shown.length, 1);
+  assert.match(JSON.stringify(shown), /"b"/);
+  assert.doesNotMatch(JSON.stringify(shown), /"a"/);
+  const { tx } = s.do(banto, "twice", { id });
+  assert.equal(s.db.all("SELECT 1 FROM journal WHERE tx = ?", tx).length, 1);
+  assert.equal(s.do(owner, "get", { collection: "notes", id }).record.version, 2);
+  assert.equal(s.db.all("SELECT 1 FROM outbox").length, 2, "one for each change");
+  s.do(owner, "undo", { tx });
+  assert.equal(s.do(owner, "get", { collection: "notes", id }).record.state, null);
+});
+
+test("what comes and goes within one change was never there", () => {
+  const s = open(shop);
+  const id = note(s);
+  const { tx } = s.do(owner, "passing", { id });
+  assert.deepEqual(s.db.all("SELECT collection FROM journal WHERE tx = ?", tx).map((r) => r.collection), ["notes"]);
+  assert.equal(s.db.all("SELECT 1 FROM c_log").length, 0);
+});
+
+test("when hears of what another one wrote to a record just made, as an update from how it was made", () => {
+  const s = open({ ...shop, when: {
+    a_mark: { on: "notes.create", run: "mark" },
+    b_write: { on: "notes.update", if: "before.state == null and state == 'marked'", run: "write", input: { from: "=coalesce(before.state, 'new')" } },
+  } });
+  note(s);
+  assert.deepEqual(lines(s), ["new>marked"]);
+});
+
+test("when on delete knows the record, its id included", () => {
+  const s = open({ ...shop, when: { gone: { on: "notes.delete", run: "bye", input: { note: "=id & ' ' & text" } } } });
+  const id = note(s);
+  s.do(owner, "delete", { collection: "notes", id });
+  assert.deepEqual(lines(s), [`${id} x`]);
+});
+
+test("an import with hooks can be taken back with all it set off, also what several rows wrote", async () => {
+  const s = open({ ...shop, when: { a: { on: "notes.create", run: "mark" }, b: { on: "notes.create", run: "count" } } });
+  const counter = s.do(owner, "create", { collection: "counters", data: {} }).record.id as string;
+  const bytes = new TextEncoder().encode(`text\n${Array.from({ length: 450 }, (_, i) => `n${i}`).join("\n")}`);
+  s.workspace.places = [{ name: "own", get: async () => bytes } as unknown as Blobs];
+  s.workspace.addFile(banto, { id: "file_1", name: "a.csv", type: "text/csv", size: bytes.byteLength }, "own");
+  const go = (op: string, input: Data) => callAndWait(s.workspace, banto, op, input) as Promise<Data>;
+  const count = () => s.do(owner, "get", { collection: "counters", id: counter }).record.n;
+  const done = await go("import_csv", { file: "file_1", collection: "notes", hooks: true });
+  assert.deepEqual([done.state, done.created, count()], ["done", 450, 450]);
+  const back = await go("undo", { tx: done.tx });
+  assert.deepEqual([back.state, back.records, count()], ["done", 451, 0]);
+  assert.equal(s.do(owner, "summarize", { collection: "notes" }).rows[0].count, 0);
+  const again = await go("undo", { tx: back.tx });
+  assert.deepEqual([again.state, count()], ["done", 450]);
+});
+
+test("a request from before one record was one change still goes through", () => {
+  const s = open({ ...shop, actions: { ...shop.actions, twice: { ...shop.actions.twice, ask: true } } });
+  const id = note(s);
+  const { asked: ask } = s.do(banto, "twice", { id });
+  const [row] = s.db.all("SELECT basis FROM asks WHERE id = ?", ask.id) as { basis: string }[];
+  const basis = JSON.parse(row!.basis) as { entries: Data[] };
+  const [only] = basis.entries as [Data];
+  const between = { ...(only.after as Data), state: "a" };
+  basis.entries = [{ ...only, after: between }, { ...only, before: between, version: Number(only.version) + 1 }];
+  s.db.all("UPDATE asks SET basis = ? WHERE id = ?", JSON.stringify(basis), ask.id);
+  s.do(owner, "decide", { id: ask.id, approve: true });
+  assert.equal(s.do(owner, "get", { collection: "notes", id }).record.state, "b");
+});
+
+test("decimals come out as on paper", () => {
+  const n = { type: "number" };
+  const s = open({ name: "x", collections: {
+    bills: { fields: { total: n, paid: { type: "rollup", from: "payments", via: "bill", op: "sum", field: "amount" }, left: { type: "formula", expr: "total - paid" }, tax: { type: "formula", expr: "paid * 1.1" },
+      rate: { type: "formula", expr: "total * 0.00000000012" }, none: n, empty: { type: "formula", expr: "total + none" }, rest: { type: "formula", expr: "total * 10 % 3" } },
+      rules: [{ check: "paid <= total", message: "Too much" }] },
+    payments: { fields: { bill: { type: "ref", to: "bills" }, amount: n } },
+  } });
+  const pay = (total: number, ...amounts: number[]) => {
+    const bill = s.do(owner, "create", { collection: "bills", data: { total } }).record.id;
+    for (const amount of amounts) s.do(owner, "create", { collection: "payments", data: { bill, amount } });
+    const { paid, left, tax, rate, empty, rest } = s.do(owner, "get", { collection: "bills", id: bill }).record;
+    return { paid, left, tax, rate, empty, rest };
+  };
+  assert.deepEqual(pay(0.3, 0.1, 0.2), { paid: 0.3, left: 0, tax: 0.33, rate: 3.6e-11, empty: null, rest: 0 });
+  assert.deepEqual(pay(935.3, 0.1, 0.2, 935), { paid: 935.3, left: 0, tax: 1028.83, rate: 1.12236e-7, empty: null, rest: 2 });
+  assert.equal(pay(12345678.3, 12345678.2).left, 0.1);
+  assert.deepEqual(s.do(owner, "summarize", { collection: "payments", where: "amount < 1000", measures: { sum: "sum(amount)", more: "sum(amount * 1.1)", mean: "avg(amount)" } }).rows, [{ sum: 935.6, more: 1029.16, mean: 187.12 }]);
+});
+
+test("a blueprint that could never keep a record is not taken, and a search without text finds nothing", () => {
+  const days = { fields: { d: { type: "date" }, n: { type: "number" } } };
+  refuses("invalid", () => open({ name: "x", collections: { days: { ...days, noOverlap: [{ from: "d", to: "d", message: "full" }] } } }));
+  const s = open({ name: "x", collections: { days } });
+  s.do(owner, "create", { collection: "days", data: { d: "2027-01-01", n: 1 } });
+  assert.deepEqual(s.do(owner, "find", { collection: "days", search: "x" }).records, []);
+});
+
+test("another order of names is a change, and plan says who sees a new field", () => {
+  const s = open({ ...shop, roles: { staff: { label: "Staff", can: { notes: { read: { where: "state == 'open'" } }, log: { read: { fields: ["line"] } } } }, boss: { can: { notes: "read" } } } });
+  const { blueprint } = s.do(owner, "blueprint") as { blueprint: Data & { actions: Record<string, Data>; when?: Data } };
+  const turned = structuredClone(blueprint);
+  turned.actions = Object.fromEntries(Object.entries(turned.actions).reverse());
+  assert.deepEqual(s.do(owner, "plan", { blueprint: turned }).changes.map((c: Data) => c.path), ["actions"]);
+  const input = { a: { type: "text" }, b: { type: "text" } };
+  s.do(owner, "apply", { patch: { actions: { form: { input, steps: [{ create: "log", set: { line: "=input.a" } }] } } } });
+  const other = structuredClone(s.do(owner, "blueprint").blueprint) as typeof blueprint;
+  other.actions.form!.input = { b: input.b, a: input.a };
+  s.do(owner, "apply", { blueprint: other });
+  assert.deepEqual(Object.keys(s.do(owner, "blueprint").blueprint.actions.form.input), ["b", "a"]);
+  const { notes } = s.do(owner, "plan", { patch: { collections: { notes: { fields: { secret: { type: "text" } } }, log: { fields: { more: { type: "text" } } } } } });
+  assert.equal((notes as string[]).filter((n) => /will see/.test(n)).join(), "Staff will see the new field notes.secret, because can.notes.read names no fields. To keep it from them, list there the fields they may see.");
+});

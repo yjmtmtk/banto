@@ -266,6 +266,13 @@ export function isCondition(source: string): boolean {
 /** A number by its first 15 digits, without what computing in binary leaves behind them. */
 const DIGITS = (value: string) => `CAST(printf('%.15g',${value}) AS REAL)`;
 
+/**
+ * A result as it comes out on paper: 0.1 + 0.2 is 0.3. Without it, a rule such as paid >= total would refuse what is paid to the cent.
+ * Sums also stop at 8 decimals, because taking away leaves a remainder where the last digits were.
+ */
+export const tidy = (sql: string, sum: boolean) => `CAST(nullif(printf('%.15g',coalesce(${sum ? `round(${sql},8)` : sql},9e999)),'Inf') AS NUMERIC)`;
+export const tidied = (sum: number) => Number(Number(sum.toFixed(8)).toPrecision(15));
+
 const zoneOf = (s: Scope) => s.blueprint.timezone ?? "UTC";
 /**
  * The step from UTC to the clock on the wall, or back, at the time in value. Where the clocks change it depends on the date, so SQLite looks it up;
@@ -278,26 +285,26 @@ const shift = (s: Scope, value: string, back = false) => {
   return `(SELECT ${back ? "-" : ""}z.minutes FROM offsets z WHERE z.zone = '${zone.replace(/'/g, "''")}' AND z.${by} <= ${value} ORDER BY z.${by} DESC LIMIT 1) || ' minutes'`;
 };
 
-export function compile(source: string, s: Scope): string {
+export function compile(source: string, s: Scope, within = false): string {
   const node = parse(source);
   const unknown = (what: string, names: string[]) =>
     broken(source, what, names.length ? `Names you can use: ${names.join(", ")}` : undefined);
 
   /** Computed fields and the expressions in them. They run with the blueprint's rights, not the caller's. */
-  function computed(collection: string, alias: string, name: string, field: Field): string {
+  function computed(collection: string, alias: string, name: string, field: Field, within: boolean): string {
     if (++s.state.depth > 12) broken(source, `the computed field ${collection}.${name} refers to itself`);
     const { guard: _, policy: __, few: ___, ...trusted } = s;
     const inner = (row: Scope["row"]): Scope => ({ ...trusted, vars: {}, ...(row ? { row } : {}) });
     let sql: string;
-    if (field.type === "formula") sql = `(${compile(field.expr, inner({ collection, alias }))})`;
+    if (field.type === "formula") sql = `(${compile(field.expr, inner({ collection, alias }), within)})`;
     else if (field.type === "rollup") {
       s.reads?.(field.from, field.via);
       s.state.lookups++;
       const child = `t${++s.state.aliases}`;
       const childScope = inner({ collection: field.from, alias: child });
-      const value = field.field ? compile(field.field, childScope) : "1";
+      const value = field.field ? compile(field.field, childScope, field.op === "sum") : "1";
       const total =
-        field.op === "count" ? "count(*)" : field.op === "sum" ? `coalesce(sum(${value}),0)` : `${field.op}(${value})`;
+        field.op === "count" ? "count(*)" : field.op === "sum" ? `coalesce(${summed(field.field!, field.from, s.blueprint, `sum(${value})`)},0)` : `${field.op}(${value})`;
       const where = field.where ? ` AND (${compile(field.where, childScope)})` : "";
       const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
       // Deleted records are not in there, so counting needs nothing else.
@@ -313,7 +320,7 @@ export function compile(source: string, s: Scope): string {
   }
 
   /** Reads a value from one record (alias), following references. */
-  function fromRow(collection: string, alias: string, path: string[]): string {
+  function fromRow(collection: string, alias: string, path: string[], within: boolean): string {
     const [name, ...rest] = path as [string, ...string[]];
     const fields = s.blueprint.collections[collection]?.fields ?? {};
     const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
@@ -323,29 +330,29 @@ export function compile(source: string, s: Scope): string {
     s.reads?.(collection, name);
     const value =
       field && (field.type === "formula" || field.type === "rollup")
-        ? computed(collection, alias, name, field)
+        ? computed(collection, alias, name, field, within)
         : column(alias, name);
     if (!rest.length) return value;
     if (field?.type !== "ref" || field.multiple)
       return broken(source, `${name} does not refer to one record, so ${rest.join(".")} cannot be followed`);
-    return follow(field.to, value, rest);
+    return follow(field.to, value, rest, within);
   }
 
-  function follow(collection: string, id: string, rest: string[]): string {
+  function follow(collection: string, id: string, rest: string[], within: boolean): string {
     s.state.lookups++;
     const alias = `t${++s.state.aliases}`;
     const policy = s.policy?.(collection, alias);
     return (
-      `(SELECT ${fromRow(collection, alias, rest)} FROM ${table(collection)} ${alias}` +
+      `(SELECT ${fromRow(collection, alias, rest, within)} FROM ${table(collection)} ${alias}` +
       ` WHERE ${alias}.id = ${id} AND ${alias}.deleted_at IS NULL${policy ? ` AND (${policy})` : ""})`
     );
   }
 
-  function resolve(path: string[]): string {
+  function resolve(path: string[], within = false): string {
     const [head, ...rest] = path as [string, ...string[]];
     const variable = Object.hasOwn(s.vars, head) ? s.vars[head] : undefined;
     if (variable && rest.length) {
-      if (variable.kind === "row") return follow(variable.collection, s.params.add(variable.id), rest);
+      if (variable.kind === "row") return follow(variable.collection, s.params.add(variable.id), rest, within);
       if (variable.kind === "sent") return inside(variable.at, rest);
       const [name, ...deeper] = rest as [string, ...string[]];
       const field = variable.fields?.[name];
@@ -354,10 +361,10 @@ export function compile(source: string, s: Scope): string {
       if (head === "before" && s.row) s.reads?.(s.row.collection, name);
       const value = Object.hasOwn(variable.value, name) ? variable.value[name] : null;
       if (!deeper.length) return s.params.add(value);
-      if (field?.type === "ref" && !field.multiple) return follow(field.to, s.params.add(value), deeper);
+      if (field?.type === "ref" && !field.multiple) return follow(field.to, s.params.add(value), deeper, within);
       return broken(source, `${deeper.join(".")} cannot be followed from ${head}.${name}`);
     }
-    if (s.row) return fromRow(s.row.collection, s.row.alias, path);
+    if (s.row) return fromRow(s.row.collection, s.row.alias, path, within);
     if (s.sent) return inside(s.sent.at, path);
     return unknown(`there is no name ${path.join(".")}`, Object.keys(s.vars).map((n) => `${n}.…`));
   }
@@ -504,11 +511,11 @@ export function compile(source: string, s: Scope): string {
         return `(CASE WHEN ${arg(0)} THEN ${arg(1)} ELSE ${arg(2)} END)`;
       case "coalesce":
         arity(2, 8);
-        return `coalesce(${args.map(emit).join(",")})`;
+        return `coalesce(${args.map((a) => emit(a)).join(",")})`;
       case "min":
       case "max":
         arity(2, 8);
-        return `${name}(${args.map(emit).join(",")})`;
+        return `${name}(${args.map((a) => emit(a)).join(",")})`;
       case "empty":
         arity(1);
         return `(coalesce(${arg(0)},'') IN ('','[]'))`;
@@ -536,7 +543,7 @@ export function compile(source: string, s: Scope): string {
         // Texts that grow at every level would fill the memory.
         if (args.slice(1).some((a) => a.t !== "lit" || typeof a.v !== "string") || String((args[1] as { v: unknown }).v).length < Math.max(1, String((args[2] as { v: unknown }).v).length))
           broken(source, "replace(text, part, new) takes two texts in quotes, and the new one cannot be longer");
-        return `replace(${args.map(emit).join(",")})`;
+        return `replace(${args.map((a) => emit(a)).join(",")})`;
       case "startsWith":
         arity(2);
         return `(instr(${arg(0)},${arg(1)}) = 1)`;
@@ -548,14 +555,23 @@ export function compile(source: string, s: Scope): string {
     }
   }
 
-  function emit(n: Node): string {
-    const sql = write(n);
+  /** Whether it is always a whole number, so that computing leaves nothing behind it. */
+  const whole = (n: Node): boolean => {
+    if (n.t === "lit") return typeof n.v !== "number" || Number.isInteger(n.v);
+    if (n.t === "unary") return whole(n.arg);
+    if (n.t === "binary") return n.op === "%" || (n.op !== "/" && whole(n.left) && whole(n.right));
+    return n.t === "path" && n.path.length === 1 && !!s.row && wholeField(s.blueprint, s.row.collection, n.path[0]!);
+  };
+
+  function emit(n: Node, within = false): string {
+    const bare = write(n, within);
+    const sql = within || !computes(n) || whole(n) ? bare : tidy(bare, sums(n));
     if (s.guard && s.state.lookups > (s.lookups ?? Infinity)) return broken(source.slice(0, 80), "it follows too many references or sums", "Ask for less at once.");
     if (sql.length > MAX_SQL || (n.t === "path" && (s.state.size += sql.length) > MAX_SQL_ALL)) return broken(source.slice(0, 80), "it is too large to compute", "What a formula uses is written out in full each time it is named, so parts kept in other formulas do not make it smaller. Name each other formula once, or keep a part in a stored field that an action sets.");
     return sql;
   }
 
-  function write(n: Node): string {
+  function write(n: Node, within: boolean): string {
     switch (n.t) {
       case "lit":
         if (n.v === null) return "NULL";
@@ -563,17 +579,17 @@ export function compile(source: string, s: Scope): string {
       case "list":
         return broken(source, "[…] can only be on the right of in");
       case "path":
-        return resolve(n.path);
+        return resolve(n.path, within);
       case "call":
         return call(n.name, n.args);
       case "unary":
-        return n.op === "not" ? `(NOT (${emit(n.arg)}))` : `(-(${emit(n.arg)}))`;
+        return n.op === "not" ? `(NOT (${emit(n.arg)}))` : `(-(${emit(n.arg, true)}))`;
       case "binary": {
         if (n.op === "in") {
           if (n.right.t === "list") {
             const left = emit(n.left);
             if (!n.right.items.length) return "0";
-            return `(${left} IN (${n.right.items.map(emit).join(",")}))`;
+            return `(${left} IN (${n.right.items.map((a) => emit(a)).join(",")}))`;
           }
           return holds(n.right, n.left);
         }
@@ -581,8 +597,10 @@ export function compile(source: string, s: Scope): string {
           return n.op === "-" && dated(n.left) && dated(n.right)
             ? broken(source, "one date cannot be taken from another with -", "days(from, to) counts the days between them. Between two moments it has fractions, so days(from, to) * 24 are the hours.")
             : broken(source, `a date cannot be used with ${n.op}`, "To move a date, use add(date, 3, 'days'). To count between two, use days(from, to).");
-        const a = emit(n.left);
-        const b = emit(n.right);
+        const part = computes(n);
+        // A field that is computed itself comes tidied, because it knows whether something was taken away in it.
+        const a = emit(n.left, part && n.left.t !== "path");
+        const b = emit(n.right, part && n.right.t !== "path");
         const compares = /^[=!<>]/.test(n.op);
         const left = compares ? plain(a, b) : a;
         const right = compares ? plain(b, a) : b;
@@ -594,8 +612,20 @@ export function compile(source: string, s: Scope): string {
       }
     }
   }
-  return emit(node);
+  return emit(node, within);
 }
+
+const computes = (n: Node): boolean => (n.t === "binary" && ["+", "-", "*", "/"].includes(n.op)) || (n.t === "unary" && n.op === "-" && computes(n.arg));
+/** Whether something is added or taken away in it. Products and quotients keep all their digits, however small they are. */
+const sums = (n: Node): boolean => (n.t === "binary" && computes(n) && (n.op === "+" || n.op === "-" || sums(n.left) || sums(n.right))) || (n.t === "unary" && sums(n.arg));
+
+function wholeField(bp: Blueprint, collection: string, name: string): boolean {
+  const field = bp.collections[collection]?.fields[name];
+  return name === "version" || (field?.type === "number" && !!field.integer) || (field?.type === "rollup" && (field.op === "count" || (!!field.field && wholeField(bp, field.from, field.field))));
+}
+
+/** A sum or an average of what source gives. */
+export const summed = (source: string, collection: string, bp: Blueprint, sql: string) => (/^\s*\w+\s*$/.test(source) && sql.startsWith("sum") && wholeField(bp, collection, source.trim()) ? sql : tidy(sql, true));
 
 /**
  * When an expression asks only whether one field with several values has a value, where the records that do are listed. null when it asks anything else.

@@ -1,4 +1,5 @@
 import { duration, localDate, normalizeDateTime } from "./time.ts";
+import { tidied } from "./expr.ts";
 
 /** Arithmetic on stretches of time, for bookings of what there are several of. Times are milliseconds; an end that is not set yet is Infinity. */
 export interface Span {
@@ -25,7 +26,7 @@ function levels(spans: readonly Span[]): { at: number; used: number }[] {
     if (to !== Infinity) changes.set(to, (changes.get(to) ?? 0) - amount);
   }
   let used = 0;
-  return [...changes].sort(([a], [b]) => a - b).map(([at, change]) => ({ at, used: (used += change) }));
+  return [...changes].sort(([a], [b]) => a - b).map(([at, change]) => ({ at, used: (used = tidied(used + change)) }));
 }
 
 /** The most that is taken at one moment between from and to, and when that begins. */

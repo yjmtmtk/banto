@@ -12,6 +12,7 @@ import {
   normalizePermission,
   AGENT_LIMIT,
   askNotes,
+  newlySeen,
   holdsBack,
   loosensProof,
   SESSION,
@@ -27,7 +28,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, closedUntil, column, compile, daysOf, isCondition, listed, type Scope, scope, sentVar, table, valuesOf, type Var } from "./expr.ts";
+import { actorVar, closedUntil, column, compile, daysOf, isCondition, listed, type Scope, scope, sentVar, summed, table, valuesOf, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -553,7 +554,7 @@ export class Workspace {
   /** Runs SQL made from expressions. Some use no values at all. */
   private query(sql: string, params: Params): SqlRow[] {
     for (const [, zone] of sql.includes("FROM offsets z") ? sql.matchAll(/FROM offsets z WHERE z\.zone = '([^']+)'/g) : []) if (!this.zones.has(zone!)) this.keepOffsets(zone!);
-    return params.values.length ? this.db.all(sql, params.json) : this.db.all(sql);
+    return sql.includes("?1") ? this.db.all(sql, params.json) : this.db.all(sql);
   }
 
   private readonly zones = new Set<string>();
@@ -759,7 +760,8 @@ export class Workspace {
         if (!call || (!call[2]!.trim() && call[1] !== "count"))
           return fail("invalid", `Cannot read the measure "${m}"`, "Write it like count(), sum(amount) or avg(price * qty).");
         const inner = call[2]!.trim();
-        return `${call[1]}(${inner ? compile(inner, s) : "*"}) AS m${i}`;
+        const sql = `${call[1]}(${inner ? compile(inner, s, /sum|avg/.test(call[1]!)) : "*"})`;
+        return `${/sum|avg/.test(call[1]!) ? summed(inner, collection, this.blueprint, sql) : sql} AS m${i}`;
       }),
     ];
     const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
@@ -3397,7 +3399,7 @@ export class Workspace {
     if (!this.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");
     const next = this.next(input);
     const { changes, misfits } = this.survey(next, (input.rename as Record<string, string>) ?? {});
-    const notes = [...this.unfilled(changes, next), ...this.notesOn(next)];
+    const notes = [...newlySeen(changes, next), ...this.unfilled(changes, next), ...this.notesOn(next)];
     return {
       revision: this.rev, changes, misfits, ...(notes.length ? { notes } : {}),
       needsApproval: !this.isOwner(actor) && this.needsOwner(changes),
@@ -3455,7 +3457,7 @@ export class Workspace {
     if (changes.some((c) => c.path.endsWith("keepFiles")))
       for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0 AND free_at IS NOT NULL")) this.weigh(String(id), tx.now.toISOString());
     tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
-    const notes = [...this.unfilled(changes, next), ...this.notesOn(next)];
+    const notes = [...newlySeen(changes, next), ...this.unfilled(changes, next), ...this.notesOn(next)];
     return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
   }
 

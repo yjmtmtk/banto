@@ -199,6 +199,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       if (rule.by?.some((f) => !c.fields[f] || isComputed(c.fields[f]!) || "multiple" in c.fields[f]! && c.fields[f].multiple)) bad(`${path}.by`, "must be an array of this collection's field names, with one value each");
       const [from, to] = [c.fields[rule.from]?.type, c.fields[rule.to]?.type];
       if ((to !== "formula" && from !== to) || (from !== "date" && from !== "datetime")) bad(path, "from must be a date or datetime field, and to a field of the same type, or a formula that gives one");
+      else if (rule.from === rule.to) bad(`${path}.to`, `must be another field than from: what ends as it starts takes no time. For one a day, use "unique": [["${[...(rule.by ?? []), rule.from].join('", "')}"]]`);
       if (rule.max !== undefined) {
         if (typeof rule.max !== "string" && !(typeof rule.max === "number" && rule.max >= 0)) bad(`${path}.max`, "must be a number or an expression, such as kind.count");
         if (to === "formula") bad(`${path}.to`, "must be a stored field with max, so that a busy calendar stays fast. Give that field a default such as =add(startsAt, minutes, 'minutes')");
@@ -682,6 +683,20 @@ export function askNotes(bp: Blueprint): string[] {
   return notes;
 }
 
+/** Who sees new fields because their role does not say which fields it reads. Someone who may read only some of the records rarely should. */
+export function newlySeen(changes: Change[], bp: Blueprint): string[] {
+  return changes.flatMap(({ kind, path }) => {
+    const [, collection, field] = /^collections\.(\w+)\.fields\.(\w+)$/.exec(path) ?? [];
+    if (kind !== "add" || !field) return [];
+    const who = Object.entries(bp.roles ?? {}).filter(([name, role]) => {
+      const can = role.can?.[collection!] ?? role.can?.["*"];
+      const read = can === "read" ? {} : normalizePermission(typeof can === "object" ? can.read : can);
+      return read && !read.fields && (read.where || name === "public");
+    });
+    return who.length ? [`${who.map(([name, role]) => role.label ?? name).join(", ")} will see the new field ${collection}.${field}, because can.${collection}.read names no fields. To keep it from them, list there the fields they may see.`] : [];
+  });
+}
+
 /**
  * Moves conditional confirmations from roles to the action itself.
  * The first version only had them on roles, so a confirmation the owner decided on would not apply to banto.
@@ -855,6 +870,13 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     return (old.label ?? name) !== (now.label ?? name) || options(now).some(([o, label]) => known.has(o) && known.get(o) !== label)
       || (twice(options(now).map(([, label]) => label)) && !twice([...known.values()]));
   }
+  // The order of names means something: in what order people read and fill in, and which of two things set off comes first.
+  const order = (a: Data, b: Data) => Object.keys(a).filter((k) => Object.hasOwn(b, k)).join();
+  const reordered = (a: Data, b: Data) => order(a, b) !== order(b, a);
+  /** The same in every way, the order of fields and inputs included, however deep they are. */
+  const equal = (a: unknown, b: unknown): boolean => same(a, b) && ordered(a) === ordered(b);
+  const ordered = (value: unknown, key = ""): string =>
+    !value || typeof value !== "object" ? "" : `${["fields", "input", "answer"].includes(key) ? Object.keys(value).join() : ""}(${Object.keys(value).sort().map((k) => ordered((value as Data)[k], k)).join()})`;
   type Judge = (kind: Change["kind"], name: string, before: unknown, after: unknown) => boolean;
   function section(at: string, a: Record<string, unknown> = {}, b: Record<string, unknown> = {}, careful: Judge, inner?: (name: string, path: string, a: Data, b: Data) => void) {
     for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
@@ -862,11 +884,12 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
       if (!(name in a)) changes.push({ path, kind: "add", careful: careful("add", name, undefined, b[name]) || misled(path, name, a, b) });
       else if (!(name in b)) changes.push({ path, kind: "remove", careful: careful("remove", name, a[name], undefined) });
       else if (inner) inner(name, path, a[name] as Data, b[name] as Data);
-      else if (!same(a[name], b[name])) {
+      else if (!equal(a[name], b[name])) {
         const wordsOnly = same(words(a[name] as Data), words(b[name] as Data));
         changes.push({ path, kind: "change", careful: (!wordsOnly && careful("change", name, a[name], b[name])) || misled(path, name, a, b) });
       }
     }
+    if (reordered(a, b)) changes.push({ path: at, kind: "change", careful: false });
   }
   // What day it is decides whatever looks at the date.
   const dated = () => guard.asks.size + guard.shows.size > 0 && /\b(today|date|month|year)\(/.test(JSON.stringify([before.collections, before.actions, before.roles]));
@@ -900,9 +923,6 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
       // A choice more in a stored field shows nothing by itself. A new formula does.
       kind !== "add" && !same(plain(old), plain(now)) && guard.shows.has(`${collection}.${field}`) && (isComputed(old as Field) || !now || (old as Field).type !== (now as Field).type) ||
       kind !== "add" && guard.fields.has(`${collection}.${field}`) && !!(old as Field).locked && !(now as Field | undefined)?.locked);
-    // The order decides which field names a record, and in what order people read it.
-    const order = (these: unknown, those: unknown) => Object.keys(these as Data).filter((f) => Object.hasOwn(those as Data, f)).join();
-    if (order(a.fields, b.fields) !== order(b.fields, a.fields)) changes.push({ path: `${path}.fields`, kind: "change", careful: false });
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!same(a[key], b[key]))
