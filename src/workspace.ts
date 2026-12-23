@@ -69,6 +69,8 @@ interface Tx {
   id: string;
   now: Date;
   actor: Actor;
+  /** Who prepared it, when somebody else releases it. */
+  author?: Actor;
   op: string;
   reason: string | null;
   /** Who approved the request. When set, nothing asks again. */
@@ -208,6 +210,7 @@ const PAGE_MAX = 500;
 /** Each more makes the query longer for every row, and anyone may ask. */
 const SORT_MAX = 9;
 const GROUP_MAX = 5;
+const MEASURE_MAX = 20;
 /** Only the owner decides these, whatever else a role may approve. */
 const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
 const STEP_MAX = 1000;
@@ -412,6 +415,7 @@ export class Workspace {
           fail("invalid", `${c}.${field} cannot be used`, "Call describe to see the fields you can read.");
       },
       policy: (c, a) => this.policy(actor, c, "read", a, params, now, s.state),
+      lookups: actor.kind === "public" ? 15 : 60,
     });
     return s;
   }
@@ -605,6 +609,7 @@ export class Workspace {
     const groups = [input.group ?? []].flat() as string[];
     if (groups.length > GROUP_MAX || new Set(groups.map((g) => g.trim())).size < groups.length) return fail("invalid", `group takes up to ${GROUP_MAX} different things`);
     const measures = (input.measures as Record<string, string> | undefined) ?? { count: "count()" };
+    if (Object.keys(measures).length > MEASURE_MAX) fail("invalid", `measures takes up to ${MEASURE_MAX} at once`, "Ask again for the others.");
     const params = new Params();
     const now = this.clock();
     const s = this.userScope(actor, collection, "r", params, now);
@@ -612,6 +617,8 @@ export class Workspace {
     const fields = this.collection(collection).fields;
     // A field with several values counts once in the group of each value.
     const several = groups.map((g) => { const f = fields[g.trim()]; return !!f && "multiple" in f && !!f.multiple; });
+    // Every value of one is paired with every value of the next.
+    if (several.filter(Boolean).length > (actor.kind === "public" ? 1 : 2)) fail("invalid", "Only a few fields with several values can be grouped by at once", "Leave some out of group.");
     const keys = groups.map((g) => compile(g, s));
     const yesNo = groups.map((g) => { const f = fields[g.trim()]; return f?.type === "boolean" || isCondition(f?.type === "formula" ? f.expr : g); });
     const columns = [
@@ -772,7 +779,7 @@ export class Workspace {
   }
 
   /** Which of the changes are about records this reader may see: as they are now, or for new ones, as they will be. */
-  private seenIn(actor: Actor, changes: Data[]): Set<number> {
+  private seenIn(actor: Actor, changes: Data[], stored = false): Set<number> {
     const seen = new Set<number>();
     const wanted = new Map<string, number[]>();
     changes.forEach((c, i) => {
@@ -783,7 +790,7 @@ export class Workspace {
     });
     for (const [collection, list] of wanted)
       for (const fresh of [false, true]) {
-        const some = list.filter((i) => !changes[i]!.before === fresh);
+        const some = list.filter((i) => (!stored && !changes[i]!.before) === fresh);
         if (!some.length) continue;
         const params = new Params();
         const now = this.clock();
@@ -879,7 +886,7 @@ export class Workspace {
     tx.events.push({ event: `${collection}.${!live ? "create" : !after ? "delete" : "update"}`, collection, record: id });
 
     const uses = after ? this.filesIn(collection, after) : [];
-    if (before || uses.length) this.useFiles(collection, id, uses, at, tx.actor);
+    if (before || uses.length) this.useFiles(collection, id, uses, at, { by: tx.author ? [tx.actor, tx.author] : [tx.actor], again: tx.op === "undo" || tx.op === "restore" });
     return version;
   }
 
@@ -895,12 +902,18 @@ export class Workspace {
   }
 
   /** Records what uses which file. A file nothing uses starts its way out at that moment; using it again calls it back. */
-  private useFiles(collection: string, record: string, uses: Use[], at: string, actor: Actor | null) {
+  private useFiles(collection: string, record: string, uses: Use[], at: string, writers: { by: Actor[]; again: boolean } | null) {
     const old = this.db.all("DELETE FROM links WHERE collection = ? AND record = ? RETURNING field, file", collection, record);
     const linked = new Set(old.map((l) => `${l.field}/${l.file}`));
     for (const { field, file, kind } of uses) {
-      // Writing an id into a text must not publish a file the writer cannot see. It counts as a mention.
-      const hidden = kind === "text" && actor && !linked.has(`${field}/${file}`) && !(this.db.all("SELECT 1 FROM files WHERE id = ?", file).length && this.canOpen(actor, file));
+      // Writing an id into a text must not publish a file the writer cannot see. It counts as a mention, and stays one when
+      // somebody else changes the record or brings the text back, until someone who may open the file writes it in anew.
+      const mark = [file, `~${collection}`, `${record}/${field}`] as const;
+      const hidden = kind === "text" && writers !== null && !linked.has(`${field}/${file}`) && (linked.has(`~${field}/${file}`)
+        || (writers.again && this.db.all("SELECT 1 FROM file_uses WHERE file = ? AND collection = ? AND record = ?", ...mark).length > 0)
+        || !this.db.all("SELECT 1 FROM files WHERE id = ?", file).length || !writers.by.every((actor) => this.canOpen(actor, file)));
+      if (hidden) this.db.all("INSERT OR IGNORE INTO file_uses(file,collection,record) VALUES(?,?,?)", ...mark);
+      else if (kind === "text" && writers) this.db.all("DELETE FROM file_uses WHERE file = ? AND collection = ? AND record = ?", ...mark);
       this.db.all("INSERT OR IGNORE INTO links(collection,record,field,file) VALUES(?,?,?,?)", collection, record, hidden ? `~${field}` : field, file);
       // Also what earlier versions used, so that nothing ever has to search the journal for it.
       this.db.all("INSERT OR IGNORE INTO file_uses(file,collection,record) VALUES(?,?,?)", file, collection, record);
@@ -919,7 +932,7 @@ export class Workspace {
     const free = String(row.free_at ?? at);
     // With several collections, the one that keeps files longest decides.
     const { keepFiles, collections } = this.blueprint;
-    const users = this.db.all("SELECT DISTINCT collection FROM file_uses WHERE file = ? AND collection != ''", id).map((r) => keepMs(collections[String(r.collection)]?.keepFiles ?? keepFiles));
+    const users = this.db.all("SELECT DISTINCT collection FROM file_uses WHERE file = ? AND collection != '' AND collection NOT LIKE '~%'", id).map((r) => keepMs(collections[String(r.collection)]?.keepFiles ?? keepFiles));
     const keep = !row.used ? UNUSED_FILE_MS : users.length ? Math.max(...users) : keepMs(keepFiles);
     this.db.all("UPDATE files SET free_at = ?, due_at = ? WHERE id = ?", free, keep === Infinity ? null : new Date(Date.parse(free) + keep).toISOString(), id);
   }
@@ -1447,11 +1460,11 @@ export class Workspace {
     const full = person !== null && this.mayDecide(person, ask);
     if (person && !full) return failTo("notYours", "forbidden", "You cannot decide this request");
     const by = ask.actor.kind === "public" ? ask.actor : (this.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
-    const preview = ask.state === "waiting" ? ask.preview.map((c) => this.withLost(c)) : ask.preview;
+    const preview = ask.state === "waiting" ? ask.preview.map((c) => this.withLost(c, full)) : ask.preview;
     const seen = full || this.runsWorkspace({ ...by, role: ask.actor.role }) ? preview : this.previewFor(by, preview);
     const bp = this.blueprint;
     const words = this.wordsFor(preview);
-    const hidden = !full && canonical(seen) !== canonical(preview);
+    const hidden = !full && (ask.op === "purge" || canonical(seen) !== canonical(preview));
     return {
       id: ask.id, state: ask.state, at: ask.at, reason: ask.reason,
       ...(ask.op.startsWith("run.") ? { action: this.opName(ask.op) } : {}),
@@ -1473,11 +1486,11 @@ export class Workspace {
     return { ...change, name: row?.name || change.deletedFile, size: showSize(Number(row?.size ?? 0)) };
   }
 
-  /** What will be erased for good is looked up when shown too, so that the request does not keep it. */
-  private withLost(change: Data): Data {
+  /** What will be erased for good is looked up when shown too, so that the request does not keep it. Somebody wants it gone, so only the one who decides sees more than the title. */
+  private withLost(change: Data, full: boolean): Data {
     const [collection = "", record = ""] = typeof change.purged === "string" ? change.purged.split("/") : [];
     const row = this.blueprint.collections[collection] ? this.raw(collection, record) : null;
-    return row ? { ...change, collection, record, title: this.titlesOf([{ collection, data: row.data }])[0], before: row.data, after: null } : change;
+    return row ? { ...change, collection, record, title: this.titlesOf([{ collection, data: row.data }])[0], ...(full ? { before: row.data, after: null } : {}) } : change;
   }
 
   /** The blueprint now and after the change, so that conditions can be put into words with the labels of their fields. */
@@ -1592,9 +1605,13 @@ export class Workspace {
     if (this.sessionOf(connection)?.member !== person.id || !this.sessionMs) return false;
     // Keys and invitations are for the approver only. In the conversation the AI would see them too.
     if (ask.op === "issue_key" || ask.op === "invite") return false;
+    return !this.needsDevice(ask);
+  }
+
+  /** Whether only a device proves the person here, however lately they answered. */
+  private needsDevice(ask: AskRow): boolean {
     const bp = this.blueprint;
-    if (ask.subject.some((s) => bp.actions?.[s]?.faceId || bp.collections[s]?.faceId)) return false;
-    return !ask.preview.some((c) => Array.isArray(c.changes) && loosensProof(c.changes as Change[]));
+    return ask.subject.some((s) => bp.actions?.[s]?.faceId || bp.collections[s]?.faceId) || ask.preview.some((c) => Array.isArray(c.changes) && loosensProof(c.changes as Change[]));
   }
 
   mayAnswer(id: string, person: Actor): boolean {
@@ -1622,6 +1639,9 @@ export class Workspace {
     if (!this.mayDecide(actor, ask))
       return failTo("notYours", "forbidden", "You cannot decide this request", actor.kind === "person" ? undefined : "Only a person can decide. Ask the one in charge.");
     if (ask.state !== "waiting") return failTo("decided", "conflict", `This request is already decided (${ask.state})`);
+    // A key can lie in a file. Where the device was asked for, it does not take the place of one.
+    if (approve && proof === "key" && this.needsDevice(ask) && this.db.all("SELECT 1 FROM passkeys WHERE member = ? LIMIT 1", actor.id).length)
+      fail("forbidden", "This needs the person's device", `Open the page of the request: /ask/${id}`);
     const settle = (state: string, result: unknown = null) =>
       this.db.all(
         "UPDATE asks SET proof=?, state=?, decided_by=?, decided_at=?, note=?, result=? WHERE id=?",
@@ -1763,11 +1783,17 @@ export class Workspace {
     add("tx = ?", tx);
     add("actor = ?", by);
     add("seq < ?", before);
+    // Reading the journal shows who did what, not more of the records than this member may read anyway.
+    const all = this.runsWorkspace(actor);
+    if (!all) add("(collection IS NULL OR collection IN (SELECT value FROM json_each(?)))", JSON.stringify(Object.keys(this.blueprint.collections).filter((c) => this.grant(actor, c, "read"))));
     const rows = this.db.all(
       `SELECT * FROM journal${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, ...params);
-    const entries = rows.slice(0, limit).map((r) => {
-      const b = r.before ? (JSON.parse(String(r.before)) as Data) : null;
-      const a = r.after ? (JSON.parse(String(r.after)) as Data) : null;
+    const page = rows.slice(0, limit).map((r) => ({ r, collection: r.collection, record: r.record, before: r.before ? (JSON.parse(String(r.before)) as Data) : null, after: r.after ? (JSON.parse(String(r.after)) as Data) : null }));
+    const seen = all ? null : this.seenIn(actor, page.map(({ r: _, ...c }) => c), true);
+    const entries = page.map(({ r, before, after }, i) => {
+      const may = !seen ? null : !r.collection ? new Set<string>() : seen.has(i) ? this.readable(actor, String(r.collection)) : new Set<string>();
+      const allowed = (d: Data | null) => (d && may ? Object.fromEntries(Object.entries(d).filter(([n]) => may.has(n))) : d);
+      const [b, a] = [allowed(before), allowed(after)];
       const changed = r.collection ? [...new Set([...Object.keys(b ?? {}), ...Object.keys(a ?? {})])].filter((n) => canonical(b?.[n] ?? null) !== canonical(a?.[n] ?? null)) : [];
       const pick = (d: Data | null) => (d ? Object.fromEntries(changed.map((n) => [n, d[n] ?? null])) : null);
       return {
@@ -2177,7 +2203,7 @@ export class Workspace {
           else how.clashes.push(`${what}: ${text}`);
         }
         const asks = tx.asks.length;
-        this.redo({ ...tx, actor }, c.op, c.input, c.id);
+        this.redo({ ...tx, actor, ...(how.authors ? {} : { author: this.asNow(c.who) ?? PUBLIC }) }, c.op, c.input, c.id);
         if (fresh) {
           c.asks = tx.asks.slice(asks);
           if (!c.asks.length) delete c.asks;
@@ -2270,7 +2296,9 @@ export class Workspace {
 
   /** Files that only a prepared change uses must stay as well. */
   private holdFiles(id: string, changes: Planned[], at: string) {
-    this.useFiles("", id, [...new Set(mentions(changes))].map((file) => ({ field: "~changes", file, kind: "mention" })), at, null);
+    // Those who share the changes may open the files in them, but only what one of those who wrote them could open.
+    const open = (file: string) => changes.some((c) => mentions(c).includes(file) && this.canOpen(this.asNow(c.who) ?? PUBLIC, file));
+    this.useFiles("", id, [...new Set(mentions(changes))].map((file) => ({ field: open(file) ? "changes" : "~changes", file, kind: "mention" })), at, null);
   }
 
   /** Puts changes aside, to be looked at and released together. They are tried at once, so mistakes show now and not at the release. */
@@ -2553,6 +2581,7 @@ export class Workspace {
     if (!row) return fail("not_found", `There is no "${id}" in ${collection}`);
     if (!row.deletedAt) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
     // Earlier versions of the record may have used other files. They go too.
+    this.db.all("DELETE FROM file_uses WHERE collection = ? AND record >= ? AND record < ?", `~${collection}`, `${id}/`, `${id}0`);
     const files = this.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ? RETURNING file", collection, id);
     this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
     this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id);
@@ -2852,11 +2881,14 @@ export class Workspace {
   private dropKey(tx: Tx, input: Data): Data {
     const id = String(input.id);
     const row = this.db.all("UPDATE keys SET revoked_at = coalesce(revoked_at, ?) WHERE id = ? RETURNING member", this.clock().toISOString(), id)[0]
-      ?? this.db.all("DELETE FROM passkeys WHERE id = ? RETURNING member", id)[0];
-    if (!row) return fail("not_found", `There is no key "${id}"`);
-    this.db.all("DELETE FROM sessions WHERE connection = ?", id);
-    tx.notes.push({ revokedKey: id, member: row.member });
-    return { revoked: id };
+    const device = row ? undefined : this.db.all("DELETE FROM passkeys WHERE id = ? RETURNING member, created_at", id)[0];
+    const member = (row ?? device)?.member;
+    if (member === undefined) return fail("not_found", `There is no key "${id}"`);
+    // Nobody kept which device opened a conversation, so all of this person start again with a device.
+    this.db.all("DELETE FROM sessions WHERE connection = ?1 OR member = ?2", id, device ? member : null);
+    tx.notes.push({ revokedKey: id, member });
+    const left = device ? this.db.all("SELECT id, label FROM keys WHERE member = ? AND scope IN ('mcp', 'cli') AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) AND created_at >= ? ORDER BY created_at DESC LIMIT 50", member, tx.now.toISOString(), device.created_at!) : [];
+    return { revoked: id, ...(left.length ? { connections: left, message: "The AI connections in connections were made since this device was registered, and keep working. If the device was lost or taken, stop the ones that were on it with revoke_key." } : {}) };
   }
 
   /** Registered devices (passkeys). site is where it was registered; it does not work once the workspace has moved. */
@@ -3077,6 +3109,7 @@ export class Workspace {
     return links.some((l) => {
       const collection = String(l.collection);
       if (!collection && String(l.record).startsWith("prep_")) {
+        if (l.field !== "changes") return false;
         const row = this.db.all("SELECT * FROM prepared WHERE id = ?", l.record!)[0];
         return !!row && this.sharesPrepared(actor, this.readPrepared(row));
       }
@@ -3495,7 +3528,7 @@ export class Workspace {
    * Tries or writes one batch. done is null for a trial, which is always taken back.
    * A batch goes in as one. Only when something in it is refused, it goes row by row to find out which.
    */
-  importRows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[]; go: boolean } {
+  importRows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[]; go: boolean; content: string } {
     const { collection, input } = job;
     const def = this.collection(collection);
     const { key, create = true, clear = false } = input as { key?: string; create?: boolean; clear?: boolean };
@@ -3579,7 +3612,7 @@ export class Workspace {
         }
       }
       if (!careful) this.settle(tx);
-      return { tx, counts, misfits, met };
+      return { tx, counts, misfits, met, content: trial ? this.contentOf(collection, tx.entries, targets.map((t) => t.name)) : "" };
     };
     const trial = done === null;
     const run = (slow: boolean): ReturnType<typeof attempt> => {
@@ -3588,6 +3621,7 @@ export class Workspace {
         this.db.tx(() => {
           out = attempt(slow);
           if (trial) throw new Undone();
+          if (job.approver && input.design !== this.rev) fail("conflict", "The blueprint changed while this ran, so the result would differ from what was approved");
           const { tx, counts } = out;
           if (tx.asks.length) fail("conflict", "The data changed after the trial, and now a person has to approve this");
           counts.misfits += rows.length - good.length;
@@ -3603,13 +3637,22 @@ export class Workspace {
       }
       return out;
     };
-    const { tx, counts, misfits, met } = this.orSlowly(run);
+    const out = this.orSlowly(run);
+    const { tx, counts, misfits, met } = out;
     if (trial) counts.misfits += rows.length - good.length;
     for (const [mark, line] of met) memory.seen.set(mark, line);
     const all = [...problems, ...misfits].sort((a, b) => a.line - b.line);
     const go = trial || !counts.misfits || !!input.skip;
+    const { content } = out;
     if (!go) this.breakImport(job.id, `Line ${all[0]!.line} no longer fits, though it did in the trial: ${all[0]!.problem}`);
-    return { counts, problems: all, asks: tx.asks, shown: trial ? this.previewOf({ ...tx, entries: tx.entries.slice(0, 5) }) : [], go };
+    return { counts, problems: all, asks: tx.asks, shown: trial ? this.previewOf({ ...tx, entries: tx.entries.slice(0, 5) }) : [], go, content };
+  }
+
+  /** What a batch would write, in short, to compare it with what a person approved. Ids and what is filled in with the time differ each time. */
+  private contentOf(collection: string, entries: Entry[], given: string[]): string {
+    const passing = new Set(Object.entries(this.collection(collection).fields)
+      .filter(([n, f]) => !given.includes(n) && isExpression(f.default) && /\b(now|today)\b/.test(f.default)).map(([n]) => n));
+    return sha256(canonical(entries.map((e) => [e.before ? e.record : null, e.after && Object.fromEntries(Object.entries(e.after).filter(([n]) => !passing.has(n)))])));
   }
 
   /** All at once, or one by one when something is refused. */
@@ -3634,13 +3677,13 @@ export class Workspace {
   }
 
   /** The trial is over. Decides whether anything is written, and whether a person has to say yes first. */
-  triedImport(id: string, { counts, problems, asks, shown }: { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[] }, stopped: boolean) {
+  triedImport(id: string, { counts, problems, asks, shown, content }: { counts: Counts; problems: Misfit[]; asks: string[]; shown: Data[]; content: string }, stopped: boolean) {
     const job = this.importing(id);
     const { input } = job;
     const actor = this.importer(job);
     if (counts.misfits && !input.skip) return this.closeImport(id, "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
     if (input.preview) return this.closeImport(id, "checked", { counts, problems, input: { ...input, ...(asks.length ? { asks } : {}) } });
-    if (job.approver && canonical(input.tried) !== canonical(counts)) return this.closeImport(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
+    if (job.approver && (canonical(input.tried) !== canonical(counts) || input.content !== content)) return this.closeImport(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
     if (!counts.created && !counts.updated) return this.closeImport(id, "done", { counts, problems });
     this.db.tx(() => {
       if (asks.length && !job.approver) {
@@ -3651,12 +3694,12 @@ export class Workspace {
           tx.shown.push({ imported: { file: name, collection: job.collection, ...counts } }, ...shown);
           return {};
         }) as { asked: { id: string } };
-        return this.setImport(id, { state: "waiting", next_at: null, ask: asked.id, counts, problems, input: { ...input, tried: counts } });
+        return this.setImport(id, { state: "waiting", next_at: null, ask: asked.id, counts, problems, input: { ...input, tried: counts, content } });
       }
       // The call itself was the first.
       const writes = Math.ceil(job.total! / PAGE_MAX) - 1;
       if (writes && !job.approver) this.countWrite(actor, "import_csv", writes);
-      this.setImport(id, { state: "running", done: 0, problems, input: { ...input, tried: counts }, counts: { created: 0, updated: 0, same: 0, misfits: 0 } });
+      this.setImport(id, { state: "running", done: 0, problems, input: { ...input, tried: counts, design: this.rev }, counts: { created: 0, updated: 0, same: 0, misfits: 0 } });
     });
   }
 

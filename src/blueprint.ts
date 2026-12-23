@@ -644,6 +644,22 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     const { label: _, description: __, labels: ___, ...rest } = value;
     return rest;
   };
+  /** Whether a name moved to something else. A person who confirms reads the names, so exchanging two misleads them. */
+  const misnames = (a: Record<string, unknown> = {}, b: Record<string, unknown> = {}) => {
+    const name = (map: Record<string, unknown>, key: string) => String((map[key] as Data | undefined)?.label ?? key);
+    return Object.keys(a).some((key) => key in b && name(a, key) !== name(b, key) && Object.keys(a).some((other) => other !== key && name(a, other) === name(b, key)));
+  };
+  const renamed = (old: unknown, now: unknown) => {
+    const [a, b] = [old, now].map((f) => (f as { labels?: Record<string, string> } | undefined)?.labels ?? {});
+    return ((old as { options?: string[] }).options ?? []).some((o) => (a![o] ?? o) !== (b![o] ?? o));
+  };
+  /** Of changes in words alone, those that could make a confirmation say something else than what happens. */
+  function misled(path: string, a: Record<string, unknown>, b: Record<string, unknown>, name: string): boolean {
+    const [section, collection = ""] = path.split(".");
+    if (section === "actions") return guard.actions.has(name) && misnames(a, b);
+    if (section !== "collections" || !(holds(collection) || before.collections[collection]?.ask)) return false;
+    return misnames(a, b) || renamed(a[name], b[name]);
+  }
   type Judge = (kind: Change["kind"], name: string, before: unknown, after: unknown) => boolean;
   function section(at: string, a: Record<string, unknown> = {}, b: Record<string, unknown> = {}, careful: Judge, inner?: (name: string, path: string, a: Data, b: Data) => void) {
     for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
@@ -654,12 +670,14 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
       else if (inner) inner(name, path, a[name] as Data, b[name] as Data);
       else {
         const wordsOnly = same(words(a[name] as Data), words(b[name] as Data));
-        changes.push({ path, kind: "change", careful: !wordsOnly && careful("change", name, a[name], b[name]) });
+        changes.push({ path, kind: "change", careful: wordsOnly ? misled(path, a, b, name) : careful("change", name, a[name], b[name]) });
       }
     }
   }
+  // What day it is decides whatever looks at the date.
+  const dated = () => guard.asks.size + guard.shows.size > 0 && /\b(today|date|month|year)\(/.test(JSON.stringify([before.collections, before.actions, before.roles]));
   for (const key of ["name", "description", "timezone"] as const)
-    if (before[key] !== after[key]) changes.push({ path: key, kind: before[key] ? "change" : "add", careful: false });
+    if (before[key] !== after[key]) changes.push({ path: key, kind: before[key] ? "change" : "add", careful: key === "timezone" && dated() });
 
   if (before.agentLimit !== after.agentLimit)
     changes.push({ path: "agentLimit", kind: !before.agentLimit ? "add" : !after.agentLimit ? "remove" : "change", careful: looser(before.agentLimit, after.agentLimit) });

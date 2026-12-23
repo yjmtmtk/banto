@@ -196,6 +196,8 @@ export interface Scope {
   policy?: (collection: string, alias: string) => string | null;
   /** Hears of every field an expression reads, those behind computed fields and references included. */
   reads?: (collection: string, field: string) => void;
+  /** How many references and sums the caller may ask for. Each is looked up again for every record. */
+  lookups?: number;
   state: { aliases: number; depth: number; size: number };
 }
 
@@ -419,6 +421,7 @@ export function compile(source: string, s: Scope): string {
 
   function emit(n: Node): string {
     const sql = write(n);
+    if (s.guard && s.state.aliases > (s.lookups ?? Infinity)) return broken(source.slice(0, 80), "it follows too many references or sums", "Ask for less at once.");
     if (sql.length > MAX_SQL || (n.t === "path" && (s.state.size += sql.length) > MAX_SQL_ALL)) return broken(source.slice(0, 80), "it is too large to compute", "Split it, or keep a part of it in a field of its own.");
     return sql;
   }

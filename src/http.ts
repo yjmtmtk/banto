@@ -218,7 +218,8 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (!op) return fail("not_found", "There is nothing here", "Operations are at /api/<name>. GET /api/describe lists them.");
   if (request.method === "GET" && !SAFE.has(op)) return json({ error: { code: "invalid", message: "Use POST for this operation" } }, 405, { Allow: "POST" });
   if (request.method !== "GET" && request.method !== "POST") return json({ error: { code: "invalid", message: "Use GET or POST" } }, 405, { Allow: "GET, POST" });
-  const input = request.method === "GET" ? fromQuery(workspace, actor, op, url.searchParams) : await readJson(request, op === "load" ? LOAD_MAX : JSON_MAX);
+  const large = op === "load" && available(workspace, actor).some((o) => o.name === op);
+  const input = request.method === "GET" ? fromQuery(workspace, actor, op, url.searchParams) : await readJson(request, large ? LOAD_MAX : JSON_MAX);
   const result = (await callAndWait(workspace, actor, op, input)) as Data;
   return json(linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
 }

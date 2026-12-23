@@ -47,7 +47,7 @@
       if (n.nodeType === Node.TEXT_NODE) { n.data = fill(n.data, record); continue; }
       if (n.dataset.if !== undefined && !at(record, n.dataset.if)) drop.push(n);
       for (const a of [...n.attributes]) {
-        if (!a.value.includes("{") || /^on/i.test(a.name)) continue;
+        if (!a.value.includes("{") || /^(on|srcdoc$)/i.test(a.name)) continue;
         const link = /^(href|src|action|srcset|formaction|poster)$/i.test(a.name);
         // A link that is only a value, like {url}, is used as it is, but only http(s) and relative addresses.
         const whole = link && /^\{[^{}]+\}$/.test(a.value);

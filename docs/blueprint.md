@@ -139,7 +139,7 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 
 - A collection also takes `true` (everything) or `"read"`. `"*"` stands for everything not named.
 - `approve`: may approve requests (`true`, or an array of collection and action names). Only works for people. People, keys and changes to the blueprint are for the owner alone, whatever is written here.
-- `journal`: may read the journal. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
+- `journal`: may read the journal, of the collections, records and fields they may read anyway. `undo`: may undo their own transactions. `upload`: may send files, or the largest one, like `"50mb"`.
 - A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise.
 - `owner` and `banto`, the AI that runs the workspace, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
 

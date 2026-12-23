@@ -424,7 +424,9 @@ test("the page shows who is erased for good, without the request keeping it; a r
   const ask = t.do(banto, "purge", { collection: "customers", id: a }).asked.id;
   const shown = view(t.workspace.slip(ask, null), voice("ja"));
   assert.equal(shown.title, "顧客「山田 花子」：完全に消す");
-  assert.deepEqual(shown.sections[0]!.rows.map((r) => [r.label, r.before]), [["名前", "山田 花子"], ["電話", "090-1"]]);
+  assert.doesNotMatch(JSON.stringify(t.workspace.slip(ask, null)), /090-1/, "not to everyone who has the link");
+  assert.equal(t.workspace.slip(ask, null).hidden, true);
+  assert.deepEqual(view(t.workspace.slip(ask, owner), voice("ja")).sections[0]!.rows.map((r) => [r.label, r.before]), [["名前", "山田 花子"], ["電話", "090-1"]]);
   assert.equal(JSON.stringify(t.db.all("SELECT * FROM asks WHERE id = ?", ask)).includes("山田"), false);
   t.do(owner, "decide", { id: ask, approve: true });
   assert.equal(JSON.stringify(t.workspace.slip(ask, owner)).includes("山田"), false);

@@ -192,3 +192,87 @@ test("strangers cannot fill up the places where apps connect, nor move the links
   await send("/api/describe", "{}", "", undefined, "https://evil.example", staff);
   assert.equal(t.workspace.base, "https://x.example");
 });
+
+test("a file somebody cannot open does not open through a record that others change, bring back or release", () => {
+  const t = made({
+    name: "x", collections: { posts: { fields: { title: { type: "text" }, body: { type: "markdown" } } }, notes: { fields: { title: { type: "text" }, file: { type: "file" } } } },
+    roles: { writer: { can: { posts: true } }, public: { can: { posts: "read" } } },
+  });
+  const writer = t.member("sato", "writer");
+  const file = "file_1mag35600v670qbe27mbw";
+  t.workspace.addFile(owner, { id: file, name: "private.pdf", type: "application/pdf", size: 1 }, "own");
+  t.do(owner, "create", { collection: "notes", data: { title: "private", file } });
+  const shown = () => t.workspace.canOpen(PUBLIC, file);
+  const made1 = t.do(writer, "create", { collection: "posts", data: { title: "a", body: `![](/files/${file})` } });
+  const id = made1.record.id;
+  assert.equal(shown(), false);
+  t.do(banto, "update", { collection: "posts", id, data: { title: "b" } });
+  assert.equal(shown(), false, "after an edit of another field");
+  const gone = t.do(banto, "delete", { collection: "posts", id });
+  t.do(banto, "undo", { tx: gone.tx });
+  assert.equal(shown(), false, "after an undo");
+  t.do(banto, "update", { collection: "posts", id, data: { body: "" } });
+  t.do(banto, "restore", { collection: "posts", id, version: 1 });
+  assert.equal(shown(), false, "after going back to an earlier version");
+  t.do(banto, "update", { collection: "posts", id, data: { body: "" } });
+  const plan = t.do(writer, "prepare", { name: "p", changes: [{ op: "update", collection: "posts", id, data: { body: `/files/${file}` } }] });
+  assert.equal(t.workspace.canOpen(writer, file), false, "naming it in prepared changes opens nothing either");
+  t.do(owner, "release", { id: plan.prepared });
+  assert.equal(shown(), false, "after somebody else released it");
+  t.do(owner, "update", { collection: "posts", id, data: { body: "" } });
+  t.do(owner, "update", { collection: "posts", id, data: { body: `/files/${file}` } });
+  assert.equal(shown(), true, "written by someone who may open it");
+});
+
+test("names cannot be exchanged under a confirmation, and the time zone it counts by does not change by itself", () => {
+  const t = made({
+    name: "x", collections: { pay: { fields: { state: { type: "select", options: ["yes", "no"], labels: { yes: "OK", no: "NO" } }, fee: { type: "number", label: "Fee" }, total: { type: "number", label: "Total" }, on: { type: "date" } }, ask: { update: "on < today()" } }, free: { fields: { s: { type: "select", options: ["a", "b"] } } } },
+  });
+  assert.ok(change(t, { pay: { fields: { state: { labels: { yes: "NO", no: "OK" } } } } }).asked);
+  assert.ok(change(t, { pay: { fields: { fee: { label: "Total" }, total: { label: "Fee" } } } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: { timezone: "Asia/Tokyo" } }).asked);
+  assert.ok(change(t, { pay: { fields: { fee: { label: "Service fee" } } }, free: { fields: { s: { labels: { a: "b" } } } } }).revision);
+});
+
+test("a device that is stopped closes what it opened, and a key does not take its place", () => {
+  const t = made({ name: "x", collections: { a: { faceId: true, ask: { create: true }, fields: { t: { type: "text" } } } } });
+  const { id: connection } = t.workspace.newKey("owner", "Claude (MCP)", "mcp", 30);
+  t.workspace.startSession(owner, connection, "owner");
+  const { id } = t.do(banto, "create", { collection: "a", data: { t: "x" } }).asked;
+  refuses("forbidden", () => t.do(owner, "decide", { id, approve: true }), /device/);
+  assert.equal(t.do(owner, "decide", { id, approve: false }).state, "declined");
+  const done = t.do(owner, "revoke_key", { id: "k" });
+  assert.deepEqual(done.connections.map((c: Data) => c.id), [connection]);
+  assert.equal(t.workspace.sessionOf(connection), null);
+});
+
+test("one question cannot cost more than a few would, and the journal shows no more than its reader may read", async () => {
+  const t = made({
+    name: "x", collections: {
+      customers: { fields: { name: { type: "text" }, secret: { type: "text" }, tags: { type: "select", options: ["a", "b"], multiple: true }, areas: { type: "select", options: ["a", "b"], multiple: true }, total: { type: "rollup", from: "orders", via: "customer", op: "count" } } },
+      orders: { fields: { customer: { type: "ref", to: "customers" }, who: { type: "text" } } }, salaries: { fields: { amount: { type: "number" } } },
+    },
+    roles: { public: { can: { customers: { read: { fields: ["name", "tags", "areas", "total"] } } } }, staff: { journal: true, can: { customers: { read: { fields: ["name"] } }, orders: { read: { where: "who == actor.id" } } } } },
+  });
+  const ask = (input: Data) => t.do(PUBLIC, "summarize", { collection: "customers", ...input });
+  refuses("invalid", () => ask({ measures: Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`m${i}`, "count()"])) }));
+  refuses("invalid", () => ask({ measures: Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`m${i}`, "sum(total)"])) }));
+  refuses("invalid", () => ask({ group: ["tags", "areas"] }));
+  refuses("invalid", () => ask({ where: Array(20).fill("total > 1").join(" and ") }));
+  assert.equal(ask({ group: ["tags"], measures: { n: "sum(total)" }, where: "total >= 0" }).rows.length, 0);
+  let deep: unknown = 1;
+  for (let i = 0; i < 5000; i++) deep = [deep];
+  refuses("invalid", () => t.do(banto, "create", { collection: "customers", data: { name: deep } }), /levels/);
+
+  t.do(owner, "create", { collection: "customers", data: { name: "SEEN", secret: "HIDDEN" } });
+  t.do(owner, "create", { collection: "salaries", data: { amount: 12345 } });
+  t.do(owner, "create", { collection: "orders", data: { who: "boss-HIDDEN" } });
+  t.do(owner, "create", { collection: "orders", data: { who: "sato" } });
+  const text = JSON.stringify(t.do(t.member("sato", "staff"), "journal"));
+  assert.match(text, /SEEN/);
+  assert.match(text, /"who":"sato"/);
+  assert.doesNotMatch(text, /HIDDEN|12345/);
+
+  const big = await handle(new Request("https://x.example/api/load", { method: "POST", headers: { "Content-Type": "application/json" }, body: new Uint8Array(3 * 1024 * 1024) }), { workspace: t.workspace, blobs: null } as never);
+  assert.equal(big.status, 413, "nobody without the right gets 64 MB read");
+});

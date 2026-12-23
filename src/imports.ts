@@ -1,3 +1,4 @@
+import { sha256 } from "./ids.ts";
 import { cellText, cellValue, csvLine, type CsvRow, delimiterOf, DELIMITERS, encode, type Encoding, encodingOf, headingsOf, pieces, plain, type Reading, rowsOf, Unread } from "./csv.ts";
 import { BantoError, fail } from "./errors.ts";
 import type { Actor, Collection, Data, Field } from "./types.ts";
@@ -65,8 +66,10 @@ interface Runner {
   problems: Problem[];
   asks: string[];
   shown: Data[];
+  /** What the rows would write, in short. A person approves exactly that. */
+  content: string;
 }
-const fresh = (state: string): Runner => ({ state, position: 0, keys: new Map(), seen: new Map(), refs: new Map(), counts: { created: 0, updated: 0, same: 0, misfits: 0 }, problems: [], asks: [], shown: [] });
+const fresh = (state: string): Runner => ({ state, position: 0, keys: new Map(), seen: new Map(), refs: new Map(), counts: { created: 0, updated: 0, same: 0, misfits: 0 }, problems: [], asks: [], shown: [], content: "" });
 export type Memory = Pick<Runner, "seen" | "refs">;
 
 // ---- Reading a file ----
@@ -318,6 +321,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
     runner.problems.push(...result.problems.slice(0, PROBLEMS_MAX - runner.problems.length));
     for (const ask of result.asks) if (!runner.asks.includes(ask)) runner.asks.push(ask);
     if (runner.shown.length < SAMPLE) runner.shown.push(...result.shown.slice(0, SAMPLE - runner.shown.length));
+    runner.content = sha256(runner.content + result.content);
     if (!write && position % (BATCH * 10) < BATCH) workspace.importProgress(job.id, position);
     return write ? result.go : runner.counts.misfits < MISFITS_MAX || input.skip === true;
   };

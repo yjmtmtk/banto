@@ -118,7 +118,7 @@ Where it cannot work, such as a page opened inside another app, the page says so
 
 A second registered device is the easy way back. The page after the first one can make the link, under "Add a second device". Later, ask the AI "I want to register another device", approve, and open the link there.
 
-1. **You have another registered device.** Ask the AI to stop the lost one, and approve. `members` lists devices by name and date.
+1. **You have another registered device.** Ask the AI to stop the lost one, and approve. `members` lists devices by name and date. The answer names the AI connections made since that device was registered. They go on working, so stop those that were on it too.
 2. **It was the only one.** Open `/join` on a new device and enter the owner's key. It is in `.banto/keys.json` on the computer where you made the workspace, or in `.banto/cloudflare/place.json` if you used `banto deploy`. Then stop the lost device.
 3. **The key is gone too.** Whoever runs the server can let the owner back in. Set a secret `BANTO_RECOVER` of 16 or more characters (on Cloudflare: the Worker, Settings, Variables and Secrets), open `/join`, and enter it as the key. It registers one device and then never works again. Remove it afterwards.
 

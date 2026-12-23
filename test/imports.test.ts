@@ -233,6 +233,17 @@ test("when one row needs a person, one request covers the whole file", async () 
   s.do(owner, "create", { collection: "customers", data: { code: "1", name: "x" } });
   s.do(owner, "decide", { id: changed.asked.id, approve: true });
   assert.match((await s.go(banto, "import_status", { id: changed.import })).because, /differ from what was approved/);
+
+  // The numbers of rows stay the same here, but not what is in them.
+  const other = await s.go(banto, "import_csv", { file: s.file("code,name\n8,社長\n"), collection: "customers" });
+  s.do(owner, "apply", { patch: { collections: { customers: { fields: { phone: { default: "090" } } } } } });
+  s.do(owner, "decide", { id: other.asked.id, approve: true });
+  assert.match((await s.go(banto, "import_status", { id: other.import })).because, /differ from what was approved/);
+  s.do(owner, "apply", { patch: { collections: { customers: { fields: { since: { default: "=today()" } } } } } });
+  const day = await s.go(banto, "import_csv", { file: s.file("code,name\n9,社長\n"), collection: "customers" });
+  s.advance(86_400_000);
+  s.do(owner, "decide", { id: day.asked.id, approve: true });
+  assert.equal((await s.go(banto, "import_status", { id: day.import })).state, "done", "the day it is filled in on may differ");
 });
 
 test("every 500 rows count as one write, sending a call again does not import twice, and others hear one line", async () => {

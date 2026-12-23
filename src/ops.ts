@@ -35,9 +35,13 @@ const strings = (description: string): Schema => ({ type: "array", items: { type
 export const WAIT_MAX = 45;
 /** How many may wait at once in one workspace. Beyond that, the current state comes back at once. */
 const WAITERS = 20;
+/** Visitors have places of their own, so that they cannot take those of the AIs. */
+const VISITORS = 10;
+/** How deep an input may be nested. */
+const DEEP = 64;
 /** How long an import is waited for before the answer says that it goes on. */
 const PATIENCE = 20;
-const waiting = new WeakMap<Workspace, number>();
+const waiting = { visitors: new WeakMap<Workspace, number>(), known: new WeakMap<Workspace, number>() };
 
 const WRITE: Record<string, Schema> = {
   reason: text("Why, in one line. Kept in the journal"),
@@ -403,9 +407,10 @@ export async function callAndWait(workspace: Workspace, actor: Actor, name: stri
   const until = Date.now() + Math.min(Number((input as Data | null)?.wait) || 0, WAIT_MAX) * 1000;
   let result = await call(workspace, actor, name, input, viaMcp);
   const open = () => (input as Data).id !== undefined && (result as { asks: { state: string }[] }).asks[0]?.state === "waiting";
-  const count = waiting.get(workspace) ?? 0;
-  if (!waits(name, input) || !open() || count >= WAITERS) return result;
-  waiting.set(workspace, count + 1);
+  const places = actor.kind === "public" ? waiting.visitors : waiting.known;
+  const count = places.get(workspace) ?? 0;
+  if (!waits(name, input) || !open() || count >= (actor.kind === "public" ? VISITORS : WAITERS)) return result;
+  places.set(workspace, count + 1);
   try {
     while (open() && Date.now() < until) {
       await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(0, until - Date.now()))));
@@ -413,9 +418,12 @@ export async function callAndWait(workspace: Workspace, actor: Actor, name: stri
     }
     return result;
   } finally {
-    waiting.set(workspace, waiting.get(workspace)! - 1);
+    places.set(workspace, places.get(workspace)! - 1);
   }
 }
+
+const deeper = (value: unknown, levels: number): boolean =>
+  value !== null && typeof value === "object" && (levels === 0 || Object.values(value).some((v) => deeper(v, levels - 1)));
 
 function assertInput(found: Op, input: Data) {
   const problems: { field: string; message: string }[] = [];
@@ -443,6 +451,7 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
     return fail("not_found", `There is no operation "${name}"`, `You can use: ${all.map((o) => o.name).join(", ")}`);
   }
   if (!TYPES.object!(input)) return fail("invalid", "The input must be an object");
+  if (deeper(input, DEEP)) return fail("invalid", `The input is nested more than ${DEEP} levels deep`);
   assertInput(found, input as Data);
   const { reason, requestId, preview, ...rest } = input as Data;
   if (found.effect === "read") return found.run(workspace, actor, input as Data, {});
