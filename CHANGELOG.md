@@ -4,6 +4,18 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.7.2
+
+2026-12-23
+
+- **After a stop, what is due runs before the first answer.** For some seconds, sums could still be the old ones, without a word. Where it takes longer, the answer says so in `overdue`.
+- **`add(date, 9, 'hours')` gives the moment 9:00 of that day** in the time zone of the workspace. The hours were dropped before. Opening hours can now be written as a rule; the guide shows how.
+- **`days` between a day and a moment counts from midnight in the workspace**, not from midnight UTC. In Japan it was 9 hours off.
+- **`noOverlap` refuses an end without a start.** A record with neither takes no time, and the plan says so when `from` is not required.
+- **Steps go through lists that are already there**: `"each": "target.lines"` for the lines of the record, `"input.product.parts"` for those of what it refers to.
+- Jobs know `"last weekday"`, and expressions know `replace(text, part, new)`.
+- Where no device is registered yet, `asked.url` itself is the link that registers one and goes on to the request.
+
 ## 0.7.1
 
 2026-12-23
