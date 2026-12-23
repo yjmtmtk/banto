@@ -24,7 +24,7 @@ You answer in the conversation. Once at the start you show it is you, the way yo
 - **Files of any size.** Films and drawings go up in parts and go on after a stop. They live in R2, a folder, or any S3-compatible store such as Backblaze B2, and what nobody uses any more clears itself. See [Files](docs/files.md).
 - **CSV in and out.** Give the AI a file from Excel or an old system. It says which column goes where, tries every row first, and lists what does not fit by line. Banto carries the rows, not the AI: 100,000 take about 15 seconds, and one undo takes them all back. See [Bring records in](docs/guides/import.md).
 - **Work that does itself.** "On the 1st at 9, charge the monthly fees." "When stock falls below 5, make an order." "When Stripe says it is paid, confirm the booking." A time, a change or a notice from another service sets off an action, and a confirmation you set holds there too. See [What runs by itself](docs/blueprint.md#what-runs-by-itself).
-- **People work through their AI.** Whoever is invited connects an AI of their own, which can do what their role allows. There is no page where a registered person sees and changes their own records without one. Public pages are for visitors.
+- **People work through their AI, or without one.** Whoever is invited can connect an AI of their own, which does what their role allows. For work done over and over, an AI makes a shortcut: a card on the dashboard of one person or a whole team, which they press without any AI. See [People without an AI](docs/people.md#people-without-an-ai).
 - **Plugins add uses.** The core only has what every kind of work needs. Serving a website is a plugin that a workspace adds if it wants one.
 - **Your language.** Pages and confirmations follow your device, in English and Japanese, and you can [add others](docs/pages.md). You talk to the AI in any language.
 - **Runs where you like.** The same engine runs on Node.js and on Cloudflare. It has no runtime dependencies.
@@ -158,7 +158,7 @@ Sorting by a field without an index and summarizing everything grow with the num
 - [Files](docs/files.md): sending large ones, clearing up, where they live
 - [People and keys](docs/people.md): the first person, inviting others, stopping someone
 - [Using a workspace from a program](docs/rest.md): REST, and an OpenAPI description made for each workspace and key
-- Guides your AI reads by itself: [setting up](docs/guides/start.md), [bringing records in](docs/guides/import.md), also from femtocms, and [looking after a workspace](docs/guides/care.md)
+- Guides your AI reads by itself: [setting up](docs/guides/start.md), [bringing records in](docs/guides/import.md), also from femtocms, [making shortcuts](docs/guides/shortcuts.md), and [looking after a workspace](docs/guides/care.md)
 - [The pages people see](docs/pages.md): change the look, add a language, build them into your own app
 - [Plugins](docs/plugins.md): what is included, and how to make one
 - [Why it is built this way](docs/design.md): what it protects, and what it does not

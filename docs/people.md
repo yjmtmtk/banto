@@ -27,6 +27,15 @@ First [put it online](../README.md#on-cloudflare). On this computer only, the li
 - They then connect an AI of their own to `https://your-workspace.example/mcp` and confirm it is them. That AI can do what their role allows.
 - The workspace needs an owner. The last one cannot be stopped or given another role. A second owner is wise.
 
+## People without an AI
+
+Everyone who registered a device has a dashboard at `/dashboard`. It holds their shortcuts: small pages for work done over and over, such as counting stock or clocking in. An AI makes them once, and nobody needs an AI to use them. A manager can make some for the whole team, and someone with an AI can make their own. Say "make a shortcut for counting the stock, for everyone at the front desk".
+
+- They open it with the device they registered. It stays open for 30 days on that device.
+- A shortcut does what the role of whoever opens it allows, and no more. What needs a confirmation needs it there too.
+- What waits for this person's confirmation stands at the top, and notices are turned on there. Added to the home screen, it is one icon for all of it.
+- **One device, one account.** A tablet everybody uses is a member of its own, such as "Shop tablet", with a role that does what is done there. Invite it like a person and open the link on the tablet. The journal then says that the tablet did it. What must have a name, people do on their own phone.
+
 ## Someone who builds, but does not own
 
 A person can have the role `banto`, the one of the AI that runs the workspace: "make Ms. Mori someone who may change how it works". They and their AI see all records and may change the blueprint. People, keys and wider rights still go to the owner, and so does whatever asks a person.

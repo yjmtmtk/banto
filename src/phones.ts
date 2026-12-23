@@ -15,7 +15,7 @@ const ASKS = "+asks:";
 const DAY = 86_400_000;
 
 /** What decides who may answer a request, and what it is called. */
-type Waiting = { actor: Actor; op: string; subject: string[]; named: (string | null)[] | null };
+export type Waiting = { actor: Actor; op: string; subject: string[]; named: (string | null)[] | null };
 
 /** What this needs of the workspace. */
 export interface Home {

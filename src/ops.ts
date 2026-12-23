@@ -51,7 +51,7 @@ const WRITE: Record<string, Schema> = {
   preview: flag("true returns what would change without changing it"),
 };
 /** What may also be asked with GET, because it changes nothing and shows no secret. */
-export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "asks", "journal", "blueprint", "members", "messages", "file_link", "files", "history", "prepared"]);
+export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "asks", "journal", "blueprint", "members", "messages", "file_link", "files", "history", "prepared", "shortcuts"]);
 const collection = text("Name of the collection");
 const id = text("id of the record");
 const version = number("The version you read. If it has changed since, you get conflict");
@@ -64,6 +64,7 @@ const AS_OTHERS = new Set(["describe", "find", "get", "summarize", "free_time", 
 const LOOK_AS = { as: text("For the owner and banto, to check a role: answers as this member would see it, or as a visitor with public") };
 const TRY_AS = { as: text("For the owner and banto, to check a role: only tries it, as this member, or as a visitor with public. Never saves") };
 
+const signsIn = (_: Workspace, actor: Actor) => actor.kind !== "public";
 const owner = (_: Workspace, actor: Actor) => actor.role === "owner" && actor.kind === "person";
 const verb = (...verbs: ("read" | "create" | "update" | "delete")[]) => (workspace: Workspace, actor: Actor) =>
   Object.keys(workspace.blueprint.collections).some((c) => verbs.some((v) => workspace.grant(actor, c, v)));
@@ -190,7 +191,7 @@ export const STANDARD: Op[] = [
     { collection, id, version, ids: { type: "array", items: { type: "string" }, description: "Ids of several records" } }, ["collection"],
     verb("delete"), (workspace, actor, input, options) => workspace.delete(actor, input, options), { args: ["collection", "id"] }),
 
-  op("asks", "See requests", "Returns the requests waiting for a person, and how they ended. state is waiting, approved, declined, withdrawn, failed or all. With id and wait, waits for the person and returns as soon as they decide.", "read",
+  op("asks", "See requests", "Returns the requests waiting for a person, and how they ended. yourPersonCanDecide marks those the person you work for decides: give them the url. state is waiting, approved, declined, withdrawn, failed or all. With id and wait, waits for the person and returns as soon as they decide.", "read",
     { id: text("id of the request"), state: text("State. waiting unless set"), wait: number(`Seconds to wait for the request in id. ${WAIT_MAX} at most`) }, [], () => true,
     (workspace, actor, input) => workspace.asks(actor, input), { args: ["id"] }),
 
@@ -282,6 +283,23 @@ export const STANDARD: Op[] = [
     text: text("What is done, what is left, what to watch for. 600 characters at most"), collection, id, note: text("id of an open note, to take, change or close it"),
     take: text("How long you need, such as 30m. 8h at most. 0m lets go"), done: flag("true when the work is finished"), over: flag("true takes it over from another AI. Only when a person tells you to"),
   }, [], (_, actor) => actor.kind !== "public", (workspace, actor, input, options) => workspace.note(actor, input, options), { args: ["text"] }),
+
+  op("shortcuts", "See the shortcuts", "Returns the shortcuts this person has on their dashboard: small pages made by an AI, for work done over and over, which people then use without one. With id, returns everything in one. With guide: true, returns how to write one. Read that before the first.", "read", {
+    id: text("id of the shortcut"), version: number("With id, an earlier version", 1), guide: flag("Return the guide"),
+  }, [], signsIn, (workspace, actor, input) => (input.guide ? { guide: GUIDES.shortcuts } : { ...workspace.shortcuts.list(actor, input), path: "/dashboard" }), { args: ["id"] }),
+
+  op("save_shortcut", "Make a shortcut", "Makes a shortcut for the person you work for, or changes it. Only they see it, and it does only what they may do. Read shortcuts with guide: true first. With the id of a shared one, changes a copy of their own, which share_shortcut then puts in its place.", "write", {
+    id: text("id of the shortcut to change. Left out, makes a new one"), title: text("A few words, such as Count the stock"), html: text("What the card shows: HTML with its style and script inside"),
+    data: object('What it reads, each with a name: { "items": { "collection": "items", "where": "stock < min", "sort": "name" } }'),
+    does: strings('What it may do: "create counts", "update items", "delete …", or the name of an action'), wide: flag("true takes the whole width"),
+    version: number("Start from this earlier version", 1),
+  }, [], signsIn, (workspace, actor, input, options) => workspace.saveShortcut(actor, input, options)),
+
+  op("share_shortcut", "Share a shortcut", "Puts a shortcut as it is now on the dashboards of everyone with these roles. It runs with the rights of whoever opens it. When this person may not decide it, someone who may is asked. Later changes to one's own reach the others only when it is shared again.", "write",
+    { id: text("id of the shortcut"), for: strings("The roles that get it. Left out, those that have it already") }, ["id"], signsIn, (workspace, actor, input, options) => workspace.shareShortcut(actor, input, options)),
+
+  op("remove_shortcut", "Remove a shortcut", "Takes a shortcut off the dashboard: one's own, or a shared one from everybody.", "write", { id: text("id of the shortcut") }, ["id"], signsIn,
+    (workspace, actor, input, options) => workspace.removeShortcut(actor, input, options)),
 
   op("undo", "Undo", "Reverses one whole transaction. If something changed since, you get conflict.", "danger",
     { tx: text("id of the transaction (tx_…)"), leaveChanged: flag("Only for an import: true takes back the records nobody changed since, and leaves the others") }, ["tx"], has("undo"),

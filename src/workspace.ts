@@ -41,9 +41,10 @@ import { newId, newSecret, sha256 } from "./ids.ts";
 import { BATCH, assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
-import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
+import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
 import { type Blobs, type Content, OWN } from "./store.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
+import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { COPIES, createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
@@ -298,6 +299,7 @@ const MEMBER_S = 10;
 /** All visitors together, in a minute. Simple questions go on. */
 const VISITORS_S = 15;
 /** Only the owner decides these, whatever else a role may approve. */
+const ASK_STATES = ["waiting", "approved", "declined", "withdrawn", "failed", "all"];
 const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
 const STEP_MAX = 1000;
 /** How many records one purge erases, and how many people one invite takes. A person looks through them before approving. */
@@ -664,6 +666,18 @@ export class Workspace {
     settleMessage: (id, attempts, error) => void on.settleMessage(id, attempts, error),
   }) satisfies Home)(this));
 
+  readonly shortcuts = new Shortcuts(((on: Workspace) => ({
+    get db() { return on.db; },
+    get blueprint() { return on.blueprint; },
+    time: () => on.time(),
+    role: (actor) => on.role(actor),
+    grant: (...given) => on.grant(...given),
+    runGrant: (...given) => on.runGrant(...given),
+    find: (actor, input, vars) => on.find(actor, input, undefined, vars),
+    summarize: (actor, input, vars) => on.summarize(actor, input, vars),
+    checked: (actor, fields, input) => on.checked(fields, input, on.lookup(actor), "badInput"),
+  }) satisfies Desk)(this));
+
   /** When the clocks of a zone change, for the expressions. Governments change their minds, so it is made anew every year. */
   private keepOffsets(zone: string) {
     const year = this.clock().getUTCFullYear();
@@ -702,7 +716,7 @@ export class Workspace {
 
   /** The one place that reads with permissions. Lists, single records, expanded references and the answer after a write all come through here. */
   private select(
-    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean; list?: boolean; only?: string[] | undefined } = {},
+    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean; list?: boolean; only?: string[] | undefined; vars?: Record<string, Var> } = {},
   ): (Record_ & { $sort?: SqlValue[] })[] {
     const fields = this.collection(collection).fields;
     const all = this.readable(actor, collection);
@@ -713,6 +727,7 @@ export class Workspace {
     const now = this.clock();
     const s = this.userScope(actor, collection, "r", params, now);
     if (options.list) s.few = this.few;
+    Object.assign(s.vars, options.vars);
     const system = Object.keys(SYSTEM_FIELDS).filter((f) => readable.has(f));
     const visible = Object.entries(fields).filter(([name]) => readable.has(name));
     // The limit is for what a caller writes. The computed fields are the workspace's own, and a record always has to be readable.
@@ -771,7 +786,7 @@ export class Workspace {
     }
   }
 
-  find(actor: Actor, input: Data, limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX)) {
+  find(actor: Actor, input: Data, limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX), vars: Record<string, Var> = {}) {
     const { collection, where, search, expand, html } = input as {
       collection: string; where?: string; search?: string; expand?: string[]; html?: boolean;
     };
@@ -822,7 +837,7 @@ export class Workspace {
         const order = keys.map((k, i) => `${k} ${sort[i]!.desc ? "DESC" : "ASC"}`).join(", ");
         return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}` };
       },
-      { html: html === true, list: true, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined },
+      { html: html === true, list: true, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined, vars },
     );
     const more = rows.length > limit;
     const records = rows.slice(0, limit);
@@ -846,7 +861,7 @@ export class Workspace {
     return Object.entries(this.collection(collection).fields).filter(([n, f]) => f.type === "markdown" && readable.has(n)).map(([n]) => n);
   }
 
-  summarize(actor: Actor, input: Data) {
+  summarize(actor: Actor, input: Data, vars: Record<string, Var> = {}) {
     const { collection, where } = input as { collection: string; where?: string };
     this.need(actor, collection, "read");
     const groups = [input.group ?? []].flat() as string[];
@@ -857,6 +872,7 @@ export class Workspace {
     const now = this.clock();
     const s = this.userScope(actor, collection, "r", params, now);
     s.few = this.few;
+    Object.assign(s.vars, vars);
     const names = [...groups, ...Object.keys(measures)];
     const fields = this.collection(collection).fields;
     // A field with several values counts once in the group of each value.
@@ -976,7 +992,7 @@ export class Workspace {
         this.phones.ringFor({ actor, op, subject: [...tx.subjects], named }, tx.now);
         const response = {
           // A visitor can ask with the id how it stands. The condition is the business of the workspace.
-          asked: actor.kind === "public" ? { id } : { id, why: reasons(tx.asks), ...this.namedIn(tx.asks) },
+          asked: actor.kind === "public" ? { id } : { id, why: reasons(tx.asks), ...this.namedIn(tx.asks), ...this.notYours(actor, { actor, op, subject: [...tx.subjects], named }) },
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
         };
         remember(response);
@@ -1093,7 +1109,9 @@ export class Workspace {
     return changes.map((change, i) => {
       if (!change.collection) return change;
       const part = seen[i];
-      if (!part) return { collection: change.collection, kind: change.kind, before: null, after: null };
+      // A collection they have nothing to do with is not there for them, so it is not named either.
+      const known = this.blueprint.collections[String(change.collection)] && (["read", "create", "update", "delete"] as const).some((v) => this.grant(actor, String(change.collection), v));
+      if (!part) return { ...(known ? { collection: change.collection } : {}), kind: change.kind, before: null, after: null };
       return { ...change, title: part.title, before: part.before, after: part.after };
     });
   }
@@ -1106,7 +1124,12 @@ export class Workspace {
   private glimpse(actor: Actor, changes: Data[], stored = false): (Glimpse | null)[] {
     const all = this.runsWorkspace(actor);
     const seen = all ? null : this.seenIn(actor, changes, stored);
-    const titles = this.titlesOf(actor, changes.map((c, i) => ({ collection: seen && !seen.has(i) ? "" : String(c.collection), data: (c.after ?? c.before ?? {}) as Data })));
+    // A planned change holds only what changes, and the record is called by all of it.
+    const whole = new Map<string, Data>();
+    const parts = stored ? [] : changes.filter((c, i) => c.before && c.after && this.blueprint.collections[String(c.collection)] && (!seen || seen.has(i)));
+    for (const collection of new Set(parts.map((c) => String(c.collection))))
+      for (const { id, data } of this.rowsFor(null, collection, parts.filter((c) => c.collection === collection).map((c) => String(c.record)))) whole.set(id, data);
+    const titles = this.titlesOf(actor, changes.map((c, i) => ({ collection: seen && !seen.has(i) ? "" : String(c.collection), data: { ...whole.get(String(c.record)), ...((c.after ?? c.before) as Data | null) } })));
     return changes.map((c, i) => {
       if (seen && !seen.has(i)) return null;
       const may = all ? null : this.readable(actor, String(c.collection));
@@ -1298,7 +1321,7 @@ export class Workspace {
     const exists = (sql: string, ...params: SqlValue[]) => this.db.all(sql, ...params).length > 0;
     // Hundreds of records often point at the same few.
     const found = new Set<string>();
-    const speak = voice(actor?.kind === "public" ? actor.lang : "en");
+    const speak = voice(actor?.kind === "public" || actor?.onPage ? actor.lang : "en");
     return {
       zone: this.zone,
       speak,
@@ -1454,7 +1477,15 @@ export class Workspace {
   /** Whom an AI can say it waits for. */
   private namedIn(asks: Need[]): Data {
     const by = [...new Set(asks.flatMap((n) => (n.by === undefined ? [] : [n.by?.replace(ROLE, "") ?? "owner"])))];
-    return by.length ? { approver: by.length === 1 ? by[0] : "owner" } : {};
+    if (!by.length) return {};
+    const approver = by.length === 1 ? by[0]! : "owner";
+    const name = this.blueprint.roles?.[approver]?.label ?? this.member(approver)?.name;
+    return { approver, ...(name && name !== approver ? { approverName: name } : {}) };
+  }
+
+  /** An AI whose person cannot decide has nobody to show a link to, and waits for nothing. */
+  private notYours(actor: Actor, ask: Waiting): Data {
+    return actor.kind !== "agent" || this.forPerson(actor, ask) ? {} : { yourPersonCanDecide: false, note: "Someone else decides this, not the person you work for. Tell them that it waits and for whom, and do not wait yourself. news in describe says later how it ended." };
   }
 
   private createOne(tx: Tx, collection: string, data: Data, look = this.lookup(tx.actor), id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime())): string {
@@ -2071,6 +2102,11 @@ export class Workspace {
       && ask.named.every((by) => (by === ANY_ROLE ? this.approves(actor, ask.subject) : by !== null && [actor.id, `${ROLE}${actor.role}`].includes(by)));
   }
 
+  /** Whether this person, or the one an AI works for, may decide it. An AI has to know what waits for its person, or they never hear of it. */
+  private forPerson(actor: Actor, ask: Waiting): boolean {
+    return this.mayDecide(actor.kind === "agent" ? { ...actor, kind: "person", role: actor.role === "banto" ? "owner" : actor.role } : actor, ask);
+  }
+
   /** Whoever could approve it is not asked. Where one person decides, everyone else is, whatever their role may approve. */
   private exempt(actor: Actor, subject: string, approver: string | undefined): boolean {
     return approver ? actor.kind === "person" && this.isOwner(actor) : this.approves(actor, [subject]);
@@ -2079,6 +2115,8 @@ export class Workspace {
   private approves(actor: Actor, subject: string[]): boolean {
     if (actor.kind !== "person") return false;
     if (actor.role === "owner") return true;
+    const place = this.shortcuts.decides(actor, subject);
+    if (place !== null) return place;
     const approve = this.role(actor)?.approve;
     return approve === true || (Array.isArray(approve) && subject.length > 0 && subject.every((s) => approve.includes(s)));
   }
@@ -2114,7 +2152,8 @@ export class Workspace {
       ...(ask.op.startsWith("run.") && !hidden ? { given: { input: (ask.input.input as Data | undefined) ?? {}, fields: bp.actions?.[ask.op.slice(4)]?.input ?? {} } } : {}),
       ...(ask.state === "waiting" ? { changes: seen.map((c) => this.withFile(c)), names: this.namesIn(seen, full ? undefined : { ...by, role: ask.actor.role }), words } : {}),
       ...(ask.state === "waiting" && ask.op === "apply" ? { designs: this.designs(ask.input) } : {}),
-      ...(ask.state === "waiting" && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) && !this.keptInFile(ask.actor.connection) ? { session: this.sessionText } : {}),
+      // Only who works with this AI goes on in its conversation, not another who decides.
+      ...(ask.state === "waiting" && (person?.id ?? ask.actor.id) === ask.actor.id && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) && !this.keptInFile(ask.actor.connection) ? { session: this.sessionText } : {}),
       hidden,
       ...(ask.state === "failed" ? { problem: ((ask.result as Data).error as Data).message } : {}),
     };
@@ -2143,7 +2182,7 @@ export class Workspace {
     }
   }
 
-  private opName(op: string): string {
+  opName(op: string): string {
     if (op.startsWith("run.")) return this.blueprint.actions?.[op.slice(4)]?.label ?? op.slice(4);
     return voice("en").all[`op_${op}` as keyof Messages] ?? op;
   }
@@ -2156,15 +2195,23 @@ export class Workspace {
       return { asks: ask ? [{ id: ask.id, state: ask.state, ...(ask.note ? { note: ask.note } : {}) }] : [] };
     }
     const state = (input.state as string | undefined) ?? (input.id ? undefined : "waiting");
+    if (state && !ASK_STATES.includes(state)) return fail("invalid", `There is no state "${state}"`, `You can use: ${ASK_STATES.join(", ")}`);
     const rows = input.id
       ? this.db.all("SELECT id FROM asks WHERE id = ?", String(input.id))
       : state === "all"
         ? this.db.all("SELECT id FROM asks ORDER BY id DESC LIMIT 200")
         : this.db.all("SELECT id FROM asks WHERE state = ? ORDER BY id DESC LIMIT 200", state!);
-    const asks = rows.map((r) => this.readAsk(String(r.id))!).flatMap((ask) => {
-      const decides = this.mayDecide(actor, ask);
-      if (!decides && ask.actor.id !== actor.id && !this.runsWorkspace(actor)) return [];
+    const asks = rows.map((r) => this.readAsk(String(r.id))!).flatMap((ask): Data[] => {
+      const [decides, person] = [this.mayDecide(actor, ask), this.forPerson(actor, ask)];
+      const [all, own] = [decides || this.runsWorkspace(actor), ask.actor.id === actor.id];
+      if (!all && !own && !person) return [];
       const { basis: _, actor: by, preview, proof, input, ...rest } = ask;
+      if (!all && !own) {
+        // The AI of whoever decides sees of it what they may read elsewhere. All of it is on the page, where they decide.
+        const { id, at, op, state } = rest;
+        const changes = this.previewFor(actor, preview);
+        return [{ id, at, op, state, by: { id: by.id, name: by.name, kind: by.kind }, changes, names: this.namesIn(changes, actor), youCanDecide: false, ...this.handOver(ask) }];
+      }
       return [{
         ...rest,
         // The changes say it already, in fewer words than a whole blueprint.
@@ -2173,11 +2220,15 @@ export class Workspace {
         by: { id: by.id, name: by.name, kind: by.kind, ...(by.kind === "agent" && by.app ? { via: by.app } : {}) },
         ...(decides || this.runsWorkspace(actor) ? { changes: preview, names: this.namesIn(preview) } : {}),
         youCanDecide: decides && ask.state === "waiting",
+        ...(!decides && person ? this.handOver(ask) : {}),
       }];
     });
     if (input.id && !asks.length) fail("not_found", `There is no request "${String(input.id)}"`);
     return { asks };
   }
+
+  /** What an AI needs to pass a request on to its person. */
+  private handOver = ({ id, state }: { id: string; state: string }) => (state === "waiting" ? { yourPersonCanDecide: true, url: `${this.base}/ask/${id}` } : {});
 
   /** Whether a device check opened this connection. It belongs to the connection, not the person. The length is counted when read, so making it shorter works at once. */
   sessionOf(connection: string | undefined): { member: string; until: string } | null {
@@ -2329,6 +2380,8 @@ export class Workspace {
           return fail("conflict", `What the role "${role}" may do changed after this was asked`);
     if (ask.op.startsWith("run.") || ["create", "update", "delete"].includes(ask.op)) return this.redo(tx, ask.op, input);
     switch (ask.op) {
+      case "share_shortcut":
+        return this.placeShortcut(tx, ask.preview[0]!.shortcut as Offer);
       case "restore":
         return this.bringBack(tx, input);
       case "release":
@@ -2477,6 +2530,12 @@ export class Workspace {
     const lines = new Map<string, Data & { records?: Data[]; seen?: Map<unknown, Data> }>();
     let setup = false;
     const told = this.glimpse(actor, rows.map(change), true);
+    // What came and went meanwhile is no news. The rows come newest first.
+    const lives = new Map<unknown, { gone: boolean; born: boolean }>();
+    for (const [i, r] of rows.entries()) {
+      const part = told[i];
+      if (part) lives.set(r.record, { gone: lives.get(r.record)?.gone ?? !part.after, born: !part.before });
+    }
     for (const [i, r] of rows.entries()) {
       const collection = r.collection as string | null;
       const { by, via, op } = { by: r.actor, via: r.via, op: r.op };
@@ -2488,6 +2547,8 @@ export class Workspace {
       if (!this.blueprint.collections[collection]) continue;
       const part = told[i];
       if (!part || (part.before && part.after && !part.changed.length)) continue;
+      const life = lives.get(r.record)!;
+      if (life.gone && life.born) continue;
       const { before: b, after: a, changed: fields, title: name } = part;
       const reason = keeper || this.role(actor)?.journal ? part.reason : null;
       const key = JSON.stringify([by, via, op, collection, reason]);
@@ -2518,6 +2579,9 @@ export class Workspace {
     const decided = this.db.all("SELECT id FROM asks WHERE decided_at > ? AND json_extract(actor,'$.connection') = ? AND proof IS NOT 'chat' ORDER BY id DESC LIMIT 5", from, connection)
       .map((r) => this.readAsk(String(r.id))!)
       .map((ask) => ({ id: ask.id, request: this.opName(ask.op), state: ask.state, ...(ask.note ? { note: ask.note } : {}) }));
+    // What waits for the person this AI works for, but what it asked them itself.
+    const waiting = actor.kind !== "agent" ? [] : this.db.all("SELECT id FROM asks WHERE state = 'waiting' ORDER BY id DESC LIMIT 200")
+      .map((r) => this.readAsk(String(r.id))!).filter((ask) => ask.actor.connection !== connection && this.forPerson(actor, ask));
     const notes = this.openNotes(actor);
     const { prepared } = this.prepared(actor) as { prepared: Data[] };
     this.db.all("INSERT INTO seen(work,connection,seq,at) VALUES(?1,?2,?3,?4) ON CONFLICT(work) DO UPDATE SET seq = ?3, at = ?4", work, connection, end, now.toISOString());
@@ -2527,6 +2591,8 @@ export class Workspace {
       ...(all.length > NEWS_MAX || rows.length === PAGE_MAX ? { more: "There are older changes too." } : {}),
       ...(setup ? { blueprint: "The blueprint changed. Fields and actions may differ from what you read before." } : {}),
       ...(decided.length ? { decided } : {}),
+      ...(waiting.length ? { waiting: waiting.slice(0, NEWS_MAX).map((ask) => ({ id: ask.id, request: this.opName(ask.op), by: ask.actor.name, at: ask.at, ...this.handOver(ask) })) } : {}),
+      ...(waiting.length > NEWS_MAX ? { moreWaiting: waiting.length - NEWS_MAX } : {}),
       ...(prepared.length ? { prepared: prepared.slice(0, NEWS_MAX).map(({ id, name, by, releaseAt, failed }) => ({ id, ...(name ? { name } : {}), by, ...(releaseAt ? { releaseAt } : {}), ...(failed ? { failed } : {}) })) } : {}),
       ...(notes.length ? { notes: notes.slice(0, NEWS_MAX) } : {}),
       ...(notes.length > NEWS_MAX ? { moreNotes: notes.length - NEWS_MAX } : {}),
@@ -3451,6 +3517,7 @@ export class Workspace {
     if (changes.some((c) => c.path.endsWith("keepFiles")))
       for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0 AND free_at IS NOT NULL")) this.weigh(String(id), tx.now.toISOString());
     const misfits = this.misfits(tx, old);
+    notes.push(...this.shortcuts.broken((id) => this.member(id)));
     tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
     return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
   }
@@ -3556,6 +3623,42 @@ export class Workspace {
     return missing.size ? { attention: [...missing].map((at) => `The role of "${id}" depends on ${at}, and no record there names "${id}" yet, so they will not see what is theirs. Create that record, or set ${at} to "${id}" on the one that is them.`) } : {};
   }
 
+  // ---- Shortcuts ----
+
+  /** One's own is seen by nobody else and does only what they may do anyway, so nobody is asked and the journal has nothing to tell. */
+  saveShortcut(actor: Actor, input: Data, options: WriteOptions) {
+    return this.write(actor, "save_shortcut", input, options, () => this.shortcuts.save(actor, input));
+  }
+
+  shareShortcut(actor: Actor, input: Data, options: WriteOptions) {
+    return this.write(actor, "share_shortcut", input, options, (tx) => {
+      const offer = this.shortcuts.offer(actor, input);
+      if (!this.shortcuts.mayPlace(actor, offer.for)) tx.asks.push({ why: this.opName("share_shortcut") });
+      return this.placeShortcut(tx, offer);
+    });
+  }
+
+  private placeShortcut(tx: Tx, offer: Offer): Data {
+    for (const subject of this.shortcuts.subjects(offer.for)) tx.subjects.add(subject);
+    tx.notes.push({ shortcut: offer });
+    return this.shortcuts.place(tx.actor, offer);
+  }
+
+  /** What someone who decides about a shared one can try first: the card they were asked about. */
+  offered(person: Actor, ask: string): Offer {
+    const row = this.readAsk(ask);
+    if (row?.op !== "share_shortcut" || row.state !== "waiting" || !this.mayDecide(person, row)) return failTo("noAsk", "not_found", "There is no such request");
+    return row.preview[0]!.shortcut as Offer;
+  }
+
+  removeShortcut(actor: Actor, input: Data, options: WriteOptions) {
+    return this.write(actor, "remove_shortcut", input, options, (tx) => {
+      const { id, title, roles } = this.shortcuts.remove(actor, input);
+      if (roles) tx.notes.push({ removedShortcut: id, title, for: roles });
+      return { removed: id };
+    });
+  }
+
   /** Invites a person. Makes the secret of a link that registers one device and expires. */
   invite(actor: Actor, input: Data, options: WriteOptions) {
     const { requestId: _, ...rest } = options;
@@ -3620,7 +3723,7 @@ export class Workspace {
     return { ...key, message: "This key is shown only now." };
   }
 
-  newKey(member: string, label: string | null, scope: "all" | "mcp" | "cli" | "join", days: number | null) {
+  newKey(member: string, label: string | null, scope: "all" | "mcp" | "cli" | "join" | "dashboard", days: number | null) {
     if (!this.member(member)) return fail("not_found", `There is no member "${member}"`);
     const id = newId("key", this.clock().getTime());
     const secret = newSecret("bnt");
@@ -3639,7 +3742,7 @@ export class Workspace {
 
   /** An AI gives back the key it got through a sign-in. Whoever holds the key may end it; other keys are left alone. */
   endKey(secret: string) {
-    const row = this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND scope IN ('mcp', 'cli') AND revoked_at IS NULL RETURNING id", this.clock().toISOString(), sha256(secret))[0];
+    const row = this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND scope IN ('mcp', 'cli', 'dashboard') AND revoked_at IS NULL RETURNING id", this.clock().toISOString(), sha256(secret))[0];
     if (row) this.db.all("DELETE FROM sessions WHERE connection = ?", String(row.id));
   }
 
@@ -3648,7 +3751,11 @@ export class Workspace {
     const id = String(input.id);
     const row = this.db.all("UPDATE keys SET revoked_at = coalesce(revoked_at, ?) WHERE id = ? RETURNING member", this.clock().toISOString(), id)[0]
     const device = row ? undefined : this.db.all("DELETE FROM passkeys WHERE id = ? RETURNING member, created_at", id)[0];
-    if (device) this.db.all("DELETE FROM devices WHERE passkey = ?", id);
+    if (device) {
+      this.db.all("DELETE FROM devices WHERE passkey = ?", id);
+      // Nobody kept which device a dashboard was opened with either.
+      this.db.all("UPDATE keys SET revoked_at = ? WHERE member = ? AND scope = 'dashboard' AND revoked_at IS NULL", this.clock().toISOString(), device.member!);
+    }
     const member = (row ?? device)?.member;
     if (member === undefined) return fail("not_found", `There is no key "${id}"`);
     // Nobody kept which device opened a conversation, so all of this person start again with a device.
@@ -4957,7 +5064,7 @@ export class Workspace {
       ...(input.used ? { columns: input.used } : {}),
     };
     if (unfinished) return { ...base, unfinished, state: state === "returning" ? "taking back" : state, rows: total, done, ...(error ? { because: error } : {}) };
-    if (ask?.state === "waiting") return { ...base, unfinished, state, asked: { id: ask.id, why: ask.why, ...this.namedIn((ask.named ?? []).flatMap((by) => (by === ANY_ROLE ? [] : [{ why: "", by }]))) }, ...seen, message: "Every row was tried and nothing has changed yet. This waits for a person to approve it, and then runs." };
+    if (ask?.state === "waiting") return { ...base, unfinished, state, asked: { id: ask.id, why: ask.why, ...this.namedIn((ask.named ?? []).flatMap((by) => (by === ANY_ROLE ? [] : [{ why: "", by }]))), ...this.notYours(ask.actor, ask) }, ...seen, message: "Every row was tried and nothing has changed yet. This waits for a person to approve it, and then runs." };
     if (ask) return { ...base, unfinished, state: ask.state, ...(ask.note ? { note: ask.note } : {}), message: "Nothing changed." };
     if (state === "failed") return { ...base, unfinished, state, because: error, ...(problems.length ? { problems } : {}), message: "Nothing is left of it." };
     if (state === "misfits") return { ...base, unfinished, state, rows: total, misfits: counts.misfits, ...(error ? { stopped: error } : {}), ...seen, message: "Nothing was saved. Correct the file, columns or the settings and try again, or pass skip: true to bring in the rows that fit." };

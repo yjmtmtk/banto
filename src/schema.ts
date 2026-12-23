@@ -105,6 +105,12 @@ CREATE TABLE IF NOT EXISTS imports (
 CREATE INDEX IF NOT EXISTS imports_due ON imports(next_at) WHERE next_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS imports_tx ON imports(tx);
 CREATE INDEX IF NOT EXISTS imports_finished ON imports(finished_at) WHERE finished_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS shortcuts (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, version INTEGER NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL,
+  owner TEXT, roles TEXT, source TEXT, source_version INTEGER, gone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS shortcuts_owner ON shortcuts(owner);
+CREATE TABLE IF NOT EXISTS shortcut_versions (id TEXT NOT NULL, version INTEGER NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (id, version));
 CREATE TABLE IF NOT EXISTS seen (work TEXT PRIMARY KEY, connection TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;
@@ -115,9 +121,10 @@ export const COPIES = ["asks", "imports", "outbox", "journal", "requests", "note
 export const NO_COPIES: Record<string, string> = {
   meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
   uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read",
+  shortcuts: "pages, which get their records when opened", shortcut_versions: "the same",
 };
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "file_uses", "notes", "prepared", "notices"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "file_uses", "notes", "prepared", "notices", "shortcuts", "shortcut_versions"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {

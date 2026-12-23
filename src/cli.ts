@@ -649,6 +649,7 @@ Ctrl+C stops it`);
     if (result.asked) {
       // Nothing happened yet, so whoever chains commands must not go on.
       process.exitCode = 2;
+      if ((result.asked as Data).yourPersonCanDecide === false) return void console.error("Someone else decides this. Tell the person for whom it waits. There is nothing to wait for here.");
       console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${BANTO} wait ${(result.asked as Data).id}${workspace.local ? ` --dir ${folder}` : ` --workspace ${workspace.url}`}${workspace.local && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(String((result.asked as Data).url)) ? "\nThe link opens on this computer, while that command runs." : ""}`);
     }
   } finally {

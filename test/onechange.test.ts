@@ -356,3 +356,31 @@ test("written and written back is as if nobody had touched it, also where what c
   t.do(owner, "touch", { id });
   assert.equal(t.do(owner, "get", { collection: "stays", id }).record.version, 1);
 });
+
+test("a planned change is called by the whole record, and names nothing the reader has no part in", () => {
+  const t = open({
+    name: "x",
+    collections: { people: { fields: { name: { type: "text" }, phone: { type: "text" }, pin: { type: "text" } } }, secrets: { fields: { t: { type: "text" } } } },
+    actions: { both: { on: "people", steps: [{ set: { phone: "'1'" } }, { create: "secrets", set: { t: "'x'" } }] } },
+    roles: { some: { can: { people: { read: { fields: ["name", "phone"] }, update: { fields: ["phone"] } } }, run: { both: true } }, blind: { can: { people: { read: { fields: ["phone"] }, update: { fields: ["phone"] } } } } },
+  });
+  const id = t.do(owner, "create", { collection: "people", data: { name: "Ann", phone: "2", pin: "9" } }).record.id;
+  const update = { collection: "people", id, data: { phone: "090" }, preview: true };
+  assert.equal(t.do(as("some"), "update", update).changes[0].title, "Ann");
+  assert.equal(t.do(as("blind"), "update", update).changes[0].title, "090");
+  const { changes } = t.do(as("some"), "both", { id, preview: true });
+  assert.equal(JSON.stringify(changes).includes("secrets"), false);
+  assert.equal(changes.length, 2);
+});
+
+test("what came and went meanwhile is no news", () => {
+  const t = open({ name: "x", collections: { people: { fields: { name: { type: "text" } } } }, roles: {} });
+  const ai = { ...as("banto", "owner", "agent"), connection: "a", work: "a" };
+  t.workspace.catchUp(ai);
+  const make = () => t.do(owner, "create", { collection: "people", data: { name: "Tom" } });
+  const first = make();
+  t.do(owner, "undo", { tx: first.tx });
+  const second = make();
+  const { changes } = t.workspace.catchUp(ai) as { changes: Data[] };
+  assert.deepEqual(changes.map((c) => [c.op, (c.records as Data[]).map((r) => r.id)]), [["create", [second.record.id]]]);
+});

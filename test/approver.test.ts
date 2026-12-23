@@ -161,3 +161,39 @@ test("an action that fills in the approver with what it is handed is pointed out
   const notes = run(owner, "plan", { patch: { actions: { settle: { approver: "=target.boss" }, choose: { on: "claims", input: { who: { type: "member" } }, steps: [{ set: { boss: "=input.who" } }] } }, collections: { claims: { fields: { boss: { type: "member", locked: true } } } }, roles: { staff: { run: { choose: true } } } } }).notes;
   assert.match(notes.join("\n"), /reads boss of claims, which the role staff can fill with choose/);
 });
+
+test("the AI of whoever decides knows what waits for its person", () => {
+  const { do: run, member, workspace } = company();
+  workspace.base = "https://w.example";
+  const [ann, sato, ito] = [member("ann", "staff"), member("sato", "head"), member("ito", "head")];
+  const team = run(owner, "create", { collection: "teams", data: { head: "sato" } }).record.id;
+  const by = run(owner, "create", { collection: "staff", data: { account: "ann", team } }).record.id;
+  const ai = (who: typeof ann, connection = who.id) => ({ ...who, kind: "agent" as const, connection });
+  const { asked } = run(ai(ann), "settle", { id: run(owner, "file", { n: 5, by }).made.it.id });
+  const [seen] = run(ai(sato), "asks").asks;
+  assert.deepEqual([seen.id, seen.youCanDecide, seen.yourPersonCanDecide, seen.url], [asked.id, false, true, `https://w.example/ask/${asked.id}`]);
+  assert.deepEqual((workspace.catchUp(ai(sato)).waiting as Data[]).map((w: Data) => [w.id, w.by, w.url]), [[asked.id, "ann", seen.url]]);
+  assert.deepEqual(run(ai(ito), "asks").asks, [], "not the other head");
+  assert.equal(workspace.slip(asked.id, sato).session, undefined, "it is the conversation of somebody else");
+  assert.ok(workspace.slip(asked.id, null).session);
+  assert.equal(workspace.catchUp(ai(ito)).waiting, undefined);
+  assert.equal(workspace.catchUp(ai(ann)).waiting, undefined, "nor the one who asked");
+  assert.equal((workspace.catchUp({ ...ai(owner), role: "banto" }).waiting as Data[]).length, 1);
+  refuses("forbidden", () => run(ai(sato), "decide", { id: asked.id, approve: true }));
+  run(sato, "decide", { id: asked.id, approve: true });
+  assert.equal(workspace.catchUp(ai(sato)).waiting, undefined);
+});
+
+test("whoever asks hears who decides, and that their AI has nothing to wait for", () => {
+  const { do: run, member } = company();
+  const ann = member("ann", "staff");
+  member("sato", "head");
+  run(owner, "save_member", { id: "sato", name: "Ms. Sato" });
+  const team = run(owner, "create", { collection: "teams", data: { head: "sato" } }).record.id;
+  const by = run(owner, "create", { collection: "staff", data: { account: "ann", team } }).record.id;
+  const file = () => run(owner, "file", { n: 5, by }).made.it.id;
+  const { asked } = run({ ...ann, kind: "agent" }, "settle", { id: file() });
+  assert.deepEqual([asked.approver, asked.approverName, asked.yourPersonCanDecide], ["sato", "Ms. Sato", false]);
+  assert.equal(run(ann, "settle", { id: file() }).asked.yourPersonCanDecide, undefined);
+  refuses("invalid", () => run(ann, "asks", { state: "bogus" }), /bogus/);
+});

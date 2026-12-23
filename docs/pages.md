@@ -2,7 +2,7 @@
 
 [日本語](ja/pages.md)
 
-Banto opens a page in four cases only: one confirmation (`/ask/<id>`), registering a device (`/join`), turning on and reading notices on a phone (`/notify`), and connecting an AI (`/oauth/authorize`, or `/oauth/device` for the command line). Whoever runs Banto can change them **in code**. They never come from the blueprint, so an AI cannot restyle, by conversation, the page a person trusts.
+Banto has pages for five things only: one confirmation (`/ask/<id>`), registering a device (`/join`), turning on and reading notices on a phone (`/notify`), connecting an AI (`/oauth/authorize`, or `/oauth/device` for the command line), and the dashboard (`/dashboard`), a frame around the [shortcuts](people.md#people-without-an-ai) people had made. Whoever runs Banto can change them **in code**. They never come from the blueprint, so an AI cannot restyle, by conversation, the page a person trusts.
 
 With nothing set, you get the standard pages, in light and dark, in English or Japanese.
 

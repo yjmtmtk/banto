@@ -57,6 +57,17 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     assert.match(await (await mf.dispatchFetch(link.url)).text(), /later/);
     await post("release", { id: prepared }, keys.banto);
     assert.equal((await post("get", { collection: "articles", id: art }, keys.banto)).body.record.title, "later");
+    // The dashboard: a shortcut, the session in a cookie, and a change that would break it.
+    const card = await post("save_shortcut", { title: "b", html: "<p>x</p>", does: ["update articles"], data: { all: { collection: "articles", where: "title == input.t or empty(input.t)", input: { t: { type: "text" } } }, n: { collection: "articles", measures: { n: "count()" } } } }, keys.owner);
+    assert.ok(card.body.shortcut, JSON.stringify(card.body));
+    await post("share_shortcut", { id: card.body.shortcut.id, for: ["owner"] }, keys.owner);
+    const board = async (body: unknown, Cookie = "") => mf.dispatchFetch(`${url}/dashboard`, { method: "POST", headers: { "Content-Type": "application/json", Origin: url, Cookie }, body: JSON.stringify(body) });
+    const entered = await board({ passkey: phone.get(((await (await board({})).json()) as any).challenge) });
+    const seen = (await entered.json()) as any;
+    assert.deepEqual([seen.cards?.length, seen.cards?.[0].data.all.length, seen.cards?.[0].data.n[0].n], [1, 2, 2], JSON.stringify(seen));
+    const again = (await (await board({ card: seen.cards[0].id, load: "all", input: { t: "b" } }, entered.headers.get("Set-Cookie")!.split(";")[0])).json()) as any;
+    assert.equal(again.rows.length, 1, JSON.stringify(again));
+    assert.match(JSON.stringify((await post("plan", { patch: { collections: { articles: { fields: { title: null } } } } }, keys.owner)).body.notes), /does not work with this/);
     // A cursor that holds what the reader may not see is sealed, by the crypto of workerd.
     await post("apply", { patch: { collections: { articles: { sort: "-body" } }, roles: { public: { can: { articles: { read: { fields: ["title"] } } } } } } }, keys.owner);
     const first = (await post("find", { collection: "articles", limit: 1 })).body as any;

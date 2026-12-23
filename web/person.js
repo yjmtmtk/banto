@@ -31,13 +31,14 @@ const copier = (text, label) => {
 /* ---- One confirmation ---- */
 async function ask() {
   const request = await openRequest(location.href);
+  const back = () => new URLSearchParams(location.search).get("next") === "/dashboard" && h("div.row", {}, h("a.button.go", { href: "/dashboard" }, t("toDashboard")));
   const join = () => h("a.button", { href: `/join?next=${encodeURIComponent(location.pathname)}` }, t("register"));
   draw();
 
   function draw(problem) {
     const v = request.view;
     const head = [h("p.workspace", {}, v.workspace), h("h1", {}, v.title)];
-    if (v.state !== "waiting") return show(head, h("p.done", {}, t(`done_${v.state}`)), v.problem && h("p", {}, v.problem), secret(v.result), h("p.sub", {}, t("close")));
+    if (v.state !== "waiting") return show(head, h("p.done", {}, t(`done_${v.state}`)), v.problem && h("p", {}, v.problem), secret(v.result), back() || h("p.sub", {}, t("close")));
 
     const note = h("input.note", { placeholder: t("note"), ariaLabel: t("note") });
     const act = (how) => async () => {
@@ -53,6 +54,7 @@ async function ask() {
       v.reason && h("p.reason", {}, v.reason),
       v.sections.map((s) => (s.rows.length > 0 || s.note || s.title) && h("section", {}, s.title && h("h2", {}, s.title), h("dl", {}, s.rows.map(pair)), s.note && h("p.sub", {}, s.note))),
       v.stamps.length > 0 && h("p.sub.stamps", {}, t("stamps", { fields: v.stamps.map((r) => r.label).join(t("comma")) })),
+      v.tryAt && h("div.row", {}, h("a.button", { href: v.tryAt }, t("tryShortcut"))),
       v.hidden ? h("p", {}, t("hidden")) : note,
       able() && h("p.bad", { role: "alert" }, problem && excuse(problem)),
       // Offered only when it is likely to help: nothing is registered here yet, or the check did not work.
@@ -81,7 +83,7 @@ function secret(result) {
 /* ---- Registering a device ---- */
 async function join() {
   const next = new URLSearchParams(location.search).get("next");
-  const goesOn = /^\/(ask\/[\w-]+|notify)$/.test(next || "");
+  const goesOn = /^\/(ask\/[\w-]+|notify|dashboard)$/.test(next || "");
   let key = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search);
   const field = h("input", { type: "password", autocomplete: "off", placeholder: "bnt_…" });
@@ -148,6 +150,7 @@ async function join() {
     const test = h("button", { onclick: async () => { try { await prove("test"); tried.textContent = t("tryOk"); } catch (e) { tried.textContent = excuse(e); } } }, t("tryIt"));
     show(h("p.workspace", {}, who.workspace), h("h1", {}, t("joined")),
       h("p", {}, t("joinedNote")),
+      h("p", {}, t("joinedDashboard")), h("div.row", {}, h("a.button.go", { href: "/dashboard" }, t("toDashboard"))),
       h("div.row", {}, test), tried,
       h("section", {}, h("h2", {}, t("joinNext")), h("p", {}, t("joinNextNote")), h("code", {}, mcp), h("div.row", {}, copy)),
       kept.another && second(kept.another));

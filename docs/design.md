@@ -83,6 +83,15 @@ If every key had its own permissions and limits, reading the blueprint would no 
 
 An AI whose role has no limit still stops at 1000 writes an hour. Ordinary work never gets there, and one stuck in a loop stops.
 
+### A frame for shortcuts, and nothing in it
+
+Some work is the same every day, and not everyone has an AI. For that people have a dashboard. Banto still brings no screen: the dashboard is only a frame, and an AI makes what stands in it, for the person or the team who asked. Better AIs make better ones, and Banto does not stand in their way.
+
+- **A shortcut says beforehand what it reads and does.** Its page can choose what to look for, but not what to ask. So whoever agrees to share one sees all it can do, and a change to the blueprint names the ones it breaks.
+- **It has the rights of whoever opens it.** Sharing one gives nobody anything. Its writes count as those of an AI, so confirmations hold there.
+- **Its page is a stranger.** Records hold what others wrote, and a page may be made badly. Each runs in an origin of its own, without network, storage, passkeys or a way to the rest of the dashboard.
+- **What is shared is a copy.** What the maker changes later is not what somebody agreed to, so it reaches the others only when it is shared again.
+
 ### Showing who you are once at the start, then in the conversation
 
 Opening a page for every confirmation would bring back a screen. So we split two things.

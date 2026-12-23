@@ -75,7 +75,7 @@ export function proven(workspace: Workspace, url: URL, purpose: string, passkey:
 }
 
 /** What to call a device in the list of members, so that the right one can be stopped when it is lost. */
-function deviceName(agent: string, apart: boolean): string {
+export function deviceName(agent: string, apart: boolean): string {
   const found = [[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows"], [/Macintosh/, "Mac"], [/CrOS/, "Chromebook"], [/Linux/, "Linux"]].find(([test]) => (test as RegExp).test(agent))?.[1] as string | undefined;
   return apart ? `phone or security key${found ? `, added on ${found}` : ""}` : (found ?? "device");
 }
@@ -96,7 +96,7 @@ function register(workspace: Workspace, url: URL, secret: string, member: Actor,
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers } });
-const script = (body: string) =>
+export const script = (body: string) =>
   new Response(body, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } });
 
 /** What a page needs to show one request. docs/pages.md describes it; keep the two in step. */
@@ -116,6 +116,7 @@ function shown(workspace: Workspace, url: URL, id: string, person: Actor | null,
     registered: workspace.hasPasskeys(url.hostname),
     ...(waiting ? { changes: slip.changes } : {}),
     ...(slip.problem ? { problem: slip.problem } : {}),
+    ...(waiting && slip.op === "share_shortcut" ? { tryAt: `/dashboard?try=${slip.id}` } : {}),
   };
 }
 
@@ -125,9 +126,9 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   if (path === "/person.js" && get) return script(PERSON);
   if (path === "/confirm.js" && get) return script(CONFIRM);
   if (path === "/notify.js" && get) return script(NOTIFY);
-  // An iPhone takes notices only from a page on its home screen, and that needs this.
+  // An iPhone takes notices only from a page on its home screen, and that needs this. The one icon opens the dashboard, with everything on it.
   if (path === "/notify.webmanifest" && get)
-    return new Response(JSON.stringify({ id: "/notify", name: workspace.blueprint.name, start_url: "/notify", scope: "/", display: "standalone" }), { headers: { "Content-Type": "application/manifest+json", "Cache-Control": "no-cache" } });
+    return new Response(JSON.stringify({ id: "/dashboard", name: workspace.blueprint.name, start_url: "/dashboard", scope: "/", display: "standalone" }), { headers: { "Content-Type": "application/manifest+json", "Cache-Control": "no-cache" } });
   // Lets a passkey made here be used on the other sites the installer named.
   if (path === "/.well-known/webauthn" && get && pages.origins?.length) return json({ origins: [url.origin, ...pages.origins] });
 
@@ -236,7 +237,7 @@ const STYLE = `:root{--paper:#fdfdfb;--back:#e6e9e4;--ink:#1c2126;--dim:#626a72;
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--back);color:var(--ink);font:16px/1.7 var(--font);overflow-wrap:anywhere}
 main{background:var(--paper);width:min(460px,calc(100vw - 24px));margin:12px;padding:26px 24px max(24px,env(safe-area-inset-bottom));border-radius:var(--radius)}
 h1{font-size:23px;line-height:1.4;margin:2px 0 4px;text-wrap:balance}h2{font-size:15px;margin:0 0 6px}p{margin:8px 0;text-wrap:pretty}ul{padding-left:1.2em;font-size:15px}
-.logo{display:block;max-width:160px;max-height:44px;margin:0 0 16px}.workspace,.sub{color:var(--dim);font-size:14px;margin:0}a{color:inherit}
+.logo{display:block;max-width:160px;max-height:44px;margin:0 0 16px}.workspace,.sub{color:var(--dim);font-size:14px;margin:0}dl+.sub{margin-top:10px}a{color:inherit}
 .key{margin:20px 0 4px;display:grid;gap:12px}.key dt{font-size:14px}.key dd{font-size:32px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums}.key del{font-size:18px;font-weight:400}
 .text{white-space:pre-wrap}ol{padding-left:1.4em}.reason{margin:18px 0 4px;padding:2px 0 2px 14px;border-left:3px solid var(--line)}section{border-top:1px solid var(--line);padding:14px 0 6px;margin-top:16px}
 dl{display:grid;grid-template-columns:minmax(76px,max-content) 1fr;gap:4px 16px;margin:0}dl.key{grid-template-columns:1fr;gap:0}dt{color:var(--dim);font-size:15px}dd{margin:0;white-space:pre-wrap}
@@ -246,23 +247,31 @@ input:not([type=hidden]){display:block;width:100%;padding:11px 12px;margin-top:4
 .after{margin-top:14px;font-size:13px;line-height:1.6}.after+.after{margin-top:6px}
 :focus-visible{outline:3px solid var(--main);outline-offset:2px}.bad{color:var(--alert)}.bad:empty{display:none}.done{font-size:18px}code{display:block;font:14px/1.6 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:8px;padding:10px 12px}.big{font-size:26px;letter-spacing:.08em;text-align:center;margin:18px 0 8px}summary{cursor:pointer;color:var(--dim);font-size:14px;margin-top:16px}`;
 
+/** The dashboard is as wide as its cards. The frame is ours, what is inside a card is not. */
+const BOARD = `body.board{place-items:start center}.board main{width:min(1160px,100%);margin:0;background:none;padding:max(16px,env(safe-area-inset-top)) 14px max(24px,env(safe-area-inset-bottom))}
+.board #page>header{display:flex;align-items:center;gap:10px;margin-bottom:14px}.board #page>header>div{flex:1}.board #page>header .button,.board footer button{flex:none;min-height:40px;font-size:14px;padding:6px 12px;display:grid;place-items:center}
+.board footer{margin-top:24px;display:grid;justify-content:center}.board h1{margin:0}.trying{padding:10px 14px;border-radius:10px;background:var(--main);color:var(--on-main)}nav:empty{display:none}nav{display:grid;gap:8px;margin-bottom:14px;padding:14px;border-radius:var(--radius);background:var(--paper)}nav .button{text-align:left;display:grid;align-items:center}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px;align-items:start}.cards .wide{grid-column:1/-1}article{background:var(--paper);border-radius:var(--radius);overflow:hidden}
+article header{display:flex;align-items:baseline;gap:8px;padding:14px 16px 4px}article h2{flex:1;margin:0;font-size:17px}article header small{color:var(--dim)}article .bad{margin:0 16px 8px;font-size:14px}iframe{display:block;width:100%;height:80px;border:0;color-scheme:light dark}
+dialog{border:0;border-radius:var(--radius);padding:22px;max-width:min(420px,calc(100vw - 32px));background:var(--paper);color:var(--ink)}dialog h2{font-size:18px}dialog::backdrop{background:#0008}.button{display:grid;place-items:center}`;
+
 /** Words the script on the page needs. JSON inside HTML, so "<" must not close the element. */
 const words = (speak: Voice) => JSON.stringify(speak.all).replace(/</g, "\\u003c");
 
-export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect" | "upload" | "notify"; app?: string; status?: number; target?: URL }): Response {
+export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect" | "upload" | "notify" | "dashboard"; app?: string; status?: number; target?: URL }): Response {
   const { name, app, status = 200, target, speak, pages } = options;
   const action = target ? ` ${target.host ? target.origin : target.protocol}` : "";
   // Pictures and fonts from elsewhere are allowed only when the installer added their own look.
   const own = pages.css || pages.logo ? " https: data:" : "";
   return new Response(
     `<!doctype html><html lang="${escape(speak.lang)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><title>${escape(title)}</title>${app === undefined ? "" : `<link rel="manifest" href="/notify.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="${escape(app)}">`}
-<style>${STYLE}</style>${pages.css ? `<style>${pages.css.replace(/<\//g, "<\\/")}</style>` : ""}
-<body data-page="${name ?? ""}">${`<main>${pages.logo ? `<img class="logo" src="${escape(pages.logo.src)}" alt="${escape(pages.logo.alt)}">` : ""}<div id="page">${body}</div></main>`}${name ? `<script type="application/json" id="words">${words(speak)}</script><script type="module" src="/person.js"></script>` : ""}</body></html>`,
+<style>${STYLE}${name === "dashboard" ? BOARD : ""}</style>${pages.css ? `<style>${pages.css.replace(/<\//g, "<\\/")}</style>` : ""}
+<body data-page="${name ?? ""}">${`<main>${pages.logo ? `<img class="logo" src="${escape(pages.logo.src)}" alt="${escape(pages.logo.alt)}">` : ""}<div id="page">${body}</div></main>`}${name ? `<script type="application/json" id="words">${words(speak)}</script><script type="module" src="/${name === "dashboard" ? name : "person"}.js"></script>` : ""}</body></html>`,
     {
       status,
       headers: {
         "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Vary: "Accept-Language", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self';${app === undefined ? "" : " manifest-src 'self';"} style-src 'unsafe-inline'${own ? " https:" : ""};${own ? ` img-src${own}; font-src${own};` : ""} form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
+        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self';${app === undefined ? "" : " manifest-src 'self';"}${name === "dashboard" ? " frame-src 'self';" : ""} style-src 'unsafe-inline'${own ? " https:" : ""};${own ? ` img-src${own}; font-src${own};` : ""} form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
       },
     },
   );

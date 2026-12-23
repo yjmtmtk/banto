@@ -1,6 +1,7 @@
 import { canonical } from "./blueprint.ts";
 import type { Messages, Voice } from "./messages.ts";
 import type { Workspace } from "./workspace.ts";
+import type { Offer } from "./shortcuts.ts";
 import type { Data } from "./types.ts";
 import { inWords, type Named, namesAt } from "./words.ts";
 
@@ -141,6 +142,8 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
     const { purged: _, ...gone } = c;
     return section(gone, slip, stamps, speak).map((s) => ({ ...s, title: t("actionOn", { action: t("op_purge"), title: s.title }), note: t("purgedNote") }));
   }
+  // Something the reader has no part in. The page says that there is more.
+  if (c.kind && !c.collection) return [];
   if (c.collection) {
     const def = slip.words?.[String(c.collection)];
     const [before, after] = [c.before, c.after] as (Data | null)[];
@@ -159,6 +162,15 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
       title: t("member"),
       rows: [only("memberName", `${String(member.name)} (${String(member.id)})`), only("role", member.role), only("kind", t(member.kind === "agent" ? "agent" : "person")), ...(member.disabled ? [only("state", t("disabled"))] : [])],
     }];
+  if (c.shortcut) {
+    const s = c.shortcut as Offer;
+    const does = s.does.map(({ op, what }) => (op === "run" ? safe(what) : t(op as Verb, { what: safe(what) })));
+    return [{
+      title: "", note: t("shortcutNote"),
+      rows: [only("memberName", s.title), only("shortcutFor", s.forNames.map((n, i) => (s.for[i] === "owner" ? t("owner") : safe(n))).join(t("comma"))),
+        only("shortcutReads", s.reads.map(safe).join(t("comma")) || t("none")), only("shortcutDoes", does.join(t("comma")) || t("none"))],
+    }];
+  }
   if (c.invited) return [{ title: t(c.added ? "invitedNew" : "invited"), rows: [only("memberName", c.name), only("role", c.role)], note: t("invitedNote") }];
   if (c.issuedKey) return [{ title: t("newKey"), rows: [only("keyFor", c.member)], note: t("newKeyNote") }];
   if (c.revokedKey) return [{ title: t("oldKey"), rows: [only("keyFor", c.member), only("key", c.revokedKey)] }];

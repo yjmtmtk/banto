@@ -245,7 +245,7 @@ test("when: runs with the change, is taken back with it, and stops it when it ca
   const set = (stock: number, extra: Data = {}) => t.do(seller, "update", { collection: "products", id, data: { stock }, ...extra });
   const orders = () => t.do(owner, "find", { collection: "orders" }).records as Data[];
   assert.equal(set(6).alsoRan, undefined);
-  assert.deepEqual(set(3, { preview: true }).changes[1], { collection: "orders", kind: "create", before: null, after: null }, "a role hears no more of it than it may read");
+  assert.deepEqual(set(3, { preview: true }).changes[1], { kind: "create", before: null, after: null }, "a role hears no more of it than it may read");
   assert.equal(orders().length, 0);
   const done = set(3);
   assert.deepEqual(done.alsoRan, ["low"]);

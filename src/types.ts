@@ -135,6 +135,8 @@ export interface Role {
   /** May send files. A size such as "50mb" is the largest file they may send. */
   upload?: boolean | string;
   limit?: string;
+  /** The roles they may share a shortcut with, without asking. true is every role but the owner. */
+  shortcuts?: boolean | string[];
 }
 export interface Hook {
   on: string | string[];
@@ -225,6 +227,8 @@ export interface Actor {
   origin?: string;
   /** Accept-Language of a visitor of a site. Members and programs get English. */
   lang?: string;
+  /** A member who reads the answer on a page, and so in their language. */
+  onPage?: boolean;
   /** Which connection it came from. A device check only counts for this one. */
   connection?: string;
   /** The app behind an AI, such as "Codex", as the app itself says. For people to tell AIs apart, never for permissions. */

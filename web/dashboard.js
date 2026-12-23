@@ -1,0 +1,136 @@
+/*
+ * The dashboard: the frame around the shortcuts. It draws nothing of its own but their titles.
+ * What a card asks for is passed on as it is. Whether the card may have it is decided in the workspace.
+ */
+import { post, prove } from "./confirm.js";
+
+const main = document.querySelector("#page");
+const words = JSON.parse(document.querySelector("#words").textContent);
+const t = (key, values = {}) => words[key].replace(/\{(\w+)\}/g, (whole, name) => values[name] ?? whole);
+const h = (tag, props, ...children) => {
+  const [name, ...classes] = tag.split(".");
+  const el = document.createElement(name);
+  if (classes.length) el.className = classes.join(" ");
+  for (const [k, v] of Object.entries(props || {})) if (v !== null && v !== undefined && v !== false) k.startsWith("on") ? el.addEventListener(k.slice(2), v) : (el[k] = v);
+  el.append(...children.flat(4).filter((c) => c !== null && c !== undefined && c !== false && c !== ""));
+  return el;
+};
+const trying = new URLSearchParams(location.search).get("try");
+const say = async (body) => {
+  try { return await post("/dashboard", { ...(trying ? { try: trying } : {}), ...body }); } catch (e) { throw e.code ? e : new Error(t("dashboardOffline")); }
+};
+const cards = new Map();
+let waits = null;
+
+// include send.js
+
+/** One thing over the page, which only the dashboard can show. */
+function sheet(title, text, link, label) {
+  const box = h("dialog", { onclose: () => box.remove() }, h("h2", {}, title), h("p", {}, text),
+    h("div.row", {}, h("button", { onclick: () => box.close() }, t("dashboardClose")), link && h("a.button.go", { href: link, ...(/^\/ask\//.test(link) ? {} : { target: "_blank", rel: "noopener noreferrer" }), onclick: () => box.close() }, label)));
+  document.body.append(box);
+  box.showModal();
+}
+
+function frame({ id, title, shared, wide, html, data, more, problem }, me) {
+  const area = h("iframe", { title });
+  area.sandbox.add("allow-scripts", "allow-forms");
+  const wrong = h("p.bad", { role: "status" });
+  const card = { trouble: (reason) => (wrong.textContent = reason ? t("dashboardBroken", { reason }) : ""), fresh: () => {} };
+  card.trouble(problem);
+  const { port1: port, port2 } = new MessageChannel();
+  const withMore = (d, m) => ({ ...d, more: m });
+  addEventListener("message", function ready(e) {
+    if (e.source !== area.contentWindow || e.data !== "ready") return;
+    removeEventListener("message", ready);
+    area.contentWindow.postMessage({ html, me, lang: document.documentElement.lang, data: withMore(data, more) }, "*", [port2]);
+  });
+  card.fresh = (d, m) => port.postMessage({ data: withMore(d, m) });
+  port.onmessage = async ({ data: m }) => {
+    if (m.height) return (area.style.height = `${Math.min(Math.max(m.height, 20), 4000)}px`);
+    if (m.wrong) return card.trouble(m.wrong);
+    if (!m.n) return;
+    try { port.postMessage({ n: m.n, value: await answer(m) }); } catch (e) { port.postMessage({ n: m.n, error: { message: e.message, code: e.code } }); }
+  };
+  async function answer(m) {
+    if (typeof m.load === "string") return (await say({ card: id, load: m.load, input: m.input })).rows;
+    if (typeof m.file === "string") return (await say({ card: id, file: m.file })).url;
+    if (m.send instanceof Blob) {
+      const { key } = await say({ card: id, send: true });
+      return (await sendFile("", m.send, key)).id;
+    }
+    if (typeof m.open === "string") {
+      const to = URL.canParse(m.open) ? new URL(m.open) : null;
+      if (!to || !["https:", "http:", "tel:", "mailto:"].includes(to.protocol)) throw new Error("Only https, tel and mailto links open");
+      return sheet(t("dashboardLeave"), to.href, to.href, t("dashboardOpen"));
+    }
+    if (typeof m.do === "string") {
+      // Nothing is written by a card that nobody has touched yet.
+      if (navigator.userActivation && !navigator.userActivation.hasBeenActive) throw new Error("banto.do works once the person has pressed something");
+      const { result, asked } = await say({ card: id, do: m.do, input: m.input });
+      if (asked) sheet(t("dashboardAsked"), t(asked.yours ? "dashboardAskedYou" : "dashboardAskedOther"), asked.yours && asked.url, t("dashboardDecide"));
+      if (!trying) setTimeout(refresh);
+      return result;
+    }
+    throw new Error("Unknown");
+  }
+  cards.set(id, card);
+  area.src = "/dashboard/card";
+  return h(wide ? "article.wide" : "article", {}, h("header", {}, h("h2", {}, title), shared && !trying && h("small", {}, t("dashboardShared"))), wrong, area);
+}
+
+const waiting = (list) => (list.length ? [h("h2", {}, t("dashboardWaits")), ...list.map((w) => h("a.button", { href: w.url }, `${w.what} / ${w.from}`))] : []);
+
+/** New data for the cards as they stand, so that what someone is typing stays. */
+let busy = false;
+let again = false;
+async function refresh() {
+  if (busy) return void (again = true);
+  busy = true;
+  try {
+    const v = await say({ fresh: true });
+    if (v.challenge) return location.reload();
+    // One was added or taken away: start over.
+    if (v.cards.length !== cards.size || v.cards.some((c) => !cards.has(c.id))) return location.reload();
+    for (const c of v.cards) { cards.get(c.id).trouble(c.problem); cards.get(c.id).fresh(c.data, c.more); }
+    waits?.replaceChildren(...waiting(v.waits));
+  } catch { /* Next time. What a person does themself says so when it fails. */ } finally {
+    busy = false;
+    if (again) { again = false; refresh(); }
+  }
+}
+
+function draw(v) {
+  if (v.challenge) return enter(v);
+  document.body.classList.add("board");
+  waits = h("nav", {}, waiting(v.waits));
+  const notices = !trying && !localStorage.getItem("banto-device") && h("a.button", { href: "/notify" }, t("dashboardNotices"));
+  main.replaceChildren(...[
+    h("header", {}, h("div", {}, h("h1", {}, v.workspace), h("p.sub", {}, v.name)),
+      trying ? h("a.button", { href: `/ask/${encodeURIComponent(trying)}?next=/dashboard` }, t("dashboardBack")) : notices),
+    trying && h("p.trying", { role: "status" }, t("dashboardTry")),
+    waits,
+    v.cards.length ? h("div.cards", {}, v.cards.map((c) => frame(c, { name: v.name }))) : h("p", {}, t("dashboardEmpty")),
+    !trying && h("footer", {}, h("button", { onclick: async () => { await say({ off: true }); location.reload(); } }, t("dashboardOff"))),
+  ].filter(Boolean));
+  if (trying) return;
+  document.addEventListener("visibilitychange", () => document.hidden || refresh());
+  setInterval(() => document.hidden || refresh(), 60_000);
+}
+
+function enter(v) {
+  if (!v.registered) return main.replaceChildren(h("p.workspace", {}, v.workspace), h("h1", {}, t("dashboardTitle")), h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: "/join?next=/dashboard" }, t("register"))));
+  const bad = h("p.bad", { role: "alert" });
+  const go = h("button.go", { onclick: async () => {
+    go.disabled = true;
+    bad.textContent = "";
+    try { return draw(await say({ passkey: await prove(v.challenge) })); } catch (e) {
+      bad.textContent = !window.PublicKeyCredential ? t("joinNoBrowser") : e.name === "NotAllowedError" || e.name === "AbortError" ? t("notProven") : e.message;
+      v = await say({}).catch(() => v);
+    }
+    go.disabled = false;
+  } }, t("dashboardOpen"));
+  main.replaceChildren(h("p.workspace", {}, v.workspace), h("h1", {}, t("dashboardTitle")), h("p", {}, t("dashboardProve", { days: v.days })), bad, h("div.row", {}, go));
+}
+
+say({}).then(draw).catch((e) => main.replaceChildren(h("h1", {}, t("cannotOpen")), h("p", {}, e.message)));

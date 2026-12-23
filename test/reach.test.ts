@@ -14,7 +14,7 @@ import { as, banto, inUse, open, owner } from "./helpers.ts";
 const me = as("staff", "me");
 const colleague = as("staff", "colleague");
 
-async function world({ journal, own }: { journal: boolean; own: boolean }) {
+async function world({ journal, own, approve = false }: { journal: boolean; own: boolean; approve?: boolean }) {
   const mine = own ? { where: "mine == actor.id" } : {};
   const s = open({
     name: "x",
@@ -47,7 +47,7 @@ async function world({ journal, own }: { journal: boolean; own: boolean }) {
           jobs: { create: { fields: ["note", "secret", "code", "person", "mine", "picture"] }, read: { fields: ["note", "mine", "person", "code", "picture"], ...mine }, update: { fields: ["note", "secret", "title", "cost", "person", "mine"], ...mine }, delete: Object.keys(mine).length ? mine : true },
           people: { create: { fields: ["name", "state", "from", "to"] }, read: { fields: ["state"] }, update: { fields: ["state", "name", "from", "to"] }, free: true },
         },
-        run: { touch: true, ring: true, costly: true }, journal, undo: true, upload: true,
+        run: { touch: true, ring: true, costly: true }, approve, journal, undo: true, upload: true,
       },
     },
   });
@@ -101,23 +101,29 @@ async function world({ journal, own }: { journal: boolean; own: boolean }) {
   const imported = await go(owner, "import_csv", { file: "file_csv2", collection: "jobs", skip: true });
   const own2 = await go(me, "import_csv", { file: "file_csv", collection: "jobs", key: "code", skip: true, preview: true });
 
+  const card = (by: typeof me, title: string) => s.do(by, "save_shortcut", { title, html: `<p>${title}</p>`, data: { q: { collection: "people" } } }).shortcut.id as string;
+  const shortcuts = [card(me, "mine"), card(owner, "hushShortcut"), card(colleague, "hushShortcut of a colleague")];
+  shortcuts.push(s.do(owner, "share_shortcut", { id: card(owner, "for all"), for: ["staff"] }).shortcut.id);
+  s.do(owner, "share_shortcut", { id: shortcuts[1], for: ["owner"] });
+
   const txs = s.db.all("SELECT DISTINCT tx FROM journal").map((r) => String(r.tx));
   const records = [alone, job, theirs, lost, gone, person, other];
   const files = ["file_doc", "file_pic", "file_doc2", "file_csv", "file_csv2"];
   /** What to try for each argument, by its name. */
   const values: Record<string, unknown[]> = {
-    collection: ["jobs", "people", "vault"], id: [...records, ...prepared, ...asks, ...files, ...[imported.import, own2.import].filter(Boolean), "nobody"], ids: [[job], [job, theirs]],
+    collection: ["jobs", "people", "vault"], id: [...records, ...prepared, ...asks, ...files, ...shortcuts, ...[imported.import, own2.import].filter(Boolean), "nobody"], ids: [[job], [job, theirs]],
     version: [1, 2, 3], compare: [1, 2], tx: txs, by: ["owner", "me", { state: "in" }], before: [2, 9], limit: [1, 50], cursor: ["x"], as: ["owner"], wait: [0],
     where: ["note != ''", "secret != ''", "mine.name != ''", "person.name != ''"], search: ["mine", "ushTitle", "ushSecret"], sort: ["note", "secret", "count"],
-    fields: [["note"], ["secret"], ["both", "last"]], expand: [["person"], ["doc"]], html: [true], group: [["note"], ["title"], ["person"], ["person.name"]],
+    fields: [["note"], ["secret"], ["both", "last"]], expand: [["person"], ["doc"]], html: [true, "<p>x</p>"], group: [["note"], ["title"], ["person"], ["person.name"]],
     measures: [{ n: "count()" }, { n: "max(title)" }, { n: { op: "max", field: "title" } }, { n: { op: "max", field: "note" } }],
-    data: [{ note: "n" }, { secret: "x" }, { note: "bad" }, { code: own ? "hushcode" : "b" }, { code: "a1" }, { person: "nobody" }, { person }, { doc: "file_doc2" }, { picture: "file_doc" }, { mine: "boss" }, { name: "n", state: "in", from: "2026-01-06", to: "2026-01-07" }, { cost: "many" }, { last: "x" }],
+    data: [{ note: "n" }, { secret: "x" }, { note: "bad" }, { code: own ? "hushcode" : "b" }, { code: "a1" }, { person: "nobody" }, { person }, { doc: "file_doc2" }, { picture: "file_doc" }, { mine: "boss" }, { name: "n", state: "in", from: "2026-01-06", to: "2026-01-07" }, { cost: "many" }, { last: "x" }, { q: { collection: "jobs", where: "secret != ''" } }, { q: { collection: "jobs", fields: ["note"] } }],
     records: [[{ note: "n" }, { note: "bad" }], [{ id: job, data: { note: "bad" } }], [{ id: theirs, data: { note: "n" } }]],
     state: ["all", "waiting", "in"], note: ["n", ...s.db.all("SELECT id FROM notes").map((r) => String(r.id))], text: ["words"], take: ["1h"], done: [true], over: [true],
     approve: [true, false], action: ["touch"], words: ["w"], name: ["n"], from: ["2026-01-01"], to: ["2026-01-20"], length: ["2d"], amount: [1], hours: [{ open: "09:00", close: "10:00" }], rule: [1, 2],
     changes: [[{ op: "update", collection: "jobs", id: job, data: { note: "x" } }], [{ op: "update", collection: "jobs", id: theirs, data: { secret: "x" } }], [{ op: "ring", id: job }], [{ op: "delete", collection: "people", id: person }], [{ op: "update", collection: "people", id: person, data: { name: "x" } }], true, false],
     drop: [[1]], discard: [true], at: ["2027-01-01T00:00"], cancel: [true], path: ["/", "roles"], days: [2], topic: ["start", "blueprint", "rest"], unused: [true], largest: [true],
     file: files, header: [1], delimiter: [","], encoding: ["utf-8"], columns: [{ code: "code", note: "note" }, { t: "title" }, { note: "note", who: "person.name" }], key: ["code"], skip: [true], create: [false], clear: [true], dates: ["ymd"], decimal: [","], hooks: [true],
+    guide: [false], title: ["n"], does: [["touch"], ["update people"]], wide: [true], for: [["staff"], ["owner"]],
     leaveChanged: [true], preview: [true], reason: ["r"], requestId: ["r1"], plugin: ["site"], person: [person],
   };
   return { ...s, go, values };
@@ -144,14 +150,16 @@ function* attempts(op: Op, values: Record<string, unknown[]>): Generator<Data> {
   }
 }
 
-for (const setup of [{ journal: true, own: true }, { journal: false, own: true }, { journal: true, own: false }])
+for (const setup of [{ journal: true, own: true }, { journal: false, own: true }, { journal: true, own: false }, { journal: false, own: true, approve: true }])
   test(`no operation shows a role what it may not read (${JSON.stringify(setup)})`, async () => {
     const s = await world(setup);
+    // The AI of someone who decides hears of requests, but reads no more than they do elsewhere.
+    const reader = "approve" in setup ? { ...me, kind: "agent" as const } : me;
     const found = new Set<string>();
     const [answered, refused] = [new Set<string>(), new Map<string, string>()];
     // An import goes on after the call, so it cannot be taken back. It comes last.
     const lasting = (op: Op) => op.name === "import_csv";
-    for (const op of available(s.workspace, me).sort((a, b) => Number(lasting(a)) - Number(lasting(b)))) {
+    for (const op of available(s.workspace, reader).sort((a, b) => Number(lasting(a)) - Number(lasting(b)))) {
       const all = [...attempts(op, s.values)];
       // Of too many, some from everywhere. REACH=100000 tries all.
       const step = Math.max(1, all.length / (lasting(op) ? 150 : Number(process.env.REACH) || 1500));
@@ -159,13 +167,13 @@ for (const setup of [{ journal: true, own: true }, { journal: false, own: true }
         const input = all[Math.floor(n)]!;
         let answer: unknown;
         try {
-          if (op.effect === "read" || lasting(op)) answer = await s.go(me, op.name, input);
+          if (op.effect === "read" || lasting(op)) answer = await s.go(reader, op.name, input);
           else {
             // Whatever it changes is taken back, so that each call meets the same workspace.
             const back = {};
             try {
               s.db.tx(() => {
-                answer = call(s.workspace, me, op.name, input);
+                answer = call(s.workspace, reader, op.name, input);
                 throw back;
               });
             } catch (e) {

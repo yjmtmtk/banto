@@ -51,7 +51,7 @@ export interface Host<C = Data> {
 }
 
 /** Paths of the core. Plugins cannot have them. */
-export const CORE_PATH = /^\/(api|mcp|ask|join|notify|upload|oauth|files|preview|health|person\.js|confirm\.js|notify\.js|notify\.webmanifest|\.well-known)(\/|$)/;
+export const CORE_PATH = /^\/(api|mcp|ask|join|notify|dashboard|upload|oauth|files|preview|health|person\.js|confirm\.js|notify\.js|notify\.webmanifest|dashboard\.js|\.well-known)(\/|$)/;
 
 /** The plugins this workspace uses, with their settings. */
 export const active = (plugins: readonly AnyPlugin[], bp: Blueprint) =>

@@ -9,5 +9,5 @@ const write = (path: string, values: Record<string, string | Record<string, stri
     `// Made by scripts/assets.ts. Do not edit.\n${Object.entries(values).map(([name, from]) => `export const ${name} = ${JSON.stringify(typeof from === "string" ? read(from) : Object.fromEntries(Object.entries(from).map(([key, path]) => [key, read(path)])))};\n`).join("")}`,
   );
 
-write("src/assets.gen.ts", { PERSON: "web/person.js", CONFIRM: "web/confirm.js", NOTIFY: "web/notify.js", GUIDE: "docs/blueprint.md", GUIDES: { start: "docs/guides/start.md", import: "docs/guides/import.md", care: "docs/guides/care.md", rest: "docs/rest.md" } });
+write("src/assets.gen.ts", { PERSON: "web/person.js", CONFIRM: "web/confirm.js", NOTIFY: "web/notify.js", DASHBOARD: "web/dashboard.js", CARD: "web/card.js", GUIDE: "docs/blueprint.md", GUIDES: { start: "docs/guides/start.md", import: "docs/guides/import.md", care: "docs/guides/care.md", shortcuts: "docs/guides/shortcuts.md", rest: "docs/rest.md" } });
 write("src/plugins/site/assets.gen.ts", { EMBED: "web/banto.js", GUIDE: "docs/plugins/site.md" });

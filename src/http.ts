@@ -10,6 +10,7 @@ import { handlePerson } from "./person.ts";
 import { push } from "./push.ts";
 import { PAGES, type Pages } from "./pages.ts";
 import { handlePreview } from "./preview.ts";
+import { handleDashboard } from "./dashboard.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
 import { PUBLIC, type Workspace } from "./workspace.ts";
 import { type Blobs, OWN } from "./store.ts";
@@ -159,6 +160,8 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
 
   const person = await handlePerson(workspace, request, url, () => readJson(request, 64 * 1024), pages, recover);
   if (person) return person;
+  const dashboard = await handleDashboard(workspace, request, url, () => readJson(request, JSON_MAX), pages);
+  if (dashboard) return dashboard;
   const oauth = await handleOauth(workspace, request, url, pages, origin);
   if (oauth) return oauth;
 
@@ -179,6 +182,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   }
   const known = key ? workspace.authenticate(key) : null;
   if (known?.scope === "join") fail("forbidden", "This is an invitation. It only registers a device at /join");
+  if (known?.scope === "dashboard") fail("forbidden", "This only opens the dashboard");
   // On one's own computer the address is whatever the caller wrote. Links in messages to others go by those who run the workspace.
   if (known && ["owner", "banto"].includes(known.actor.role)) workspace.base = url.origin;
   if (header && !known) fail("unauthorized", "Send it as Authorization: Bearer <key>");

@@ -37,7 +37,7 @@ const NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 /** Action names become MCP tool names too, so they cannot repeat the standard ones. */
 export const RESERVED = new Set([
-  "describe", "openapi", "check", "guide", "hook_secret", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
+  "describe", "openapi", "check", "guide", "hook_secret", "shortcuts", "save_shortcut", "share_shortcut", "remove_shortcut", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
   "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
   "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "retry", "help", "invite", "join", "ask", "open",
 ]);
@@ -296,7 +296,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     if (BUILTIN_ROLES.includes(name)) bad(at, "owner, banto and system are built in and cannot be changed");
     if (!shape(at, value, {
       label: "string", description: "string", can: "object", run: "object", approve: "any",
-      journal: "boolean", undo: "boolean", upload: "any", limit: "string",
+      journal: "boolean", undo: "boolean", upload: "any", limit: "string", shortcuts: "any",
     })) continue;
     const role = value as unknown as Role;
     for (const [c, grants] of Object.entries(role.can ?? {})) {
@@ -320,6 +320,8 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     }
     if (role.approve !== undefined && typeof role.approve !== "boolean" && !Array.isArray(role.approve))
       bad(`${at}.approve`, "must be true or an array of collection and action names");
+    if (role.shortcuts !== undefined && typeof role.shortcuts !== "boolean" && !Array.isArray(role.shortcuts)) bad(`${at}.shortcuts`, "must be true or an array of roles");
+    else if (Array.isArray(role.shortcuts)) for (const r of role.shortcuts) if (r === "public" || !Object.hasOwn(bp.roles ?? {}, r)) bad(`${at}.shortcuts`, `there is no role "${String(r)}" with people who sign in${r === "owner" ? ". What the owner sees, the owner says" : ""}`);
     if (role.upload !== undefined && typeof role.upload !== "boolean" && fileSize(role.upload) === null) bad(`${at}.upload`, "is true, or the largest file, such as 50mb or 2gb");
     if (role.limit !== undefined && !parseLimit(role.limit)) bad(`${at}.limit`, "is written like 10/minute (second minute hour day)");
   }
@@ -1043,7 +1045,8 @@ function narrower(before: Role, after: Role): boolean {
     const read = can(role, key, "read");
     return (typeof p === "object" && !!p.free) || (!!read && !read.where && !read.fields);
   };
-  return approve
+  const placed = !after.shortcuts || before.shortcuts === true || (Array.isArray(before.shortcuts) && Array.isArray(after.shortcuts) && after.shortcuts.every((r) => (before.shortcuts as string[]).includes(r)));
+  return approve && placed
     && [...keys(before.can, after.can)].every((k) => !free(after, k) || free(before, k))
     && (["journal", "undo"] as const).every((k) => !after[k] || before[k])
     && uploads(after) <= uploads(before)
