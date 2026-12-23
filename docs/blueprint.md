@@ -12,7 +12,7 @@ An action works over HTTP, MCP and the CLI as soon as it is written.
 }
 ```
 
-Names use letters, digits and `_`. What people see goes in `label`, what an AI should know in `description`. Write both in the language of the workspace.
+Names use letters, digits and `_`. Those of collections, actions and roles are lowercase, such as `quote_lines`. What people see goes in `label`, what an AI should know in `description`. Write both in the language of the workspace.
 Use `description` for what the values cannot tell: what the sign of a number means, how to write something, what not to do.
 
 ## collections: data and rules

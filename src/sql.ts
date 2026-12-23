@@ -9,6 +9,8 @@ export interface Db {
   all(sql: string, ...params: SqlValue[]): SqlRow[];
   /** If fn throws, rolls back what fn did and throws again. One inside another rolls back alone. */
   tx<T>(fn: () => T): T;
+  /** Something was erased for good, so once this is committed, no trace may stay in the files of the database. Where there are none, it is missing. */
+  scrub?(): void;
 }
 
 /**

@@ -95,7 +95,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     }
     return Object.entries(value as Data).filter(([name]) => {
       if (pattern.test(name)) return true;
-      bad(`${at}.${name}`, "names start with a letter and use letters, digits and _, up to 40 characters. Put the display name in label");
+      bad(`${at}.${name}`, `names start with a ${pattern === NAME ? "lowercase letter and use lowercase letters" : "letter and use letters"}, digits and _, up to 40 characters. Put the display name in label`);
       return false;
     });
   };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -285,9 +285,45 @@ test("CLI: turns words into types; mistakes give exit code 1 and go to standard 
   const asked = JSON.parse(run("purge", "sessions", made.record.id).stdout).asked.id;
   const refused = run("approve", asked);
   assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /not_found/);
+  assert.match(refused.stderr, /Only a person can approve/);
   assert.equal(JSON.parse(run("approve", asked, "--owner").stdout).state, "approved");
   assert.match(run("blueprint", "--guide").stdout, /# Writing a blueprint/);
+  assert.ok(Array.isArray(JSON.parse(run("files", "--unused").stdout).files));
+  assert.equal("url" in JSON.parse(run("blueprint", "path=roles").stdout), false);
+  assert.match(run("export").stderr, /--owner/);
+  const list = join(folder, "list.json");
+  writeFileSync(list, JSON.stringify([1, 2].map((n) => ({ title: `${n}`, startsAt: "2099-02-01 10:00", capacity: 3 }))));
+  for (const way of [["--records", `@${list}`], [`records:=@${list}`], [`--records:=@${list}`]]) {
+    const { ids } = JSON.parse(run("create", "sessions", ...way).stdout);
+    assert.equal(ids.length, 2);
+    run("delete", "sessions", `ids:=${JSON.stringify(ids)}`);
+  }
+  assert.match(run("create", "sessions", "--records", "@nowhere.json").stderr, /There is no file nowhere\.json/);
+  const again = run("purge", "sessions", run("find", "sessions").stdout.match(/sess_\w+/)![0]);
+  assert.match(again.stderr, /Delete it first/);
+  const lost = spawnSync(process.execPath, [cli, "wait", "ask_nothing", "--dir", folder], { encoding: "utf8", timeout: 20_000 });
+  assert.equal(lost.status, 1, "it ends when there is nothing to wait for");
+});
+
+test("what is erased for good is not left in the files of the database, nor in one from an earlier version", () => {
+  const name = "Yamada-Hanako-7";
+  for (const old of [false, true]) {
+    const dir = mkdtempSync(join(tmpdir(), "banto-erase-"));
+    const here = openLocal(dir, true);
+    if (old) here.workspace.db.all("PRAGMA user_version = 0"), here.workspace.db.all("PRAGMA secure_delete = OFF");
+    const act = (op: string, input: Data) => call(here.workspace, owner, op, input) as any;
+    act("apply", { blueprint: { name: "x", collections: { people: { fields: { name: { type: "text" }, about: { type: "text" } } } } } });
+    const id = act("create", { collection: "people", data: { name, about: `${name} `.repeat(120) } }).record.id;
+    act("update", { collection: "people", id, data: { about: "short" } });
+    act("create", { collection: "people", data: { name: "someone else" } });
+    act("delete", { collection: "people", id });
+    const found = () => readdirSync(join(dir, ".banto")).filter((f) => /\.db/.test(f) && readFileSync(join(dir, ".banto", f)).includes(name));
+    assert.notEqual(found().length, 0);
+    act("purge", { collection: "people", id });
+    assert.deepEqual(found(), []);
+    here.close();
+    rmSync(dir, { recursive: true });
+  }
 });
 
 test("two processes booking at once never go over capacity", async () => {

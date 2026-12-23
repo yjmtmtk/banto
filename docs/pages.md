@@ -68,7 +68,7 @@ export const PAGES: Pages = {
 
 | Name | What it is |
 |---|---|
-| `state` | `waiting`, `approved`, `declined` or `failed` |
+| `state` | `waiting`, `approved`, `declined`, `withdrawn` (taken back by the one who asked) or `failed` |
 | `title` `from` `reason` `workspace` | The heading, who asked and when, the reason the AI gave, the workspace |
 | `key` | Values the confirmation is about, such as the amount. Show these large |
 | `sections` | `{ title, rows, note }`. Each row is `{ label, before, after }`, where `null` means there is none. When a row has `code`, `before` and `after` put a condition into words and `code` is how the blueprint writes it. Show both |

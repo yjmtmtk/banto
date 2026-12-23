@@ -727,10 +727,11 @@ export class Workspace {
 
   /** The changes shown in a request: only what changed, before and after. */
   private previewOf(tx: Tx): Data[] {
+    const titles = this.titlesOf(tx.entries.map((e) => ({ collection: e.collection, data: e.after ?? e.before ?? {} })));
     return [
       ...tx.notes,
       ...tx.shown,
-      ...tx.entries.map((e) => {
+      ...tx.entries.map((e, i) => {
         const names = [...new Set([...Object.keys(e.before ?? {}), ...Object.keys(e.after ?? {})])];
         const changed = names.filter((n) => canonical(e.before?.[n] ?? null) !== canonical(e.after?.[n] ?? null));
         const pick = (d: Data | null) => (d ? Object.fromEntries(changed.map((n) => [n, d[n] ?? null])) : null);
@@ -738,7 +739,7 @@ export class Workspace {
           collection: e.collection,
           record: e.record,
           kind: !e.before ? "create" : !e.after ? "delete" : "update",
-          title: this.titleOf(e.collection, e.after ?? e.before ?? {}),
+          title: titles[i],
           before: pick(e.before),
           after: pick(e.after),
         };
@@ -772,10 +773,30 @@ export class Workspace {
     for (const c of changes)
       for (const side of [c.before, c.after])
         if (side && typeof c.collection === "string") look(this.blueprint.collections[c.collection]?.fields ?? {}, side as Data);
-    for (const [to, ids] of wanted)
-      for (const row of this.db.all(`SELECT id, data FROM ${table(to)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify([...ids])))
-        names[String(row.id)] = this.titleOf(to, JSON.parse(String(row.data)) as Data) || String(row.id);
+    for (const [to, ids] of wanted) {
+      const rows = this.db.all(`SELECT id, data FROM ${table(to)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify([...ids]));
+      const titles = this.titlesOf(rows.map((row) => ({ collection: to, data: JSON.parse(String(row.data)) as Data })));
+      rows.forEach((row, i) => (names[String(row.id)] = titles[i] || String(row.id)));
+    }
     return names;
+  }
+
+  /** The same for several records. One without a text of its own goes by the first record it refers to, such as the customer of a quote. */
+  private titlesOf(list: { collection: string; data: Data }[]): string[] {
+    const titles = list.map(({ collection, data }) => this.titleOf(collection, data));
+    const wanted = new Map<string, Map<string, number[]>>();
+    list.forEach(({ collection, data }, i) => {
+      if (titles[i]) return;
+      const [name, field] = Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([n, f]) => f.type === "ref" && !f.multiple && data[n]) ?? [];
+      if (field?.type !== "ref" || !this.blueprint.collections[field.to]) return;
+      const of = wanted.get(field.to) ?? new Map<string, number[]>();
+      of.set(String(data[name!]), [...(of.get(String(data[name!])) ?? []), i]);
+      wanted.set(field.to, of);
+    });
+    for (const [to, of] of wanted)
+      for (const row of this.db.all(`SELECT id, data FROM ${table(to)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify([...of.keys()])))
+        for (const i of of.get(String(row.id))!) titles[i] = this.titleOf(to, JSON.parse(String(row.data)) as Data);
+    return titles;
   }
 
   titleOf(collection: string, data: Data): string {
@@ -1368,10 +1389,11 @@ export class Workspace {
     const full = person !== null && this.mayDecide(person, ask);
     if (person && !full) return failTo("notYours", "forbidden", "You cannot decide this request");
     const by = ask.actor.kind === "public" ? ask.actor : (this.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
-    const seen = full || this.runsWorkspace({ ...by, role: ask.actor.role }) ? ask.preview : ask.preview.map((c) => this.previewFor(by, c));
+    const preview = ask.state === "waiting" ? ask.preview.map((c) => this.withLost(c)) : ask.preview;
+    const seen = full || this.runsWorkspace({ ...by, role: ask.actor.role }) ? preview : preview.map((c) => this.previewFor(by, c));
     const bp = this.blueprint;
-    const words = this.wordsFor(ask.preview);
-    const hidden = !full && canonical(seen) !== canonical(ask.preview);
+    const words = this.wordsFor(preview);
+    const hidden = !full && canonical(seen) !== canonical(preview);
     return {
       id: ask.id, state: ask.state, at: ask.at, reason: ask.reason,
       ...(ask.op.startsWith("run.") ? { action: this.opName(ask.op) } : {}),
@@ -1391,6 +1413,13 @@ export class Workspace {
     if (!change.deletedFile) return change;
     const row = this.db.all("SELECT name, size FROM files WHERE id = ?", String(change.deletedFile))[0];
     return { ...change, name: row?.name || change.deletedFile, size: showSize(Number(row?.size ?? 0)) };
+  }
+
+  /** What will be erased for good is looked up when shown too, so that the request does not keep it. */
+  private withLost(change: Data): Data {
+    const [collection = "", record = ""] = typeof change.purged === "string" ? change.purged.split("/") : [];
+    const row = this.blueprint.collections[collection] ? this.raw(collection, record) : null;
+    return row ? { ...change, collection, record, title: this.titlesOf([{ collection, data: row.data }])[0], before: row.data, after: null } : change;
   }
 
   /** The blueprint now and after the change, so that conditions can be put into words with the labels of their fields. */
@@ -1507,6 +1536,18 @@ export class Workspace {
   mayAnswer(id: string, person: Actor): boolean {
     const ask = this.readAsk(id);
     return ask?.state === "waiting" && this.mayDecide(person, ask);
+  }
+
+  /** Whoever asked may take it back. It only stops something, so nobody has to confirm. */
+  withdraw(actor: Actor, id: string, note: string | null): Data {
+    return this.db.tx(() => {
+      const ask = this.readAsk(id);
+      if (!ask || (ask.actor.id !== actor.id && !this.runsWorkspace(actor))) return fail("not_found", `There is no request "${id}"`);
+      if (ask.actor.id !== actor.id) return fail("forbidden", `${ask.actor.name} asked for this`, "Only the one who asked can take it back. The person can decline it on its page.");
+      if (ask.state !== "waiting") return fail("conflict", `This request is already decided (${ask.state})`);
+      this.db.all("UPDATE asks SET state = 'withdrawn', decided_by = ?, decided_at = ?, note = ? WHERE id = ?", actor.id, this.clock().toISOString(), note, id);
+      return { ask: id, state: "withdrawn", message: "Nobody can approve it any more. Nothing changed." };
+    });
   }
 
   decide(actor: Actor, input: Data, proof: Proof = "key"): Data {
@@ -2414,6 +2455,7 @@ export class Workspace {
     const named = this.db.all("SELECT 1 FROM links WHERE file = ?", id).length;
     this.db.all("UPDATE files SET gone = 1, name = '' WHERE id = ?", id);
     tx.subjects.add("files");
+    this.db.scrub?.();
     tx.notes.push({ deletedFile: id, ...(named ? { stillNamed: named } : {}) });
     return { deleted: id, ...(removed ? { removedFrom: removed } : {}), ...(named ? { stillNamed: named } : {}) };
   }
@@ -2453,6 +2495,7 @@ export class Workspace {
         AND NOT EXISTS(SELECT 1 FROM file_uses WHERE file = ?1)`, file!);
     tx.subjects.add(collection);
     tx.notes.push({ purged: `${collection}/${id}` });
+    this.db.scrub?.();
     return { purged: id };
   }
 

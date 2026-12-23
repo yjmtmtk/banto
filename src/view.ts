@@ -136,6 +136,11 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
   const { t } = speak;
   const only = (label: keyof Messages, after: unknown): Row => ({ label: t(label), before: null, after: safe(after) });
   if (c.changes) return blueprint(c.changes as Parameters<typeof blueprint>[0], slip, speak);
+  if (c.purged) {
+    if (!c.collection) return [{ title: t("purged"), rows: [only("content", c.purged)], note: t("purgedNote") }];
+    const { purged: _, ...gone } = c;
+    return section(gone, slip, stamps, speak).map((s) => ({ ...s, title: t("actionOn", { action: t("op_purge"), title: s.title }), note: t("purgedNote") }));
+  }
   if (c.collection) {
     const def = slip.words?.[String(c.collection)];
     const [before, after] = [c.before, c.after] as (Data | null)[];
@@ -146,7 +151,7 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
       (after && f?.type === "datetime" && after[n] === slip.now ? stamps : rows).push(row(n, f, before!, after!, slip, speak));
     }
     const what = t("record", { collection: safe(def?.label ?? c.collection), title: c.title ? quote(c.title, speak) : "" }).trim();
-    return [{ title: t(c.kind as Verb, { what }), rows }];
+    return [{ title: c.kind ? t(c.kind as Verb, { what }) : what, rows }];
   }
   const member = c.member as Data | undefined;
   if (member?.id)
@@ -165,7 +170,6 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
     const { created, updated, misfits, returned } = counts;
     return [{ title: t("imported"), rows: [only("file", file), only("into", slip.words?.[String(collection)]?.label ?? collection), ...count("rowsNew", created), ...count("rowsChanged", updated), ...count("rowsLeft", misfits), ...count("rowsBack", returned)], ...(returned ? {} : { note: t("importedNote") }) }];
   }
-  if (c.purged) return [{ title: t("purged"), rows: [only("content", c.purged)], note: t("purgedNote") }];
   return [{ title: t("content"), rows: [only("content", JSON.stringify(c))] }];
 }
 

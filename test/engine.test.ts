@@ -6,6 +6,8 @@ import { PLUGINS } from "../src/plugins.ts";
 import { PUBLIC } from "../src/workspace.ts";
 import { normalizeDateTime } from "../src/time.ts";
 import type { Data } from "../src/types.ts";
+import { voice } from "../src/messages.ts";
+import { view } from "../src/view.ts";
 import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 const DAY = 86_400_000;
@@ -393,6 +395,39 @@ test("confirmations: banto's everyday work never stops; only what cannot be undo
   assert.ok(t.do(owner, "cancel_booking", { id: c, refund: 6000 }).done, "someone who may approve it is not asked");
   t.do(banto, "delete", { collection: "bookings", id: a });
   assert.ok(t.do(banto, "purge", { collection: "bookings", id: a }).asked);
+});
+
+test("a request taken back cannot be approved, and only the one who asked takes it back", () => {
+  const t = open(preset("booking"));
+  const session = t.do(banto, "create", { collection: "sessions", data: { title: "a", startsAt: "2027-01-30", capacity: 9, price: 6000 } }).record.id;
+  const id = t.do(banto, "book", { session, name: "山田", seats: 1 }).made.booking.id;
+  const ask = t.do(banto, "cancel_booking", { id, refund: 6000 }).asked.id;
+  refuses("not_found", () => t.do(t.member("s", "staff"), "withdraw", { id: ask }));
+  assert.equal(t.do(banto, "withdraw", { id: ask, note: "やめた" }).state, "withdrawn");
+  refuses("conflict", () => t.do(owner, "decide", { id: ask, approve: true }), /withdrawn/);
+  refuses("conflict", () => t.do(banto, "withdraw", { id: ask }));
+  assert.equal(t.workspace.slip(ask, owner).state, "withdrawn");
+});
+
+test("the page shows who is erased for good, without the request keeping it; a record without a text goes by what it refers to", () => {
+  const t = open({ name: "x", collections: {
+    customers: { label: "顧客", fields: { name: { type: "text", label: "名前" }, phone: { type: "text", label: "電話" } } },
+    quotes: { label: "見積書", fields: { customer: { type: "ref", to: "customers", label: "顧客" }, off: { type: "number", label: "値引き" } }, ask: { update: "off > 10" } },
+  } });
+  const a = t.do(banto, "create", { collection: "customers", data: { name: "山田 花子", phone: "090-1" } }).record.id;
+  const q = t.do(banto, "create", { collection: "quotes", data: { customer: a, off: 0 } }).record.id;
+  const held = t.do(banto, "update", { collection: "quotes", id: q, data: { off: 20 } }).asked.id;
+  assert.equal(view(t.workspace.slip(held, owner), voice("ja")).title, "見積書「山田 花子」を変える");
+  t.do(banto, "withdraw", { id: held });
+  t.do(banto, "delete", { collection: "quotes", id: q });
+  t.do(banto, "delete", { collection: "customers", id: a });
+  const ask = t.do(banto, "purge", { collection: "customers", id: a }).asked.id;
+  const shown = view(t.workspace.slip(ask, null), voice("ja"));
+  assert.equal(shown.title, "顧客「山田 花子」：完全に消す");
+  assert.deepEqual(shown.sections[0]!.rows.map((r) => [r.label, r.before]), [["名前", "山田 花子"], ["電話", "090-1"]]);
+  assert.equal(JSON.stringify(t.db.all("SELECT * FROM asks WHERE id = ?", ask)).includes("山田"), false);
+  t.do(owner, "decide", { id: ask, approve: true });
+  assert.equal(JSON.stringify(t.workspace.slip(ask, owner)).includes("山田"), false);
 });
 
 test("people and keys: banto may ask, the owner always approves, and only they see the key", () => {

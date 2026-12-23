@@ -91,13 +91,13 @@ interface Parsed {
 }
 
 /** Flags without a value. Any other --name takes the next word. */
-const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "here", "skip", "clear", "hooks", "leave-changed", "leaveChanged"]);
+const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "here", "skip", "clear", "hooks", "leave-changed", "leaveChanged", "unused", "largest"]);
 
 function parseArgs(argv: string[]): Parsed {
   const out: Parsed = { words: [], flags: {}, pairs: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    const long = /^--([a-zA-Z][\w-]*)(?:=([\s\S]*))?$/.exec(arg);
+    const long = /^--([a-zA-Z][\w-]*)(?::?=([\s\S]*))?$/.exec(arg);
     if (long || arg === "-m" || arg === "-h") {
       const name = arg === "-m" ? "reason" : arg === "-h" ? "help" : long![1]!;
       if (long?.[2] !== undefined) out.flags[name] = long[2];
@@ -119,6 +119,7 @@ function parseJson(value: string, name: string): unknown {
   try {
     return JSON.parse(content(value));
   } catch {
+    if (/^@./.test(value) && !existsSync(value.slice(1))) return fail("not_found", `There is no file ${value.slice(1)}`);
     return fail("invalid", `${name} must be JSON`);
   }
 }
@@ -233,7 +234,10 @@ async function sendFile(request: Request_, path: string, name = basename(path), 
 }
 
 async function api(request: Request_, op: string, input: Data): Promise<Data> {
-  const response = await request(`/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+  // POST /api/files is where a file is sent.
+  const response = op === "files"
+    ? await request(`/api/files?${new URLSearchParams(Object.entries(input).map(([k, v]) => [k, String(v)]))}`)
+    : await request(`/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
   const body = (await response.json()) as Data;
   if (body.error) {
     const e = body.error as { code: "invalid"; message: string; hint?: string; details?: unknown };
@@ -503,15 +507,19 @@ Ctrl+C stops it`);
       const window = workspace.local ? await serve(workspace.local, { port: 8787 }).catch(() => null) : null;
       const until = Date.now() + WAIT;
       let ask: Data;
-      do ask = ((await api(workspace.request, "asks", { id, wait: Math.max(1, Math.min(WAIT_MAX, Math.ceil((until - Date.now()) / 1000))) })) as { asks: Data[] }).asks[0]!;
-      while (ask.state === "waiting" && Date.now() < until);
-      await window?.stop();
+      try {
+        do ask = ((await api(workspace.request, "asks", { id, wait: Math.max(1, Math.min(WAIT_MAX, Math.ceil((until - Date.now()) / 1000))) })) as { asks: Data[] }).asks[0]!;
+        while (ask.state === "waiting" && Date.now() < until);
+      } finally {
+        await window?.stop();
+      }
       process.exitCode = ask.state === "approved" ? 0 : ask.state === "waiting" ? 2 : 1;
       return print({ id, state: ask.state, ...(ask.note ? { note: ask.note } : {}), ...(ask.result ? { result: ask.result } : {}),
         message: ask.state === "approved" ? "It has run. Go on with the work." : ask.state === "waiting" ? "Nobody has decided yet. The link still works. Run it again." : "Nothing changed." });
     }
     if (command === "export") {
       const path = rest[0] ?? "banto-export.json";
+      if (!flags.owner && !process.env.BANTO_KEY) fail("forbidden", "An export holds everything, so it takes the key of the owner", "Add --owner in the folder of the workspace, when the person asked for the export.");
       const { files, lost } = await exportTo(workspace.request, path);
       return print(`Exported to ${path}.${files ? ` It has the content of ${files} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
     }
@@ -531,8 +539,11 @@ Ctrl+C stops it`);
     const out = command === "export-csv" ? flags.out : undefined;
     delete flags.out;
 
-    const sugar = command === "approve" || command === "decline";
-    const name = sugar ? "decide" : command.replace(/-/g, "_");
+    const deciding = flags.owner === true || !!process.env.BANTO_KEY;
+    if (command === "approve" && !deciding) fail("forbidden", "Only a person can approve", "Show them the link of the request, then run banto wait with its id.");
+    const sugar = (command === "approve" || command === "decline") && deciding;
+    // An AI cannot decline for a person. What it asked for itself, it takes back.
+    const name = sugar ? "decide" : command === "decline" ? "withdraw" : command.replace(/-/g, "_");
     const op = STANDARD.find((o) => o.name === name);
     const input: Data = sugar ? { approve: command === "approve" } : {};
     if ((name === "apply" || name === "plan") && rest[0]) input.blueprint = parseJson(`@${rest.shift()}`, "The blueprint");
@@ -547,16 +558,22 @@ Ctrl+C stops it`);
       input[camel] =
         value === true || type === "boolean" ? value === true || value === "true"
         : type === "integer" ? Number(value)
-        : type === "object" || (type === "array" && value.startsWith("[")) ? parseJson(value, key)
+        : type === "object" || (type === "array" && /^[[@]/.test(value)) ? parseJson(value, key)
         : type === "array" ? value.split(",").map((v) => v.trim()) : content(value);
     }
     if (pairs.length) {
       const inData = name === "create" || name === "update";
       const info = inData || !op ? ((await api(workspace.request, "describe", {})) as { collections: Record<string, { fields: Record<string, Field> }>; actions: Record<string, { input?: Record<string, Field> }> }) : null;
       const fields = inData ? info?.collections[String(input.collection)]?.fields : info?.actions[name]?.input;
+      // records:=@file is not a field, unless the collection has one of that name.
+      const many = inData && !fields?.records ? pairs.findIndex(([k]) => k === "records") : -1;
+      if (many >= 0) {
+        const [[k, v]] = pairs.splice(many, 1) as [Parsed["pairs"][number]];
+        input.records = typeof v === "string" ? parseJson(v, k) : v.json;
+      }
       const values = Object.fromEntries(pairs.map(([k, v]) => [k, typeof v === "string" ? coerce(fields?.[k], v) : v.json]));
-      if (inData) input.data = { ...(input.data as Data | undefined), ...values };
-      else Object.assign(input, values);
+      if (inData && pairs.length) input.data = { ...(input.data as Data | undefined), ...values };
+      else if (!inData) Object.assign(input, values);
     }
     let result = await api(workspace.request, name, input);
     // It goes on by itself where the workspace runs all the time. Here it needs this process.
@@ -564,7 +581,7 @@ Ctrl+C stops it`);
       if (result.done && process.stderr.isTTY) process.stderr.write(`\r${String(result.state)} ${String(result.done)} / ${String(result.rows)}   `);
       result = await api(workspace.request, "import_status", { id: result.import, wait: 5 });
     }
-    if (["misfits", "failed", "declined"].includes(String(result.state)) && result.import) process.exitCode = 1;
+    if (["misfits", "failed", "declined", "withdrawn"].includes(String(result.state)) && result.import) process.exitCode = 1;
     if (typeof out === "string" && typeof result.url === "string") {
       const { pathname } = new URL(result.url);
       const response = await workspace.request(pathname);

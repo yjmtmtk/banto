@@ -4,7 +4,7 @@ For: "is everything all right?". Only when they ask.
 
 1. `catch_up`: what others changed, and open notes. Tell the person only what matters to them.
 2. `describe`: `attention` lists settings that may not do what people think.
-3. `asks`: what waits for a person. Old ones they no longer want can be declined by them.
+3. `asks`: what waits for a person. What they no longer want: `withdraw` takes back your own, and they decline the others.
 4. `messages`: what could not be sent to other services. Usually the address or its secret changed.
 5. `prepared`: next versions that nobody released, or that failed at their time.
 6. `files` with `unused: true`: how much space goes by itself, and when. `problem` means the store does not work.
@@ -14,6 +14,6 @@ For: "is everything all right?". Only when they ask.
 
 **When it is slow.** A `where` on a field that is not a reference, `select` or `sort` reads everything. Sort by the usual order, page with `limit`, count with `summarize`, and search with `search`.
 
-**Personal data someone wants gone.** `delete` and then `purge`: the content leaves the journal too. A person confirms.
+**Personal data someone wants gone.** `delete` and then `purge`: the content leaves the journal too. A person confirms, and sees whose record it is. Two places keep a copy for a while: files made by `banto export`, and on Cloudflare the point in time history, which goes back 30 days. Say so if they need it gone everywhere.
 
 **Bringing Banto itself up to date.** On the computer it was set up on, an AI runs `banto upgrade` in the folder of the workspace. From here it cannot be done; say so when they ask for it, with the sentence to give that AI: "Bring Banto up to date".

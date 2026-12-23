@@ -68,7 +68,7 @@ export const PAGES: Pages = {
 
 | 名前 | 中身 |
 |---|---|
-| `state` | `waiting` `approved` `declined` `failed` のどれか |
+| `state` | `waiting` `approved` `declined` `withdrawn`（頼んだ側が取り下げた） `failed` のどれか |
 | `title` `from` `reason` `workspace` | 題名、誰がいつ頼んだか、AI の書いた理由、ワークスペースの名前 |
 | `key` | 金額など、確認の決め手になる値。大きく見せる |
 | `sections` | `{ title, rows, note }`。行は `{ label, before, after }` で、`null` は「ない」。`code` のある行は、条件を言葉に直したもので、`code` が設計図での書き方。両方を見せる |

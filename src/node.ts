@@ -35,9 +35,19 @@ function loadSqlite(): typeof import("node:sqlite") {
 export function openDb(path: string): Db & { close(): void } {
   const { DatabaseSync: Database } = loadSqlite();
   const db: DatabaseSync = new Database(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
+  // secure_delete writes zeros over what is deleted. Without it, the text stays in the file until something else takes the place.
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;");
   const statements = new Map<string, StatementSync>();
   let depth = 0;
+  let erased = false;
+  // What a new database deletes never stays, so it needs no rewriting later.
+  if (!db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get()) db.exec("PRAGMA user_version = 1");
+  const clean = () => {
+    // A database from before 0.4.3 has old text in its free places. Rewriting it once is enough.
+    if (!Number(db.prepare("PRAGMA user_version").get()!.user_version)) db.exec("VACUUM; PRAGMA user_version = 1");
+    // The log next to the file still holds the pages as they were.
+    if (!db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()!.busy) erased = false;
+  };
   return {
     all(sql: string, ...params: SqlValue[]) {
       let statement = statements.get(sql);
@@ -53,17 +63,25 @@ export function openDb(path: string): Db & { close(): void } {
       const name = `t${depth}`;
       db.exec(depth ? `SAVEPOINT ${name}` : "BEGIN IMMEDIATE");
       depth++;
+      let result;
       try {
-        const result = fn();
+        result = fn();
         db.exec(depth > 1 ? `RELEASE ${name}` : "COMMIT");
-        return result;
       } catch (e) {
         db.exec(depth > 1 ? `ROLLBACK TO ${name}; RELEASE ${name}` : "ROLLBACK");
         throw e;
       } finally {
         depth--;
       }
+      if (erased && !depth)
+        try {
+          clean();
+        } catch {
+          // Another process is using it, or the disk is full. The erasing itself is done. The next change tries again.
+        }
+      return result;
     },
+    scrub: () => void (erased = true),
     close: () => db.close(),
   };
 }

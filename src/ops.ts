@@ -169,9 +169,13 @@ export const STANDARD: Op[] = [
     { collection, id, version, ids: { type: "array", items: { type: "string" }, description: "Ids of several records" } }, ["collection"],
     verb("delete"), (workspace, actor, input, options) => workspace.delete(actor, input, options), { args: ["collection", "id"] }),
 
-  op("asks", "See requests", "Returns the requests waiting for a person, and how they ended. state is waiting, approved, declined, failed or all. With id and wait, waits for the person and returns as soon as they decide.", "read",
+  op("asks", "See requests", "Returns the requests waiting for a person, and how they ended. state is waiting, approved, declined, withdrawn, failed or all. With id and wait, waits for the person and returns as soon as they decide.", "read",
     { id: text("id of the request"), state: text("State. waiting unless set"), wait: number(`Seconds to wait for the request in id. ${WAIT_MAX} at most`) }, [], () => true,
     (workspace, actor, input) => workspace.asks(actor, input), { args: ["id"] }),
+
+  op("withdraw", "Take a request back", "Takes back a request you made that still waits for a person, so that nobody can approve it any more. Use it when they no longer want it, or when you ask again in another way.", "write",
+    { id: text("id of the request"), note: text("Why") }, ["id"], (_, actor) => actor.kind !== "public",
+    (workspace, actor, input, options) => (options.preview ? { preview: true } : workspace.withdraw(actor, String(input.id), (input.note as string | undefined) ?? options.reason ?? null)), { args: ["id"] }),
 
   op("decide", "Decide a request", "Approves or declines a request. Only a person can.", "read",
     { id: text("id of the request"), approve: flag("true approves, false declines"), note: text("A note") }, ["id", "approve"],
@@ -375,7 +379,8 @@ const TYPES: Record<string, (v: unknown) => boolean> = {
 export function linked(result: Data, base: string): Data {
   const asked = result.asked as Data | undefined;
   if (asked) return { ...result, asked: { ...asked, url: `${base}/ask/${String(asked.id)}` } };
-  if (typeof result.path === "string") {
+  // Only a path of ours. blueprint answers with a path too, such as roles.
+  if (typeof result.path === "string" && result.path.startsWith("/")) {
     const { path, ...rest } = result;
     return { ...rest, url: base + path };
   }

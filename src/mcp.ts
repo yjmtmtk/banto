@@ -87,6 +87,7 @@ async function settled(workspace: Workspace, person: Actor, state: ReturnType<ty
   const [ask] = asks;
   if (ask!.state === "approved") return { ...((await finished(workspace, agent, ask!.result, WAIT_MAX / 2)) as Data), confirmed: "The person approved it, and it ran." };
   if (ask!.state === "declined") return { declined: id, message: "The person declined. Nothing changed.", ...(ask!.note ? { note: ask!.note } : {}) };
+  if (ask!.state === "withdrawn") return { withdrawn: id, message: "The request was taken back. Nothing changed." };
   if (ask!.state === "failed") return ask!.result as Data;
   return { asked: { id }, message: "Nothing has changed yet. The person has not answered. Show them asked.url to decide." };
 }
@@ -109,7 +110,7 @@ function instructions(workspace: Workspace, actor: Actor): string {
     "- Do what was asked, and stop there. No closing offers, tips or suggestions for the workspace. Bring something up unasked only when staying silent would do real harm: lost data, wrong money, a broken promise, or private things seen by others.",
     "- If an answer has asked, nothing has run yet. Show asked.url to the person, unchanged, as the link where they decide. Do not open it yourself, and do not repeat the call.",
     "- Sometimes the app asks the person directly, and you only get the outcome: confirmed means it ran, declined means they said no. Never try another way around a no.",
-    "- After showing the link, do not wait to be told. Call asks right away with id and wait: 45. It returns as soon as they decide: say how it went and go on with the work. While it stays waiting, call it up to 2 more times. Then say it is still waiting and stop. The link keeps working.",
+    "- After showing the link, do not wait to be told. Call asks right away with id and wait: 45. It returns as soon as they decide: say how it went and go on with the work. While it stays waiting, call it up to 2 more times. Then say it is still waiting and stop. The link keeps working. If they no longer want it, call withdraw.",
     "- When someone says “always check this with me” or “stop asking about that”, add or remove ask in the blueprint: on the action (such as a refund), or on the collection for creating, changing or deleting records as such. Do not use ask on a role, which does not apply to banto. After adding one, check with preview: true that it really stops there before you say it is done.",
     "- If describe returns attention, the workspace may not work the way its people think. If that bears on what they ask for, say so in one sentence before you go on. Otherwise keep it until they ask how the workspace is doing.",
     "- refused means a rule of the workspace says no. Do not change values to get past it. Tell the person why.",
