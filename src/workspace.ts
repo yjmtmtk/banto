@@ -36,7 +36,7 @@ import { newId, newSecret, sha256 } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
-import type { Device } from "./push.ts";
+import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
 import { type Blobs, type Content, OWN } from "./store.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
@@ -281,14 +281,6 @@ const FIRST_LOOK_MS = 3 * 86_400_000;
 /** Lines and notes in one catch-up. It has to stay short, because it uses up the AI's context. */
 const NEWS_MAX = 15;
 const NOTE_MAX = 600;
-/** A notice: its length, the lines of a list in it, and how many ring one person's phone in an hour. */
-const NOTICE_MAX = 10_000;
-const LINES_MAX = 50;
-const NOTICES_AN_HOUR = 30;
-/** Marks the notice that sums up those held back. No action can have this name. */
-const SUM = "+held:";
-/** The same for the one about requests that wait for this person. */
-const ASKS = "+asks:";
 /** Visitors send small files unless the role says otherwise, and what no record uses may not pile up. */
 const PUBLIC_FILE = 20 * 1024 * 1024;
 const PUBLIC_UNUSED = 1024 ** 3;
@@ -568,6 +560,19 @@ export class Workspace {
     holds: (...given) => on.holds(...given),
     over: (...given) => on.over(...given),
   }) satisfies Reader)(this));
+  readonly phones = new Phones(((on: Workspace) => ({
+    get db() { return on.db; },
+    get name() { return on.blueprint.name; },
+    get base() { return on.base; },
+    time: () => on.time(),
+    member: (id) => on.member(id),
+    speaks: (member) => on.speaks(member),
+    mayDecide: (person, ask) => on.mayDecide(person, ask),
+    opName: (op) => on.opName(op),
+    tell: (about, text) => void on.tell(about, text),
+    settled: (about) => void on.settled(about),
+    settleMessage: (id, attempts, error) => void on.settleMessage(id, attempts, error),
+  }) satisfies Home)(this));
 
   /** When the clocks of a zone change, for the expressions. Governments change their minds, so it is made anew every year. */
   private keepOffsets(zone: string) {
@@ -860,7 +865,7 @@ export class Workspace {
           tx.reason, JSON.stringify(tx.asks), JSON.stringify(changes), JSON.stringify(basis),
         );
         this.enqueue({ ...tx, events: [{ event: "ask.create" }] }, { id, url: `${this.base}/ask/${id}`, title: this.opName(op), reason: tx.reason });
-        this.ringFor({ actor, op, subject: [...tx.subjects] }, tx.now);
+        this.phones.ringFor({ actor, op, subject: [...tx.subjects] }, tx.now);
         const response = {
           asked: { id, why: tx.asks },
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
@@ -1502,8 +1507,8 @@ export class Workspace {
     return Array.from({ length: count }, (_, i) => ({ date: new Date(a + i * DAY).toISOString().slice(0, 10), number: i + 1 }));
   }
 
-  /** In the order asked for, then the oldest first. */
-  private orderBy(sort: string | undefined, s: Scope): string {
+  /** In the order asked for, or the usual one of the collection, then the oldest first. */
+  private orderBy(collection: string, s: Scope, sort = this.collection(collection).sort): string {
     return [...sorted(sort).map((k) => `${compile(k.replace(/^-/, ""), s)}${k.startsWith("-") ? " DESC" : ""}`), "r.created_at", "r.id"].join(", ");
   }
 
@@ -1527,8 +1532,9 @@ export class Workspace {
     if (step.create) {
       if (step.unless) {
         const params = new Params();
-        const where = compile(step.unless, make(extra, step.create)(params));
-        const there = this.query(`SELECT r.id FROM ${table(step.create)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY r.created_at, r.id LIMIT 1`, params)[0];
+        const s = make(extra, step.create)(params);
+        const where = compile(step.unless, s);
+        const there = this.query(`SELECT r.id FROM ${table(step.create)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${this.orderBy(step.create, s)} LIMIT 1`, params)[0];
         if (there) return void (step.as && name(step.as, step.create, String(there.id)));
       }
       const fields = this.collection(step.create).fields;
@@ -1542,7 +1548,7 @@ export class Workspace {
       const params = new Params();
       const s = make(extra, step.find)(params);
       const where = compile(step.where!, { ...s, few: this.few });
-      const order = this.orderBy(this.collection(step.find).sort, s);
+      const order = this.orderBy(step.find, s);
       const there = this.query(`SELECT r.id FROM ${table(step.find)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${order} LIMIT 1`, params)[0];
       if (!there && step.message) fail("refused", step.message, `No record in ${step.find} where ${step.where}`);
       return name(step.as!, step.find, there ? String(there.id) : null);
@@ -1580,7 +1586,7 @@ export class Workspace {
       const params = new Params();
       const s = make(extra, from)(params);
       const shown = isExpression(line) ? compile(line.slice(1), s) : params.add(line);
-      const order = this.orderBy(sort, s);
+      const order = this.orderBy(from, s, sort);
       const rows = this.query(`SELECT r.id AS id, ${shown} AS line, count(*) OVER () AS n FROM ${table(from)} r WHERE r.deleted_at IS NULL AND (${compile(where, { ...s, few: this.few })}) ORDER BY ${order} LIMIT ${LINES_MAX}`, params);
       // Nothing on the list is nothing to tell.
       if (!rows.length) return;
@@ -1592,87 +1598,10 @@ export class Workspace {
     const people = this.db.all("SELECT id FROM members WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) ORDER BY created_at LIMIT 100", to!);
     const body = [text, lines.join("\n")].filter(Boolean).join("\n").slice(0, NOTICE_MAX);
     for (const { id } of people) {
-      const state = this.leave({ member: String(id), title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records });
+      const state = this.phones.leave({ member: String(id), title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records });
       tx.told.push({ member: id, title, ...(body ? { text: body } : {}), ...(step.hidden ? { hidden: true } : {}), state: state ?? "told before, so not again", sent: state !== null });
     }
   }
-
-  private leave(n: { member: string; title: string; text: string; hidden: boolean; once: string | null; records: string[] }): string | null {
-    const now = this.clock();
-    const at = now.toISOString();
-    const recent = Number(this.db.all("SELECT count(*) n FROM notices WHERE member = ? AND at > ?", n.member, new Date(now.getTime() - 3_600_000).toISOString())[0]!.n);
-    const id = newSecret("ntc");
-    if (!this.db.all("INSERT OR IGNORE INTO notices(id,at,member,title,text,hidden,once,records,state) VALUES(?,?,?,?,?,?,?,?,'waiting') RETURNING id", id, at, n.member, n.title, n.text, n.hidden ? 1 : 0, n.once, n.records.length ? JSON.stringify(n.records) : null).length) return null;
-    // A mistake in a condition should not ring a phone all night.
-    if (recent >= NOTICES_AN_HOUR) {
-      this.db.all("UPDATE notices SET state = 'held' WHERE id = ?", id);
-      this.tell(`held_${n.member}`, `More than ${NOTICES_AN_HOUR} notices for ${n.member} came within an hour, so the rest go to the phone as one, with their titles. messages has them. Check the action that sends them.`);
-      this.together(SUM, n.member, 60_000, 3_600_000);
-      return "held";
-    }
-    return this.dispatch(id, n.member);
-  }
-
-  /** One notice for several things. It waits a little, so that it can count what is still coming, and leaves time since the last one. Its title is empty until it goes out. */
-  private together(kind: string, member: string, wait: number, apart: number, since = this.clock()) {
-    if (!this.db.all("SELECT 1 FROM devices WHERE member = ? LIMIT 1", member).length) return;
-    const now = this.clock();
-    const last = this.db.all("SELECT title, at FROM notices WHERE member = ? AND at > ? AND substr(once, 1, ?) = ? ORDER BY at DESC LIMIT 1", member, new Date(now.getTime() - 2 * DAY).toISOString(), kind.length, kind)[0];
-    if (last?.title === "") return;
-    const id = newSecret("ntc");
-    this.db.all("INSERT INTO notices(id,at,member,title,text,hidden,once,state) VALUES(?,?,?,'','',0,?,'waiting')", id, since.toISOString(), member, `${kind}${id}`);
-    this.dispatch(id, member, new Date(Math.max(now.getTime() + wait, last ? Date.parse(String(last.at)) + apart : 0)));
-  }
-
-  /** A request made in a conversation of the person is in front of them already. One made by a job, a visitor or somebody else is not. */
-  private ringFor(ask: Pick<AskRow, "actor" | "op" | "subject">, at: Date) {
-    for (const { member } of this.db.all("SELECT DISTINCT member FROM devices")) {
-      const person = this.member(String(member));
-      if (person && this.unheard(person, ask)) this.together(ASKS, person.id, 10_000, 600_000, at);
-    }
-  }
-
-  private unheard = (person: Actor, ask: Pick<AskRow, "actor" | "op" | "subject">) =>
-    ask.actor.id !== person.id && ask.actor.role !== "banto" && this.mayDecide(person, ask as AskRow);
-
-  /** The requests that still wait for them since the notice was planned. With none left there is nothing to tell. */
-  private asking(id: string, person: Actor, since: string) {
-    const { t, all } = voice(this.speaks(person.id));
-    const open = this.db.all("SELECT id, actor, op, subject FROM asks WHERE state = 'waiting' AND at >= ? ORDER BY id DESC LIMIT 100", since)
-      .map((r) => ({ id: String(r.id), op: String(r.op), actor: JSON.parse(String(r.actor)) as Actor, subject: JSON.parse(String(r.subject)) as string[] }))
-      .filter((a) => this.unheard(person, a));
-    if (!open.length) return this.db.all("DELETE FROM notices WHERE id = ?", id);
-    const what = (a: (typeof open)[number]) => (a.op.startsWith("run.") ? this.opName(a.op) : (all[`op_${a.op}` as keyof Messages] ?? a.op));
-    const from = (a: (typeof open)[number]) => (a.actor.kind === "person" || a.actor.kind === "agent" ? a.actor.name : "");
-    const lines = open.slice(0, LINES_MAX).map((a) => [what(a), from(a)].filter(Boolean).join(" / "));
-    const title = open.length === 1 ? t("noticeAsk", { what: what(open[0]!) }) : t("noticeAsks", { n: open.length });
-    this.db.all("UPDATE notices SET title = ?, text = ?, records = ?, at = ? WHERE id = ?", title, open.length === 1 ? from(open[0]!) : lines.join("\n"), JSON.stringify(open.slice(0, LINES_MAX).map((a) => a.id)), this.clock().toISOString(), id);
-  }
-
-  /** Counts what was held back, when the notice about it goes out. */
-  private counted(id: string, member: string) {
-    const now = this.clock();
-    const held = this.db.all("UPDATE notices SET state = 'summed' WHERE member = ? AND at > ? AND state = 'held' AND title IS NOT NULL RETURNING title, hidden, records", member, new Date(now.getTime() - DAY).toISOString());
-    const lines = held.slice(0, LINES_MAX).map((r) => String(r.title));
-    if (held.length > lines.length) lines.push(`+ ${held.length - lines.length}`);
-    // It shows what they show, so it hides what they hide, and goes when their records are purged.
-    const records = held.flatMap((r) => (r.records ? (JSON.parse(String(r.records)) as string[]) : []));
-    this.db.all("UPDATE notices SET title = ?, text = ?, hidden = ?, records = ?, at = ? WHERE id = ?", voice(this.speaks(member)).t("noticeMore", { n: held.length }), lines.join("\n").slice(0, NOTICE_MAX), held.some((r) => r.hidden === 1) ? 1 : 0, JSON.stringify(records), now.toISOString(), id);
-  }
-
-  /** Queues a notice for each device of a member. */
-  private dispatch(id: string, member: string, when = this.clock()): string {
-    const at = this.clock().toISOString();
-    const devices = this.db.all("SELECT id FROM devices WHERE member = ?", member);
-    for (const d of devices)
-      this.db.all("INSERT INTO outbox(id,at,hook,url,body,next_at,state) VALUES(?,?,'',?,?,?,'waiting')", newId("msg", this.clock().getTime()), at, `push:${String(d.id)}`, JSON.stringify({ notice: id }), when.toISOString());
-    const state = devices.length ? "waiting" : "nobody";
-    this.db.all("UPDATE notices SET state = ? WHERE id = ?", state, id);
-    if (!devices.length) this.tell(`phone_${member}`, this.noPhone(member));
-    return state;
-  }
-
-  private noPhone = (member: string) => `Notices for ${member} reach no phone. They can open ${this.base}/notify on it and turn them on.`;
 
   // ---- Checks before the commit ----
 
@@ -1954,7 +1883,7 @@ export class Workspace {
    * Whether this person may approve it. An AI never can, whatever its role.
    * Nobody approves their own request, except one their own AI made for them.
    */
-  private mayDecide(actor: Actor, ask: AskRow): boolean {
+  private mayDecide(actor: Actor, ask: Pick<AskRow, "actor" | "op" | "subject">): boolean {
     if (actor.role !== "owner" && ask.actor.id === actor.id && ask.actor.kind === "person") return false;
     // Whoever decides these could give themselves or others any right.
     if (OWNER_ONLY.has(ask.op)) return actor.role === "owner" && actor.kind === "person";
@@ -3550,102 +3479,7 @@ export class Workspace {
     return row && actor ? { publicKey: String(row.public_key), actor } : null;
   }
 
-  // ---- Phones that take notices ----
-
-  /** The key for push services. Given one, keeps it unless there is one already. */
-  pushKey(made?: string): string | null {
-    if (made) this.db.all("INSERT OR IGNORE INTO meta(key,value) VALUES('push_key',?)", made);
-    return (this.db.all("SELECT value FROM meta WHERE key = 'push_key'")[0]?.value as string | undefined) ?? null;
-  }
-
-  /** The person proved it is them on this device. secret is known to the device alone, and shows it its own notices. */
-  addDevice(person: Actor, passkey: string, label: string, to: Omit<Device, "id">): string {
-    const secret = newSecret("dev");
-    this.db.tx(() => {
-      this.db.all("DELETE FROM devices WHERE endpoint = ?", to.endpoint);
-      this.db.all("INSERT INTO devices(id,member,passkey,label,at,endpoint,p256dh,auth) VALUES(?,?,?,?,?,?,?,?)", sha256(secret), person.id, passkey, label.slice(0, 80), this.clock().toISOString(), to.endpoint, to.p256dh, to.auth);
-      this.settled(`phone_${person.id}`);
-    });
-    return secret;
-  }
-
-  /** Whose device it is, while they are a member. */
-  device(secret: string): { id: string; member: Actor } | null {
-    const row = this.db.all("SELECT id, member FROM devices WHERE id = ?", sha256(secret))[0];
-    const member = row ? this.member(String(row.member)) : null;
-    return row && member ? { id: String(row.id), member } : null;
-  }
-
-  /** The browser may change where it takes messages. */
-  moveDevice(id: string, to: Omit<Device, "id">) {
-    this.db.tx(() => {
-      this.db.all("DELETE FROM devices WHERE endpoint = ? AND id != ?", to.endpoint, id);
-      this.db.all("UPDATE devices SET endpoint = ?, p256dh = ?, auth = ? WHERE id = ?", to.endpoint, to.p256dh, to.auth, id);
-    });
-  }
-  dropDevice(id: string) {
-    this.db.all("DELETE FROM devices WHERE id = ?", id);
-  }
-
-  /** The first notice, so that the person sees at once that it works. */
-  greet(member: string, title: string) {
-    this.db.tx(() => this.leave({ member, title, text: "", hidden: false, once: null, records: [] }));
-  }
-
-  /** about: it tells of several others, and asks are the requests it names. */
-  notice(id: string): { member: string; title: string; text: string; at: string; hidden: boolean; about?: "asks" | "held"; asks: string[] } | null {
-    const r = this.db.all("SELECT * FROM notices WHERE id = ? AND title IS NOT NULL", id)[0];
-    return r ? { member: String(r.member), title: String(r.title), text: String(r.text), at: String(r.at), hidden: r.hidden === 1,
-      ...(String(r.once ?? "").startsWith(ASKS) ? { about: "asks" as const } : String(r.once ?? "").startsWith(SUM) ? { about: "held" as const } : {}),
-      asks: String(r.once ?? "").startsWith(ASKS) && r.records ? JSON.parse(String(r.records)) as string[] : [] } : null;
-  }
-
-  /** What to send where, for a queued notice. null when the device, the member or the text is gone meanwhile. */
-  toDevice(message: { url: string; body: string }): { device: Device; message: string } | null {
-    const id = String((JSON.parse(message.body) as Data).notice);
-    const row = this.db.all("SELECT * FROM devices WHERE id = ?", message.url.slice(5))[0];
-    let notice = this.notice(id);
-    if (notice?.title === "" && notice.about) {
-      const { member, at, about } = notice;
-      const person = this.member(member);
-      if (person) this.db.tx(() => void (about === "asks" ? this.asking(id, person, at) : this.counted(id, member)));
-      notice = this.notice(id);
-    }
-    if (!row || !notice || row.member !== notice.member || !this.member(notice.member)) return null;
-    const title = notice.hidden ? voice(this.speaks(notice.member)).t("noticeHidden", { workspace: this.blueprint.name }) : notice.title;
-    // The whole message must stay under 4 KB. The page shows the rest.
-    const body = notice.hidden ? "" : notice.text.length > 700 ? `${notice.text.slice(0, 700)}…` : notice.text;
-    return {
-      device: { id: String(row.id), endpoint: String(row.endpoint), p256dh: String(row.p256dh), auth: String(row.auth) },
-      // Safari shows this form without a script. The script for other browsers reads it too.
-      message: JSON.stringify({ web_push: 8030, notification: { title, body, tag: id, navigate: `${this.base}${notice.asks.length === 1 ? `/ask/${notice.asks[0]}` : `/notify?id=${id}`}` } }),
-    };
-  }
-
-  /** There is nothing left to say, such as after a purge. The device stays. */
-  dropMessage(id: string) {
-    this.db.all("DELETE FROM outbox WHERE id = ?", id);
-  }
-
-  /** gone: the device takes nothing any more, because the person turned notices off there or it was stopped here. */
-  settleNotice(message: { id: string; url: string; body: string; attempts: number }, error: string | null, gone = false) {
-    this.db.tx(() => {
-      const idOf = (body: unknown) => String((JSON.parse(String(body)) as Data).notice);
-      let over = [idOf(message.body)];
-      if (gone) {
-        over = this.db.all("DELETE FROM outbox WHERE url = ? AND state = 'waiting' RETURNING body", message.url).map((r) => idOf(r.body));
-        const lost = this.db.all("DELETE FROM devices WHERE id = ? RETURNING member, label", message.url.slice(5))[0];
-        if (lost) this.tell(`phone_${String(lost.member)}`, `The ${String(lost.label)} of ${String(lost.member)} takes no notices any more. ${this.db.all("SELECT 1 FROM devices WHERE member = ?", lost.member!).length ? "Another of theirs still does." : `They can open ${this.base}/notify on it to turn them on again. messages has what did not arrive.`}`);
-      } else this.settleMessage(message.id, message.attempts, error);
-      if (error === null) return void this.db.all("UPDATE notices SET state = 'sent' WHERE id = ?", over[0]!);
-      for (const id of over) {
-        // Another device of theirs may still get it.
-        if (this.db.all("SELECT 1 FROM outbox WHERE state = 'waiting' AND body = ? LIMIT 1", JSON.stringify({ notice: id })).length) continue;
-        const failed = this.db.all("UPDATE notices SET state = 'failed' WHERE id = ? AND state = 'waiting' RETURNING member", id)[0];
-        if (failed && !gone) this.tell(`notice_${String(failed.member)}`, `A notice for ${String(failed.member)} did not reach their phone (${error}). messages has it, and retry sends it again.`);
-      }
-    });
-  }
+  // ---- Devices, keys and where it is ----
 
   passkeysOf(member: string, site: string): number {
     return Number(this.db.all("SELECT count(*) n FROM passkeys WHERE member = ? AND site = ?", member, site)[0]!.n);
@@ -3866,7 +3700,7 @@ export class Workspace {
     const told = [...new Set(Object.values(bp.actions ?? {}).flatMap((a) => a.steps.flatMap((s) => (s.tell && !isExpression(s.tell) ? [s.tell] : []))))];
     const silent = told.flatMap((to) => {
       const people = this.db.all("SELECT id, EXISTS (SELECT 1 FROM devices WHERE member = m.id) AS phone FROM members m WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) LIMIT 20", to);
-      return !people.length ? [`tell names "${to}", but no person has this id or role`] : people.filter((p) => !p.phone).map((p) => this.noPhone(String(p.id)));
+      return !people.length ? [`tell names "${to}", but no person has this id or role`] : people.filter((p) => !p.phone).map((p) => this.phones.noPhone(String(p.id)));
     });
     return [...askNotes(bp), ...unset, ...new Set(silent), ...active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
   }
@@ -4088,9 +3922,9 @@ export class Workspace {
     if (told) {
       const state = this.db.tx(() => {
         this.db.all("DELETE FROM outbox WHERE state != 'sent' AND body = ?", JSON.stringify({ notice: id }));
-        return this.dispatch(id, String(told.member));
+        return this.phones.dispatch(id, String(told.member));
       });
-      return { id, state, message: state === "nobody" ? this.noPhone(String(told.member)) : "It goes out again now." };
+      return { id, state, message: state === "nobody" ? this.phones.noPhone(String(told.member)) : "It goes out again now." };
     }
     const notice = this.db.all("UPDATE inbox SET state = 'waiting', attempts = 0, next_at = ? WHERE id = ? AND body IS NOT NULL RETURNING id", now, id)[0];
     const job = notice ? undefined : this.blueprint.jobs?.[id];

@@ -104,7 +104,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 | Create | `{ "create": "orders", "as": "order", "set": {…} }` (later steps can use `order.id`) |
 | Change other records | `{ "update": "tasks", "where": "project == target.id", "set": {…} }` |
 | Delete | `{ "delete": true }` or `{ "delete": "moves", "where": "order == target.id" }` |
-| Create unless it is there | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }` creates nothing when one matches, and `customer` is the one that was there |
+| Create unless it is there | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }` creates nothing when one matches, and `customer` is the one that was there, or the first in the order of the collection's `sort` |
 | Look up | `{ "find": "repairs", "where": "code == input.code", "as": "repair", "message": "No repair with this number" }` takes the first that matches, in the order of the collection's `sort`, or else the oldest. With `"sort": "-since"` on a price list, that is the newest price. Without `message` it goes on, and `repair.id` is empty |
 | Only sometimes | Add `"if": "input.total > 10000"`. What a step left out would have named with `as` is empty for the later ones, so `order.id != null` tells whether it ran |
 | Tell a person | `{ "tell": "owner", "title": "='Rent late: ' & target.tenant.name", "once": "=target.id" }` sends a notice to their phone. See "Telling a person" |
@@ -205,7 +205,7 @@ When someone says "let me know when …", a `tell` step sends a notice to the ph
 
 - `tell` is the id of a member, a role (everyone who has it), or an expression that gives an id, such as `=staff.account`. Telling anyone but the owner asks a person once, when the blueprint changes, because the notice may show them what they cannot read.
 - **`once`** tells the same person only once for the same value, however often the job runs. For something that comes back, put the period in: `"=target.id & month(today())"`. A condition that compares with `before` tells only when a line is crossed.
-- `list` puts one line for each record into the notice, up to 50. With nothing on the list, no notice goes out.
+- `list` puts one line for each record into the notice, up to 50, in the order of its own `sort` or that of the collection. With nothing on the list, no notice goes out.
 - `"hidden": true` keeps the words off the lock screen. The phone then only says that there is a notice, and shows it after checking that it is them. Use it for health, money and the like.
 - A notice is part of the change: when that is refused or only tried, nobody is told. An undo cannot take back what the phone already showed.
 - **On the phone, once:** the person opens `/notify` of the workspace and turns notices on. `messages` has the link in `phones.turnOn`. An iPhone or iPad needs iOS 16.4 and the page on the home screen; the page shows how. The phone must be able to open the workspace, so one that runs only on a computer can tell only that computer.

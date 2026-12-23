@@ -161,7 +161,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   async function notify() {
     const input = (await read()) as Data;
     const site = { workspace: workspace.blueprint.name, registered: workspace.hasPasskeys(url.hostname) };
-    const device = typeof input.device === "string" ? workspace.device(input.device) : null;
+    const device = typeof input.device === "string" ? workspace.phones.device(input.device) : null;
     const to = (): Omit<Device, "id"> => {
       const s = (input.subscription ?? {}) as { endpoint?: unknown; keys?: Data };
       const [p256dh, auth] = [String(s.keys?.p256dh ?? ""), String(s.keys?.auth ?? "")];
@@ -171,23 +171,23 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     if (typeof input.id === "string") {
       const purpose = `notice:${input.id.slice(0, 80)}`;
       const reader = input.passkey ? proven(workspace, url, purpose, input.passkey) : (device?.member ?? null);
-      const notice = workspace.notice(input.id);
+      const notice = workspace.phones.notice(input.id);
       if (!reader || (notice?.hidden && !input.passkey)) return { ...site, challenge: challenge(workspace, purpose) };
       if (!notice || notice.member !== reader.id) return failTo("noticeGone", "not_found", "There is no such notice for this person");
       return { ...site, notice: { title: notice.title, text: notice.text, time: moment(notice.at, workspace.blueprint.timezone ?? "UTC", speak), ...(notice.asks.length ? { asks: notice.asks } : {}) } };
     }
     if (device && input.off === true) {
-      workspace.dropDevice(device.id);
+      workspace.phones.dropDevice(device.id);
       return { ...site, on: false };
     }
-    if (device && input.subscription) workspace.moveDevice(device.id, to());
+    if (device && input.subscription) workspace.phones.moveDevice(device.id, to());
     if (device) return { ...site, on: true };
     if (input.subscription && input.passkey) {
       const place = to();
       const person = proven(workspace, url, "notify", input.passkey);
       workspace.speaks(person.id, accept);
-      const secret = workspace.addDevice(person, String((input.passkey as Data).id), deviceName(request.headers.get("User-Agent") ?? "", false), place);
-      workspace.greet(person.id, speak.t("noticeFirst"));
+      const secret = workspace.phones.addDevice(person, String((input.passkey as Data).id), deviceName(request.headers.get("User-Agent") ?? "", false), place);
+      workspace.phones.greet(person.id, speak.t("noticeFirst"));
       return { ...site, on: true, device: secret };
     }
     return { ...site, on: false, key: (await pushKey(workspace)).publicKey, challenge: challenge(workspace, "notify") };

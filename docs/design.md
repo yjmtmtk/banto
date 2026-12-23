@@ -35,6 +35,8 @@ Values never go into the SQL text. A condition that cannot be computed counts as
 
 Seats left is a sum over bookings, and the rule says `left >= 0` on the session. Writing a booking also checks the session that sums it up, so capacity holds however the booking came in. The states in between do not matter, so an action that breaks a rule for a moment, like moving someone to another session, can still be written.
 
+For the same reason a change is one per record: from what it was before all of it to what it is after. Steps, `when`, imports and jobs may write a record several times on the way. Preview, journal, undo, hooks and requests are all told from that one list, so they cannot disagree. What must wait for the end, such as a notice to a phone, waits in one place.
+
 ### 4. A request is something that ran and was rolled back
 
 An operation that needs a person really runs inside a transaction. We record what changed, then roll it back. The person sees what happens, not a guess.
@@ -172,7 +174,8 @@ HTTP    MCP    CLI
         ops.ts        the table of operations; every entrance goes through it
           │
         workspace.ts       permissions, transactions, rules, requests, journal
-          │
+          │                overlap.ts  taking the same time
+          │                phones.ts   notices on the phone
    expr.ts → SQL      expressions
           │
    SQLite (node:sqlite, or a Durable Object on Cloudflare)

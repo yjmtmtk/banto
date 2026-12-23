@@ -181,3 +181,15 @@ test("every argument is held against its whole shape", () => {
   for (const [op, input] of [["files", { limit: 0 }], ["files", { limit: -1 }], ["summarize", { collection: "notes", measures: {} }], ["summarize", { collection: "notes", measures: { a: 1 } }], ["find", { collection: "notes", as: {} }],
     ["plan", { patch: {}, rename: { "notes.text": {} } }], ["plan", { patch: { collections: { notes: 1.5 } } }], ["plan", { patch: { collections: { notes: { fields: "x" } } } }]] as [string, Data][]) refuses("invalid", () => s.do(owner, op, input));
 });
+
+test("whatever picks one record or lists several goes by the usual order of the collection", () => {
+  const s = open({ name: "x", collections: { p: { sort: "-since", fields: { since: { type: "date" }, kind: { type: "text" } } }, log: { fields: { line: { type: "text" } } } }, actions: {
+    look: { steps: [{ find: "p", where: "kind == 'a'", as: "x" }], answer: { since: "=x.since" } },
+    make: { steps: [{ create: "p", as: "x", unless: "kind == 'a'", set: { kind: "a" } }], answer: { since: "=x.since" } },
+    list: { steps: [{ tell: "owner", title: "Days", list: { from: "p", where: "kind == 'a'", line: "=since" } }] },
+  } });
+  for (const since of ["2027-01-02", "2027-01-03", "2027-01-01"]) s.do(owner, "create", { collection: "p", data: { since, kind: "a" } });
+  assert.equal(s.do(owner, "look").answer.since, "2027-01-03");
+  assert.equal(s.do(owner, "make").answer.since, "2027-01-03");
+  assert.equal(s.do(owner, "list", { preview: true }).notices[0].text, "2027-01-03\n2027-01-02\n2027-01-01");
+});

@@ -259,10 +259,10 @@ export async function work(backend: Backend, secrets: Record<string, string | un
       const notice = message.url.startsWith("push:");
       try {
         if (notice) {
-          const to = workspace.toDevice(message);
-          if (!to) return workspace.dropMessage(message.id);
+          const to = workspace.phones.toDevice(message);
+          if (!to) return workspace.phones.dropMessage(message.id);
           ({ error, gone = false } = await push(workspace, to.device, to.message, send));
-          return workspace.settleNotice(message, error, gone);
+          return workspace.phones.settleNotice(message, error, gone);
         }
         const url = message.url.startsWith("$") ? secrets[message.url.slice(1)] : message.url;
         if (!url) throw new Unsent(`The environment variable ${message.url.slice(1)} is not set`);
@@ -281,7 +281,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
         // The text of other errors can hold the address, and with it a secret.
         error = e instanceof Unsent ? e.message : e instanceof Error && e.name === "TimeoutError" ? "No answer within 10 seconds" : "Could not connect";
       }
-      if (notice) workspace.settleNotice(message, error, gone);
+      if (notice) workspace.phones.settleNotice(message, error, gone);
       else workspace.settleMessage(message.id, message.attempts, error);
     }),
   );

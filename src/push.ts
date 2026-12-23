@@ -55,10 +55,10 @@ const SIGN = { name: "ECDSA", namedCurve: "P-256" };
 
 /** The key that a workspace shows to push services. A device only takes messages signed with the one it was turned on with. */
 export async function pushKey(workspace: Workspace): Promise<{ jwk: JsonWebKey; publicKey: string }> {
-  let kept = workspace.pushKey();
+  let kept = workspace.phones.pushKey();
   if (!kept) {
     const pair = (await crypto.subtle.generateKey(SIGN, true, ["sign", "verify"])) as Pair;
-    kept = workspace.pushKey(JSON.stringify(await crypto.subtle.exportKey("jwk", pair.privateKey)))!;
+    kept = workspace.phones.pushKey(JSON.stringify(await crypto.subtle.exportKey("jwk", pair.privateKey)))!;
   }
   const jwk = JSON.parse(kept) as JsonWebKey;
   return { jwk, publicKey: text(joined(new Uint8Array([4]), bytes(jwk.x!), bytes(jwk.y!))) };

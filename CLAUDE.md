@@ -12,6 +12,16 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 - After changing web/, docs/blueprint.md, docs/rest.md, docs/guides/ or docs/plugins/, run `npm run assets`.
 - Markdown is turned into HTML by the Rust crate in md2html/ (see its README). The built src/md2html.wasm is in the repository, so nobody needs Rust to use Banto. After changing the crate, run `cargo test` in it, then `npm run md2html`. `npm run md2html -- --check` tells whether the file is what the source builds.
 - Keep it fast. One operation asks the database few times, never once per row, and reads no growing table from end to end. test/speed.test.ts checks this with query plans; add new operations there. Measure at 100,000 rows. Add an index only when a measurement shows it pays. Background work goes in small batches. Never trade permission checks or the journal for speed.
+- Fix causes, not places. When something is wrong, look for the same cause elsewhere, repair it where it is decided, and add a test that would find the next one by itself.
+- Some things are decided in one place, and only there:
+  - What a change is: `tx.entries`, one per record, from what it was to what it is. The preview, the journal, undo, hooks, `when` and requests read it. Never work out "the change" again.
+  - What a reader sees of a change: `glimpse()`.
+  - What waits until a change is complete, such as notices and the confirmations of a role: `tx.last`. Answers are functions, called at the very end.
+  - Where copies of a record's words are: `COPIES` in src/schema.ts. `purge` goes through it, and a new table must be put there or in `NO_COPIES`.
+  - What kind of time a value is: `timeType()` in src/expr.ts. How a number comes out: `tidy()` there.
+  - What `plan` says: it is `apply`, taken back.
+- src/overlap.ts and src/phones.ts are parts of the workspace that say in an interface what they need of it. Do the same when another part can stand alone.
+- These tests look for faults nobody thought of. Run them longer after a change to what they cover: `RANDOM=2000 node --test test/random.test.ts` (made-up workspaces), `REACH=100000 … test/reach.test.ts` (hidden fields through every operation), `ZONES=all … test/zones.test.ts` (clocks); test/forget.test.ts looks for what a purge leaves behind.
 - Check with `npm run check` and `npm test`.
 
 ## Releases
