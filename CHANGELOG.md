@@ -4,6 +4,17 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.13
+
+2026-12-23
+
+Bring this version in if your workspace runs on Cloudflare and computes fields from other computed fields.
+
+- **Calculations that build on each other work on Cloudflare too.** A subtotal, a discount, the tax on it and a total were enough to make every read of the record fail there, though `apply` had accepted them. Now each is computed once, however often it is named, so such sums also come up to four times faster. What would still be too deep or too long is refused by `apply`, on your computer as well.
+- **A workspace with an older blueprint can be moved.** `load` judged every old version by the rules of today and refused the lot.
+- `import_csv` says which entries of `when` did not run for the rows it brought in.
+- An action that writes a booking and then writes it back is no longer refused as full.
+
 ## 0.8.12
 
 2026-12-23
