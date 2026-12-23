@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.11
+
+2026-12-23
+
+- **A record is called the same everywhere.** One without a text of its own goes by what it refers to, such as the customer of a booking. Previews did that, but the journal and what an AI hears at the start had no name for it.
+- **Bookings that are there stay changeable when `max` goes down later.** A new note, or a shorter stay, was refused because the rooms were too few by then. Only what takes more time or more rooms is looked at.
+- Importing files is offered only to roles that may send them, and a refusal to upload says which right is missing.
+- The guide says that `createdBy` and `createdAt` have to be listed in `fields` like any other field.
+
 ## 0.8.10
 
 2026-12-23
