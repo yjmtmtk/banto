@@ -121,10 +121,10 @@ banto upgrade
 
 It shows what is new, tries the new version on a copy of the data, and only then changes over. If the workspace is on Cloudflare it is deployed again and checked, and if the new version does not answer, the one before comes back by itself. Data, keys and registered devices stay as they are.
 
-- `--look` only shows what is new. `--to 0.2.0` chooses a version, also an earlier one.
+- `--look` only shows what is new. `--to 0.2.1` chooses a version, also an earlier one.
 - Some versions change how data is kept, and then there is no way back. The command says so first, and on this computer it keeps a copy.
 - If you changed files of Banto yourself, it never overwrites them. It stops and says how to bring the two together.
-- An AI on your computer mentions a new version when there is one, once a week at most, and never upgrades without being asked. To find out, git asks this repository for the names of its versions once a day. Nothing about you or your workspace is sent. `BANTO_NEWS=off` turns it off.
+- An AI on your computer mentions a new version when there is one, once a week at most, and never upgrades without being asked. To find out, git fetches from this repository once a day. Nothing about you or your workspace is sent. `BANTO_NEWS=off` turns it off.
 - A workspace you only use through `banto login` is upgraded by whoever put it online, in the folder they did it from.
 
 What changed: [Changes](CHANGELOG.md).

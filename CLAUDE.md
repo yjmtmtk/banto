@@ -15,8 +15,8 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 
 ## Releases
 
-- People upgrade from tag to tag with `banto upgrade`, so main reaches them only when a version is tagged.
-- To release: raise the version in src/version.ts, package.json and package-lock.json, add what changed for people to CHANGELOG.md and docs/ja/changelog.md, commit, `git tag v0.0.0`, push both. Never move a tag.
+- People upgrade from version to version with `banto upgrade`. A version is the commit on main that raises VERSION in src/version.ts, so what comes after it reaches them with the next one.
+- To release: have everything tested on main, then in one last commit raise the version in src/version.ts, package.json and package-lock.json, and add what changed for people to CHANGELOG.md and docs/ja/changelog.md. Push.
 - Raise FORMAT in src/version.ts only when an earlier engine could not work with the data any more. After that nobody can go back, so prefer additions an earlier engine ignores.
 
 ## Language

@@ -15,6 +15,7 @@ const all = mkdtempSync(join(tmpdir(), "banto-upgrade-"));
 const origin = join(all, "origin");
 const next = "90.0.0", oneWay = "91.0.0", broken = "92.0.0";
 
+const commits: Record<string, string> = {};
 const git = (at: string, ...args: string[]) => execFileSync("git", ["-C", at, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], { encoding: "utf8" }).trim();
 const edit = (path: string, from: string | RegExp, to: string) => {
   const text = readFileSync(path, "utf8");
@@ -26,7 +27,11 @@ function release(version: string, more?: () => void) {
   edit(join(origin, "CHANGELOG.md"), /^## /m, `## ${version}\n\n- News of ${version}\n\n## `);
   more?.();
   git(origin, "commit", "-qam", version);
-  git(origin, "tag", `v${version}`);
+  commits[version] = git(origin, "rev-parse", "HEAD");
+  // Work that goes on after a version reaches nobody.
+  writeFileSync(join(origin, "src/unfinished.ts"), version);
+  git(origin, "add", "-A");
+  git(origin, "commit", "-qm", "After it");
 }
 
 before(() => {
@@ -35,7 +40,7 @@ before(() => {
   git(origin, "init", "-q", "-b", "main");
   git(origin, "add", "-A");
   git(origin, "commit", "-qm", "first");
-  git(origin, "tag", `v${VERSION}`);
+  commits[VERSION] = git(origin, "rev-parse", "HEAD");
   release(next);
 });
 after(() => rmSync(all, { recursive: true, force: true }));
@@ -43,7 +48,7 @@ after(() => rmSync(all, { recursive: true, force: true }));
 const clone = (name: string, version = VERSION) => {
   const at = join(all, name);
   git(all, "clone", "-q", origin, at);
-  git(at, "reset", "-q", "--hard", `v${version}`);
+  git(at, "reset", "-q", "--hard", commits[version]!);
   return at;
 };
 const banto = (engine: string, args: string[], env: Record<string, string> = {}) =>
@@ -79,6 +84,7 @@ test("one command brings the engine and a workspace on this computer up to date,
   const done = await banto(engine, ["upgrade", "--dir", folder]);
   assert.equal(done.code, 0, done.err);
   assert.match(done.out, /Banto is now 90\.0\.0/);
+  assert.equal(git(engine, "rev-parse", "HEAD"), commits[next]);
   assert.equal(git(engine, "branch", "--show-current"), "main");
   assert.match((await banto(engine, ["find", "sessions", "--dir", folder])).out, /Kept/);
   assert.match((await banto(engine, ["upgrade", "--dir", folder])).out, /is the newest/);
@@ -99,7 +105,7 @@ test("changes of one's own are never overwritten", async () => {
   git(engine, "commit", "-qam", "Mine");
   assert.match((await banto(engine, ["upgrade"])).err, /changes of its own[\s\S]*Mine/);
   assert.match(readFileSync(join(engine, "src/pages.ts"), "utf8"), /\/\/ mine/);
-  git(engine, "merge", "-q", "--no-edit", `v${next}`);
+  git(engine, "merge", "-q", "--no-edit", commits[next]!);
   assert.match((await banto(engine, ["upgrade"])).out, /is the newest/);
 });
 

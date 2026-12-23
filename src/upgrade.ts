@@ -33,7 +33,18 @@ async function must(...args: string[]): Promise<string> {
 }
 
 const say = (text: string) => console.error(`· ${text}`);
-const newest = (tags: string) => tags.split("\n").flatMap((t) => /(?:^|\/)v(\d+\.\d+\.\d+)$/.exec(t.trim())?.[1] ?? []).sort(compareVersions).at(-1) ?? null;
+
+/** A version is the commit on main that raised the number, so what comes after it on main reaches nobody yet. Later touches of the file do not move it. */
+async function released(): Promise<Map<string, string>> {
+  const { code, out } = await git("log", "origin/main", "--first-parent", "--reverse", "--format=%H", "-G^export const VERSION = ", "--", "src/version.ts");
+  const found = new Map<string, string>();
+  for (const commit of code ? [] : out.split("\n").filter(Boolean)) {
+    const version = /VERSION = "(\d+\.\d+\.\d+)"/.exec((await git("show", `${commit}:src/version.ts`)).out)?.[1];
+    if (version && !found.has(version)) found.set(version, commit);
+  }
+  return found;
+}
+const newest = (versions: Map<string, string>) => [...versions.keys()].sort(compareVersions).at(-1) ?? null;
 
 /** The parts of the change log after one version, up to another. */
 export function changes(log: string, after: string, until: string): string {
@@ -79,19 +90,19 @@ export async function upgrade(folder: string, options: { self: string; look: boo
   const top = await git("rev-parse", "--show-toplevel");
   if (top.code || realpathSync(top.out.trim()) !== realpathSync(ROOT)) fail("invalid", `${ROOT} is not a copy made with git, so it cannot be brought up to date by itself`, "Get it again: git clone https://github.com/yjmtmtk/banto");
   const shallow = (await must("rev-parse", "--is-shallow-repository")) === "true";
-  await must("fetch", "--quiet", ...(shallow ? ["--unshallow"] : []), "origin", "+refs/heads/*:refs/remotes/origin/*", "refs/tags/v*:refs/tags/v*");
-  const versions = await must("tag", "--list", "v*");
-  const wanted: string = options.to?.replace(/^v/, "") ?? newest(versions) ?? fail("not_found", "No version was found where this copy came from", "In a copy of your own, bring the versions over first: git fetch https://github.com/yjmtmtk/banto --tags");
-  if (!versions.split("\n").includes(`v${wanted}`)) return fail("not_found", `There is no version ${wanted}`, `There are: ${versions.split("\n").filter(Boolean).join(", ")}`);
+  await must("fetch", "--quiet", ...(shallow ? ["--unshallow"] : []), "origin", "+refs/heads/*:refs/remotes/origin/*");
+  const versions = await released();
+  const wanted: string = options.to?.replace(/^v/, "") ?? newest(versions) ?? fail("not_found", "No version was found where this copy came from", "In a copy of your own, bring the versions over first: git pull https://github.com/yjmtmtk/banto main");
+  const target = versions.get(wanted);
+  if (!target) return fail("not_found", `There is no version ${wanted}`, `There are: ${[...versions.keys()].join(", ")}`);
 
-  const tag = `v${wanted}`;
   const head = await must("rev-parse", "HEAD");
-  const has = !(await git("merge-base", "--is-ancestor", tag, "HEAD")).code;
+  const has = !(await git("merge-base", "--is-ancestor", target, "HEAD")).code;
   // Without --to, never backwards. With changes of its own a copy may already have the version in it.
   const move = options.to ? wanted !== VERSION : !has && compareVersions(wanted, VERSION) > 0;
   const next = move ? wanted : VERSION;
   const back = compareVersions(next, VERSION) < 0;
-  const format = move ? Number(/FORMAT = (\d+)/.exec((await git("show", `${tag}:src/version.ts`)).out)?.[1] ?? 0) : FORMAT;
+  const format = move ? Number(/FORMAT = (\d+)/.exec((await git("show", `${target}:src/version.ts`)).out)?.[1] ?? 0) : FORMAT;
   if (back && format < FORMAT) fail("refused", `Going back to ${wanted} is not possible: the data has moved on since`, "A copy from before the upgrade can be used with that version, without what was written since.");
   const place = onlineAt(folder);
   const theirs = place ? await versionAt(place.url) : null;
@@ -99,7 +110,7 @@ export async function upgrade(folder: string, options: { self: string; look: boo
   const local = !place && hasLocal(folder);
   const outdated = !!place && theirs!.version !== next;
 
-  const log = move && !back ? changes((await git("show", `${tag}:${options.ja ? "docs/ja/changelog.md" : "CHANGELOG.md"}`)).out, VERSION, wanted) : "";
+  const log = move && !back ? changes((await git("show", `${target}:${options.ja ? "docs/ja/changelog.md" : "CHANGELOG.md"}`)).out, VERSION, wanted) : "";
   const oneWay = format > FORMAT || (!!place && theirs!.format !== null && format > theirs!.format);
   if (look) {
     if (!move && !outdated) return `Banto ${VERSION} is the newest.${await others(self, VERSION)}`;
@@ -111,8 +122,8 @@ Nothing has changed. To upgrade: ${self} upgrade${place || local ? ` --dir ${fol
   if (move) {
     const changed = await must("status", "--porcelain", "--untracked-files=no");
     if (changed) fail("refused", `Files in ${ROOT} were changed by hand`, "Nothing has changed. Commit them, or put them aside with git stash, then run it again.", changed.split("\n"));
-    const own = await must("log", "--oneline", "HEAD", "--not", "--remotes", "--tags");
-    if (own) fail("refused", `This copy of Banto has changes of its own, so version ${wanted} cannot simply take its place`, `Nothing has changed. In ${ROOT}: git merge ${tag}, then npm test. After that, run it again to bring the workspace up to date.`, own.split("\n"));
+    const own = await must("log", "--oneline", "HEAD", "--not", "--remotes");
+    if (own) fail("refused", `This copy of Banto has changes of its own, so version ${wanted} cannot simply take its place`, `Nothing has changed. In ${ROOT}: git merge ${target.slice(0, 12)}, then npm test. After that, run it again to bring the workspace up to date.`, own.split("\n"));
   }
   if (oneWay && place && !options.yes) fail("refused", `After ${next}, ${place.url} cannot go back to the version before`, `Nothing has changed. Make a copy first: ${self} export before-${next}.json --owner --dir ${folder}. Then run the upgrade again with --yes.`);
 
@@ -120,20 +131,20 @@ Nothing has changed. To upgrade: ${self} upgrade${place || local ? ` --dir ${fol
   if (move && local) {
     say(`Trying ${wanted} on a copy of the workspace`);
     const keep = oneWay ? join(folder, `.banto/before-${wanted}`) : null;
-    const wrong = await withEngine(tag, (cli) => tryLocal(cli, folder, keep));
+    const wrong = await withEngine(target, (cli) => tryLocal(cli, folder, keep));
     if (wrong) fail("internal", `Version ${wanted} does not work with this workspace, so nothing has changed. It goes on with ${VERSION}`, "Tell the makers of Banto: https://github.com/yjmtmtk/banto/issues", wrong);
     if (keep) kept = `\nThe data as it was before is in ${keep}.`;
   }
   if (move) {
     say(`${back ? "Going back" : "Changing"} from ${VERSION} to ${wanted}`);
-    await must("reset", "--quiet", "--keep", tag);
+    await must("reset", "--quiet", "--keep", target);
   }
   if (outdated && !(await deployWith(join(ROOT, "src", "cli.ts"), folder, back))) {
     const now = await versionAt(place!.url);
     if (move) await git("reset", "--quiet", "--keep", head);
     // Deploying may have stopped before anything changed.
     if (now && now.version === theirs!.version) fail("internal", `Version ${next} could not be put online. ${place!.url} goes on with the version before, and so does this copy`, "What went wrong is above.");
-    const before = move ? head : theirs!.version ? `v${theirs!.version}` : null;
+    const before = move ? head : versions.get(theirs!.version ?? "");
     if (oneWay || !before) return fail("internal", `Version ${next} does not work at ${place!.url}, and it could not go back by itself`, "What went wrong is above. In the Cloudflare dashboard, the Worker has its earlier versions under Deployments.");
     say("It does not work, so going back to the version before");
     if (!(await withEngine(before, (cli) => deployWith(cli, folder, true)))) fail("internal", `Version ${next} does not work at ${place!.url}, and going back did not work either`, "What went wrong is above. In the Cloudflare dashboard, the Worker has its earlier versions under Deployments.");
@@ -180,7 +191,7 @@ function writeNews(value: News) {
 
 /**
  * What to tell an AI that starts to work, when there is a newer version: once a week at most.
- * It never waits for the network. Another process asks git for the names of the versions, once a day, and the next start knows.
+ * It never waits for the network. Another process fetches with git, once a day, and the next start knows.
  */
 export function newer(self: string): string | null {
   if (process.env.BANTO_NEWS === "off" || process.env.CI || process.env.NODE_TEST_CONTEXT || !existsSync(join(ROOT, ".git"))) return null;
@@ -202,7 +213,8 @@ export function newer(self: string): string | null {
 }
 
 export async function lookForNews() {
-  const { code, out } = await git("ls-remote", "--tags", "--refs", "origin", "v*");
+  if ((await git("fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")).code) return;
+  const version = newest(await released());
   const known = readNews();
-  if (!code) writeNews({ ...known, at: known?.at ?? Date.now(), version: newest(out) });
+  writeNews({ ...known, at: known?.at ?? Date.now(), version });
 }

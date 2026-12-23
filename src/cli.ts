@@ -34,7 +34,7 @@ Start
   banto serve [--port 8787]                                                run it
   banto mcp                                                                run it as tools for an AI (stdio)
   banto deploy [--name my-workspace] [--temporary]                         put it on Cloudflare
-  banto upgrade [--look] [--to 0.2.0]                                      bring Banto and this workspace to the newest version
+  banto upgrade [--look] [--to 0.2.1]                                      bring Banto and this workspace to the newest version
 
 Use
   banto describe [collection]
