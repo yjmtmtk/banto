@@ -159,7 +159,7 @@ banto upgrade
 
 ## いまの状態
 
-0.2、作りはじめです。分かっている限界を書いておきます。
+0.3、作りはじめです。分かっている限界を書いておきます。
 
 - 本番の Cloudflare に置いて、予約の競合、確認、取り消し、ファイル、定期実行、MCP、ログインが動くことを確かめました（2026-12-23）。長く運用した実績は、まだありません。
 - 手元で使うときの鍵は `.banto/keys.json` に入ります。そのフォルダを自由に読める AI は、持ち主の鍵も読めます。確認を確かな歯止めにしたいなら、ワークスペースは AI の手が届かない場所に置いてください。
@@ -179,4 +179,4 @@ npm run assets    # web/、docs/blueprint.md、docs/rest.md、docs/guides/、doc
 
 ## ライセンス
 
-[MIT](LICENSE) です。
+[MIT](LICENSE) です。Markdown を HTML にする部分は [femtocms](https://github.com/yjmtmtk/femtocms) から受け継ぎ、[pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) を使っています。どちらも MIT です。くわしくは [md2html](md2html/README.md) をご覧ください。

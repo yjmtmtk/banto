@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.3.0
+
+2026-12-23
+
+- Markdown is turned into HTML by the converter of femtocms, written in Rust. It follows the CommonMark rules, keeps the alignment of tables, handles bold next to Japanese brackets, and is faster on long texts.
+- A bare URL ends where Japanese text goes on, instead of swallowing it.
+
 ## 0.2.2
 
 2026-12-23

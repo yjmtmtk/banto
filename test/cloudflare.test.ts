@@ -1,17 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import { bundled } from "./worker.ts";
 import { device, preset } from "./helpers.ts";
 
 test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
-  const { outputFiles } = await build({
-    entryPoints: [fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url))],
-    bundle: true, format: "esm", write: false, external: ["cloudflare:*", "node:*"], target: "es2022",
-  });
   const mf = new Miniflare(convertV4MiniflareOptions({
-    modules: true, script: outputFiles[0]!.text, compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+    ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
     durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
   }));
   try {
@@ -51,6 +47,7 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     assert.deepEqual(hit.records?.map((r: any) => r.title), ["a"], JSON.stringify(hit));
     // Trying prepared changes nests one transaction in another, which workerd must take back alone.
     const art = hit.records[0].id;
+    assert.match((await post("get", { collection: "articles", id: art, html: true }, keys.banto)).body.record.body, /^<p>/);
     const { prepared } = (await post("prepare", { changes: [{ op: "update", collection: "articles", id: art, data: { title: "later" } }] }, keys.banto)).body as any;
     assert.equal((await post("get", { collection: "articles", id: art }, keys.banto)).body.record.title, "a");
     assert.equal((await post("prepared", { id: prepared }, keys.banto)).body.changes[0].before.title, "a");

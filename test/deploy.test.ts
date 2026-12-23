@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import { bundled } from "./worker.ts";
 import { owner, preset } from "./helpers.ts";
 import { openLocal } from "../src/node.ts";
 import { call } from "../src/ops.ts";
@@ -30,9 +30,8 @@ test("a workspace moves from a folder to Cloudflare with one command, and a seco
     if (args[0] !== "deploy") return answer(0, { text: "ok" });
     const config = JSON.parse(readFileSync(args[2]!, "utf8"));
     if (!mf) {
-      const { outputFiles } = await build({ entryPoints: [config.main], bundle: true, format: "esm", write: false, external: ["cloudflare:*", "node:*"], target: "es2022" });
       mf = new Miniflare(convertV4MiniflareOptions({
-        modules: true, script: outputFiles[0]!.text, compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
+        ...(await bundled(config.main)), compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
         durableObjects: { SHOP: { className: config.durable_objects.bindings[0].class_name, useSQLite: true } }, r2Buckets: [config.r2_buckets[0].binding], bindings: secrets,
       }));
     }

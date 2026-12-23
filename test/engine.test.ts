@@ -103,7 +103,7 @@ test("news: publishing is one action; publishing later and taking down depend on
   assert.deepEqual(t.do(PUBLIC, "find", { collection: "news" }).records, []);
   t.advance(3 * DAY);
   const [seen] = t.do(PUBLIC, "find", { collection: "news", html: true }).records;
-  assert.equal(seen.body, "<h1>休みます</h1>");
+  assert.equal(seen.body, "<h1>休みます</h1>\n");
   assert.equal("state" in seen, false);
   t.advance(12 * DAY);
   refuses("not_found", () => t.do(PUBLIC, "get", { collection: "news", id }));

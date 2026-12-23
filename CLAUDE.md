@@ -10,6 +10,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 - The core (files directly in src/) knows no particular use, such as websites. Uses live in src/plugins/, and only src/plugins.ts imports them.
 - src/workspace.ts must not import node: modules that Workers lacks.
 - After changing web/, docs/blueprint.md, docs/rest.md, docs/guides/ or docs/plugins/, run `npm run assets`.
+- Markdown is turned into HTML by the Rust crate in md2html/ (see its README). The built src/md2html.wasm is in the repository, so nobody needs Rust to use Banto. After changing the crate, run `cargo test` in it, then `npm run md2html`. `npm run md2html -- --check` tells whether the file is what the source builds.
 - Keep it fast. One operation asks the database few times, never once per row, and reads no growing table from end to end. test/speed.test.ts checks this with query plans; add new operations there. Measure at 100,000 rows. Add an index only when a measurement shows it pays. Background work goes in small batches. Never trade permission checks or the journal for speed.
 - Check with `npm run check` and `npm test`.
 

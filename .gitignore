@@ -4,3 +4,4 @@ dist/
 .wrangler/
 *.tgz
 .DS_Store
+md2html/target/

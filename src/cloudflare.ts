@@ -1,10 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { handle, work } from "./http.ts";
+import { useMarkdown } from "./markdown.ts";
+import md2html from "./md2html.wasm";
 import { PAGES, type Pages } from "./pages.ts";
 import { PLUGINS } from "./plugins.ts";
 import { Workspace } from "./workspace.ts";
 import type { Db, SqlRow } from "./sql.ts";
 import { type Blobs, type Content, OWN, type Places, places, type Sized } from "./store.ts";
+
+useMarkdown(md2html);
 
 interface Env {
   SHOP: DurableObjectNamespace<BantoShop>;

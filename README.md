@@ -159,7 +159,7 @@ Sorting by a field without an index and summarizing everything grow with the num
 
 ## Where it stands
 
-0.2, just begun. The limits we know of:
+0.3, just begun. The limits we know of:
 
 - Competing bookings, confirmations, undo, files, jobs, MCP and sign-in have been checked on Cloudflare in production (2026-12-23). It has not run for long yet.
 - On your own computer the keys are in `.banto/keys.json`. An AI that can read that folder can read the owner's key. If confirmations must hold, keep the workspace where the AI cannot reach.
@@ -179,4 +179,4 @@ npm run assets    # after changing web/, docs/blueprint.md, docs/rest.md, docs/g
 
 ## Licence
 
-[MIT](LICENSE).
+[MIT](LICENSE). Turning Markdown into HTML comes from [femtocms](https://github.com/yjmtmtk/femtocms) and uses [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark), both MIT: see [md2html](md2html/README.md).

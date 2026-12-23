@@ -1,6 +1,6 @@
 {
   "name": "banto",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
   "description": "AI runs it, people decide: a small business backend that works from a single blueprint",
@@ -15,9 +15,10 @@
   "scripts": {
     "banto": "node src/cli.ts",
     "assets": "node scripts/assets.ts",
+    "md2html": "node scripts/md2html.ts",
     "check": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
-    "build": "node scripts/assets.ts && tsc -p tsconfig.build.json",
+    "build": "node scripts/assets.ts && tsc -p tsconfig.build.json && node -e \"fs.copyFileSync('src/md2html.wasm','dist/md2html.wasm')\"",
     "prepack": "npm run build"
   },
   "devDependencies": {

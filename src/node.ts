@@ -8,12 +8,16 @@ import type { ReadableStream as NodeStream } from "node:stream/web";
 import { createRequire } from "node:module";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { handle, work } from "./http.ts";
+import { useMarkdown } from "./markdown.ts";
 import { type Blobs, type Content, counted, OWN, places } from "./store.ts";
 import type { AnyPlugin } from "./plugin.ts";
 import type { Pages } from "./pages.ts";
 import { PLUGINS } from "./plugins.ts";
 import { Workspace } from "./workspace.ts";
 import type { Db, SqlRow, SqlValue } from "./sql.ts";
+
+// The types of Workers, where a module cannot be made from bytes, hide this constructor.
+useMarkdown(new (WebAssembly.Module as unknown as new (bytes: Uint8Array) => WebAssembly.Module)(readFileSync(new URL("./md2html.wasm", import.meta.url))));
 
 /** node:sqlite warns that it is experimental as soon as it loads. Silence only that. */
 function loadSqlite(): typeof import("node:sqlite") {
