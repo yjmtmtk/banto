@@ -97,6 +97,8 @@ export interface Blueprint {
   name: string;
   description?: string;
   timezone?: string;
+  /** AI やプログラム 1 つあたりの、書き込みの上限。役割に limit があれば、そちらを使う。 */
+  agentLimit?: string;
   collections: Record<string, Collection>;
   actions?: Record<string, Action>;
   roles?: Record<string, Role>;

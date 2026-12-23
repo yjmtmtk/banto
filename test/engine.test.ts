@@ -560,3 +560,23 @@ test("速さ: 集計と検索は索引で引き、子の表を総なめしない
   assert.ok(plans.some((p) => /^SEARCH .* USING INDEX i_bookings__session_for_/.test(p)), plans.join("\n"));
   assert.deepEqual(plans.filter((p) => /^SCAN t\d+/.test(p)), []);
 });
+
+test("上限: 番頭にも暴走の歯止めがあり、緩めるには人が要る", () => {
+  const t = open({ name: "店", collections: { a: { fields: { n: { type: "number" } } } } });
+  const add = (actor = banto) => t.do(actor, "create", { collection: "a", data: { n: 1 } });
+  t.do(banto, "create", { collection: "a", records: Array.from({ length: 500 }, () => ({ n: 0 })) });
+  for (let i = 0; i < 999; i++) add();
+  const stopped = refuses("too_many", () => add(), /1000\/hour/);
+  assert.match(stopped.hint!, /^\d+ 秒後/);
+  add(owner);
+  assert.equal(t.do(banto, "find", { collection: "a", limit: 1 }).records.length, 1, "読むのは止めない");
+  assert.ok(t.do(banto, "apply", { patch: { agentLimit: "5000/hour" } }).asked, "止まった後でも、緩める依頼は出せる");
+  assert.ok(t.do(banto, "apply", { patch: { agentLimit: "900/minute" } }).asked, "回数が減っても、速くなるなら緩めている");
+  assert.ok(!t.do(banto, "apply", { patch: { agentLimit: "10/hour" } }).asked, "きつくするのは任せる");
+  assert.ok(t.do(banto, "apply", { patch: { agentLimit: null } }).asked, "外して元の値に戻すのも、緩めること");
+  t.do(owner, "apply", { patch: { agentLimit: "5000/hour" } });
+  add();
+  refuses("invalid", () => t.do(owner, "apply", { patch: { agentLimit: "たくさん" } }));
+  t.advance(3_600_001);
+  add();
+});

@@ -8,6 +8,7 @@ import {
   isExpression,
   mergePatch,
   normalizePermission,
+  AGENT_LIMIT,
   parseLimit,
   validate,
 } from "./blueprint.ts";
@@ -446,7 +447,7 @@ export class Shop {
    * すべての書き込みの入口。fn の中で起きたことを、確定するか、下見だけして戻すか、伺いに回す。
    */
   write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data): Data {
-    this.countWrite(actor);
+    this.countWrite(actor, op);
     const key = options.requestId;
     const hash = key ? sha256(canonical([op, input])) : "";
     if (key && !options.preview) {
@@ -513,11 +514,14 @@ export class Shop {
     }
   }
 
-  private countWrite(actor: Actor) {
-    const limit = this.role(actor)?.limit ?? (actor.kind === "public" ? PUBLIC_LIMIT : undefined);
+  private countWrite(actor: Actor, op = "") {
+    const own = this.role(actor)?.limit;
+    const agent = actor.kind === "agent";
+    const limit = own ?? (actor.kind === "public" ? PUBLIC_LIMIT : agent ? (this.blueprint.agentLimit ?? AGENT_LIMIT) : undefined);
     const rule = limit ? parseLimit(limit) : null;
     if (!rule) return;
-    const key = `${actor.id}:${actor.origin ?? ""}`;
+    // 設計図の変更だけは別に数える。止まった後でも、上限を変える依頼は出せるように。
+    const key = `${actor.id}:${agent && op === "apply" ? "apply" : (actor.origin ?? "")}`;
     const now = this.clock().getTime();
     const row = this.db.all(
       `INSERT INTO rates(key,since,count) VALUES(?1,?2,1) ON CONFLICT(key) DO UPDATE SET
@@ -527,7 +531,7 @@ export class Shop {
     )[0]!;
     if (Number(row.count) > rule.count) {
       const wait = Math.ceil((Number(row.since) + rule.ms - now) / 1000);
-      fail("too_many", `書き込みは ${limit} までです`, `${wait} 秒後にやり直してください。`);
+      fail("too_many", `書き込みは ${limit} までです`, `${wait} 秒後にやり直してください。${agent ? "同じことを繰り返していないか、人に確かめてください。たくさん作るときは、records で 1 度に 500 件まで送れます。" : ""}`);
     }
   }
 

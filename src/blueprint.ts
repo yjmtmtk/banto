@@ -102,7 +102,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
 
   shape("", input, {
     name: "string", description: "string", timezone: "string", collections: "object",
-    actions: "object", roles: "object", hooks: "object", jobs: "object", plugins: "object",
+    actions: "object", roles: "object", hooks: "object", jobs: "object", plugins: "object", agentLimit: "string",
   }, ["name", "collections"]);
   if (kindOf((input as Data | null)?.collections) !== "object") throwProblems(problems);
   const bp = structuredClone(input) as unknown as Blueprint;
@@ -258,6 +258,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       bad(`${at}.approve`, "true か、コレクションと操作の名前の配列が必要です");
     if (role.limit !== undefined && !parseLimit(role.limit)) bad(`${at}.limit`, "10/minute のように書きます（second minute hour day）");
   }
+  if (typeof bp.agentLimit === "string" && !parseLimit(bp.agentLimit)) bad("agentLimit", "1000/hour のように書きます（second minute hour day）");
   for (const [name, value] of entries("hooks", bp.hooks, NAME)) {
     const at = `hooks.${name}`;
     if (!shape(at, value, { on: "any", when: "string", url: "string", body: "any" }, ["on", "url"])) continue;
@@ -416,6 +417,15 @@ function walk(value: unknown, visit: (expression: string) => void) {
   else if (value && typeof value === "object") for (const v of Object.values(value)) walk(v, visit);
 }
 
+/** 暴走の歯止め。ふつうの仕事では届かず、同じことを繰り返す AI は 1 時間のうちに止まる。まとめて 500 件作るのも 1 回と数える。 */
+export const AGENT_LIMIT = "1000/hour";
+
+/** 上限を緩めているか。回数か、時間あたりの速さの、どちらかでも増えるなら緩めている。 */
+function looser(before = AGENT_LIMIT, after = AGENT_LIMIT) {
+  const [a, b] = [parseLimit(before)!, parseLimit(after)!];
+  return b.count > a.count || b.count / b.ms > a.count / a.ms;
+}
+
 export function parseLimit(text: string): { count: number; ms: number } | null {
   const m = /^(\d{1,6})\/(second|minute|hour|day)$/.exec(text);
   if (!m || !Number(m[1])) return null;
@@ -507,6 +517,9 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   }
   for (const key of ["name", "description", "timezone"] as const)
     if (before[key] !== after[key]) changes.push({ path: key, kind: before[key] ? "change" : "add", careful: false });
+
+  if (before.agentLimit !== after.agentLimit)
+    changes.push({ path: "agentLimit", kind: !before.agentLimit ? "add" : !after.agentLimit ? "remove" : "change", careful: looser(before.agentLimit, after.agentLimit) });
 
   const holds = (collection: string) => [...guard.fields].some((f) => f.startsWith(`${collection}.`));
   section("collections", before.collections, after.collections, (kind, name) => kind === "remove" && holds(name), (collection, path, a, b) => {
