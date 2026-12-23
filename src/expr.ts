@@ -290,9 +290,13 @@ export interface Scope {
   policy?: (collection: string, alias: string) => string | null;
   /**
    * Hears of every field an expression reads, those behind computed fields and references included. How says whether its value can be told from
-   * what comes out: "own" in the record itself, "other" in another one, "used" when it only leads there.
+   * what comes out: "own" in the record itself, "other" in another one, "used" when it only leads there. asked is set where it is only compared.
    */
-  reads?: (collection: string, field: string, how: "own" | "other" | "used") => void;
+  reads?: (collection: string, field: string, how: "own" | "other" | "used", asked: boolean) => void;
+  /** We are inside a condition. */
+  asked?: boolean;
+  /** Whoever hears the outcome chooses what is compared, so what this expression compares itself is as good as told. */
+  chosen?: boolean;
   /** Hears when the outcome depends on the time zone. */
   zoned?: () => void;
   /**
@@ -386,7 +390,17 @@ export function compile(source: string, s: Scope, within = false): string {
   const unknown = (what: string, names: string[]) =>
     broken(source, what, names.length ? `Names you can use: ${names.join(", ")}` : undefined);
 
-  let { frame } = s;
+  let { frame, asked = false } = s;
+  /** What is in a condition tells yes or no, not its value. */
+  function asking<T>(write: () => T): T {
+    const outer = asked;
+    asked = outer || !s.chosen || !!s.inside;
+    try {
+      return write();
+    } finally {
+      asked = outer;
+    }
+  }
   /** Puts something together in a frame of its own. */
   function apart(write: () => string): string {
     const outer = frame;
@@ -415,19 +429,19 @@ export function compile(source: string, s: Scope, within = false): string {
     if (s.inside?.includes(own)) broken(source, `the computed field ${own} refers to itself`, chain.length > 2 ? `It goes ${chain.slice(chain.indexOf(own)).join(", ")}.` : undefined);
     if (chain.length > COMPUTED_DEPTH) broken(source, `${chain[0]} is computed from more than ${COMPUTED_DEPTH} computed fields inside each other`, "Keep one of those between in a stored field that an action sets.");
     // What the blueprint wrote does not count as asked for by the caller, except that it is looked up.
-    const asked = s.state.lookups;
+    const before = s.state.lookups;
     const { guard: _, policy: __, few: ___, frame: ____, ...trusted } = s;
-    const inner = (row: Scope["row"]): Scope => ({ ...trusted, inside: chain, vars: {}, ...(row ? { row } : {}) });
+    const inner = (row: Scope["row"]): Scope => ({ ...trusted, asked, inside: chain, vars: {}, ...(row ? { row } : {}) });
     let sql: string;
     if (field.type === "formula") sql = `(${compile(field.expr, { ...inner({ collection, alias }), ...(frame ? { frame } : {}) }, within)})`;
     else if (field.type === "rollup") {
-      s.reads?.(field.from, field.via, "used");
+      s.reads?.(field.from, field.via, "used", asked);
       s.state.lookups++;
       const child = `t${depth + 1}`;
       const childScope = inner({ collection: field.from, alias: child });
       const value = field.field ? compile(field.field, childScope, field.op === "sum") : "1";
       const total = field.op === "count" ? "count(*)" : `${field.op}(${value})`;
-      const where = field.where ? ` AND (${compile(field.where, childScope)})` : "";
+      const where = field.where ? ` AND (${compile(field.where, { ...childScope, asked: true })})` : "";
       const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
       // Deleted records are not in there, so counting needs nothing else.
       if (several && field.op === "count" && !where) sql = `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
@@ -437,7 +451,7 @@ export function compile(source: string, s: Scope, within = false): string {
         single(total, `${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id AND ${child}.deleted_at IS NULL${where}`);
       if (field.op === "sum") sql = `coalesce(${isWhole(field.field!, field.from, s.blueprint) ? below(sql) : tidy(below(sql), true)},0)`;
     } else return fail("internal", "Not a computed field");
-    s.state.lookups = Math.min(s.state.lookups, asked + 1);
+    s.state.lookups = Math.min(s.state.lookups, before + 1);
     return sql;
   }
 
@@ -449,7 +463,7 @@ export function compile(source: string, s: Scope, within = false): string {
     if (!field && !isSystemField(name))
       return unknown(`${collection} has no field ${name}`, Object.keys(fields));
     s.guard?.(collection, name);
-    s.reads?.(collection, name, rest.length ? "used" : /^t\d/.test(alias) ? "other" : "own");
+    s.reads?.(collection, name, rest.length ? "used" : /^t\d/.test(alias) ? "other" : "own", asked);
     const value = field && isComputed(field) ? computed(collection, alias, name, field, within) : column(alias, name);
     if (!rest.length) return value;
     if (field?.type !== "ref" || field.multiple)
@@ -476,7 +490,7 @@ export function compile(source: string, s: Scope, within = false): string {
       const field = variable.fields?.[name];
       if (variable.fields && !field)
         return unknown(`${head} has no ${name}`, Object.keys(variable.fields).map((n) => `${head}.${n}`));
-      if (head === "before" && s.row) s.reads?.(s.row.collection, name, deeper.length ? "used" : "own");
+      if (head === "before" && s.row) s.reads?.(s.row.collection, name, deeper.length ? "used" : "own", asked);
       const value = Object.hasOwn(variable.value, name) ? variable.value[name] : null;
       if (!deeper.length) return s.params.add(value);
       if (field?.type === "ref" && !field.multiple) return follow(field.to, s.params.add(value), deeper, within);
@@ -487,7 +501,7 @@ export function compile(source: string, s: Scope, within = false): string {
       const read = () => fromRow(collection, alias, path, within);
       if (!frame) return read();
       // A formula reads with the blueprint's rights and the caller with their own, so the two are looked up apart.
-      const key = `${s.inside ? "" : "asked "}${within ? "within " : ""}${path.join(".")}`;
+      const key = `${s.reads && asked ? "condition " : ""}${s.inside ? "" : "asked "}${within ? "within " : ""}${path.join(".")}`;
       const known = frame.known.get(key);
       if (known) return known;
       const sql = read();
@@ -647,7 +661,7 @@ export function compile(source: string, s: Scope, within = false): string {
         }));
       case "if":
         arity(3);
-        return `(CASE WHEN ${arg(0)} THEN ${beside(args[1]!, type, false, false)} ELSE ${beside(args[2]!, type, false, false)} END)`;
+        return `(CASE WHEN ${asking(() => arg(0))} THEN ${beside(args[1]!, type, false, false)} ELSE ${beside(args[2]!, type, false, false)} END)`;
       case "coalesce":
         arity(2, 8);
         return `coalesce(${args.map((a) => beside(a, type, false, false)).join(",")})`;
@@ -731,6 +745,7 @@ export function compile(source: string, s: Scope, within = false): string {
   }
 
   function write(n: Node, within: boolean): string {
+    if (!asked && (!s.chosen || s.inside) && ((n.t === "binary" && CONDITIONS.has(n.op)) || (n.t === "call" && YES_NO.has(n.name)))) return asking(() => write(n, within));
     switch (n.t) {
       case "lit":
         if (n.v === null) return "NULL";

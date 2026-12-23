@@ -291,7 +291,10 @@ test("whatever comes out to someone and however a field gets into it, one they m
     members: { roles: { staff: { can: { staff: read } } } },
     visitors: { roles: { public: { can: { staff: read } } } },
     answers: { roles: { public: { can: { staff: { read: { fields: ["name", "boss"] } } }, run: { say: true } } }, actions: { say: { on: "staff", steps: [{ set: { n: 1 } }], answer: { x: "=target.info" } } } },
-    refusals: { roles: { public: { can: { staff: { read: { fields: ["name", "boss"] } } }, run: { say: true } } }, actions: { say: { on: "staff", require: [{ check: "info != '1'", message: "No" }], steps: [{ set: { n: 1 } }] } } },
+    refusals: { roles: { public: { can: { staff: { read: { fields: ["name", "boss"] } } }, run: { say: true } } }, actions: { say: { on: "staff", input: { q: { type: "text" } }, require: [{ check: "info > input.q", message: "No" }], steps: [{ set: { n: 1 } }] } } },
+    searches: { roles: { public: { can: { staff: { read: { fields: ["name", "boss"] } } }, run: { say: true } } }, actions: { say: { input: { q: { type: "text" } }, steps: [{ find: "staff", as: "x", where: "info > input.q", message: "No" }] } } },
+    rules: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] }, update: { fields: ["name"] } } } } } },
+    freeTimes: { roles: { public: { can: { staff: { read: { fields: ["name", "boss"] }, free: true } } } } },
     titles: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { on: "staff", steps: [{ tell: "clerk", title: "=info" }] } } },
     texts: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { on: "staff", steps: [{ tell: "=boss", title: "A", text: "=target.info" }] } } },
     lists: { roles: { clerk: { can: { staff: { read: { fields: ["name", "boss"] } } } } }, actions: { tell: { steps: [{ tell: "clerk", title: "A", list: { from: "staff", where: "true", line: "=info" } }] } } },
@@ -315,18 +318,40 @@ test("whatever comes out to someone and however a field gets into it, one they m
   const harmless: Data[] = [{ info: formula("lower(name)") }, { inner: formula("upper(name) & name") }, { info: { type: "rollup", from: "staff", via: "boss", op: "count", expr: null } }, { apart: formula("salary") }, { salary: { label: "Pay" } }];
   for (const [place, more] of Object.entries(places)) {
     const t = made({ name: "x", collections: { staff: { fields: {
-      name: { type: "text" }, n: { type: "number" }, salary: { type: "number" }, boss: { type: "ref", to: "staff" }, extra: formula("name"), inner: formula("name & extra"), info: formula("inner"),
-    } } }, ...more });
+      name: { type: "text" }, from: { type: "date" }, to: { type: "date" }, n: { type: "number" }, salary: { type: "number" }, boss: { type: "ref", to: "staff" }, extra: formula("name"), inner: formula("name & extra"), info: formula("inner"),
+    }, ...(place === "rules" ? { rules: [{ check: "name != info", message: "No" }] } : {}), ...(place === "freeTimes" ? { noOverlap: [{ by: ["boss"], from: "from", to: "to", where: "info != 'x'", message: "No" }] } : {}) } }, ...more });
     const plan = (fields: Data) => t.do(banto, "plan", { patch: { collections: { staff: { fields } } } });
     for (const [way, fields] of Object.entries(ways)) assert.equal(plan(fields).needsApproval, true, `${way} to ${place}`);
-    // What goes out of the workspace is hidden from the one who gets it, so there every other way to say it asks.
-    for (const fields of place === "hooks" ? harmless.slice(2) : harmless) assert.ok(!plan(fields).needsApproval, `${JSON.stringify(fields)} to ${place}`);
-    // Once a person agreed to one way of showing it, any other way can tell more.
+    for (const fields of harmless) assert.ok(!plan(fields).needsApproval, `${JSON.stringify(fields)} to ${place}`);
+    // A person agreed to show which side of a line it is on. Moving the line is daily work. The value itself is something else, except where it is only compared with 'x'.
     t.do(owner, "apply", { patch: { collections: { staff: { fields: { inner: formula("if(salary > 5000, 'high', 'low')") } } } } });
-    assert.equal(plan({ inner: formula("'' & salary") }).needsApproval, true, `more to ${place}`);
-    assert.equal(plan({ info: formula("inner & name") }).needsApproval, true, `around it to ${place}`);
+    assert.equal(plan({ inner: formula("'' & salary") }).needsApproval ?? false, place !== "chosen", `more to ${place}`);
+    assert.equal(plan({ inner: formula("if(salary > 0, extra, '') & salary") }).needsApproval ?? false, place !== "chosen", `both to ${place}`);
+    assert.ok(!plan({ inner: formula("if(salary > 6000, 'very high', if(salary > 3000, 'high', 'low'))") }).needsApproval, `another line to ${place}`);
+    assert.ok(!plan({ info: formula("inner & name") }).needsApproval, `around it to ${place}`);
     assert.ok(!plan({ inner: { label: "Range" }, extra: formula("name & name") }).needsApproval, `beside it to ${place}`);
   }
+
+  // The place itself can look at the field.
+  const looks = made({ name: "x", collections: {
+    rooms: { fields: { name: { type: "text" }, secret: { type: "number" } } },
+    stays: { fields: { room: { type: "ref", to: "rooms" }, from: { type: "date" }, to: { type: "date" }, vip: { type: "boolean" }, n: { type: "number" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", message: "No" }], rules: [{ check: "n >= 0", message: "No" }] } },
+    actions: { look: { input: { q: { type: "number" } }, steps: [{ find: "rooms", as: "x", where: "name == 'A'", message: "No" }] } },
+    roles: { public: { can: { rooms: { read: { fields: ["name"] } }, stays: { free: true, create: { fields: ["n", "room"] } } }, run: { look: true } } } });
+  const change = (patch: Data) => !!looks.do(banto, "plan", { patch }).needsApproval;
+  const overlap = (more: Data) => ({ collections: { stays: { noOverlap: [{ by: ["room"], from: "from", to: "to", message: "No", ...more }] } } });
+  const rules = (...checks: string[]) => ({ collections: { stays: { rules: checks.map((check) => ({ check, message: "No" })) } } });
+  const find = (where: string) => ({ actions: { look: { steps: [{ find: "rooms", as: "x", where, message: "No" }] } } });
+  assert.deepEqual([overlap({ max: "room.secret" }), overlap({ where: "vip" }), overlap({ max: 2 })].map(change), [true, true, false]);
+  assert.deepEqual([rules("n < room.secret"), rules("n >= 0", "from <= to"), rules("empty(room.name) or n > 1", "n >= 0"), rules("vip or empty(vip)")].map(change), [true, false, false, false]);
+  assert.deepEqual([find("name == 'A' and secret > input.q"), find("name == 'A' and secret > 5"), find("name == input.q")].map(change), [true, false, false]);
+
+  // Agreeing to one field is not agreeing to a second one beside it. Many together would give the value.
+  const wide = made({ name: "x", collections: { teams: { fields: { name: { type: "text" }, rich: { type: "rollup", from: "staff", via: "team", op: "count", where: "pay > 5000" } } }, staff: { fields: { team: { type: "ref", to: "teams" }, pay: { type: "number" } } } },
+    roles: { staff: { can: { teams: "read" } } } });
+  const second = (name: string, where: string) => wide.do(banto, "plan", { patch: { collections: { teams: { fields: { [name]: { type: "rollup", from: "staff", via: "team", op: "count", where } } } } } }).needsApproval;
+  assert.equal(second("poor", "pay < 1000"), true);
+  assert.ok(!second("rich", "pay > 6000"));
 
   // Someone who reads only their own records does not get those of others.
   const own = made({ name: "x", collections: { teams: { fields: { name: { type: "text" } } }, staff: { fields: { team: { type: "ref", to: "teams" }, pay: { type: "number" }, twice: formula("pay") } } },

@@ -295,7 +295,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
 2. `misfits` counts existing records that do not fit. That does not stop the change. A value of another kind, or in another form, such as a day in a field that now takes a moment, stays as it is, and conditions and sums miss it, until someone writes it again. A record that breaks a new rule or `unique` is refused the next time it is written, until it fits; one that breaks a new `noOverlap`, when its time changes. In a collection of more than 5,000 records, the newest are looked at.
 3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
    - giving a role more, or opening `public`. Adding any other new role goes through
-   - a formula, sum, answer or notice that shows someone a stored field they may not read. Computed fields are worked out with the rights of the blueprint, so this shows as much as the right to read it
+   - a formula, sum, answer or notice that shows someone a stored field they may not read. Computed fields are worked out with the rights of the blueprint, so this shows as much as the right to read it. Other numbers in a condition that is there already go through
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
    - adding or changing `hooks` or `inbox`
    - changes that a plugin wants confirmed

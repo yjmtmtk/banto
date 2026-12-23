@@ -1,5 +1,5 @@
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, compile, daysOf, sentVar, type Scope, scope, computeAll, type Var } from "./expr.ts";
+import { actorVar, compile, daysOf, pathsOf, sentVar, type Scope, scope, computeAll, type Var } from "./expr.ts";
 import { SIGNATURES } from "./inbox.ts";
 import { scheduleProblems } from "./schedule.ts";
 import { type Problem, record } from "./fields.ts";
@@ -411,7 +411,7 @@ export function wellNamed(bp: Blueprint) {
 }
 
 /** What an expression at a place depends on. How is told in Scope.reads. */
-interface Use { at: string; collection: string; field: string; how: "own" | "other" | "used" }
+interface Use { at: string; collection: string; field: string; how: "own" | "other" | "used"; asked: boolean }
 /** What all expressions of a blueprint depend on: the fields, and the places where the time zone matters. */
 function usesOf(bp: Blueprint) {
   const fields: Use[] = [];
@@ -419,14 +419,15 @@ function usesOf(bp: Blueprint) {
   const places = new Set<string>();
   expressions(bp, () => {}, (at) => {
     places.add(at);
-    return { reads: (collection, field, how) => fields.push({ at, collection, field, how }), zoned: () => zoned.add(at) };
+    const chosen = /^actions\.\w+\.(require|steps\[\d+\]\.(if|where)$)|^collections\.\w+\.(rules|noOverlap)/.test(at);
+    return { chosen, reads: (collection, field, how, asked) => fields.push({ at, collection, field, how, asked }), zoned: () => zoned.add(at) };
   });
   return { fields, zoned, places };
 }
 type Uses = ReturnType<typeof usesOf>;
 
 /** hears gives, for each place with an expression, what is to hear about it. */
-function expressions(bp: Blueprint, bad: (field: string, message: string) => void, hears?: (at: string) => Pick<Scope, "reads" | "zoned">) {
+function expressions(bp: Blueprint, bad: (field: string, message: string) => void, hears?: (at: string) => Pick<Scope, "reads" | "zoned" | "chosen">) {
   const now = new Date();
   const someone = actorVar({ id: "x", name: "x", role: "x", kind: "agent" });
   const trying = (at: string, run: () => unknown): boolean => {
@@ -488,8 +489,8 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (typeof rule.max !== "string") return;
       const others = new Set<string>();
       const place = `${at}.noOverlap[${i}].max`;
-      attempt(place, rule.max, { ...row(name), reads: (c, f, how) => {
-        hears?.(place).reads?.(c, f, how);
+      attempt(place, rule.max, { ...row(name), reads: (c, f, how, asked) => {
+        hears?.(place).reads?.(c, f, how, asked);
         if (c === name && !rule.by?.includes(f)) others.add(f);
       } });
       if (others.size) bad(place, `can only use the fields in by, because all records with the same ones share it. It uses ${[...others].join(", ")}`);
@@ -781,54 +782,65 @@ function readable(role: Role, collection: string, field: string): "all" | "some"
   return !read || (read.fields && !read.fields.includes(field)) ? null : read.where ? "some" : "all";
 }
 
+/** What comes out to someone at one place of the blueprint: the stored fields they may not read, and the computed ones those come through. */
+interface Reach { hidden: Set<string>; between: { place: string; fields: Set<string> }[] }
+
 /**
  * The stored fields that reach people who may not read them. Expressions of a blueprint are computed with its own rights, so what comes out of them
- * can hold more than the one it comes out to may see. A condition tells of a value too: enough of them give all of it. Everyone something comes out to is listed here, and nowhere else: each role, with the computed
- * fields it reads and the answers of the actions it runs, those a notice goes to, and the receiver of a hook. What rules of a collection refuse is not:
- * they say one sentence of the workspace to someone who writes, and an ask at each new rule would only be in the way.
+ * can hold more than the one it comes out to may see. A condition tells of a value too: enough of them give all of it. Everyone something comes out
+ * to is listed here, and nowhere else: each role, with the computed fields it reads and the answers of the actions it runs, those a notice goes to,
+ * and the receiver of a hook. A refusal is an answer where the one who gets it chooses what the field is compared with: a few tries give the value.
  *
- * to gives the fields for each of them, by the computed fields and other expressions they come through.
+ * What is not here: a refusal that compares nothing of theirs, because it says one thing, and an ask at each new rule would only be in the way. And
+ * what an action writes into a field that others read, because that is a change like any other, in the journal, and can be undone.
  */
-function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): { to: Map<string, Set<string>>; through: Set<string> } {
+function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<string, Map<string, Reach>> {
   const at = new Map<string, Use[]>();
   for (const use of uses.fields) {
-    const field = bp.collections[use.collection]?.fields[use.field];
-    if (use.how === "used" || !field) continue;
+    if (use.how === "used" || !bp.collections[use.collection]?.fields[use.field]) continue;
     at.set(use.at, [...(at.get(use.at) ?? []), use]);
   }
-  const found = new Map<string, Set<string>>();
-  const through = new Set<string>();
+  const found = new Map<string, Map<string, Reach>>();
   const comes = (to: string, place: string, people: readonly Role[]) => {
-    const all = found.get(to) ?? new Set<string>();
-    found.set(to, all);
-    const hidden = new Set<string>();
-    const between: string[] = [];
-    for (const { collection, field, how } of at.get(place) ?? []) {
+    if (!found.has(to)) found.set(to, new Map());
+    // The first of two rules is not the same one once another stands before it.
+    const name = place.replace(/\[\d+\]/g, "");
+    const reach: Reach = found.get(to)!.get(name) ?? { hidden: new Set(), between: [] };
+    for (const { collection, field, how, asked } of at.get(place) ?? []) {
+      const own = `${collection}.${field}`;
       if (isComputed(bp.collections[collection]!.fields[field]!)) {
-        between.push(`collections.${collection}.fields.${field}`);
+        const inner = `collections.${collection}.fields.${field}`;
+        reach.between.push({ place: inner, fields: new Set(at.get(inner)?.map((u) => `${u.collection}.${u.field}`)) });
         continue;
       }
-      const name = `${collection}.${field}`;
       const may = people.map((role) => readable(role, collection, field));
-      if (!may.length || may.includes(null)) all.add(name);
-      else if (how === "other" && may.includes("some")) all.add(`${name} of others`);
-      else continue;
-      hidden.add(name);
+      const others = may.length > 0 && !may.includes(null);
+      if (!others || (how === "other" && may.includes("some"))) reach.hidden.add(`${own}${others ? " of others" : ""}${asked ? " in a condition" : ""}`);
     }
-    if (hidden.size) through.add(place);
-    for (const p of between) if (at.get(p)?.some((u) => hidden.has(`${u.collection}.${u.field}`))) through.add(p);
+    if (reach.hidden.size) found.get(to)!.set(name, reach);
   };
   const actions = Object.entries(bp.actions ?? {});
   for (const [name, role] of Object.entries(roles)) {
     const to = `role ${name}`;
-    found.set(to, new Set());
+    found.set(to, new Map());
     for (const [c, { fields }] of Object.entries(bp.collections))
       for (const f of Object.keys(fields)) if (isComputed(fields[f]!) && readable(role, c, f)) comes(to, `collections.${c}.fields.${f}`, [role]);
     for (const [a, action] of actions) {
       if (!role.run || !(Object.hasOwn(role.run, a) ? role.run[a] : role.run["*"])) continue;
       for (const key of Object.keys(action.answer ?? {})) comes(to, `actions.${a}.answer.${key}`, [role]);
-      action.require?.forEach((_, i) => comes(to, `actions.${a}.require[${i}].check`, [role]));
-      if (action.answer) action.steps.forEach((_, i) => { for (const key of ["if", "where"]) comes(to, `actions.${a}.steps[${i}].${key}`, [role]); });
+      const refuses = (place: string, source: string | undefined) => {
+        if (source && (action.answer || pathsOf(source).some(([head]) => head === "input"))) comes(to, place, [role]);
+      };
+      action.require?.forEach((r, i) => refuses(`actions.${a}.require[${i}].check`, r.check));
+      action.steps.forEach((step, i) => { for (const key of ["if", "where"] as const) refuses(`actions.${a}.steps[${i}].${key}`, step[key]); });
+    }
+    for (const [c, { fields, rules, noOverlap }] of Object.entries(bp.collections)) {
+      const can = role.can?.[c] ?? role.can?.["*"];
+      const grants = typeof can === "object" ? [can.create, can.update].map(normalizePermission) : [normalizePermission(can === "read" ? undefined : can)];
+      const writes = (f: string) => !!fields[f] && !fields[f].locked && !isComputed(fields[f]) && grants.some((g) => g && (!g.fields || g.fields.includes(f)));
+      rules?.forEach((r, i) => { if (pathsOf(r.check).some(([f]) => writes(f!))) comes(to, `collections.${c}.rules[${i}].check`, [role]); });
+      // What is still free is worked out from both.
+      if (typeof can === "object" && can.free) noOverlap?.forEach((_, i) => { for (const key of ["where", "max"]) comes(to, `collections.${c}.noOverlap[${i}].${key}`, [role]); });
     }
   }
   for (const [a, action] of actions)
@@ -838,21 +850,31 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): { to: 
       for (const key of ["if", "title", "text", "list.where", "list.line"]) comes(`notice to ${step.tell}`, `actions.${a}.steps[${i}].${key}`, to);
     });
   for (const name of Object.keys(bp.hooks ?? {})) comes(`hook ${name}`, `hooks.${name}.body`, []);
-  return { to: found, through };
+  return found;
 }
 
 /**
- * Which stored fields newly reach someone, and which fields of the blueprint they come through. Where one already reaches someone, every other way
- * to compute it can tell more of it.
+ * Which stored fields newly come out somewhere, and through which computed ones. New is a field that did not come out at this place, or only stood in
+ * a condition there. Other numbers in a condition are not: prices and points change every day.
  */
 function newlyReached(before: Blueprint, was: Uses, after: Blueprint) {
   const roles = before.roles ?? {};
   // With the same roles on both sides, because more rights for a role ask by themselves. So do a new hook and a new notice.
-  const [{ to: old }, next] = [reaches(before, was, roles), reaches(after, usesOf(after), roles)];
+  const old = reaches(before, was, roles);
   const fields = new Set<string>();
-  for (const [to, now] of next.to) for (const f of now) if (old.has(to) && !old.get(to)!.has(f)) fields.add(f.replace(" of others", ""));
+  const through = new Set<string>();
+  for (const [to, places] of reaches(after, usesOf(after), roles))
+    for (const [place, { hidden, between }] of old.has(to) ? places : []) {
+      const known = old.get(to)!.get(place)?.hidden;
+      const fresh = [...hidden].filter((f) => !known?.has(f) && !known?.has(f.replace(" in a condition", ""))).map((f) => f.split(" ")[0]!);
+      if (!fresh.length) continue;
+      through.add(place);
+      for (const f of fresh) fields.add(f);
+      for (const inner of between) if (fresh.some((f) => inner.fields.has(f))) through.add(inner.place);
+    }
   return {
-    through: (collection: string, field: string) => fields.has(`${collection}.${field}`) || next.through.has(`collections.${collection}.fields.${field}`),
+    through: (collection: string, field: string) => fields.has(`${collection}.${field}`) || through.has(`collections.${collection}.fields.${field}`),
+    under: (path: string) => [...through].some((place) => place.startsWith(`${path}.`)),
     any: fields.size > 0,
   };
 }
@@ -1007,7 +1029,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!same(a[key], b[key]))
-        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
+        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: reached.under(`${path}.${key}`) || (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
   });
   // Adding a confirmation or making one stricter does not keep anyone waiting.
   const onlyTighter = (old: unknown, now: unknown) =>
@@ -1019,7 +1041,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   const others = (old: Action | undefined, now: Action | undefined) => !!now?.steps.some((s) => s.tell && s.tell !== "owner") && !same(old?.steps ?? null, now.steps);
   section("actions", before.actions as Data, after.actions as Data, (_, name, old, now) => !onlyTighter(old, now) && (
     others(old as Action | undefined, now as Action | undefined) ||
-    tells(name, old as Action | undefined, now as Action | undefined) ||
+    tells(name, old as Action | undefined, now as Action | undefined) || (!!now && reached.under(`actions.${name}`)) ||
     guard.actions.has(name) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
   section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower(old as Role, now as Role)) || (kind === "add" && (name === "public" || (held.has(name) && !narrower({}, now as Role)))));
   // A confirmation of the action or of a collection holds whatever sets it off. One that only a role has would be gone around.
