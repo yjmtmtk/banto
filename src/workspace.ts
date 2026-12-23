@@ -1994,7 +1994,7 @@ export class Workspace {
     }
     // While it is closed, more is taken than there could ever be.
     for (const shut of rule.closed ? this.closures(name, rule, first, last) : [])
-      sets.forEach((set, i) => { if (shut.holds(set)) spans.set(choices[i], [...(spans.get(choices[i]) ?? []), { from: shut.from, to: shut.to, amount: Number.MAX_SAFE_INTEGER / 1000 }]); });
+      sets.forEach((set, i) => { if (shut.holds(set)) spans.set(choices[i], [...(spans.get(choices[i]) ?? []), { from: shut.from, to: shut.to, amount: 1e12 }]); });
     const count = Math.min(Math.max(1, Number(input.limit ?? 20)), 200);
     const windows = hours ? openHours(first, last, hours, this.zone) : [{ from: first, to: last }];
     const show = (ms: number) => (daily ? new Date(ms).toISOString().slice(0, 10) : new Date(ms).toISOString());

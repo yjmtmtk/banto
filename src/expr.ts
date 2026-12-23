@@ -565,7 +565,7 @@ export function compile(source: string, s: Scope, within = false): string {
 
   function emit(n: Node, within = false): string {
     const bare = write(n, within);
-    const sql = within || !computes(n) || whole(n) ? bare : tidy(bare, sums(n));
+    const sql = within || !computes(n) || whole(n) ? bare : tidy(bare, adds(n));
     if (s.guard && s.state.lookups > (s.lookups ?? Infinity)) return broken(source.slice(0, 80), "it follows too many references or sums", "Ask for less at once.");
     if (sql.length > MAX_SQL || (n.t === "path" && (s.state.size += sql.length) > MAX_SQL_ALL)) return broken(source.slice(0, 80), "it is too large to compute", "What a formula uses is written out in full each time it is named, so parts kept in other formulas do not make it smaller. Name each other formula once, or keep a part in a stored field that an action sets.");
     return sql;
@@ -583,7 +583,7 @@ export function compile(source: string, s: Scope, within = false): string {
       case "call":
         return call(n.name, n.args);
       case "unary":
-        return n.op === "not" ? `(NOT (${emit(n.arg)}))` : `(-(${emit(n.arg, true)}))`;
+        return n.op === "not" ? `(NOT (${emit(n.arg)}))` : `(-(${emit(n.arg, within)}))`;
       case "binary": {
         if (n.op === "in") {
           if (n.right.t === "list") {
@@ -597,10 +597,10 @@ export function compile(source: string, s: Scope, within = false): string {
           return n.op === "-" && dated(n.left) && dated(n.right)
             ? broken(source, "one date cannot be taken from another with -", "days(from, to) counts the days between them. Between two moments it has fractions, so days(from, to) * 24 are the hours.")
             : broken(source, `a date cannot be used with ${n.op}`, "To move a date, use add(date, 3, 'days'). To count between two, use days(from, to).");
-        const part = computes(n);
-        // A field that is computed itself comes tidied, because it knows whether something was taken away in it.
-        const a = emit(n.left, part && n.left.t !== "path");
-        const b = emit(n.right, part && n.right.t !== "path");
+        // Sums within a product are tidied on their own, because only there the remainders of taking away can be told. So are computed fields.
+        const part = (side: Node) => computes(n) && side.t !== "path" && (adds(n) || !adds(side));
+        const a = emit(n.left, part(n.left));
+        const b = emit(n.right, part(n.right));
         const compares = /^[=!<>]/.test(n.op);
         const left = compares ? plain(a, b) : a;
         const right = compares ? plain(b, a) : b;
@@ -615,9 +615,8 @@ export function compile(source: string, s: Scope, within = false): string {
   return emit(node, within);
 }
 
-const computes = (n: Node): boolean => (n.t === "binary" && ["+", "-", "*", "/"].includes(n.op)) || (n.t === "unary" && n.op === "-" && computes(n.arg));
-/** Whether something is added or taken away in it. Products and quotients keep all their digits, however small they are. */
-const sums = (n: Node): boolean => (n.t === "binary" && computes(n) && (n.op === "+" || n.op === "-" || sums(n.left) || sums(n.right))) || (n.t === "unary" && sums(n.arg));
+const computes = (n: Node): boolean => n.t === "binary" && ["+", "-", "*", "/"].includes(n.op);
+const adds = (n: Node): boolean => n.t === "binary" && (n.op === "+" || n.op === "-");
 
 function wholeField(bp: Blueprint, collection: string, name: string): boolean {
   const field = bp.collections[collection]?.fields[name];
