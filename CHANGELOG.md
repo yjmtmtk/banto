@@ -4,6 +4,19 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.7.0
+
+2026-12-23
+
+- **Jobs at a time of day.** `"at": "09:00"` with weekdays, a day of the month, the last day, the second Tuesday or once a year, in the time zone of the workspace. Before, only intervals.
+- **Times that passed while Banto was not running are no longer skipped in silence.** The job runs once and a note says how many times it should have. `"missed": "each"` makes up for every one, for monthly fees and the like.
+- **`when`: an action follows a change of a record**, such as an order when stock falls below 5. Both are one change, and one undo takes both back.
+- **`inbox`: other services can send notices**, such as a payment from Stripe or a message from LINE. Only what they signed is let in, the same notice runs once, and what cannot be dealt with is kept and tried again. Opening one asks a person.
+- **An action that asks for a confirmation now also asks when a job runs it.** Before, a job went past it. If a job of yours should pass, write `actor.role != 'system' and ...` into the condition.
+- A job that works on more than 200 records goes through all of them, also when some are refused.
+- `messages` shows when jobs run next and what went wrong with them. `retry` tries again what failed.
+- Importing a CSV file says which columns were left out because only actions write those fields, and how to bring them in.
+
 ## 0.6.0
 
 2026-12-23
