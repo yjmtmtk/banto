@@ -44,6 +44,11 @@ test("the same shop runs on workerd, the Cloudflare runtime", async () => {
     const file = await mf.dispatchFetch(`${url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: "png" });
     const id = ((await file.json()) as any).file.id;
     assert.equal(await (await mf.dispatchFetch(`${url}/files/${id}`, { headers: { Authorization: `Bearer ${keys.owner}` } })).text(), "png");
+    // The index for search is made of the SQLite that comes with workerd.
+    await post("apply", { patch: { collections: { articles: { fields: { title: { type: "text" }, body: { type: "markdown" } } } } } }, keys.owner);
+    await post("create", { collection: "articles", records: [{ title: "a", body: "冬の温泉まつり" }, { title: "b", body: "花火" }] }, keys.banto);
+    const hit = (await post("find", { collection: "articles", search: "温泉" }, keys.banto)).body;
+    assert.deepEqual(hit.records?.map((r: any) => r.title), ["a"], JSON.stringify(hit));
     // Large files go to R2 in parts and play from the middle.
     const film = new Uint8Array(16 * 1024 * 1024 + 5).map((_, i) => i % 251);
     const files = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>

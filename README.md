@@ -87,12 +87,14 @@ Rules become SQL every time and SQLite runs them. These are medians on Node.js 2
 
 | Operation | 10,000 bookings | 100,000 bookings |
 |---|---|---|
-| Read one session, seats left computed | 0.3 ms | 0.3 ms |
-| List 20 sessions, seats left computed | 1.1 ms | 8 ms |
-| Find sessions with `left > 0` among 200 | 2.1 ms | 17 ms |
-| The 50 newest bookings | 0.5 ms | 0.6 ms |
-| Book, with the capacity check and journal | 0.4 ms | 0.4 ms |
-| Summarize every booking by month | 9 ms | 102 ms |
+| Read one session, seats left computed | 0.1 ms | 0.1 ms |
+| List 20 of 200 sessions, seats left computed | 0.4 ms | 1.9 ms |
+| Find sessions with `left > 0` among 200 | 3.7 ms | 27 ms |
+| The 50 newest bookings | 0.3 ms | 0.3 ms |
+| Book, with the capacity check and journal | 0.2 ms | 0.2 ms |
+| Summarize every booking by month | 5 ms | 53 ms |
+
+Search finds a word in 100,000 articles of 1,500 characters in 0.3 to 6 ms, two-character Japanese words included. Without its index that took up to 2 seconds. Collections with a `markdown` field have the index; `"search": true` adds it to others.
 
 Sorting by a field without an index and summarizing everything grow with the number of records. Over the internet, the network usually takes far longer.
 

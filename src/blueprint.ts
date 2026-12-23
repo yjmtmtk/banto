@@ -174,7 +174,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", sort: "string", ask: "object", faceId: "boolean", keepFiles: "string",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", sort: "string", ask: "object", faceId: "boolean", keepFiles: "string", search: "boolean",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))

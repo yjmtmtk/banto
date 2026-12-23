@@ -36,6 +36,8 @@ export interface Check {
   message: string;
 }
 export interface Collection {
+  /** true keeps an index for search. Collections with a markdown field have one anyway. */
+  search?: boolean;
   /** Overrides keepFiles of the shop for files used here. */
   keepFiles?: string;
   label?: string;

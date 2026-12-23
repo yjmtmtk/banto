@@ -169,7 +169,7 @@ export async function serve(
     server.listen(options.port ?? 0, host, resolve);
   });
   let working = false;
-  const timer = setInterval(async () => {
+  const round = async () => {
     if (working) return;
     working = true;
     try {
@@ -179,7 +179,9 @@ export async function serve(
     } finally {
       working = false;
     }
-  }, options.every ?? 5000);
+    if (local.shop.busy) setTimeout(round, 200).unref();
+  };
+  const timer = setInterval(round, options.every ?? 5000);
   timer.unref();
   const address = server.address() as { port: number };
   return {

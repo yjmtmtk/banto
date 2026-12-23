@@ -58,6 +58,8 @@
 - 空の項目を含む比較は「真ではない」ので、断られる。空を許すなら `end == null or end > start` と書く。
 - `ask`: 人に確かめる条件。`"ask": { "delete": true, "update": "before.price != price" }` と書くと、どの操作を通っても、番頭にも効く。`before.項目` は、変える前の値。
 - `unique` は、複数の項目の組にも使える: コレクションに `"unique": [["session", "email"]]`。
+- `sort` は一覧のふだんの並び順で、索引が付く。新しい順は `-startsAt` と書く。
+- `find` の `search` は、読む人に見える文字の項目すべてから、言葉の一部を探す。`markdown` の項目があるコレクションには、そのための索引が付く。日本語の短い言葉にも効く。短いレコードがとても多いコレクションには `"search": true` で付け、要らなければ `false` にする。
 - 自動で付く項目: `id` `version` `createdAt` `createdBy` `updatedAt` `updatedBy`。
 
 ## actions: 業務の操作

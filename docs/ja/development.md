@@ -10,6 +10,7 @@
 - 芯（src/ の直下）は、サイトなど特定の使い道を知らない。使い道は src/plugins/ に置き、芯からは src/plugins.ts だけが読み込む。
 - src/shop.ts から node: のうち Workers にないものを読み込まない。
 - web/、docs/blueprint.md、docs/plugins/ を直したら `npm run assets`。
+- 速さを保つ。1 つの操作がデータベースに尋ねる回数は少なく、1 行ごとに尋ねない。増えていく表を端から端まで読まない。test/speed.test.ts が実行計画で確かめるので、操作を足したらそこにも足す。10 万件で測る。索引は、測って効いたときだけ足す。裏の仕事は小分けにする。速さのために、権限の確認や帳簿を省かない。
 - 確かめるのは `npm run check` と `npm test`。
 
 ## 言語

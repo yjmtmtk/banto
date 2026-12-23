@@ -28,6 +28,7 @@ import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fie
 import { newId, newSecret, sha256 } from "./ids.ts";
 import { toHtml } from "./markdown.ts";
 import { OWN } from "./store.ts";
+import { buildSearch, candidates, indexRecord, searchWaits } from "./search.ts";
 import { createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { duration, localDate } from "./time.ts";
@@ -139,6 +140,7 @@ const mentions = (value: unknown): string[] => {
   const text = typeof value === "string" ? value : value && typeof value === "object" ? JSON.stringify(value) : "";
   return text.includes("file_") ? [...new Set(text.match(/\bfile_\w+/g) ?? [])] : [];
 };
+const TIDY_MS = 10 * 60_000;
 const HOLD_MAX_MS = 8 * 3_600_000;
 const workOf = (actor: Actor) => actor.work ?? actor.connection ?? null;
 const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -178,7 +180,7 @@ export class Shop {
       const next = format < 2 && this.rev ? liftAsks(this.blueprint) : null;
       if (next)
         this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", this.rev + 1, at, "system", "Moved confirmations from roles to actions, so that they apply to banto too", JSON.stringify(next));
-      this.loaded = null;
+      this.forget();
       if (this.db.all("SELECT 1 FROM files LIMIT 1").length) {
         // Links used to cover less. Files that nothing uses start their time now, not in the past.
         for (const collection of Object.keys(this.blueprint.collections))
@@ -197,7 +199,7 @@ export class Shop {
       }
       this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('format','3')");
     });
-    this.loaded = null;
+    this.forget();
   }
 
   private useBlueprint(at: string) {
@@ -206,8 +208,22 @@ export class Shop {
 
   // ---- Blueprint ----
 
+  /**
+   * Asked for dozens of times in one operation, so it is read once and kept until the operation gives way to the next.
+   * Another process may change the blueprint in between, so it is not kept longer.
+   */
   get rev(): number {
-    return Number(this.db.all("SELECT coalesce(max(rev),0) n FROM blueprints")[0]!.n);
+    if (this.known === null) {
+      this.known = Number(this.db.all("SELECT coalesce(max(rev),0) n FROM blueprints")[0]!.n);
+      queueMicrotask(() => (this.known = null));
+    }
+    return this.known;
+  }
+  private known: number | null = null;
+
+  private forget() {
+    this.loaded = null;
+    this.known = null;
   }
 
   get blueprint(): Blueprint {
@@ -443,6 +459,8 @@ export class Shop {
           const texts = Object.entries(def.fields).filter(
             ([name, f]) => readable.has(name) && ["text", "markdown", "select"].includes(f.type),
           );
+          const near = candidates(this.db, def, collection, search);
+          if (near) conditions.push(`r.id IN (SELECT value FROM json_each(${p.add(JSON.stringify(near))}))`);
           const needle = `lower(${p.add(search)})`;
           conditions.push(`(${texts.map(([name]) => `instr(lower(${column("r", name)}),${needle}) > 0`).join(" OR ") || "0"})`);
         }
@@ -563,7 +581,7 @@ export class Shop {
       });
     } catch (e) {
       // Do not keep a blueprint read inside a transaction that was rolled back.
-      this.loaded = null;
+      this.forget();
       if (!(e instanceof Rollback)) throw e;
       const { tx } = e;
       const changes = this.previewOf(tx);
@@ -648,20 +666,23 @@ export class Shop {
   /** Names for the ids in the changes. Nobody can decide on an id alone. */
   private namesIn(changes: Data[]): Record<string, string> {
     const names: Record<string, string> = {};
+    const wanted = new Map<string, Set<string>>();
     const look = (fields: Record<string, Field>, data: Data) => {
       for (const [name, value] of Object.entries(data)) {
         const field = fields[name];
         if (field?.type === "list" && Array.isArray(value)) for (const item of value) look(field.fields, item as Data);
         if (field?.type !== "ref" || !this.blueprint.collections[field.to]) continue;
-        for (const id of [value ?? []].flat() as string[]) {
-          const row = names[id] === undefined ? this.raw(field.to, id) : null;
-          if (row) names[id] = this.titleOf(field.to, row.data) || id;
-        }
+        const ids = wanted.get(field.to) ?? new Set();
+        for (const id of [value ?? []].flat() as string[]) ids.add(id);
+        wanted.set(field.to, ids);
       }
     };
     for (const c of changes)
       for (const side of [c.before, c.after])
         if (side && typeof c.collection === "string") look(this.blueprint.collections[c.collection]?.fields ?? {}, side as Data);
+    for (const [to, ids] of wanted)
+      for (const row of this.db.all(`SELECT id, data FROM ${table(to)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify([...ids])))
+        names[String(row.id)] = this.titleOf(to, JSON.parse(String(row.data)) as Data) || String(row.id);
     return names;
   }
 
@@ -684,11 +705,13 @@ export class Shop {
       id, version, at, tx.actor.id, at, tx.actor.id, after ? null : at, JSON.stringify(after ?? before?.data ?? {}),
     );
     if (!before) tx.created.add(id);
+    indexRecord(this.db, this.blueprint.collections[collection], collection, id, live, after);
     tx.entries.push({ collection, record: id, version, before: live, after });
     tx.subjects.add(collection);
     tx.events.push({ event: `${collection}.${!live ? "create" : !after ? "delete" : "update"}`, collection, record: id });
 
-    this.useFiles(collection, id, after ? this.filesIn(collection, after) : [], at, tx.actor);
+    const uses = after ? this.filesIn(collection, after) : [];
+    if (before || uses.length) this.useFiles(collection, id, uses, at, tx.actor);
     return version;
   }
 
@@ -735,14 +758,20 @@ export class Shop {
 
   private lookup(actor: Actor | null): Lookup {
     const exists = (sql: string, ...params: SqlValue[]) => this.db.all(sql, ...params).length > 0;
+    // Hundreds of records often point at the same few.
+    const found = new Set<string>();
     const speak = voice(actor?.kind === "public" ? actor.lang : "en");
     return {
       zone: this.zone,
       speak,
-      record: (to, id) =>
-        actor && !this.runsShop(actor)
+      record: (to, id) => {
+        const key = `${to}/${id}`;
+        const there = found.has(key) || (actor && !this.runsShop(actor)
           ? this.visible(actor, to, id) !== null
-          : exists(`SELECT 1 FROM ${table(to)} WHERE id = ? AND deleted_at IS NULL`, id),
+          : exists(`SELECT 1 FROM ${table(to)} WHERE id = ? AND deleted_at IS NULL`, id));
+        if (there) found.add(key);
+        return there;
+      },
       member: (id) => exists("SELECT 1 FROM members WHERE id = ?", id),
       file: (id, accept) => {
         const file = this.db.all("SELECT type, name, by FROM files WHERE id = ? AND gone = 0", id)[0];
@@ -831,11 +860,10 @@ export class Shop {
     } else tx.asks.push(what);
   }
 
-  private createOne(tx: Tx, collection: string, data: Data): string {
+  private createOne(tx: Tx, collection: string, data: Data, look = this.lookup(tx.actor)): string {
     const grant = this.need(tx.actor, collection, "create");
     this.writable(tx.actor, collection, grant, data);
     const fields = this.collection(collection).fields;
-    const look = this.lookup(tx.actor);
     const clean = this.checked(fields, this.withDefaults(tx, fields, data), look, "notCreated");
     const id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime());
     this.put(tx, collection, id, null, clean);
@@ -854,9 +882,10 @@ export class Shop {
     if (records && (!records.length || records.length > PAGE_MAX)) fail("invalid", `records takes 1 to ${PAGE_MAX} items`);
     return this.write(actor, "create", input, options, (tx) => {
       if (data) return { record: this.after(actor, collection, this.createOne(tx, collection, data)) };
+      const look = this.lookup(actor);
       const ids = records!.map((r, i) => {
         try {
-          return this.createOne(tx, collection, r);
+          return this.createOne(tx, collection, r, look);
         } catch (e) {
           if (e instanceof BantoError) return fail(e.code, `Item ${i + 1}: ${e.message}`, `${e.hint ? `${e.hint} ` : ""}Nothing was saved.`, e.details);
           throw e;
@@ -1041,11 +1070,14 @@ export class Shop {
       parents(e.collection, e.after);
     }
     this.askForRows(tx);
+    // What this transaction wrote is at hand. Only the records around it need reading.
+    const written = new Map(tx.entries.map((e) => [`${e.collection}/${e.record}`, e.after]));
     for (let i = 0; i < queue.length; i++) {
       const { collection, id } = queue[i]!;
-      const row = this.raw(collection, id);
+      const key = `${collection}/${id}`;
+      const row = written.has(key) ? { data: written.get(key)! } : this.raw(collection, id);
       if (!row) continue;
-      if (row.deletedAt) {
+      if (!row.data || ("deletedAt" in row && row.deletedAt)) {
         this.assertUnreferenced(collection, id);
         continue;
       }
@@ -1336,7 +1368,7 @@ export class Shop {
         return { ask: id, state: "approved", result: { ...result, tx: tx.id } };
       });
     } catch (e) {
-      this.loaded = null;
+      this.forget();
       if (!(e instanceof BantoError) || e.code === "internal") throw e;
       // It cannot run as approved. Close the request and leave the reason for the one who asked.
       this.db.tx(() => settle("failed", e.toJSON()));
@@ -1612,9 +1644,11 @@ export class Shop {
 
   /** An AI cannot write to a record that another AI has taken. People, visitors and jobs are never held up. */
   private assertFree(tx: Tx) {
-    if (tx.actor.kind !== "agent" || tx.approver) return;
+    if (tx.actor.kind !== "agent" || tx.approver || !tx.entries.length) return;
+    const taken = this.db.all("SELECT * FROM notes WHERE done_at IS NULL AND held_until > ? AND holder IS NOT ?", this.clock().toISOString(), workOf(tx.actor) ?? tx.actor.id);
+    if (!taken.length) return;
     for (const { collection, record } of tx.entries) {
-      const held = this.heldBy(collection, record, workOf(tx.actor) ?? tx.actor.id);
+      const held = taken.find((n) => n.collection === collection && n.record === record);
       if (held)
         fail("conflict", `"${record}" in ${collection} is taken by ${String(held.holder_name)} until ${String(held.held_until)}`, "Do something else, or ask the person. If they tell you to go on, call note with take and over: true.");
     }
@@ -1855,7 +1889,7 @@ export class Shop {
     this.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
     for (const [name, job] of Object.entries(next.jobs ?? {}))
       this.db.all("INSERT OR IGNORE INTO jobs(name,next_at) VALUES(?,?)", name, new Date(tx.now.getTime() + duration(job.every)!).toISOString());
-    this.loaded = null;
+    this.forget();
     this.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles")))
       for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0 AND free_at IS NOT NULL")) this.weigh(String(id), tx.now.toISOString());
@@ -2036,11 +2070,15 @@ export class Shop {
     return this.db.all("SELECT 1 FROM passkeys WHERE site = ? LIMIT 1", site).length > 0;
   }
 
+  private lastBase = "";
+
   /** Where the shop is. Remembers the URL used by someone we know, to put links in messages. */
   get base(): string {
     return String(this.db.all("SELECT value FROM meta WHERE key = 'base'")[0]?.value ?? "");
   }
   set base(url: string) {
+    if (url === this.lastBase) return;
+    this.lastBase = url;
     if (url !== this.base) this.db.all("INSERT INTO meta(key,value) VALUES('base',?1) ON CONFLICT(key) DO UPDATE SET value = ?1", url);
   }
 
@@ -2404,6 +2442,10 @@ export class Shop {
       const wait = ids.length === 200 && !errors.length ? Math.min(every, 60_000) : every;
       this.db.all("UPDATE jobs SET next_at = ?, error = ? WHERE name = ?", new Date(now.getTime() + wait).toISOString(), errors.slice(0, 5).join(" / ") || null, name);
     }
+    this.busy = buildSearch(this.db, 200);
+    // Nothing here is urgent, so it does not run every few seconds.
+    if (now.getTime() < this.tidied + TIDY_MS && now.getTime() >= this.tidied) return;
+    this.tidied = now.getTime();
     const old = new Date(now.getTime() - KEEP_REQUESTS_MS).toISOString();
     this.db.all("DELETE FROM requests WHERE at < ?", old);
     this.db.all("DELETE FROM outbox WHERE state != 'waiting' AND at < ?", old);
@@ -2415,6 +2457,10 @@ export class Shop {
     this.sweepFiles(now);
   }
 
+  private tidied = 0;
+  /** true while an index is still being built. Call tick again soon. */
+  busy = false;
+
   /** When a tick or a delivery is next needed. On Cloudflare the shop wakes itself then. */
   nextWake(): number | null {
     const row = this.db.all(
@@ -2423,7 +2469,7 @@ export class Shop {
     const due = this.db.all("SELECT min(due_at) at FROM files WHERE gone = 0")[0]?.at;
     const parts = this.db.all("SELECT min(at) at FROM uploads WHERE kind != 'move'")[0]?.at;
     const files = this.goneFiles().length > 0 || this.misplaced() !== null;
-    const times = [...(files ? [Math.max(this.clock().getTime(), this.filesMeta?.until ?? 0)] : []), ...(parts ? [Date.parse(String(parts)) + UPLOAD_MS + 1000] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...(due ? [Date.parse(String(due)) + 1000] : [])];
+    const times = [...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(files ? [Math.max(this.clock().getTime(), this.filesMeta?.until ?? 0)] : []), ...(parts ? [Date.parse(String(parts)) + UPLOAD_MS + 1000] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...(due ? [Date.parse(String(due)) + 1000] : [])];
     return times.length ? Math.min(...times) : null;
   }
 
@@ -2465,8 +2511,8 @@ export class Shop {
       for (const row of tables.blueprints ?? []) validate(JSON.parse(String(row.body)), this.plugins);
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
       this.db.all("UPDATE files SET store = ''");
-      this.db.all("DELETE FROM meta WHERE key = 'files_rest'");
-      this.loaded = null;
+      this.db.all("DELETE FROM meta WHERE key = 'files_rest' OR key LIKE 'search:%'");
+      this.forget();
       if (!(tables.meta ?? []).some((r) => r.key === "format")) this.db.all("DELETE FROM meta WHERE key = 'format'");
       createCollections(this.db, this.blueprint);
       let records = 0;

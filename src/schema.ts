@@ -1,3 +1,4 @@
+import { prepareSearch } from "./search.ts";
 import { type Db, Params } from "./sql.ts";
 import { compile, scope, table } from "./expr.ts";
 import type { Blueprint } from "./types.ts";
@@ -66,6 +67,7 @@ CREATE TABLE IF NOT EXISTS notes (
   id TEXT PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, via TEXT, text TEXT,
   collection TEXT, record TEXT, done_at TEXT, holder TEXT, holder_name TEXT, held_until TEXT
 );
+CREATE INDEX IF NOT EXISTS notes_open ON notes(held_until) WHERE done_at IS NULL;
 CREATE INDEX IF NOT EXISTS notes_record ON notes(collection, record);
 CREATE TABLE IF NOT EXISTS seen (work TEXT PRIMARY KEY, connection TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
@@ -78,6 +80,13 @@ export function createSystem(db: Db) {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
     for (const [name, column, type] of [["files", "used", "INTEGER"], ["files", "store", "TEXT"], ["files", "free_at", "TEXT"], ["files", "due_at", "TEXT"], ["files", "gone_at", "TEXT"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["asks", "proof", "TEXT"], ["members", "lang", "TEXT"]] as const)
       if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} ${type}`);
+    // After the columns they need. These serve what runs all the time: looking for work, and the journal of one collection.
+    for (const index of [
+      "journal_collection ON journal(collection)",
+      "asks_decided ON asks(decided_at) WHERE decided_at IS NOT NULL",
+      "files_due ON files(due_at) WHERE gone = 0 AND due_at IS NOT NULL",
+      "files_gone ON files(id) WHERE gone = 1",
+    ]) db.all(`CREATE INDEX IF NOT EXISTS ${index}`);
   });
 }
 
@@ -119,6 +128,11 @@ export function createCollections(db: Db, bp: Blueprint) {
     );
     index(`i_${name}__recent`, target, "created_at DESC, id DESC");
     const at = (field: string) => `json_extract(data,'$.${field}')`;
+    // The usual order of a list, so that the first page does not read everything.
+    const keys = (collection.sort ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+    const stored = (key: string) => !["rollup", "formula"].includes(collection.fields[key]?.type ?? "formula");
+    if (keys.length && keys.every((k) => stored(k.replace(/^-/, ""))))
+      index(`i_${name}__sort`, target, [...keys, `${keys.at(-1)!.startsWith("-") ? "-" : ""}id`].map((k) => `${k.endsWith("id") && !collection.fields[k.replace(/^-/, "")] ? "id" : at(k.replace(/^-/, ""))}${k.startsWith("-") ? " DESC" : ""}`).join(", "));
     for (const [field, def] of Object.entries(collection.fields))
       if (rollups.some((r) => r.from === name && r.via === field) && !def.unique) continue;
       else if ((def.type === "ref" && !def.multiple) || def.type === "member" || def.type === "select" && !def.multiple || def.unique)
@@ -131,4 +145,5 @@ export function createCollections(db: Db, bp: Blueprint) {
   }
   for (const row of db.all(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'i!_%' ESCAPE '!'`))
     if (!wanted.has(String(row.name))) db.all(`DROP INDEX IF EXISTS "${row.name}"`);
+  prepareSearch(db, bp);
 }

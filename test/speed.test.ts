@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { openDb } from "../src/node.ts";
+import { call } from "../src/ops.ts";
+import { PLUGINS } from "../src/plugins.ts";
+import { Shop } from "../src/shop.ts";
+import type { Actor, Data } from "../src/types.ts";
+import { banto, owner, preset } from "./helpers.ts";
+
+/**
+ * Timings differ between machines, so this looks at what the database is asked instead:
+ * how many statements an operation needs, and whether any of them reads a whole table that grows with the shop.
+ */
+const GROWS = /\b(c_\w+|journal|files|links|file_uses|asks|requests|outbox|notes|r)\b/;
+/** Read whole on purpose. */
+const FINE = [
+  /^DELETE FROM (asks|requests|notes|outbox) WHERE .*instr\(/, // erasing for good, which a person approves each time
+  /^DELETE FROM (requests|outbox|notes) WHERE /, // cleaning up, every ten minutes
+  /^SELECT count\(\*\) n, coalesce\(sum\(size\)/, // how much space files take
+];
+
+function shop() {
+  const inner = openDb(":memory:");
+  let log: string[] | null = null;
+  const clock = { now: new Date("2026-12-23T00:00:00Z") };
+  const made = new Shop({ all: (sql, ...p) => (log?.push(sql), inner.all(sql, ...p)), tx: inner.tx }, () => new Date(clock.now), PLUGINS);
+  made.open();
+  return {
+    shop: made, clock, all: inner.all,
+    do: (actor: Actor, op: string, input: Data = {}) => call(made, actor, op, input) as any,
+    /** Runs it and returns how many statements it took. Fails when one reads a growing table from end to end. */
+    watch: async (what: string, run: () => unknown) => {
+      // The blueprint is looked up once per operation, so let the last one end first.
+      await Promise.resolve();
+      log = [];
+      run();
+      const statements = log;
+      log = null;
+      for (const sql of new Set(statements)) {
+        const text = sql.replace(/\s+/g, " ").trim();
+        if (!/^(SELECT|DELETE|UPDATE|INSERT)/.test(text) || FINE.some((f) => f.test(text))) continue;
+        for (const { detail } of inner.all(`EXPLAIN QUERY PLAN ${sql}`)) {
+          const read = /^SCAN (.*)$/.exec(String(detail))?.[1];
+          // Going along an index and stopping after a page is not reading everything.
+          if (!read || !GROWS.test(read) || (/ LIMIT /.test(text) && (/USING (COVERING )?INDEX/.test(read) || /ORDER BY seq DESC/.test(text)))) continue;
+          assert.fail(`${what} reads all of ${read}: ${text}`);
+        }
+      }
+      return statements.length;
+    },
+  };
+}
+
+test("no everyday operation reads a whole table or asks once per row", async () => {
+  const s = shop();
+  s.do(owner, "apply", { blueprint: preset("booking") });
+  const sessions = s.do(owner, "create", { collection: "sessions", records: Array.from({ length: 60 }, (_, i) => ({ title: `体験${i}`, startsAt: `2027-01-01T${String(i % 24).padStart(2, "0")}:00:00Z`, capacity: 90, price: 3000, open: true })) }).ids as string[];
+  s.do(owner, "create", { collection: "bookings", records: Array.from({ length: 300 }, (_, i) => ({ session: sessions[i % 60], name: `客${i}`, seats: 1 })) });
+  const id = s.do(owner, "find", { collection: "bookings", limit: 1 }).records[0].id;
+  const visitor: Actor = { id: "public", name: "", role: "public", kind: "public" };
+  const ai = { ...banto, connection: "k", work: "k" };
+  let tx = "";
+  const limits: [string, number, () => unknown][] = [
+    ["describe", 3, () => s.do(ai, "describe")],
+    ["find", 2, () => s.do(ai, "find", { collection: "bookings" })],
+    ["find in the usual order, with seats left", 2, () => s.do(visitor, "find", { collection: "sessions" })],
+    ["find by a reference", 2, () => s.do(ai, "find", { collection: "bookings", where: `session == '${sessions[3]}'` })],
+    ["find by a state", 2, () => s.do(ai, "find", { collection: "bookings", where: "state == 'cancelled'" })],
+    ["find with what it refers to", 3, () => s.do(ai, "find", { collection: "bookings", expand: ["session"] })],
+    ["get", 2, () => s.do(ai, "get", { collection: "bookings", id })],
+    ["book", 12, () => s.do(visitor, "book", { session: sessions[1], name: "山田", seats: 2 })],
+    ["update", 12, () => (tx = s.do(ai, "update", { collection: "bookings", id, data: { note: "窓側" } }).tx)],
+    ["undo", 14, () => s.do(ai, "undo", { tx })],
+    ["journal", 3, () => s.do(ai, "journal")],
+    ["journal of a collection", 3, () => s.do(ai, "journal", { collection: "sessions" })],
+    ["journal of a record", 3, () => s.do(ai, "journal", { collection: "bookings", id })],
+    ["catch_up after 300 changes", 10, () => s.do(ai, "catch_up")],
+    ["asks", 5, () => s.do(owner, "asks")],
+    ["files", 5, () => s.do(ai, "files")],
+    ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
+    ["purge", 14, () => s.do(owner, "purge", { collection: "bookings", id })],
+    ["the regular round", 14, () => s.shop.tick()],
+    ["the next wake", 7, () => s.shop.nextWake()],
+  ];
+  for (const [what, most, run] of limits) {
+    const count = await s.watch(what, run);
+    assert.ok(count <= most, `${what} took ${count} statements, more than ${most}`);
+  }
+  const many = await s.watch("create 100", () => s.do(ai, "create", { collection: "bookings", records: Array.from({ length: 100 }, (_, i) => ({ session: sessions[i % 3], name: "x", seats: 1 })) }));
+  assert.ok(many <= 2 * 100 + 20, `creating 100 records took ${many} statements`);
+});
+
+test("search: an index narrows down, and the outcome is the same as without it", async () => {
+  const s = shop();
+  const text = { fields: { title: { type: "text" }, body: { type: "markdown" }, secret: { type: "text" } } };
+  s.do(owner, "apply", { blueprint: { name: "n", collections: { news: { ...text, sort: "title" }, plain: { ...text, search: false } }, roles: { reader: { can: { news: { read: { fields: ["title", "body"] } } } } } } });
+  const words = ["温泉", "Hot spring", "花火大会", "冬季休業", "a-b", "ＡＢＣ", "𠮷野家", "が ぎ", "2027年", "🎆祭", "ÀÉ"];
+  const records = Array.from({ length: 80 }, (_, i) => ({ title: `お知らせ ${i}`, body: `${words[i % words.length]} と ${words[(i * 7) % words.length]}`, secret: i === 5 ? "合言葉" : null }));
+  for (const collection of ["news", "plain"]) s.do(owner, "create", { collection, records });
+  const reader: Actor = { id: "r", name: "", role: "reader", kind: "person" };
+  const titles = (collection: string, search: string) => s.do(owner, "find", { collection, search, limit: 100, sort: "title" }).records.map((r: Data) => r.title);
+  const same = () => {
+    for (const search of ["温泉", "泉", "花火大会", "火大", "spring", "SPRING", "hot spring", "お知らせ 7", "a-b", "-", "ＡＢ", "𠮷野", "野家", "年", "🎆", "🎆祭", "ÀÉ", "がぎ", "が ぎ", "ない言葉", "7"])
+      assert.deepEqual(titles("news", search), titles("plain", search), search);
+  };
+  same();
+  assert.equal(titles("news", "合言葉").length, 1);
+  assert.equal(s.do(reader, "find", { collection: "news", search: "合言葉" }).records.length, 0, "a field out of reach is not searched");
+  // It follows changes, deletions and undo.
+  const { id } = s.do(owner, "find", { collection: "news", search: "お知らせ 11" }).records[0];
+  s.do(owner, "update", { collection: "news", id, data: { body: "陶芸教室" } });
+  assert.deepEqual(titles("news", "陶芸"), ["お知らせ 11"]);
+  const { tx } = s.do(owner, "delete", { collection: "news", id });
+  assert.deepEqual(titles("news", "陶芸"), []);
+  s.do(owner, "undo", { tx });
+  assert.deepEqual(titles("news", "陶芸"), ["お知らせ 11"]);
+  // Turned on later, it reads in what is there little by little. Until then search works without it.
+  s.do(owner, "apply", { patch: { collections: { plain: { search: true, fields: { more: { type: "text" } } } } } });
+  s.do(owner, "update", { collection: "news", id, data: { body: words[0] } });
+  s.do(owner, "update", { collection: "plain", id: s.do(owner, "find", { collection: "plain", search: "お知らせ 11" }).records[0].id, data: { body: words[0] } });
+  same();
+  assert.ok(s.shop.nextWake()! <= s.clock.now.getTime());
+  do s.shop.tick(); while (s.shop.busy);
+  same();
+  assert.ok(await s.watch("search", () => s.do(owner, "find", { collection: "plain", search: "陶芸" })) <= 5);
+  s.do(owner, "apply", { patch: { collections: { plain: { search: false } } } });
+  assert.equal(s.all("SELECT name FROM sqlite_master WHERE name LIKE '%plain:%'").length, 0);
+});
