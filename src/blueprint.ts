@@ -374,6 +374,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       if (v.algorithm && !["sha256", "sha1", "sha512"].includes(v.algorithm)) bad(`${at}.verify.algorithm`, "must be sha256, sha1 or sha512");
       if (v.encoding && !["hex", "base64"].includes(v.encoding)) bad(`${at}.verify.encoding`, "must be hex or base64");
       for (const key of ["header", "timestamp", "id"] as const) if (v[key] !== undefined && !/^[A-Za-z0-9-]+$/.test(v[key])) bad(`${at}.verify.${key}`, "must be the name of a header");
+      if (v.token) for (const key of ["prefix", "algorithm", "encoding", "signed", "timestamp"] as const) if (v[key] !== undefined) bad(`${at}.verify.${key}`, "does nothing with token: the header holds the secret itself");
       if (v.signed !== undefined && !v.signed.includes("{body}")) bad(`${at}.verify.signed`, "must contain {body}, or anyone could change what was sent");
       if (v.signed?.includes("{timestamp}") && !v.timestamp) bad(`${at}.verify.timestamp`, "is required for {timestamp} in signed");
       if (v.timestamp && !v.signed?.includes("{timestamp}")) bad(`${at}.verify.signed`, "must contain {timestamp}, or anyone could change the time");

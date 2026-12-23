@@ -94,7 +94,8 @@ test("jobs: what passed while nothing ran is made up for once, each time, or not
   assert.equal(once.t.do(banto, "messages").jobs[0].nextAt, "2026-11-01T00:00:00.000Z");
   const each = after("each");
   assert.deepEqual(each.months, ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"]);
-  assert.equal(each.notes.length, 0);
+  assert.equal(each.notes.length, 1);
+  assert.match(String(each.notes[0]!.text), /should have run 6 times from 2026-05-01 09:00 to 2026-10-01 09:00.*once for each/, "said once, with all of them");
   const late = after("2h");
   assert.deepEqual(late.months, [], "they said it need not");
   assert.match(String(late.notes[0]!.text), /should have run 6 times from 2026-05-01 09:00 to 2026-10-01 09:00.*did not run.*2h/);
@@ -133,18 +134,20 @@ test("jobs: a new schedule counts at once, the same one keeps its time, and one 
 
 test("jobs: a time when nothing worked is tried again, without doing twice what did work", () => {
   const t = open(club({ missed: "each" }, { collections: { ...club().collections, rates: { fields: { amount: { type: "number" } } } } }), "2026-12-23T00:00:00Z");
+  /** Without the one that says that two months are caught up. */
+  const notes = () => ((t.do(banto, "catch_up").notes ?? []) as Data[]).map((n) => String(n.text)).filter((text) => !text.includes("once for each"));
   const [a] = t.do(owner, "create", { collection: "members", records: [{ name: "a" }, { name: "b" }] }).ids;
   const rule = (check: string | null) => t.do(owner, "apply", { patch: { collections: { fees: { rules: check && [{ check, message: "No rate yet" }] } } } });
   rule("amount < 1000");
   t.clock.now = new Date("2027-02-02T00:00:00Z");
   round(t);
-  assert.match(t.do(banto, "catch_up").notes[0].text, /fees for 2027-01-01 09:00 did not work and is tried again at 2027-02-02 09:01.*No rate yet/);
+  assert.match(notes()[0]!, /fees for 2027-01-01 09:00 did not work and is tried again at 2027-02-02 09:01.*No rate yet/);
   // Only one of the two is refused now, which is everyday life: the next month follows, and nobody pays twice.
   rule(`member != '${a}'`);
   t.advance(60_000);
   round(t);
   assert.deepEqual(months(t), ["2027-01", "2027-02"]);
-  assert.match(t.do(banto, "catch_up").notes[0].text, /1 of 2 did not go through/);
+  assert.match(notes()[0]!, /1 of 2 did not go through/);
   refuses("not_found", () => t.do(banto, "retry", { id: "fees" }));
 
   // Not the fault of a record: held for as long as it takes, and the part that worked is not repeated.
@@ -159,7 +162,7 @@ test("jobs: a time when nothing worked is tried again, without doing twice what 
   t.do(banto, "retry", { id: "fees" });
   round(t);
   assert.equal(months(t).filter((m) => m === "2027-03").length, 2);
-  assert.equal(t.do(banto, "catch_up").notes, undefined);
+  assert.deepEqual(notes(), []);
   assert.equal(t.do(banto, "messages").jobs[0].nextAt, "2027-04-01T00:00:00.000Z");
 });
 

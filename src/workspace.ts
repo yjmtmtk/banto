@@ -3961,18 +3961,35 @@ export class Workspace {
     const tells = Object.values(this.blueprint.actions ?? {}).some((a) => a.steps.some((s) => s.tell)) || this.db.all("SELECT 1 FROM notices LIMIT 1").length > 0;
     const bare = (row: Data) => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null));
     return {
-      messages: this.db.all("SELECT id, at, hook, state, attempts, next_at AS nextAt, error FROM outbox WHERE hook != '' ORDER BY id DESC LIMIT 100"),
+      messages: this.named(this.db.all("SELECT id, at, hook, record, state, attempts, next_at AS nextAt, error FROM outbox WHERE hook != '' ORDER BY id DESC LIMIT 100")),
       ...(tells ? {
         notices: this.db.all("SELECT id, at, member, title, text, state FROM notices WHERE title IS NOT NULL ORDER BY at DESC LIMIT 50"),
         phones: { turnOn: `${this.base}/notify`, on: this.db.all("SELECT member, label, at FROM devices ORDER BY at LIMIT 100") },
       } : {}),
       ...(Object.keys(jobs).length ? { jobs: this.db.all("SELECT name, coalesce(own_at, next_at) AS nextAt, last_at AS lastAt, error FROM jobs ORDER BY name").map(bare) } : {}),
       ...(Object.keys(inbox).length ? {
-        inbox: Object.entries(inbox).map(([name, { secret }]) => ({ name, url: `${this.base}/inbox/${name}`, ...(this.hasSecret?.(secret.slice(1)) === false ? { missing: `The environment variable ${secret.slice(1)} is not set, so everything is refused` } : {}) })),
+        inbox: Object.entries(inbox).map(([name, { secret }]) => ({ name, url: `${this.base}/inbox/${name}`, ...(this.turnedAway.has(name) ? { lastRefused: this.turnedAway.get(name) } : {}), ...(this.hasSecret?.(secret.slice(1)) === false ? { missing: `The environment variable ${secret.slice(1)} is not set, so everything is refused` } : {}) })),
         received: this.db.all("SELECT id, name, at, state, attempts, next_at AS nextAt, error FROM inbox ORDER BY at DESC LIMIT 50").map(bare),
       } : {}),
     };
   }
+
+  /** Messages with what the record they are about is called. */
+  private named(rows: Data[]): Data[] {
+    const open = new Set(rows.map((r) => r.record as string).filter(Boolean));
+    const found: { collection: string; id: string; data: Data }[] = [];
+    // The hook says only the id. One look by id into each collection, until all are found.
+    for (const collection of Object.keys(this.blueprint.collections)) {
+      if (!open.size) break;
+      for (const row of this.rowsFor(null, collection, [...open])) if (open.delete(row.id)) found.push({ collection, ...row });
+    }
+    const titles = this.titlesOf(null, found);
+    const known = new Map(found.map((r, i) => [r.id as unknown, { collection: r.collection, ...(titles[i] ? { title: titles[i] } : {}) }]));
+    return rows.map(({ record, ...row }) => ({ ...row, ...(record ? { ...known.get(record), record } : {}) }));
+  }
+
+  /** The last notice each inbox refused, so that a wrong secret can be told from silence. Only in memory: anyone can send, and nothing of theirs is stored. */
+  readonly turnedAway = new Map<string, { at: string; because: string }>();
 
   /** Says whether an environment variable is set. Its value is for the one who sends or checks. */
   hasSecret: ((name: string) => boolean) | null = null;
@@ -4106,7 +4123,12 @@ export class Workspace {
     // tries is how often this time was tried before. The rest adds up over the rounds of one try.
     const tally = row.tally ? (JSON.parse(String(row.tally)) as Tally) : { tries: 0, done: 0, failed: 0, broken: false };
     const late = job.missed && !["once", "each"].includes(job.missed) ? duration(job.missed)! : Infinity;
-    if (!row.due && job.missed !== "each") {
+    if (!row.due && job.missed === "each") {
+      const { last, before } = passed(job, due, now, zone);
+      // Said when it begins to catch up. What it ran since then came after this time was due.
+      if (before && noticed(job) && !(row.last_at && String(row.last_at) > due.toISOString()))
+        this.tell(`missed_${name}`, `The job ${name} should have run ${before + 1} times from ${localTime(due, zone)} to ${localTime(last, zone)}, while Banto was not running. It runs now, once for each, so what it makes is dated later than it should be.`);
+    } else if (!row.due) {
       const { last, before } = passed(job, due, now, zone);
       const runs = now.getTime() - last.getTime() <= late;
       if ((before || !runs) && noticed(job))

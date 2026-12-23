@@ -315,3 +315,11 @@ test("while more messages are due than one round sends, the next round comes at 
   do { await round(); rounds++; } while (t.workspace.busy && rounds < 9);
   assert.deepEqual([sent, rounds], [45, 3]);
 });
+
+test("messages names the record a hook was about", async () => {
+  const t = open({ name: "x", collections: { other: { fields: { n: { type: "number" } } }, orders: { fields: { no: { type: "text" } } } }, hooks: { h: { on: "orders.create", url: "https://example.com/h" } } });
+  const { id } = t.do(owner, "create", { collection: "orders", data: { no: "A-12" } }).record;
+  await work({ workspace: t.workspace, blobs: null } as never, {}, (async () => new Response(null, { status: 503 })) as never);
+  const { collection, record, title, error, state } = t.do(owner, "messages").messages[0];
+  assert.deepEqual({ collection, record, title, error, state }, { collection: "orders", record: id, title: "A-12", error: "HTTP 503", state: "waiting" });
+});

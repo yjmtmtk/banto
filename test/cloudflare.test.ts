@@ -158,7 +158,8 @@ test("what runs by itself runs on workerd too", async () => {
     assert.equal((await post("messages", {}, keys.banto)).notices[0].title, "Please decide: Create records");
     const { jobs, inbox } = await post("messages", {}, keys.banto);
     assert.match(jobs[0].nextAt, /T18:00:00.000Z$/);
-    assert.deepEqual(inbox, [{ name: "push", url: `${url}/inbox/push` }]);
+    assert.match(inbox[0].lastRefused.because, /signature/);
+    assert.deepEqual([inbox.length, inbox[0].name, inbox[0].url], [1, "push", `${url}/inbox/push`]);
   } finally {
     await mf.dispose();
   }

@@ -238,7 +238,10 @@ async function receive(request: Request, name: string, { workspace, secrets = {}
   const secret = secrets[inbox.secret.slice(1)];
   if (!secret) return json({ error: { code: "refused", message: "This inbox is not ready yet: its secret is not set" } }, 503);
   const way = wayOf(inbox);
-  if (!genuine(way, secret, request.headers, body, workspace.time())) return json({ error: { code: "unauthorized", message: "The signature is not right, or too old" } }, 401);
+  if (!genuine(way, secret, request.headers, body, workspace.time())) {
+    workspace.turnedAway.set(name, { at: workspace.time().toISOString(), because: request.headers.has(way.header) ? "The signature was not right, or too old" : `The header ${way.header} was not there` });
+    return json({ error: { code: "unauthorized", message: "The signature is not right, or too old" } }, 401);
+  }
   const sent = contentOf(request.headers.get("Content-Type") ?? "", body);
   // Slack asks once whether the address is ours.
   if (inbox.verify === "slack" && sent.type === "url_verification") return json({ challenge: sent.challenge });

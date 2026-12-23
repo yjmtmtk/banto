@@ -121,7 +121,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 
 ## Expressions
 
-- Compare: `==` `!=` `<` `<=` `>` `>=` `in ['a', 'b']` `not in ['a', 'b']`. Combine: `and` `or` `not`. Compute: `+ - * / %`. Join text: `&`
+- Compare: `==` `!=` `<` `<=` `>` `>=` `in ['a', 'b']` `not in ['a', 'b']`. Combine: `and` `or` `not`. Compute: `+ - * / %`. Join text: `&`, where empty counts as no text
 - Text goes in `'…'`. Empty is `null`.
 - References can be followed: `session.title`, `order.customer.name`
 - Names: fields, `actor.id` `actor.role`, `input.…`, `target.…` (the record of an action), `item.…` (one line of a repeat)
@@ -233,7 +233,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 - `days` goes with `at`: `mon-fri`, `sat`, `25` (of the month; `31` is the last day of a shorter one), `last`, `last weekday` (Monday to Friday), `2nd tue`, `last fri`, `04-01` (once a year), or a list of these. Every day without it.
 - With `where`, the action runs on every record that matches, each on its own, so one refusal does not stop the rest. An action without `on` runs once and takes no `where`.
 - `job.due` is the time it was due, also when it runs later. Use it rather than `today()` for what belongs to a period.
-- `missed` says what happens with times that passed while Banto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, with the latest of the times as `job.due`, and a note says how many there were if it is due once a day or less often. `"each"`: one run for each, oldest first. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder, and a note says what was left out.
+- `missed` says what happens with times that passed while Banto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, with the latest of the times as `job.due`, and a note says how many there were if it is due once a day or less often. `"each"`: one run for each, oldest first, and a note says so. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder, and a note says what was left out.
 - A job due once a day or less often does not give up at once. When it worked for no record, or something other than a rule stopped it, it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later, and with `"missed": "each"` every 6 hours until the cause is gone. What already went through is not done twice. A note says so, and `retry` with the name of the job runs it at once.
 - Nothing looks at the clock every minute. The workspace knows its next time and sleeps until then. On your own computer, jobs run while an AI is connected through `banto mcp`, or while `banto serve` runs.
 
@@ -273,7 +273,7 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 - After a long stop, jobs run before the other service has sent its notices again. A job that cancels what is unpaid should leave time for that, such as `createdAt < now('-2d')`, or `"missed": "1h"`, so that it skips the times it slept through.
 - Adding or changing an inbox asks a person.
 
-`messages` shows when each job runs next, what went wrong, and what came in.
+`messages` shows when each job runs next, what went wrong, which record a hook was about, and what came in. `lastRefused` beside an inbox is the last notice it turned away since Banto started, for example because of a wrong secret.
 
 **Drafts of what is live** need no extra collection or state. `prepare` holds the next version of any record while the current one stays in use, `preview_link` shows it, and `release` switches, also at a set time. A state such as `draft` is for records that nobody has seen yet.
 
