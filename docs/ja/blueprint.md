@@ -59,7 +59,7 @@
 - 空の項目を含む比較は「真ではない」ので、断られる。空を許すなら `end == null or end > start` と書く。
 - `ask`: 人に確かめる条件。`"ask": { "delete": true, "update": "before.price != price" }` と書くと、どの操作を通っても、番頭にも効く。`before.項目` は、変える前の値。
 - `unique` は、複数の項目の組にも使える。コレクションに書く。「同じ人は、同じ回を 2 度予約できない」なら `"unique": [{ "fields": ["session", "person"], "where": "state != 'cancelled'", "message": "もう予約があります" }]`。条件が要らなければ `[["session", "person"]]` だけでよい。何度も来る人は、人のコレクションを作って `ref` にする。手で打った名前は、なかなか同じにならない。文字はそのまま比べ、どれかの項目が空の記録は比べない。
-- `noOverlap` は、2 つのレコードが同じ時間を取るのを防ぐ: `"noOverlap": [{ "by": ["room"], "from": "startsAt", "to": "endsAt", "where": "state != 'cancelled'", "message": "その時間は埋まっています" }]`。部屋、機材、車、勤務などに使う。前の終わりと次の始まりは同じでよい。`to` が空なら「まだ終わっていない」とみなし、始まりから先をすべて取る。だから、退勤前の二重の出勤も断られる。`by` を書かなければ、コレクション全体で重ならない。
+- `noOverlap` は、2 つのレコードが同じ時間を取るのを防ぐ: `"noOverlap": [{ "by": ["room"], "from": "startsAt", "to": "endsAt", "where": "state != 'cancelled'", "message": "その時間は埋まっています" }]`。部屋、機材、車、勤務、担当者ごとの予約などに使う。`to` は計算の項目でもよいので、長さで決めることもできる: `"endsAt": { "type": "formula", "expr": "add(startsAt, minutes, 'minutes')" }`。前の終わりと次の始まりは同じでよい。`to` が空なら「まだ終わっていない」とみなし、始まりから先をすべて取る。だから、退勤前の二重の出勤も断られる。`by` を書かなければ、コレクション全体で重ならない。
 - `sort` は一覧のふだんの並び順で、索引が付く。新しい順は `-startsAt` と書く。
 - `find` の `search` は、読む人に見える文字の項目すべてから、言葉の一部を探す。`markdown` の項目があるコレクションには、そのための索引が付く。日本語の短い言葉にも効く。短いレコードがとても多いコレクションには `"search": true` で付け、要らなければ `false` にする。
 - 自動で付く項目: `id` `version` `createdAt` `createdBy` `updatedAt` `updatedBy`。

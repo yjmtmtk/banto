@@ -19,6 +19,8 @@ The owner exists as soon as the shop is made. `banto init` and `banto deploy` pr
 
 ## Everyone after that
 
+First [put it online](../README.md#on-cloudflare). On this computer only, the link opens nowhere else, and an AI working in the folder acts for the owner, whoever sits there.
+
 - **A link registers one device, once, within 3 days.** It opens nothing else, and only the page of the person who approved shows it. The AI never sees it. Whoever opens it first becomes that person, so send it only to them. If it went to the wrong place, stop the person or the device.
 - **The role decides everything**: what they see, what they may change, what they may approve. Roles are in the blueprint. Ask "what can the front desk do?" before you invite.
 - **Inviting always needs your device**, also while you answer in the conversation. An AI must not let anyone in, itself included.

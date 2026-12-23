@@ -340,7 +340,8 @@ export function linked(result: Data, base: string): Data {
   }
   if (result.invite === true) {
     const { key, invite: _, ...rest } = result;
-    return { ...rest, url: `${base}/join#${String(key)}` };
+    return { ...rest, url: `${base}/join#${String(key)}`,
+      ...(/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]?/.test(base) ? { note: "This link opens only on this computer, while Banto runs here. For someone on another device, put it online first, then invite them." } : {}) };
   }
   return result;
 }

@@ -192,7 +192,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       if (!shape(path, rule, { by: "array", from: "string", to: "string", where: "string", message: "string" }, ["from", "to", "message"])) return;
       if (rule.by?.some((f) => !c.fields[f] || isComputed(c.fields[f]!) || "multiple" in c.fields[f]! && c.fields[f].multiple)) bad(`${path}.by`, "must be an array of this collection's field names, with one value each");
       const [from, to] = [c.fields[rule.from]?.type, c.fields[rule.to]?.type];
-      if (from !== to || (from !== "date" && from !== "datetime")) bad(path, "from and to must both be date fields, or both datetime fields");
+      if ((to !== "formula" && from !== to) || (from !== "date" && from !== "datetime")) bad(path, "from must be a date or datetime field, and to a field of the same type, or a formula that gives one");
     });
     for (const key of (c.sort ?? "").split(",").filter(Boolean)) {
       const field = key.trim().replace(/^-/, "");

@@ -898,7 +898,7 @@ export class Shop {
         fail("forbidden", `You may not write ${name}`, grant.fields ? `You can write: ${grant.fields.join(", ")}` : undefined);
       if (field?.locked) {
         const actions = Object.entries(this.blueprint.actions ?? {})
-          .filter(([a, def]) => def.on === collection && this.runGrant(actor, a) && def.steps.some((s) => !s.create && !s.update && s.set && name in s.set))
+          .filter(([a, def]) => this.runGrant(actor, a) && def.steps.some((s) => s.set && name in s.set && (s.create === collection || (def.on === collection && !s.create && !s.update))))
           .map(([a]) => a);
         fail("forbidden", `${name} cannot be changed directly, only by an action`, actions.length ? `Actions you can use: ${actions.join(", ")}` : undefined);
       }
@@ -1212,8 +1212,10 @@ export class Shop {
    */
   private assertApart(tx: Tx, collection: string, id: string, data: Data, rule: NoOverlap) {
     const { by = [], from, to, where, message } = rule;
-    const [start, end] = [data[from] ?? null, data[to] ?? null];
     const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" } });
+    const start = data[from] ?? null;
+    // A computed end, such as add(startsAt, minutes, 'minutes'), is not stored with the record.
+    const end = isComputed(this.blueprint.collections[collection]!.fields[to]!) ? (this.evaluate([to], make, { collection, id })[0] ?? null) : (data[to] ?? null);
     if (start === null || by.some((name) => (data[name] ?? null) === null)) return;
     if (where && this.evaluate([where], make, { collection, id })[0] !== 1) return;
     if (end !== null && String(end) <= String(start)) fail("refused", message, `${to} must be after ${from}. Nothing was saved.`);
@@ -1226,7 +1228,7 @@ export class Shop {
       `r.id != ${params.add(id)}`,
     ];
     const near = this.query(
-      `SELECT ${column("r", from)} AS start, ${column("r", to)} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column("r", from)} DESC LIMIT 10`, params);
+      `SELECT ${column("r", from)} AS start, ${compile(to, make(params))} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column("r", from)} DESC LIMIT 10`, params);
     const hit = near.find((n) => n.start !== null && (n.until === null || String(n.until) > String(start)));
     if (hit) fail("refused", message, `Taken from ${hit.start} to ${hit.until ?? "no end yet"}. Nothing was saved.`);
   }

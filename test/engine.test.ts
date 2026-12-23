@@ -791,3 +791,15 @@ test("people: someone new is added and invited with one approval; an existing on
   t.do(owner, "save_member", { id: "sato", disabled: false });
   refuses("unauthorized", () => t.shop.authenticate(result.key));
 });
+
+test("noOverlap: the end may be computed from a length", () => {
+  const t = open({ name: "salon", collections: { bookings: { fields: { who: { type: "text" }, startsAt: { type: "datetime" }, minutes: { type: "number" }, endsAt: { type: "formula", expr: "add(startsAt, minutes, 'minutes')" } },
+    noOverlap: [{ by: ["who"], from: "startsAt", to: "endsAt", message: "埋まっています" }] } } });
+  const book = (time: string, minutes: number, who = "A") => t.do(owner, "create", { collection: "bookings", data: { who, startsAt: `2027-01-01T${time}:00Z`, minutes } }).record.id;
+  const id = book("10:00", 60);
+  refuses("refused", () => book("10:30", 60), /埋まって/);
+  refuses("refused", () => book("09:30", 180), /埋まって/);
+  book("11:00", 30);
+  book("10:30", 60, "B");
+  refuses("refused", () => t.do(owner, "update", { collection: "bookings", id, data: { minutes: 90 } }), /埋まって/);
+});

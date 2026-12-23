@@ -151,7 +151,7 @@ function tellAi(folder: string, server: Data): boolean {
 }
 
 /** A shop here and a shop far away are both used through HTTP, so both go through the same checks. */
-function connect(folder: string, owner: boolean, shop?: string): { request: Request_; key: string; close: () => void; url: string; local?: LocalShop } {
+function connect(folder: string, owner: boolean, shop?: string): { request: Request_; key: string; close: () => void; url: string; local?: LocalShop; owner?: Request_ } {
   const { BANTO_URL, BANTO_KEY, BANTO_OWNER_KEY } = process.env;
   const named = shop ?? BANTO_URL;
   const url = named ? shopUrl(named) : null;
@@ -164,11 +164,9 @@ function connect(folder: string, owner: boolean, shop?: string): { request: Requ
   }
   const local = openLocal(folder);
   const own = localKeys(folder)[owner ? "owner" : "banto"];
-  return {
-    url: LOCAL, key: own, close: local.close, local,
-    request: (path, init) =>
-      handle(new Request(`http://localhost:8787${path}`, { ...init, headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${own}` } }), local),
-  };
+  const as = (key: string): Request_ => (path, init) =>
+    handle(new Request(LOCAL + path, { ...init, headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${key}` } }), local);
+  return { url: LOCAL, key: own, close: local.close, local, request: as(own), owner: as(localKeys(folder).owner) };
 }
 
 /** fetch adds the length by itself, but a request answered inside this process has to carry it. */
@@ -297,6 +295,9 @@ async function main(argv: string[]) {
   const [command, ...rest] = words;
   const folder = resolve(typeof flags.dir === "string" ? flags.dir : ".");
   const at = typeof flags.shop === "string" ? flags.shop : undefined;
+  const topic = command === "help" ? rest[0] : command;
+  const about = flags.help || command === "help" ? STANDARD.find((o) => o.name === topic?.replace(/-/g, "_")) : undefined;
+  if (about) return print(`banto ${about.name} ${about.args?.map((a) => `<${a}>`).join(" ") ?? ""}\n\n${about.description}\n\n${Object.entries(about.input).map(([n, s]) => `  --${n.padEnd(12)} ${s.description ?? s.type}${about.required.includes(n) ? " (required)" : ""}`).join("\n")}`);
   if (!command || command === "help" || flags.help) return print(HELP);
 
   if (command === "init") {
@@ -525,10 +526,15 @@ Ctrl+C stops it`);
     }
     const result = await api(shop.request, name, input);
     print(typeof result.guide === "string" ? result.guide : result);
+    if (shop.local && result.asked && !shop.local.shop.hasPasskeys("localhost")) {
+      // Nobody could answer yet. One link does both: register this computer, then decide.
+      const { url } = await api(shop.owner!, "invite", { member: "owner" }) as { url: string };
+      console.error(`No device is registered yet. Give the person this link instead; it registers this computer and goes on to the request:\n  ${url.replace("/join#", `/join?next=/ask/${String((result.asked as Data).id)}#`)}`);
+    }
     if (result.asked) {
       // Nothing happened yet, so whoever chains commands must not go on.
       process.exitCode = 2;
-      console.error(`Show the person this link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${BANTO} wait ${(result.asked as Data).id}${shop.local ? ` --dir ${folder}` : ` --shop ${shop.url}`}${shop.local ? "\nThe link opens on this computer, while that command runs." : ""}`);
+      console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${BANTO} wait ${(result.asked as Data).id}${shop.local ? ` --dir ${folder}` : ` --shop ${shop.url}`}${shop.local ? "\nThe link opens on this computer, while that command runs." : ""}`);
     }
   } finally {
     shop.close();
