@@ -4,6 +4,19 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.5.0
+
+2026-12-23
+
+- **Bookings of what there are several of.** `noOverlap` takes `max`: 5 rooms of a kind, 12 bicycles, 3 hairdressers. It counts at the busiest moment, and a booking can take more than one.
+- **When is something free?** `free_time` answers from the same rule that refuses a booking: for one room or for all, for a length of time, within opening hours. Visitors can be allowed to ask it without seeing any booking.
+- A step in an action can repeat for each day between two dates, such as the nights of a stay, and `weekday()` tells weekends from other days.
+- A step can use the record that is there and create one only when there is none, such as the customer with this e-mail address.
+- Undo works again for a change whose later changes were all undone.
+- Answers now say when a new field stays empty on existing records, when a member sees nothing because no record names them yet, and which booking is in the way, at local time.
+- Importing a file into a collection that numbers its records works for files of any length.
+- The guides for AIs say more about limits people mention, documents that were sent out, numbers that go up, and tax.
+
 ## 0.4.7
 
 2026-12-23
