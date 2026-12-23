@@ -4,6 +4,18 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.5.3
+
+2026-12-23
+
+- A record whose length is summed up from others, such as a visit with several services, can no longer grow into the next booking.
+- Forms on a page: boxes that share a name, and lists that take several, now send all that was chosen. Before, only the last arrived and the form was refused.
+- `round()` takes a half up as on paper: 7.755 becomes 7.76. `floor()` no longer loses one to the way computers store numbers. **If you round tax, look at whether your totals are the ones you expect.**
+- Two months after December 31 is the last day of February, not March 3.
+- Joining a whole number to text gives `6`, not `6.0`.
+- A time put together from a date and an empty hour is refused instead of becoming midnight.
+- For AIs: help for the actions of a workspace (`banto book --help`), the time in the workspace in `describe`, a clear answer when a role cannot use an operation, and looking into a CSV file before the first collection exists.
+
 ## 0.5.2
 
 2026-12-23
