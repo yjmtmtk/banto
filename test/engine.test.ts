@@ -1000,6 +1000,18 @@ test("defaults are worked out in the order they need each other", () => {
   }
 });
 
+test("records alike in what they are sorted by come in the same order everywhere", () => {
+  const t = open({ name: "a", collections: { p: { fields: { n: { type: "number" }, m: { type: "number" } } }, got: { fields: { p: { type: "ref", to: "p" } } } },
+    actions: Object.fromEntries(["-createdAt", "createdAt", "-n", "n", "-n,m", "n,-m", "id", "-m,id"].map((sort, i) => [`take${i}`, { label: sort, steps: [{ find: "p", where: "true", sort, as: "x", message: "None" }, { create: "got", set: { p: "=x.id" } }] }])) } as never);
+  t.do(owner, "create", { collection: "p", records: Array.from({ length: 12 }, (_, i) => ({ n: i % 2, m: i % 3 })) });
+  for (const [name, { label }] of Object.entries(t.workspace.blueprint.actions!)) {
+    t.do(owner, name, {});
+    const [{ p }] = t.do(owner, "find", { collection: "got", limit: 1 }).records;
+    assert.equal(p, t.do(owner, "find", { collection: "p", sort: label, limit: 1 }).records[0].id, label);
+    t.advance(1000);
+  }
+});
+
 test("find in a step goes by the usual order of the collection", () => {
   const s = open({
     name: "x",

@@ -349,6 +349,12 @@ const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 /** The name an app gives itself. People see it next to requests, so it gets no room to say more than a name. */
 export const appName = (name: string) => name.replace(/[\p{C}\p{Z}\s]+/gu, " ").replace(/[^\p{L}\p{N} ._#-]/gu, "").trim().slice(0, 30);
 
+/** The keys of an order, and the id last, so that records alike in the rest always stand the same way: the newest first when it goes down. */
+const orderOf = (sort: string): { name: string; desc: boolean }[] => {
+  const keys = sorted(sort).map((key) => ({ name: key.replace(/^-/, ""), desc: key.startsWith("-") }));
+  return keys.some((k) => k.name === "id") ? keys : [...keys, { name: "id", desc: keys.at(-1)?.desc ?? false }];
+};
+
 /**
  * A workspace. One per database.
  *
@@ -743,10 +749,7 @@ export class Workspace {
     this.need(actor, collection, "read");
     const def = this.collection(collection);
     const readable = this.readable(actor, collection);
-    const sort = ((input.sort as string | undefined) ?? def.sort ?? "-createdAt")
-      .split(",").map((k) => k.trim()).filter(Boolean)
-      .map((key) => ({ name: key.replace(/^-/, ""), desc: key.startsWith("-") }));
-    if (!sort.some((k) => k.name === "id")) sort.push({ name: "id", desc: sort.at(-1)?.desc ?? false });
+    const sort = orderOf((input.sort as string | undefined) ?? def.sort ?? "-createdAt");
     if (sort.length > SORT_MAX) return fail("invalid", `sort takes at most ${SORT_MAX - 1} fields`);
     // The usual order may go by a field this reader cannot see. Then the cursor, which holds its value, is sealed.
     const sealed = sort.every((k) => readable.has(k.name)) ? null : `${collection}:${sort.map((k) => `${k.desc}${k.name}`).join()}`;
@@ -1632,9 +1635,9 @@ export class Workspace {
     return Array.from({ length: count }, (_, i) => ({ date: new Date(a + i * DAY).toISOString().slice(0, 10), number: i + 1 }));
   }
 
-  /** In the order asked for, or the usual one of the collection, then the oldest first. */
-  private orderBy(collection: string, s: Scope, sort = this.collection(collection).sort): string {
-    return [...sorted(sort).map((k) => `${compile(k.replace(/^-/, ""), s)}${k.startsWith("-") ? " DESC" : ""}`), "r.created_at", "r.id"].join(", ");
+  /** In the order asked for, or the usual one of the collection, or the oldest first. */
+  private orderBy(collection: string, s: Scope, sort = this.collection(collection).sort ?? "createdAt"): string {
+    return orderOf(sort).map((k) => `${compile(k.name, s)}${k.desc ? " DESC" : ""}`).join(", ");
   }
 
   private step(
