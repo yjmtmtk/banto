@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.10.1
+
+2026-12-24
+
+- A shortcut can lead its frame to no other page, not even one of the workspace.
+- It writes and sends files only after the person pressed something in that card. Until now a press anywhere on the dashboard was enough.
+- Sharing a shortcut for fewer roles takes it from the others, so it is decided by someone who decides about them too, and the page says who loses it.
+- A card shows only files that are in what it read. A trial sends no files.
+
 ## 0.10.0
 
 2026-12-24
