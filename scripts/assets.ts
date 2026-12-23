@@ -2,11 +2,11 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-writeFileSync(
-  new URL("../src/assets.gen.ts", import.meta.url),
-  `// scripts/assets.ts が作るファイル。直接は直さない。
-export const PERSON = ${JSON.stringify(read("web/person.js"))};
-export const EMBED = ${JSON.stringify(read("web/banto.js"))};
-export const GUIDE = ${JSON.stringify(read("docs/blueprint.md"))};
-`,
-);
+const write = (path: string, values: Record<string, string>) =>
+  writeFileSync(
+    new URL(`../${path}`, import.meta.url),
+    `// scripts/assets.ts が作るファイル。直接は直さない。\n${Object.entries(values).map(([name, from]) => `export const ${name} = ${JSON.stringify(read(from))};\n`).join("")}`,
+  );
+
+write("src/assets.gen.ts", { PERSON: "web/person.js", GUIDE: "docs/blueprint.md" });
+write("src/plugins/site/assets.gen.ts", { EMBED: "web/banto.js", GUIDE: "docs/plugins/site.md" });

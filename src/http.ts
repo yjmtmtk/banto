@@ -1,11 +1,10 @@
-import { EMBED } from "./assets.gen.ts";
 import { BantoError, fail } from "./errors.ts";
 import { newId, sha256 } from "./ids.ts";
 import { type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
 import { available, call, linked } from "./ops.ts";
-import { handlePages } from "./pages.ts";
 import { handlePerson } from "./person.ts";
+import { active, apart, CORE_PATH } from "./plugin.ts";
 import { PUBLIC, type Shop } from "./shop.ts";
 import type { Actor, Data } from "./types.ts";
 
@@ -125,13 +124,14 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
 async function route(request: Request, url: URL, { shop, blobs, origin, setup }: Backend): Promise<Response> {
   const path = url.pathname;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-  const page = handlePages(shop, request, url);
-  if (page) return page;
+  if (!CORE_PATH.test(path))
+    for (const { plugin, config } of active(shop.plugins, shop.blueprint)) {
+      const answer = await plugin.fetch?.({ config, blueprint: shop.blueprint, visit: (op, input) => call(shop, { ...PUBLIC, ...(origin ? { origin } : {}) }, op, input) as Data }, request, url);
+      if (answer) return apart(answer);
+    }
   if (path === "/" && request.method === "GET")
     return new Response(`${shop.blueprint.name}\n\nここは Banto（番頭）の店です。管理画面はありません。AI からつないで、会話で使います。\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   if (path === "/health") return json({ ok: true });
-  if (path === "/banto.js" && request.method === "GET")
-    return new Response(EMBED, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=300", ...CORS } });
 
   const person = await handlePerson(shop, request, url, () => readJson(request, 64 * 1024));
   if (person) return person;

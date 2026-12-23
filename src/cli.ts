@@ -15,7 +15,7 @@ const PRESETS = fileURLToPath(new URL("../blueprints/", import.meta.url));
 const HELP = `banto（番頭） AI に任せ、人が決める業務バックエンド
 
 はじめる
-  banto init [フォルダ] [--preset news|booking|stock|approval]   店を作る
+  banto init [フォルダ] [--preset booking|stock|approval|news]   店を作る
   banto serve [--port 8787]                                      動かす
   banto mcp                                                      AI の道具として動かす（stdio）
 

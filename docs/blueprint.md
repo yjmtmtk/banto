@@ -8,7 +8,7 @@
   "name": "体験予約の店",
   "description": "体験の開催回と予約",
   "timezone": "Asia/Tokyo",
-  "collections": {}, "actions": {}, "roles": {}, "hooks": {}, "jobs": {}, "pages": {}
+  "collections": {}, "actions": {}, "roles": {}, "hooks": {}, "jobs": {}, "plugins": {}
 }
 ```
 
@@ -159,29 +159,15 @@
 
 条件に合う行に、1 件ずつ操作を行う。間隔は `15m` `1h` `1d` のように書く。
 
-## pages: サイトのページ
+## plugins: 部品を足す
 
-店の URL で、そのままサイトとして出る。HTML はサーバーで描くので、検索エンジンや共有の画面にも載る。
+ここまでが芯。ほかの使い道は、部品（プラグイン）で足す。名前と設定を書くと働き、消すと止まる。
 
 ```json
-"*": { "html": "<style>…</style><header>店の名前</header><main>{content}</main>" },
-"/": { "title": "お知らせ", "html": "<h1>お知らせ</h1><ul data-banto='news' data-limit='20'><template><li><time>{publishAt|date}</time> <a href='/news/{id}'>{title}</a></li></template><li data-empty>まだありません</li></ul>" },
-"/news/{id}": { "of": "news", "title": "{title}", "description": "{body|excerpt}", "image": "{image|file}",
-  "html": "<h1>{title}</h1><img data-if='image' src='{image|file}' alt=''><div data-html='body'></div>" },
-"/contact": { "title": "お問い合わせ", "html": "<form data-banto-create='inquiries' data-done='送りました'><input name='name' required><button>送る</button><p data-message></p></form>" },
-"/feed.xml": { "feed": "news", "title": "お知らせ", "item": "title", "body": "body", "date": "publishAt", "link": "/news/{id}" }
+"plugins": { "site": { "pages": { "/": { "title": "はじめに", "html": "<h1>ようこそ</h1>" } } } }
 ```
 
-- **見えるのは、`public` の役割に読ませたものだけ。** 見えないデータを使うと、`plan` と `apply` の `notes` で知らせる。
-- `*` は全体の枠。`{content}` に各ページが入る。`<style>` はここに書く。枠もスタイルも書かなければ、標準の見た目になる。
-- `of` を付けた `/news/{id}` は、1 件のページ。`{slug}` のように、ほかの項目でも選べる（`unique` を付けておく）。
-- 一覧は `data-banto="コレクション"` と、その直下の `<template>`。`data-where` `data-sort` `data-limit` で絞る。1 件のページの中では、`data-where="session == {id}"` のように、その 1 件の値を条件に使える。`data-id="?id"` は、URL の `?id=` の 1 件。
-- `{項目}` は文字として入る。`|date` `|datetime` `|time` `|number` `|file`（ファイルの URL） `|excerpt`（はじめの 120 文字）で形を変える。参照は `{session.title}` のように 1 つたどれる。Markdown は `data-html="項目"` で入れる。`data-if="項目"` は、空なら要素ごと消える。
-- フォームは `data-banto-run="操作"` か `data-banto-create="コレクション"`。結果は `data-message` の要素に出る。
-- 共有用の情報（OGP）、canonical、`/sitemap.xml`、`/robots.txt` は自動で付く。載せたくないページは `"noindex": true`。見つからないときのページは `/404`。
-- 写真は `upload` で送り、`/files/<id>` で使う。ページや公開中の本文に書いたものだけが、訪問者に見える。
-- ページのスクリプトは、店の本体から切り離した場所で動く。`localStorage` と Cookie は使えない。
-- 直すときは、`blueprint` に `path: "pages./news"` を渡して、その 1 ページだけを読む。`"ask": true` を付けたページは、次に変えるとき、人に確かめる。
+足すのも変えるのも、ほかの変更と同じ `patch` で行い、前の版に戻せる。使える部品は `describe` に出る。
 
 ## 変えるとき
 
@@ -190,7 +176,7 @@
 3. `apply` する。項目、決まり、操作を足すのも変えるのも、そのまま通る。人に確かめるのは、次のものを含むときだけ。
    - 役割の変更と、`public` を開くこと。`public` 以外の新しい役割を足すだけなら、そのまま通る
    - `hooks` を足す、変える
-   - `"ask": true` を付けたページの変更
+   - 部品が「確かめる」としている変更
    - `ask` の付いた操作の変更と、その操作だけが書く `locked` の項目に触れる変更（すり抜けを防ぐため）
 
 - 改名は `rename` を使う: `{ "rename": { "customers.tel": "phone" } }`。値も帳簿もついてくる。式の中の古い名前は、同じ `patch` で直す。

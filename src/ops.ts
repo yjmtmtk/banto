@@ -56,6 +56,14 @@ function op(
   };
 }
 
+function guide(shop: Shop, name?: string): string {
+  if (name === undefined) {
+    const list = shop.plugins.map((p) => `- \`${p.name}\`: ${p.summary}`).join("\n");
+    return list ? `${GUIDE}\n### 使える部品\n\n${list}\n\n書き方は \`blueprint\` に \`{ "plugin": "名前" }\` を渡して読む。\n` : GUIDE;
+  }
+  return shop.plugins.find((p) => p.name === name)?.guide ?? fail("not_found", `部品「${name}」は入っていません`, `使えるもの: ${shop.plugins.map((p) => p.name).join(", ") || "なし"}`);
+}
+
 /** 標準の操作。HTTP、MCP、CLI は、どれもこの表だけを見て動く。 */
 export const STANDARD: Op[] = [
   op("describe", "この店でできること", "自分の役割、使えるコレクションと項目、できる操作を返す。最初に呼ぶ。", "read",
@@ -108,8 +116,8 @@ export const STANDARD: Op[] = [
     { tx: text("取引の番号（tx_…）") }, ["tx"], has("undo"), (shop, actor, input, options) => shop.undo(actor, input, options)),
 
   op("blueprint", "設計図を読む", "店の設計図を返す。guide を true にすると、設計図の書き方を返す。設計図を書く前に一度読む。", "read",
-    { path: text("この部分だけを返す。例: roles、actions.book、pages./news"), revision: number("前の版の番号"), guide: flag("書き方の手引きを返す") }, [], keeper,
-    (shop, actor, input) => (input.guide ? { guide: GUIDE } : shop.readBlueprint(actor, input))),
+    { path: text("この部分だけを返す。例: roles、actions.book、plugins.site"), revision: number("前の版の番号"), guide: flag("書き方の手引きを返す"), plugin: text("guide と一緒に使い、この部品の手引きを返す") }, [], keeper,
+    (shop, actor, input) => (input.guide || input.plugin ? { guide: guide(shop, input.plugin as string | undefined) } : shop.readBlueprint(actor, input))),
 
   op("plan", "設計図の変更を試す", "変更点と、既存のデータへの影響、承認が要るかを返す。何も変えない。", "read", {
     blueprint: object("設計図の全体"), patch: object("いまの設計図との差分。null を書いた場所は消える"),

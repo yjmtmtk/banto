@@ -2,7 +2,7 @@ import { BantoError, fail } from "./errors.ts";
 import { actorVar, compile, type Scope, scope, type Var } from "./expr.ts";
 import { type Problem, record } from "./fields.ts";
 import { Params } from "./sql.ts";
-import { attr, expands, holes, lists, type Node, parseHtml, QUOTED, STYLES, template, walk as elements } from "./template.ts";
+import type { AnyPlugin, PluginChange } from "./plugin.ts";
 import { duration, offsetMinutes } from "./time.ts";
 import {
   type Action,
@@ -14,7 +14,6 @@ import {
   isComputed,
   isSystemField,
   type Job,
-  type Page,
   type Permission,
   type Role,
   type Step,
@@ -60,7 +59,7 @@ const kindOf = (value: unknown) =>
  * 設計図の検査。間違いを 1 つずつ返すと AI が何往復もするので、見つけたものを全部返す。
  * 式はここで一度 SQL に変換し、存在しない名前や書き間違いを、動かす前に見つける。
  */
-export function validate(input: unknown): Blueprint {
+export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Blueprint {
   const problems: Problem[] = [];
   const bad = (field: string, message: string) => void problems.push({ field, message });
 
@@ -103,7 +102,7 @@ export function validate(input: unknown): Blueprint {
 
   shape("", input, {
     name: "string", description: "string", timezone: "string", collections: "object",
-    actions: "object", roles: "object", hooks: "object", jobs: "object", pages: "object",
+    actions: "object", roles: "object", hooks: "object", jobs: "object", plugins: "object",
   }, ["name", "collections"]);
   if (kindOf((input as Data | null)?.collections) !== "object") throwProblems(problems);
   const bp = structuredClone(input) as unknown as Blueprint;
@@ -282,128 +281,18 @@ export function validate(input: unknown): Blueprint {
     if (!action) bad(`${at}.run`, "この操作はありません");
     else if (!!action.on !== (job.where !== undefined)) bad(`${at}.where`, "対象を持つ操作には where が必要で、持たない操作には書けません");
   }
-  pagesShape(bp, shape as never, bad);
+  for (const [name, config] of entries("plugins", bp.plugins, NAME)) {
+    const plugin = plugins.find((p) => p.name === name);
+    if (!plugin) bad(`plugins.${name}`, `この部品は入っていません（使えるもの: ${plugins.map((p) => p.name).join(", ") || "なし"}）`);
+    else if (kindOf(config) !== "object") bad(`plugins.${name}`, "オブジェクトが必要です");
+    // 台帳の形が崩れていると、部品は安心して設定を調べられない。
+    else if (!problems.length) plugin.check(config as Data, bp, (at, message) => bad(`plugins.${name}${at ? `.${at}` : ""}`, message));
+  }
   // 形が崩れたまま式を調べても、二次的な間違いが並ぶだけになる。
   if (problems.length) throwProblems(problems);
   expressions(bp, bad);
   if (problems.length) throwProblems(problems);
   return bp;
-}
-
-/** 店のほかの入口が使っている場所。 */
-export const SYSTEM_PATH = /^\/(api|mcp|ask|join|oauth|files|health|banto\.js|person\.js|\.well-known|robots\.txt|sitemap\.xml)(\/|$)/;
-
-function pagesShape(bp: Blueprint, shape: (at: string, value: unknown, allowed: Shape, need?: string[]) => boolean, bad: (field: string, message: string) => void) {
-  if (bp.pages === undefined || kindOf(bp.pages) !== "object") return;
-  const has = (collection: string, field: string) => !!bp.collections[collection]?.fields[field] || isSystemField(field);
-  for (const [route, page] of Object.entries(bp.pages)) {
-    const at = `pages.${route}`;
-    if (route !== "*" && !/^\/(?:[^\s/?#{}"<>%\\]+|\{[A-Za-z]\w*\})?(?:\/(?:[^\s/?#{}"<>%\\]+|\{[A-Za-z]\w*\}))*$/.test(route)) {
-      bad(at, 'ページの場所は "/news" や "/news/{id}" のように書きます。全体の枠は "*" です');
-      continue;
-    }
-    if (SYSTEM_PATH.test(route)) bad(at, "店のほかの入口が使っている場所です");
-    if (!shape(at, page, {
-      title: "string", description: "string", image: "string", html: "string", of: "string", noindex: "boolean", ask: "boolean",
-      feed: "string", item: "string", body: "string", date: "string", link: "string",
-    })) continue;
-    const params = [...route.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
-    if (page.feed !== undefined) {
-      if (!bp.collections[page.feed]) bad(`${at}.feed`, `コレクション「${page.feed}」はありません`);
-      else for (const key of ["item", "body", "date"] as const) {
-        const field = page[key] ?? (key === "item" ? "title" : undefined);
-        if (field && !has(page.feed, field)) bad(`${at}.${key}`, `${page.feed} に ${field} という項目はありません`);
-      }
-      if (page.link && !Object.entries(bp.pages).some(([r, p]) => r === page.link && p.of === page.feed)) bad(`${at}.link`, `「${page.link}」という、${page.feed} の 1 件のページがありません`);
-      if (page.html !== undefined || page.of !== undefined || params.length) bad(at, "feed のページに html や of は書けません");
-      continue;
-    }
-    if (page.html === undefined) bad(`${at}.html`, "必須です");
-    if ((page.html?.length ?? 0) > 200_000) bad(`${at}.html`, "20 万文字までです");
-    if (route === "*") {
-      if (!page.html?.includes("{content}")) bad(`${at}.html`, "各ページの中身が入る場所に {content} が必要です");
-      if (page.of) bad(`${at}.of`, "全体の枠には書けません");
-    }
-    if (params.length > 1 || (params.length === 1) !== (page.of !== undefined)) bad(at, 'of は、"/news/{id}" のように { } を 1 つだけ含む場所で使います');
-    if (page.of !== undefined && !bp.collections[page.of]) {
-      bad(`${at}.of`, `コレクション「${page.of}」はありません`);
-      continue;
-    }
-    if (page.of && params[0] && !has(page.of, params[0])) bad(at, `${page.of} に ${params[0]} という項目はありません`);
-    for (const key of ["title", "description", "image"] as const)
-      if (page[key]) blanks(bp, `${at}.${key}`, [{ t: "text", s: page[key] }], page.of ?? null, bad);
-    if (page.html) blanks(bp, `${at}.html`, parseHtml(route === "*" ? page.html.replace("{content}", "") : page.html), page.of ?? null, bad);
-  }
-}
-
-/** テンプレートの { } と一覧の指定が、ある項目だけを指しているか。 */
-function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | null, bad: (field: string, message: string) => void) {
-  if (collection) {
-    const fields = bp.collections[collection]!.fields;
-    for (const { path, style } of holes(nodes)) {
-      const [name, next, ...more] = path.split(".") as [string, ...string[]];
-      const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
-      if (!field && !isSystemField(name)) bad(at, `{${path}}: ${collection} に ${name} という項目はありません`);
-      else if (next !== undefined && (field?.type !== "ref" || field.multiple || more.length || !(bp.collections[field.to]?.fields[next] || isSystemField(next))))
-        bad(at, `{${path}}: 参照の先の項目を 1 つだけたどれます（例: session.title）`);
-      if (style && !STYLES.includes(style)) bad(at, `{${path}|${style}}: 使える形は ${STYLES.join(", ")} です`);
-    }
-  }
-  elements(nodes, (e) => {
-    if (!lists(e)) return e.name !== "template";
-    const from = attr(e, "data-banto")!;
-    const inner = template(e);
-    if (!bp.collections[from]) return void bad(at, `data-banto="${from}": このコレクションはありません`), false;
-    if (!inner) return void bad(at, `data-banto="${from}": 中に <template> が必要です`), false;
-    const where = attr(e, "data-where")?.replace(QUOTED, "null");
-    for (const source of [where, ...(attr(e, "data-sort")?.split(",").map((s) => s.trim().replace(/^-/, "")) ?? [])])
-      if (source)
-        try {
-          compile(source, scope({ blueprint: bp, params: new Params(), now: new Date(0), vars: { actor: actorVar({ id: "x", name: "x", role: "public", kind: "public" }) }, row: { collection: from, alias: "r" } }));
-        } catch (error) {
-          if (!(error instanceof BantoError)) throw error;
-          bad(at, `data-banto="${from}": ${error.message}`);
-        }
-    for (const name of new Set([...(attr(e, "data-expand")?.split(",").map((s) => s.trim()) ?? []), ...expands(inner.children)]))
-      if (bp.collections[from]!.fields[name]?.type !== "ref") bad(at, `data-banto="${from}": ${name} は参照の項目ではありません`);
-    blanks(bp, at, inner.children, from, bad);
-    return false;
-  });
-}
-
-/** 間違いではないが、書いた人の思いどおりには見えないもの。訪問者に見せていないデータを、ページが使っているとき。 */
-export function pageNotes(bp: Blueprint): string[] {
-  const notes = new Set<string>();
-  const read = (collection: string) => {
-    const can = bp.roles?.public?.can?.[collection] ?? bp.roles?.public?.can?.["*"];
-    const grant = typeof can === "object" ? normalizePermission(can.read) : can ? {} : null;
-    return grant ? { fields: grant.fields } : null;
-  };
-  const look = (route: string, collection: string, nodes: Node[]) => {
-    const seen = read(collection);
-    if (!seen) return void notes.add(`${route}: 訪問者（public）は ${collection} を読めないので、何も出ません`);
-    for (const { path } of holes(nodes)) {
-      const name = path.split(".")[0]!;
-      if (seen.fields && name !== "id" && !seen.fields.includes(name)) notes.add(`${route}: 訪問者（public）は ${collection}.${name} を読めないので、空になります`);
-    }
-  };
-  for (const [route, page] of Object.entries(bp.pages ?? {})) {
-    if (page.feed) {
-      look(route, page.feed, [{ t: "text", s: [page.item ?? "title", page.body, page.date].filter(Boolean).map((f) => `{${f}}`).join("") }]);
-      continue;
-    }
-    const nodes = parseHtml(page.html ?? "");
-    if (page.of) look(route, page.of, [...nodes, { t: "text", s: [page.title, page.description, page.image].join(" ") }]);
-    const nested = (list: Node[]) => elements(list, (e) => {
-      if (!lists(e)) return;
-      const inner = template(e)!;
-      look(route, attr(e, "data-banto")!, inner.children);
-      nested(inner.children);
-      return false;
-    });
-    nested(nodes);
-  }
-  return [...notes];
 }
 
 const throwProblems = (problems: Problem[]): never =>
@@ -554,15 +443,7 @@ export function mergePatch(target: unknown, patch: unknown): unknown {
   return base;
 }
 
-export interface Change {
-  path: string;
-  kind: "add" | "change" | "remove";
-  /** 人の判断が要る変更。権限、外への送信、いまある決まりや項目を変えるもの。 */
-  careful: boolean;
-  /** careful のときだけ入る。認める人が、何がどう変わるかを見るため。 */
-  before?: unknown;
-  after?: unknown;
-}
+export type Change = PluginChange;
 
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 /** キーの並びに左右されない JSON。 */
@@ -602,7 +483,7 @@ function guarded(bp: Blueprint) {
  * careful は、人の承認が要る変更。元に戻せる変更は任せ、次の 2 つだけを止める。
  * 外へ出たら戻せないもの（公開の範囲、通知の宛先）と、AI が自分への歯止めを外すもの（役割、承認の条件）。
  */
-export function diff(before: Blueprint, after: Blueprint): Change[] {
+export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyPlugin[] = []): Change[] {
   const changes: Change[] = [];
   const guard = guarded(before);
   const words = (value: Data) => {
@@ -641,7 +522,16 @@ export function diff(before: Blueprint, after: Blueprint): Change[] {
   section("roles", before.roles as Data, after.roles as Data, (kind, name) => kind === "change" || (kind === "add" && name === "public"));
   section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");
   section("jobs", before.jobs as Data, after.jobs as Data, (kind, _, __, now) => kind !== "remove" && guard.actions.has((now as Job).run));
-  section("pages", before.pages as Data, after.pages as Data, (kind, _, old) => kind !== "add" && (old as Page).ask === true);
-  const at = (bp: Blueprint, path: string) => path.startsWith("pages.") ? bp.pages?.[path.slice(6)] : path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);
-  return changes.map((c) => (c.careful ? { ...c, before: at(before, c.path) ?? null, after: at(after, c.path) ?? null } : c));
+  const at = (bp: Blueprint, path: string) => path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);
+  const parts: Change[] = [...new Set([...Object.keys(before.plugins ?? {}), ...Object.keys(after.plugins ?? {})])].flatMap((name) => {
+    const [old, now] = [before.plugins?.[name] ?? null, after.plugins?.[name] ?? null];
+    if (same(old, now)) return [];
+    const own = plugins.find((p) => p.name === name)?.changes?.(old, now);
+    if (own) return own.map((c) => ({ ...c, path: `plugins.${name}${c.path ? `.${c.path}` : ""}` }));
+    return [{ path: `plugins.${name}`, kind: !old ? "add" as const : !now ? "remove" as const : "change" as const, careful: true, before: old, after: now }];
+  });
+  return [
+    ...changes.map((c) => (c.careful ? { ...c, before: at(before, c.path) ?? null, after: at(after, c.path) ?? null } : c)),
+    ...parts,
+  ];
 }

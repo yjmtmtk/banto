@@ -110,15 +110,5 @@
       "run": "cancel_booking",
       "where": "state == 'requested' and createdAt < now('-2d')"
     }
-  },
-  "pages": {
-    "/": {
-      "title": "体験の予約",
-      "html": "<h1>体験の予約</h1><ul data-banto='sessions' data-where='left > 0' data-limit='50'><template><li><a href='/sessions/{id}'>{startsAt|datetime}　{title}</a>（あと {left} 席）</li></template><li data-empty>いま受け付けている回はありません</li></ul>"
-    },
-    "/sessions/{id}": {
-      "of": "sessions", "title": "{title}", "description": "{startsAt|datetime} の回。料金は 1 名 {price|number} 円。",
-      "html": "<h1>{title}</h1><p>{startsAt|datetime}<br>1 名 {price|number} 円、あと {left} 席</p><form data-banto-run='book' data-done='申し込みを受け付けました。確認のうえ、ご連絡します。'><input type='hidden' name='session' value='{id}'><p><label>お名前<br><input name='name' required></label></p><p><label>人数<br><input name='seats' type='number' min='1' max='20' value='1' required></label></p><p><label>メール<br><input name='email' type='email'></label></p><button>申し込む</button><p data-message></p></form><p><a href='/'>ほかの回を見る</a></p>"
-    }
   }
 }

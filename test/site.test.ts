@@ -48,21 +48,21 @@ test("ページ: 承認の場所とは切り離し、承認のページは上書
   assert.match(sandbox, /^sandbox /);
   assert.ok(!sandbox.includes("allow-same-origin"));
   for (const path of ["/ask/x", "/join", "/api", "/mcp", "/oauth/authorize", "/files/x"])
-    refuses("invalid", () => t.do(banto, "apply", { patch: { pages: { [path]: { html: "x" } } } }));
+    refuses("invalid", () => t.do(banto, "apply", { patch: { plugins: { site: { pages: { [path]: { html: "x" } } } } } }));
   assert.match((await visit(t, "/join")).headers.get("Content-Security-Policy")!, /default-src 'none'/);
 });
 
 test("ページ: 書き間違いは、出す前に場所つきで分かる", () => {
   const t = open(preset("news"));
-  const wrong = refuses("invalid", () => t.do(banto, "plan", { patch: { pages: {
+  const wrong = refuses("invalid", () => t.do(banto, "plan", { patch: { plugins: { site: { pages: {
     "/a": { html: "<ul data-banto='newz'><template>{title}</template></ul>" },
     "/b": { html: "<ul data-banto='news' data-where='titel == 1'><template>{titlee}</template></ul>" },
     "/c/{id}": { of: "news", html: "{title|big}" },
     "/d/{id}": { html: "x" },
-  } } }));
+  } } } } }));
   const all = JSON.stringify(wrong.details);
   for (const word of ["newz", "titel", "titlee", "big", "/d/"]) assert.ok(all.includes(word), word);
-  const plan = t.do(banto, "plan", { patch: { pages: { "/e": { html: "<ul data-banto='inquiries'><template>{name}</template></ul>" }, "/f/{id}": { of: "news", html: "{endAt}" } } } });
+  const plan = t.do(banto, "plan", { patch: { plugins: { site: { pages: { "/e": { html: "<ul data-banto='inquiries'><template>{name}</template></ul>" }, "/f/{id}": { of: "news", html: "{endAt}" } } } } } });
   assert.equal(plan.needsApproval, false);
   assert.equal(plan.notes.length, 2, "訪問者に見えないデータを使うと知らせる");
 });
@@ -74,7 +74,7 @@ test("ページ: 1 件の値を、中の一覧の条件に使っても、式は�
       items: { fields: { name: { type: "text" }, maker: { type: "ref", to: "makers" }, link: { type: "text" } } },
     },
     roles: { public: { can: { makers: "read", items: "read" } } },
-    pages: { "/makers/{slug}": { of: "makers", html: "<h1>{name}</h1><ul data-banto='items' data-where=\"maker.name == '{name}'\"><template><li><a href='{link}'>{name}</a> {maker.name}</li></template></ul>" } },
+    plugins: { site: { pages: { "/makers/{slug}": { of: "makers", html: "<h1>{name}</h1><ul data-banto='items' data-where=\"maker.name == '{name}'\"><template><li><a href='{link}'>{name}</a> {maker.name}</li></template></ul>" } } } },
   });
   // 引用符ごと差し込むので、'{name}' と書いても {name} と書いてもよい。
   const [a, b] = ["x' or 1 == 1 or 'a' == '", "普通"].map((name, i) => t.do(owner, "create", { collection: "makers", data: { name, slug: ["a", "日本"][i] } }).record.id);
@@ -88,10 +88,10 @@ test("ページ: 1 件の値を、中の一覧の条件に使っても、式は�
 
 test("ページ: ask を付けたページだけ、変えるときに人に確かめる", () => {
   const t = open(preset("news"));
-  t.do(banto, "apply", { patch: { pages: { "/": { ask: true }, "/about": { html: "a" } } } });
-  assert.ok(t.do(banto, "apply", { patch: { pages: { "/": { ask: null } } } }).asked);
-  assert.ok(!t.do(banto, "apply", { patch: { pages: { "/about": { html: "b" } } } }).asked);
-  assert.equal(t.do(banto, "blueprint", { path: "pages./about" }).value.html, "b");
+  t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: true }, "/about": { html: "a" } } } } } });
+  assert.ok(t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: null } } } } } }).asked);
+  assert.ok(!t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/about": { html: "b" } } } } } }).asked);
+  assert.equal(t.do(banto, "blueprint", { path: "plugins.site.pages./about" }).value.html, "b");
 });
 
 test("ファイル: 本文に書いた写真も公開され、使われないものは 7 日で片付く", () => {
@@ -99,7 +99,7 @@ test("ファイル: 本文に書いた写真も公開され、使われないも
   const add = (id: string, by = owner) => t.shop.addFile(by, { id, name: `${id}.png`, type: "image/png", size: 3 });
   ["file_a", "file_b", "file_c", "file_d", "file_e"].forEach((id) => add(id));
   const id = write(t, { title: "a", body: "![写真](/files/file_a)", image: "file_b" });
-  t.do(owner, "apply", { patch: { pages: { "/": { html: "<img src='/files/file_c'>" } } } });
+  t.do(owner, "apply", { patch: { plugins: { site: { pages: { "/": { html: "<img src='/files/file_c'>" } } } } } });
   const visitor = { id: "public", name: "", role: "public", kind: "public" as const };
   refuses("not_found", () => t.shop.file(visitor, "file_a"));
   t.do(owner, "publish", { id });

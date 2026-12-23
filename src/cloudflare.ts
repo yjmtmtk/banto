@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { type Blobs, handle, work } from "./http.ts";
+import { PLUGINS } from "./plugins.ts";
 import { Shop } from "./shop.ts";
 import type { Db, SqlRow } from "./sql.ts";
 
@@ -24,7 +25,7 @@ export class BantoShop extends DurableObject<Env> {
       all: (sql, ...params) => storage.sql.exec(sql, ...params).toArray() as SqlRow[],
       tx: (fn) => storage.transactionSync(fn),
     };
-    this.shop = new Shop(db);
+    this.shop = new Shop(db, undefined, PLUGINS);
     const files = env.FILES;
     this.blobs = files
       ? {

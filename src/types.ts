@@ -92,25 +92,6 @@ export interface Job {
   run: string;
   where?: string;
 }
-/** サイトの 1 ページ。鍵のない訪問者に見えるものだけで描く。 */
-export interface Page {
-  title?: string;
-  description?: string;
-  /** 共有されたときの画像。 */
-  image?: string;
-  html?: string;
-  /** "/news/{id}" のような場所で、1 件を選ぶコレクション。 */
-  of?: string;
-  noindex?: boolean;
-  /** 変えるときに、人に確かめる。 */
-  ask?: true;
-  /** HTML の代わりに、このコレクションの RSS を出す。以下は、その項目の名前。 */
-  feed?: string;
-  item?: string;
-  body?: string;
-  date?: string;
-  link?: string;
-}
 /** 店のすべてを表す 1 つの JSON。データの形、業務の決まり、できる操作、誰に何を任せるか。 */
 export interface Blueprint {
   name: string;
@@ -121,7 +102,8 @@ export interface Blueprint {
   roles?: Record<string, Role>;
   hooks?: Record<string, Hook>;
   jobs?: Record<string, Job>;
-  pages?: Record<string, Page>;
+  /** 足した部品（プラグイン）と、その設定。 */
+  plugins?: Record<string, Data>;
 }
 
 /** person は人、agent は AI やプログラム、public は鍵のない訪問者、system は定期実行。 */

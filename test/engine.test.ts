@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validate } from "../src/blueprint.ts";
 import { BantoError } from "../src/errors.ts";
+import { PLUGINS } from "../src/plugins.ts";
 import { PUBLIC } from "../src/shop.ts";
 import { normalizeDateTime } from "../src/time.ts";
 import type { Data } from "../src/types.ts";
@@ -10,7 +11,7 @@ import { as, banto, open, owner, preset, refuses } from "./helpers.ts";
 const DAY = 86_400_000;
 
 test("付属のひな形は、すべて正しい設計図である", () => {
-  for (const name of ["booking", "stock", "news", "approval"]) assert.equal(validate(preset(name)).timezone, "Asia/Tokyo");
+  for (const name of ["booking", "stock", "news", "approval"]) assert.equal(validate(preset(name), PLUGINS).timezone, "Asia/Tokyo");
 });
 
 test("予約: 満席を超えず、取り消すと席が戻り、二重には取り消せない", () => {

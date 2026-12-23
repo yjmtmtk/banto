@@ -1,25 +1,16 @@
-import { SYSTEM_PATH } from "./blueprint.ts";
-import { BantoError } from "./errors.ts";
-import { sha256 } from "./ids.ts";
-import { PUBLIC, type Shop } from "./shop.ts";
+import { BantoError } from "../../errors.ts";
+import { sha256 } from "../../ids.ts";
+import type { Host } from "../../plugin.ts";
+import type { Data } from "../../types.ts";
+import { EMBED } from "./assets.gen.ts";
+import type { Page, Site } from "./check.ts";
 import { attr, type Context, escape, excerpt, expands, fill, lists, type Node, parseHtml, render, show, walk } from "./template.ts";
-import type { Data, Page } from "./types.ts";
 
 /**
  * 設計図の pages を、そのままサイトとして出す。
  * 中身は必ず「鍵のない訪問者」として読むので、public に見せていないものは、ここからも出ない。
  */
 
-/**
- * ページは AI が書き、その中でスクリプトも動く。承認のページと同じ場所で動かすと、
- * 「ログイン」に見せかけて、人の Face ID を承認に使えてしまう。だから、どの店のものでもない場所として動かす。
- */
-const HEADERS = {
-  "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation allow-downloads allow-modals; frame-ancestors 'self'",
-  "Permissions-Policy": "publickey-credentials-get=(), publickey-credentials-create=()",
-  "Referrer-Policy": "strict-origin-when-cross-origin",
-  "X-Content-Type-Options": "nosniff",
-};
 /** 1 ページの中の一覧の数。一覧の中の一覧で、問い合わせが際限なく増えないように。 */
 const LISTS_MAX = 60;
 const SITEMAP_MAX = 5000;
@@ -63,21 +54,23 @@ const address = (route: string, record: Data) =>
 
 const send = (body: string, type: string, request: Request, status = 200, more: Record<string, string> = {}) => {
   const etag = `"${sha256(body).slice(0, 24)}"`;
-  const headers = { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "public, max-age=60", ETag: etag, ...HEADERS, ...more };
+  const headers = { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "public, max-age=60", ETag: etag, "Referrer-Policy": "strict-origin-when-cross-origin", ...more };
   if (status === 200 && request.headers.get("If-None-Match")?.includes(etag)) return new Response(null, { status: 304, headers });
   return new Response(request.method === "HEAD" ? null : body, { status, headers });
 };
 
-export function handlePages(shop: Shop, request: Request, url: URL): Response | null {
-  const pages = shop.blueprint.pages;
-  if (!pages || (request.method !== "GET" && request.method !== "HEAD")) return null;
+export function handlePages(shop: Host<Site>, request: Request, url: URL): Response | null {
+  const pages = shop.config.pages ?? {};
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  if (url.pathname === "/banto.js")
+    return new Response(EMBED, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } });
+  if (!Object.keys(pages).length) return null;
   let path: string;
   try {
     path = decodeURIComponent(url.pathname);
   } catch {
     return null;
   }
-  if (SYSTEM_PATH.test(path) && path !== "/robots.txt" && path !== "/sitemap.xml") return null;
   const zone = shop.blueprint.timezone ?? "UTC";
   if (path === "/robots.txt")
     return send(`User-agent: *\nDisallow: /ask/\nDisallow: /join\nDisallow: /oauth/\nDisallow: /api/\n\nSitemap: ${url.origin}/sitemap.xml\n`, "text/plain", request);
@@ -95,8 +88,8 @@ export function handlePages(shop: Shop, request: Request, url: URL): Response | 
     const parts = tree([found.page.html, pages["*"]?.html, found.page.title, found.page.description, found.page.image].filter(Boolean).join("\n"));
     const input = { collection: found.page.of, html: true, expand: expands(parts) };
     const got = quietly<{ record?: Data; html?: string[] }>(() => {
-      if (field === "id") return shop.get(PUBLIC, { ...input, id: value }) as { record: Data; html: string[] };
-      const many = shop.find(PUBLIC, { ...input, where: `${field} == '${value.replace(/[\\']/g, "\\$&")}'`, limit: 1 }) as { records: Data[]; html: string[] };
+      if (field === "id") return shop.visit("get", { ...input, id: value }) as { record: Data; html: string[] };
+      const many = shop.visit("find", { ...input, where: `${field} == '${value.replace(/[\\']/g, "\\$&")}'`, limit: 1 }) as { records: Data[]; html: string[] };
       return { ...(many.records[0] ? { record: many.records[0] } : {}), html: many.html };
     }, {});
     record = got.record ?? null;
@@ -107,7 +100,7 @@ export function handlePages(shop: Shop, request: Request, url: URL): Response | 
   return send(draw(shop, pages, "/404", { ...lost, noindex: true }, null, [], url, zone), "text/html", request, 404, { "Cache-Control": "no-store" });
 }
 
-function draw(shop: Shop, pages: Record<string, Page>, route: string, page: Page, record: Data | null, safe: string[], url: URL, zone: string): string {
+function draw(shop: Host<Site>, pages: Record<string, Page>, route: string, page: Page, record: Data | null, safe: string[], url: URL, zone: string): string {
   const layout = pages["*"]?.html;
   const source = layout ? layout.replace("{content}", () => page.html ?? "") : (page.html ?? "");
   const nodes = tree(source);
@@ -121,10 +114,10 @@ function draw(shop: Shop, pages: Record<string, Page>, route: string, page: Page
       const input = { collection, html: true, expand };
       return quietly(() => {
         if (id !== undefined) {
-          const one = shop.get(PUBLIC, { ...input, id }) as { record: Data; html: string[] };
+          const one = shop.visit("get", { ...input, id }) as { record: Data; html: string[] };
           return { records: [one.record], html: one.html };
         }
-        const many = shop.find(PUBLIC, { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}) }) as { records: Data[]; html: string[] };
+        const many = shop.visit("find", { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}) }) as { records: Data[]; html: string[] };
         return { records: many.records, html: many.html };
       }, { records: [], html: [] });
     },
@@ -159,7 +152,7 @@ function draw(shop: Shop, pages: Record<string, Page>, route: string, page: Page
   return end < 0 ? withHead + script : withHead.slice(0, end) + script + withHead.slice(end);
 }
 
-function sitemap(shop: Shop, pages: Record<string, Page>, origin: string) {
+function sitemap(shop: Host<Site>, pages: Record<string, Page>, origin: string) {
   const urls: string[] = [];
   const add = (path: string, record?: Data) =>
     urls.push(`<url><loc>${escape(origin + path)}</loc>${typeof record?.updatedAt === "string" ? `<lastmod>${record.updatedAt}</lastmod>` : ""}</url>`);
@@ -169,7 +162,7 @@ function sitemap(shop: Shop, pages: Record<string, Page>, origin: string) {
     else
       quietly(() => {
         for (let cursor: string | null | undefined; cursor !== null && urls.length < SITEMAP_MAX; ) {
-          const got = shop.find(PUBLIC, { collection: page.of, limit: 500, ...(cursor ? { cursor } : {}) }) as { records: Data[]; next: string | null };
+          const got = shop.visit("find", { collection: page.of, limit: 500, ...(cursor ? { cursor } : {}) }) as { records: Data[]; next: string | null };
           got.records.forEach((r) => add(address(route, r), r));
           cursor = got.next;
         }
@@ -178,11 +171,11 @@ function sitemap(shop: Shop, pages: Record<string, Page>, origin: string) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
 }
 
-function feed(shop: Shop, page: Page, origin: string, route: string, zone: string) {
+function feed(shop: Host<Site>, page: Page, origin: string, route: string, zone: string) {
   const { feed: collection, link, body, date = "createdAt", title } = page;
   const name = shop.blueprint.name;
   const field = page.item ?? "title";
-  const got = quietly(() => shop.find(PUBLIC, { collection, html: true, limit: 30, sort: `-${date}` }) as { records: Data[]; html: string[] }, { records: [], html: [] });
+  const got = quietly(() => shop.visit("find", { collection, html: true, limit: 30, sort: `-${date}` }) as { records: Data[]; html: string[] }, { records: [], html: [] });
   const clean = (text: string) => escape(text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ""));
   const items = got.records.map((r) => {
     const at = r[date];

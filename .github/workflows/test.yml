@@ -18,6 +18,6 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm run assets && git diff --exit-code src/assets.gen.ts
+      - run: npm run assets && git diff --exit-code src
       - run: npm run check
       - run: npm test

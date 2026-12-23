@@ -7,6 +7,8 @@ import type { ReadableStream as NodeStream } from "node:stream/web";
 import { createRequire } from "node:module";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { type Blobs, handle, work } from "./http.ts";
+import type { AnyPlugin } from "./plugin.ts";
+import { PLUGINS } from "./plugins.ts";
 import { Shop } from "./shop.ts";
 import type { Db, SqlRow, SqlValue } from "./sql.ts";
 
@@ -84,7 +86,7 @@ export interface LocalShop {
 }
 
 /** folder/.banto を開く。なければ作り、持ち主と番頭の鍵を keys.json に置く。 */
-export function openLocal(folder: string, create = false): LocalShop & { created: boolean } {
+export function openLocal(folder: string, create = false, plugins: readonly AnyPlugin[] = PLUGINS): LocalShop & { created: boolean } {
   const home = join(folder, ".banto");
   const path = join(home, "shop.db");
   const created = !existsSync(path);
@@ -93,7 +95,7 @@ export function openLocal(folder: string, create = false): LocalShop & { created
   if (created) writeFileSync(join(home, ".gitignore"), "*\n");
   const db = openDb(path);
   chmodSync(path, 0o600);
-  const shop = new Shop(db);
+  const shop = new Shop(db, undefined, plugins);
   if (!shop.isOpen) writeFileSync(join(home, "keys.json"), `${JSON.stringify(shop.open(), null, 2)}\n`, { mode: 0o600 });
   return { folder, shop, blobs: fileBlobs(join(home, "files")), created, close: () => db.close() };
 }

@@ -116,7 +116,7 @@ test("承認: 登録した端末の本人だけが、見た伺いを、その答
 });
 
 test("管理画面はない", async () => {
-  assert.match(await (await fetch(running.url)).text(), /体験の予約/, "トップは、設計図に書いたサイト");
+  assert.match(await (await fetch(running.url)).text(), /管理画面はありません/);
   assert.equal((await fetch(`${running.url}/desk`)).status, 404);
   assert.equal((await fetch(`${running.url}/admin`)).status, 404);
 });

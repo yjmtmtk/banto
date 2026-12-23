@@ -2,7 +2,7 @@
  * サイトの部品（web/banto.js と同じ印の付いた HTML）を、サーバーで描く。
  * 値は、文字か属性の値としてだけ入れる。HTML として入るのは、店が Markdown から作った項目だけ。
  */
-import type { Data } from "./types.ts";
+import type { Data } from "../../types.ts";
 
 export type Node = { t: "raw" | "text"; s: string } | Element;
 export interface Element {

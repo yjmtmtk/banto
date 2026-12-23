@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { BantoError } from "../src/errors.ts";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
+import type { AnyPlugin } from "../src/plugin.ts";
+import { PLUGINS } from "../src/plugins.ts";
 import { Shop } from "../src/shop.ts";
 import type { Actor, Blueprint, Data } from "../src/types.ts";
 
@@ -15,10 +17,10 @@ export const banto: Actor = { id: "banto", name: "番頭", role: "banto", kind: 
 export const as = (role: string, id = role, kind: Actor["kind"] = "person"): Actor => ({ id, name: id, role, kind });
 
 /** 時計を手で進められる、メモリ上の店。 */
-export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z") {
+export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z", plugins: readonly AnyPlugin[] = PLUGINS) {
   const clock = { now: new Date(start) };
   const db = openDb(":memory:");
-  const shop = new Shop(db, () => new Date(clock.now));
+  const shop = new Shop(db, () => new Date(clock.now), plugins);
   shop.open();
   if (blueprint) call(shop, owner, "apply", { blueprint });
   return {

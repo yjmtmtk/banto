@@ -8,11 +8,11 @@ import {
   isExpression,
   mergePatch,
   normalizePermission,
-  pageNotes,
   parseLimit,
   validate,
 } from "./blueprint.ts";
 import { BantoError, fail } from "./errors.ts";
+import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, type Scope, scope, table, type Var } from "./expr.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
@@ -111,11 +111,14 @@ const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 export class Shop {
   readonly db: Db;
   private readonly clock: () => Date;
+  /** この店で使える部品。働くのは、設計図に書いたものだけ。 */
+  readonly plugins: readonly AnyPlugin[];
   private loaded: { rev: number; blueprint: Blueprint } | null = null;
 
-  constructor(db: Db, clock: () => Date = () => new Date()) {
+  constructor(db: Db, clock: () => Date = () => new Date(), plugins: readonly AnyPlugin[] = []) {
     this.db = db;
     this.clock = clock;
+    this.plugins = plugins;
     createSystem(db);
     // 索引の作り方は版で変わる。新しい版で開いたときに、足りない索引を足す。
     if (this.rev) db.tx(() => createCollections(db, this.blueprint));
@@ -1262,7 +1265,7 @@ export class Shop {
     const row = this.raw(collection, id);
     if (!row) return fail("not_found", `${collection} に「${id}」は見つかりません`);
     if (!row.deletedAt) return fail("refused", "先に delete で消してください", "delete は戻せます。purge は戻せません。");
-    const files = this.filesIn(collection, row.data).map((f) => f.file).filter((f) => !this.onPages(f));
+    const files = this.filesIn(collection, row.data).map((f) => f.file).filter((f) => !this.shown(f));
     this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
     this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id);
     // いま認められようとしている purge の伺いだけは、結果を書き込むので残す。
@@ -1282,11 +1285,11 @@ export class Shop {
     if (input.revision !== undefined) {
       const row = this.db.all("SELECT body FROM blueprints WHERE rev = ?", Number(input.revision))[0];
       if (!row) return fail("not_found", `設計図の ${String(input.revision)} 版はありません`);
-      return validate(JSON.parse(String(row.body)));
+      return validate(JSON.parse(String(row.body)), this.plugins);
     }
     if (!input.blueprint === !input.patch) return fail("invalid", "blueprint（全体）か patch（差分）の、どちらか 1 つが必要です");
     const base = this.renamed(this.blueprint, (input.rename as Record<string, string> | undefined) ?? {});
-    return validate(input.blueprint ?? mergePatch(base, input.patch));
+    return validate(input.blueprint ?? mergePatch(base, input.patch), this.plugins);
   }
 
   /** rename に書いた項目を、いまの設計図の上で先に改名する。patch は新しい名前で書ける。 */
@@ -1306,7 +1309,7 @@ export class Shop {
   private survey(next: Blueprint, rename: Record<string, string>) {
     const changes: Change[] = [
       ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: false })),
-      ...diff(this.renamed(this.blueprint, rename), next),
+      ...diff(this.renamed(this.blueprint, rename), next, this.plugins),
     ];
     // すでにあるデータが新しい形に合わない件数。止めはしないが、次にその 1 件を書くときに直す必要がある。
     const misfits: Data[] = [];
@@ -1336,7 +1339,7 @@ export class Shop {
     if (!this.runsShop(actor)) fail("forbidden", "設計図を変える権限がありません");
     const next = this.next(input);
     const { changes, misfits } = this.survey(next, (input.rename as Record<string, string>) ?? {});
-    const notes = pageNotes(next);
+    const notes = this.pluginNotes(next);
     return {
       revision: this.rev, changes, misfits, ...(notes.length ? { notes } : {}),
       needsApproval: !this.isOwner(actor) && this.needsOwner(changes),
@@ -1384,18 +1387,22 @@ export class Shop {
     for (const [name, job] of Object.entries(next.jobs ?? {}))
       this.db.all("INSERT OR IGNORE INTO jobs(name,next_at) VALUES(?,?)", name, new Date(tx.now.getTime() + duration(job.every)!).toISOString());
     tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
-    const notes = pageNotes(next);
+    const notes = this.pluginNotes(next);
     return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
   }
 
   readBlueprint(actor: Actor, input: Data) {
     if (!this.runsShop(actor)) fail("forbidden", "設計図を見る権限がありません");
     if (typeof input.path === "string") {
-      // ページの場所には「.」が入ることもあるので、はじめの 1 つだけで区切る。
-      const [section, ...rest] = input.path.split(".") as [string, ...string[]];
       const from = input.revision === undefined ? this.blueprint : this.revision(Number(input.revision));
-      const part = (from as unknown as Data)[section] as Data | undefined;
-      const value = rest.length ? part?.[rest.join(".")] : part;
+      // 名前に「.」が入ることもある（/feed.xml）。残り全部が名前なら、それを使う。
+      let value: unknown = from;
+      for (let rest = input.path; rest && value !== undefined; ) {
+        const own = (key: string) => value !== null && typeof value === "object" && Object.hasOwn(value, key);
+        const key = own(rest) ? rest : rest.split(".")[0]!;
+        value = own(key) ? (value as Data)[key] : undefined;
+        rest = rest.slice(key.length + 1);
+      }
       if (value === undefined) return fail("not_found", `設計図に ${input.path} はありません`);
       return { revision: input.revision ?? this.rev, path: input.path, value };
     }
@@ -1605,7 +1612,7 @@ export class Shop {
   canOpen(actor: Actor, id: string): boolean {
     if (this.runsShop(actor)) return true;
     const own = this.db.all("SELECT by, at FROM files WHERE id = ?", id)[0];
-    if (this.onPages(id)) return true;
+    if (this.shown(id)) return true;
     const links = this.db.all("SELECT collection, record, field FROM links WHERE file = ?", id);
     if (own?.by === actor.id && (actor.kind !== "public" || !links.length)) return true;
     return links.some((l) => {
@@ -1615,9 +1622,13 @@ export class Shop {
     });
   }
 
-  /** サイトのページに直接書いたファイル。ページを見られる人、つまり誰にでも見える。 */
-  private onPages(id: string) {
-    return !!this.blueprint.pages && Object.values(this.blueprint.pages).some((p) => p.html?.includes(id) || p.image?.includes(id));
+  /** 部品が見せているファイル。サイトのページに書いた写真など、誰にでも見えるもの。 */
+  private shown(id: string) {
+    return active(this.plugins, this.blueprint).some(({ plugin, config }) => plugin.shows?.(config, id));
+  }
+
+  private pluginNotes(bp: Blueprint) {
+    return active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? []);
   }
 
   file(actor: Actor, id: string) {
@@ -1814,7 +1825,7 @@ export class Shop {
           this.db.all(`INSERT OR REPLACE INTO "${name}"(${columns.map((c) => `"${c}"`).join(",")}) VALUES(${columns.map(() => "?").join(",")})`, ...columns.map((c) => row[c]!));
         }
       };
-      for (const row of tables.blueprints ?? []) validate(JSON.parse(String(row.body)));
+      for (const row of tables.blueprints ?? []) validate(JSON.parse(String(row.body)), this.plugins);
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
       this.loaded = null;
       createCollections(this.db, this.blueprint);

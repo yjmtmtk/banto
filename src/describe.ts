@@ -1,5 +1,6 @@
 import { fail } from "./errors.ts";
 import { FUNCTIONS } from "./expr.ts";
+import { active } from "./plugin.ts";
 import type { Shop } from "./shop.ts";
 import type { Actor, Data, Field, Grant } from "./types.ts";
 
@@ -46,8 +47,7 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
     you: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind },
     collections,
     actions,
-    ...(!only && bp.pages && ["owner", "banto"].includes(actor.role)
-      ? { pages: Object.entries(bp.pages).map(([path, p]) => (p.title ? `${path}（${p.title}）` : path)), ...(shop.base ? { site: shop.base } : {}) } : {}),
+    ...(!only && shop.plugins.length && ["owner", "banto"].includes(actor.role) ? { plugins: plugins(shop) } : {}),
     ...(only ? {} : {
       notes: [
         "日時は UTC の ISO 8601 で返る。時差のない日時を送ると、店の地域の時刻として扱う。",
@@ -56,6 +56,16 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
       ],
       expressions: `比較 == != < <= > >=、and or not、in ['a','b']、四則、& で文字をつなぐ。参照は session.title のようにたどれる。関数: ${FUNCTIONS.join(" / ")}`,
     }),
+  };
+}
+
+/** 足した部品のあらましと、まだ足していない部品の使いどき。 */
+function plugins(shop: Shop): Data {
+  const using = active(shop.plugins, shop.blueprint);
+  const others = shop.plugins.filter((p) => !using.some((u) => u.plugin === p));
+  return {
+    ...Object.fromEntries(using.map(({ plugin, config }) => [plugin.name, { ...plugin.describe?.(config), ...(shop.base ? { url: shop.base } : {}) }])),
+    ...(others.length ? { canAdd: Object.fromEntries(others.map((p) => [p.name, p.summary])) } : {}),
   };
 }
 
