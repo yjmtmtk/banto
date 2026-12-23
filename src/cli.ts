@@ -245,6 +245,10 @@ async function main(argv: string[]) {
       if (body.error) throw Object.assign(new Error(), { body });
       return print(body);
     }
+    if (command === "open") {
+      const keys = await api(shop.request, "open", {});
+      return print({ ...keys, message: "鍵が表示されるのは、いまだけです。owner は人の鍵、banto は AI に渡す鍵です。" });
+    }
     if (command === "export") {
       const { tables } = (await api(shop.request, "dump", {})) as { tables: string[] };
       const out: Record<string, unknown[]> = {};

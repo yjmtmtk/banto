@@ -1,0 +1,130 @@
+/*
+ * Banto をどんなサイトにも載せるための小さなスクリプト。
+ *
+ *   <ul data-banto="news" data-limit="5">
+ *     <template><li><a href="news.html?id={id}">{title}</a> <time>{publishAt|date}</time></li></template>
+ *     <p data-empty>お知らせはありません</p>
+ *   </ul>
+ *   <article data-banto="news" data-id="?id"><template><h1>{title}</h1><div data-html="body"></div></template></article>
+ *   <form data-banto-run="book">…<p data-message></p></form>
+ *   <script src="https://あなたの店/banto.js" defer></script>
+ */
+(() => {
+  "use strict";
+  const base = new URL(document.currentScript.src).origin;
+  const at = (record, path) => path.split(".").reduce((v, k) => (v == null ? v : v[k]), record);
+
+  function show(value, style) {
+    if (value === null || value === undefined) return "";
+    if (style === "date" || style === "datetime") {
+      const date = new Date(/^\d{4}-\d\d-\d\d$/.test(value) ? value + "T00:00:00" : value);
+      return date.toLocaleString(document.documentElement.lang || undefined, style === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" });
+    }
+    if (style === "file") return base + "/files/" + encodeURIComponent(value);
+    if (style === "number") return Number(value).toLocaleString();
+    return String(value);
+  }
+  // 値は、文字か属性の値としてだけ入れる。HTML として読まれることはない。
+  const fill = (text, record, encode) => text.replace(/\{([\w.]+)(?:\|(\w+))?\}/g, (_, path, style) => {
+    const v = show(at(record, path), style);
+    return encode && style !== "file" ? encodeURIComponent(v) : v;
+  });
+  function stamp(template, record, safe) {
+    const node = template.content.cloneNode(true);
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    const drop = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeType === Node.TEXT_NODE) { n.data = fill(n.data, record); continue; }
+      if (n.dataset.if !== undefined && !at(record, n.dataset.if)) drop.push(n);
+      for (const a of [...n.attributes]) {
+        if (!a.value.includes("{") || /^on/i.test(a.name)) continue;
+        const link = /^(href|src|action|srcset|formaction|poster)$/i.test(a.name);
+        // {url} のように値だけのリンクは、そのまま使う。ただし、http(s) と相対の宛先だけ。
+        const whole = link && /^\{[^{}]+\}$/.test(a.value);
+        let v = fill(a.value, record, link && !whole);
+        if (whole && !/^(https?:\/\/|\/|\.|#|[\w-]+(\/|\.|$))/i.test(v)) v = "#";
+        n.setAttribute(a.name, v);
+      }
+    }
+    // HTML として入れてよいのは、Banto が Markdown から作ったと知らせてきた項目だけ。
+    node.querySelectorAll("[data-html]").forEach((n) => {
+      const name = n.dataset.html;
+      if (safe.includes(name)) n.innerHTML = record[name] || "";
+      else n.textContent = show(at(record, name));
+    });
+    drop.forEach((n) => n.remove());
+    return node;
+  }
+
+  async function call(op, input) {
+    const res = await fetch(`${base}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+    const body = await res.json();
+    if (body.error) throw Object.assign(new Error(body.error.message), body.error);
+    return body;
+  }
+
+  async function list(el) {
+    const template = el.querySelector(":scope > template");
+    if (!template) return;
+    const { banto: collection, id, where, sort, limit, expand } = el.dataset;
+    const more = { html: true, ...(expand ? { expand: expand.split(",") } : {}) };
+    el.setAttribute("aria-busy", "true");
+    try {
+      let records, safe = [];
+      if (id !== undefined) {
+        const value = id.startsWith("?") ? new URLSearchParams(location.search).get(id.slice(1)) : id;
+        const found = value ? await call("get", { collection, id: value, ...more }) : null;
+        records = found ? [found.record] : [];
+        safe = found?.html || [];
+      } else {
+        const found = await call("find", { collection, ...more, ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit ? { limit: Number(limit) } : {}) });
+        records = found.records;
+        safe = found.html;
+      }
+      el.querySelectorAll(":scope > [data-empty]").forEach((n) => (n.hidden = records.length > 0));
+      records.forEach((r) => el.append(stamp(template, r, safe)));
+      el.dispatchEvent(new CustomEvent("banto:ready", { bubbles: true, detail: { records } }));
+    } catch (e) {
+      el.dispatchEvent(new CustomEvent("banto:error", { bubbles: true, detail: e }));
+      if (e.code !== "not_found") console.error("banto:", e.message, e.hint || "");
+    }
+    el.removeAttribute("aria-busy");
+  }
+
+  function form(el) {
+    const message = el.querySelector("[data-message]");
+    const say = (text, state) => { el.dataset.state = state; if (message) message.textContent = text; };
+    let request = crypto.randomUUID();
+    el.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (el.dataset.state === "sending") return;
+      say("送信しています…", "sending");
+      const data = {};
+      for (const [name, value] of new FormData(el, event.submitter)) {
+        const type = el.elements[name]?.type;
+        if (typeof value !== "string" || value === "") continue;
+        data[name] = type === "number" || type === "range" ? Number(value) : type === "checkbox" && value === "on" ? true : value;
+      }
+      try {
+        const input = el.dataset.bantoRun ? [el.dataset.bantoRun, data] : ["create", { collection: el.dataset.bantoCreate, data }];
+        const result = await call(input[0], { ...input[1], requestId: request });
+        // 通信が切れて押し直しても、二重には届かない。届いた後は、新しい 1 通になる。
+        request = crypto.randomUUID();
+        say(el.dataset.done || "受け付けました。", "done");
+        el.reset();
+        el.dispatchEvent(new CustomEvent("banto:done", { bubbles: true, detail: result }));
+      } catch (e) {
+        if (e.code) request = crypto.randomUUID();
+        say(e.code ? e.message : "送信できませんでした。もう一度お試しください。", "error");
+        el.dispatchEvent(new CustomEvent("banto:error", { bubbles: true, detail: e }));
+      }
+    });
+  }
+
+  const run = () => {
+    document.querySelectorAll("[data-banto]").forEach(list);
+    document.querySelectorAll("form[data-banto-run], form[data-banto-create]").forEach(form);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run);
+  else run();
+})();

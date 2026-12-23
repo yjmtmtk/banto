@@ -379,7 +379,7 @@ export class Shop {
     const records = rows.slice(0, limit);
     const cursor = more ? writeCursor(records.at(-1)!.$sort!) : null;
     this.expand(actor, collection, records, expand);
-    return { records: records as Record_[], next: cursor };
+    return { records: records as Record_[], next: cursor, ...(html ? { html: this.htmlFields(actor, collection) } : {}) };
   }
 
   get(actor: Actor, input: Data) {
@@ -388,7 +388,13 @@ export class Shop {
     const found = this.visible(actor, collection, id, { html: html === true });
     if (!found) return fail("not_found", `${collection} に「${id}」は見つかりません`);
     this.expand(actor, collection, [found], expand);
-    return { record: found };
+    return { record: found, ...(html ? { html: this.htmlFields(actor, collection) } : {}) };
+  }
+
+  /** html を頼まれたとき、HTML に直した項目の名前。ほかの項目は、ただの文字として扱ってもらう。 */
+  private htmlFields(actor: Actor, collection: string) {
+    const readable = this.readable(actor, collection);
+    return Object.entries(this.collection(collection).fields).filter(([n, f]) => f.type === "markdown" && readable.has(n)).map(([n]) => n);
   }
 
   summarize(actor: Actor, input: Data) {
@@ -543,6 +549,26 @@ export class Shop {
       d ? Object.fromEntries(Object.entries(d as Data).filter(([name]) => readable.has(name))) : null;
     const { title: _, ...rest } = change;
     return { ...rest, before: pick(change.before), after: pick(change.after) };
+  }
+
+  /** 変化の中に出てくる参照の id に、人が読める名前を付ける。id だけでは、認めてよいか判断できない。 */
+  private namesIn(changes: Data[]): Record<string, string> {
+    const names: Record<string, string> = {};
+    const look = (fields: Record<string, Field>, data: Data) => {
+      for (const [name, value] of Object.entries(data)) {
+        const field = fields[name];
+        if (field?.type === "list" && Array.isArray(value)) for (const item of value) look(field.fields, item as Data);
+        if (field?.type !== "ref" || !this.blueprint.collections[field.to]) continue;
+        for (const id of [value ?? []].flat() as string[]) {
+          const row = names[id] === undefined ? this.raw(field.to, id) : null;
+          if (row) names[id] = this.titleOf(field.to, row.data) || id;
+        }
+      }
+    };
+    for (const c of changes)
+      for (const side of [c.before, c.after])
+        if (side && typeof c.collection === "string") look(this.blueprint.collections[c.collection]?.fields ?? {}, side as Data);
+    return names;
   }
 
   titleOf(collection: string, data: Data): string {
@@ -975,7 +1001,7 @@ export class Shop {
       return [{
         ...rest,
         by: { id: by.id, name: by.name, kind: by.kind },
-        ...(decides || this.runsShop(actor) ? { changes: preview } : {}),
+        ...(decides || this.runsShop(actor) ? { changes: preview, names: this.namesIn(preview) } : {}),
         youCanDecide: decides && ask.state === "waiting",
       }];
     });
@@ -1123,7 +1149,7 @@ export class Shop {
           : { note: a }),
       };
     });
-    return { entries, next: rows.length > limit ? entries.at(-1)!.seq : null };
+    return { entries, names: this.namesIn(entries), next: rows.length > limit ? entries.at(-1)!.seq : null };
   }
 
   undo(actor: Actor, input: Data, options: WriteOptions) {

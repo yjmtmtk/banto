@@ -1,6 +1,6 @@
-import { DESK, EMBED } from "./assets.gen.ts";
+import { DESK, DESK_SCRIPT, EMBED } from "./assets.gen.ts";
 import { BantoError, fail } from "./errors.ts";
-import { newId } from "./ids.ts";
+import { newId, sha256 } from "./ids.ts";
 import { type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
 import { available, call } from "./ops.ts";
@@ -18,6 +18,8 @@ export interface Backend {
   blobs: Blobs | null;
   /** 訪問者の書き込みを数える単位。前段のプロキシが付けた値を信じてよいかは、動かす側が知っている。 */
   origin?: string;
+  /** まだ開いていない店を、離れた場所から 1 度だけ開くための合言葉。 */
+  setup?: string;
 }
 
 const JSON_MAX = 2 * 1024 * 1024;
@@ -51,12 +53,14 @@ async function readBody(request: Request, max: number): Promise<Uint8Array> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > max) {
+    // 途中で切ると、送っている側には断った理由が届かない。少し多いだけなら、捨てながら最後まで受け取る。
+    if (size > max * 4) {
       await reader.cancel();
-      fail("too_large", `${Math.floor(max / 1024 / 1024)} MB までです`);
+      break;
     }
-    chunks.push(value);
+    if (size <= max) chunks.push(value);
   }
+  if (size > max) fail("too_large", `${Math.floor(max / 1024 / 1024)} MB までです`);
   const body = new Uint8Array(size);
   let at = 0;
   for (const chunk of chunks) {
@@ -116,7 +120,7 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
   }
 }
 
-async function route(request: Request, url: URL, { shop, blobs, origin }: Backend): Promise<Response> {
+async function route(request: Request, url: URL, { shop, blobs, origin, setup }: Backend): Promise<Response> {
   const path = url.pathname;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (path === "/" && request.method === "GET") return Response.redirect(`${url.origin}/desk`, 302);
@@ -125,7 +129,7 @@ async function route(request: Request, url: URL, { shop, blobs, origin }: Backen
     return new Response(DESK, {
       headers: {
         "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "Content-Security-Policy": `default-src 'none'; script-src '${DESK_SCRIPT}'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
       },
     });
   if (path === "/banto.js" && request.method === "GET")
@@ -136,6 +140,10 @@ async function route(request: Request, url: URL, { shop, blobs, origin }: Backen
 
   const header = request.headers.get("Authorization");
   const key = header?.startsWith("Bearer ") ? header.slice(7).trim() : null;
+  if (path === "/api/open" && request.method === "POST") {
+    if (!setup || setup.length < 16 || !key || sha256(key) !== sha256(setup)) fail("unauthorized", "合言葉が違います");
+    return json(shop.open());
+  }
   const known = key ? shop.authenticate(key) : null;
   if (header && !known) fail("unauthorized", "Authorization: Bearer <鍵> の形で送ってください");
 

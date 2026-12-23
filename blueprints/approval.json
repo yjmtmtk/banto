@@ -11,7 +11,7 @@
         "usedOn": { "type": "date", "label": "使った日", "required": true, "default": "=today()" },
         "receipt": { "type": "file", "label": "領収書", "accept": ["image/*", "application/pdf"] },
         "applicant": { "type": "member", "label": "申請者", "default": "=actor.id", "locked": true },
-        "state": { "type": "select", "label": "状態", "options": ["draft", "submitted", "approved", "returned", "paid"], "default": "draft", "locked": true },
+        "state": { "type": "select", "label": "状態", "options": ["draft", "submitted", "approved", "returned", "paid"], "labels": {"draft": "下書き", "submitted": "承認待ち", "approved": "承認済み", "returned": "差し戻し", "paid": "支払い済み"}, "default": "draft", "locked": true },
         "comment": { "type": "text", "label": "上長のひとこと", "maxLength": 500, "locked": true },
         "paidOn": { "type": "date", "label": "支払日", "locked": true }
       },

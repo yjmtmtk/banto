@@ -12,7 +12,7 @@
         "category": { "type": "select", "label": "分類", "options": ["お知らせ", "催し", "休業"], "default": "お知らせ" },
         "image": { "type": "file", "label": "写真", "accept": ["image/*"] },
         "body": { "type": "markdown", "label": "本文" },
-        "state": { "type": "select", "label": "状態", "options": ["draft", "published"], "default": "draft", "locked": true },
+        "state": { "type": "select", "label": "状態", "options": ["draft", "published"], "labels": {"draft": "下書き", "published": "公開"}, "default": "draft", "locked": true },
         "publishAt": { "type": "datetime", "label": "公開日時", "locked": true },
         "endAt": { "type": "datetime", "label": "掲載終了" }
       }

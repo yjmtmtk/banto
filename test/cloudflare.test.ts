@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import { preset } from "./helpers.ts";
+
+test("Cloudflare の実行環境（workerd）でも、同じ店が動く", async () => {
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url))],
+    bundle: true, format: "esm", write: false, external: ["cloudflare:*", "node:*"], target: "es2022",
+  });
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true, script: outputFiles[0]!.text, compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
+  }));
+  try {
+    const url = "http://shop.example";
+    const post = async (op: string, body: unknown, key?: string) => {
+      const res = await mf.dispatchFetch(`${url}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    assert.equal((await post("open", {}, "wrong")).status, 401);
+    const keys = (await post("open", {}, "0123456789abcdef-setup")).body;
+    assert.equal((await post("open", {}, "0123456789abcdef-setup")).status, 409);
+    const applied = await post("apply", { blueprint: preset("booking") }, keys.owner);
+    assert.equal(applied.body.revision, 1, JSON.stringify(applied.body));
+    const session = (await post("create", { collection: "sessions", data: { title: "a", startsAt: "2099-01-01", capacity: 5, price: 3000 } }, keys.banto)).body.record.id;
+    const results = await Promise.all(Array.from({ length: 9 }, (_, i) => post("book", { session, name: `客${i}`, seats: 1 })));
+    assert.equal(results.filter((r) => r.status === 200).length, 5, "同時に来ても、定員まで");
+    assert.equal((await post("find", { collection: "sessions", where: "left == 0" }, keys.banto)).body.records.length, 1);
+    const booking = (await post("find", { collection: "bookings", sort: "name" }, keys.banto)).body.records[0].id;
+    const asked = (await post("delete", { collection: "bookings", id: booking }, keys.banto)).body.asked.id;
+    const done = await post("decide", { id: asked, approve: true }, keys.owner);
+    assert.equal(done.body.state, "approved");
+    await post("undo", { tx: done.body.result.tx }, keys.owner);
+    const renamed = await post("apply", { rename: { "bookings.note": "memo" }, patch: { actions: { book: { steps: [{ create: "bookings", as: "booking", set: { session: "=input.session", name: "=input.name", seats: "=input.seats" } }] } }, roles: { staff: { can: { bookings: { update: { fields: ["name"] } } } } } } }, keys.owner);
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+    const file = await mf.dispatchFetch(`${url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: "png" });
+    const id = ((await file.json()) as any).file.id;
+    assert.equal(await (await mf.dispatchFetch(`${url}/files/${id}`, { headers: { Authorization: `Bearer ${keys.owner}` } })).text(), "png");
+    const { tables } = (await post("dump", {}, keys.owner)).body;
+    assert.ok(tables.includes("c_bookings"));
+    assert.equal((await mf.dispatchFetch(`${url}/desk`)).status, 200);
+  } finally {
+    await mf.dispose();
+  }
+});

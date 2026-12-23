@@ -22,7 +22,7 @@
       "fields": {
         "product": { "type": "ref", "label": "商品", "to": "products", "required": true, "locked": true },
         "qty": { "type": "number", "label": "数", "integer": true, "required": true, "locked": true },
-        "kind": { "type": "select", "label": "種類", "options": ["receive", "ship", "adjust"], "required": true, "locked": true },
+        "kind": { "type": "select", "label": "種類", "options": ["receive", "ship", "adjust"], "labels": {"receive": "入庫", "ship": "出荷", "adjust": "棚卸し"}, "required": true, "locked": true },
         "order": { "type": "ref", "label": "注文", "to": "orders", "locked": true }
       }
     },
@@ -37,7 +37,7 @@
             "qty": { "type": "number", "integer": true, "min": 1, "required": true }
           }
         },
-        "state": { "type": "select", "label": "状態", "options": ["shipped", "returned"], "default": "shipped", "locked": true }
+        "state": { "type": "select", "label": "状態", "options": ["shipped", "returned"], "labels": {"shipped": "出荷済み", "returned": "返品"}, "default": "shipped", "locked": true }
       }
     }
   },

@@ -16,7 +16,7 @@ export type Field = FieldBase &
     | { type: "text" | "markdown"; maxLength?: number; pattern?: string }
     | { type: "number"; integer?: boolean; min?: number; max?: number }
     | { type: "boolean" | "date" | "datetime" | "member" | "json" }
-    | { type: "select"; options: string[]; multiple?: boolean }
+    | { type: "select"; options: string[]; labels?: Record<string, string>; multiple?: boolean }
     | { type: "ref"; to: string; multiple?: boolean }
     | { type: "file"; accept?: string[]; multiple?: boolean }
     | { type: "list"; fields: Record<string, Field> }

@@ -1,0 +1,65 @@
+import { DurableObject } from "cloudflare:workers";
+import { type Blobs, handle, work } from "./http.ts";
+import { Shop } from "./shop.ts";
+import type { Db, SqlRow } from "./sql.ts";
+
+interface Env {
+  SHOP: DurableObjectNamespace<BantoShop>;
+  FILES?: R2Bucket;
+  BANTO_SETUP?: string;
+}
+
+/**
+ * 店 1 つが、Durable Object 1 つ。
+ * データベースが処理と同じ場所にあり、取引の途中に他の要求が割り込まないので、Node とまったく同じエンジンが動く。
+ */
+export class BantoShop extends DurableObject<Env> {
+  private readonly shop: Shop;
+  private readonly blobs: Blobs | null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const { storage } = ctx;
+    const db: Db = {
+      all: (sql, ...params) => storage.sql.exec(sql, ...params).toArray() as SqlRow[],
+      tx: (fn) => storage.transactionSync(fn),
+    };
+    this.shop = new Shop(db);
+    const files = env.FILES;
+    this.blobs = files
+      ? {
+          put: async (id, body, type) => void (await files.put(id, body, { httpMetadata: { contentType: type } })),
+          get: async (id) => (await files.get(id))?.body ?? null,
+          delete: (id) => files.delete(id),
+        }
+      : null;
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const response = await handle(request, {
+      shop: this.shop,
+      blobs: this.blobs,
+      origin: request.headers.get("CF-Connecting-IP") ?? "",
+      ...(this.env.BANTO_SETUP ? { setup: this.env.BANTO_SETUP } : {}),
+    });
+    await this.wake();
+    return response;
+  }
+
+  /** 通知の配送と定期実行。用のあるときだけ起きるので、暇な店は費用が掛からない。 */
+  override async alarm() {
+    await work({ shop: this.shop, blobs: this.blobs }, this.env as unknown as Record<string, string>);
+    await this.wake();
+  }
+
+  private async wake() {
+    const next = this.shop.nextWake();
+    if (next === null) return;
+    const set = await this.ctx.storage.getAlarm();
+    if (set === null || next < set) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000));
+  }
+}
+
+export default {
+  fetch: (request: Request, env: Env) => env.SHOP.get(env.SHOP.idFromName("shop")).fetch(request),
+};

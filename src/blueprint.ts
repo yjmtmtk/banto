@@ -42,7 +42,7 @@ const FIELD_SHAPES: Record<Field["type"], Shape> = {
   markdown: { maxLength: "number", pattern: "string" },
   number: { integer: "boolean", min: "number", max: "number" },
   boolean: {}, date: {}, datetime: {}, member: {}, json: {},
-  select: { options: "array", multiple: "boolean" },
+  select: { options: "array", labels: "object", multiple: "boolean" },
   ref: { to: "string", multiple: "boolean" },
   file: { accept: "array", multiple: "boolean" },
   list: { fields: "object" },
@@ -139,6 +139,8 @@ export function validate(input: unknown): Blueprint {
         bad(path, "計算項目に required, unique, locked, default は付けられません");
       if (field.type === "select" && (!field.options?.length || field.options.some((o) => typeof o !== "string")))
         bad(`${path}.options`, "文字列の選択肢が 1 つ以上必要です");
+      if (field.type === "select" && Object.entries(field.labels ?? {}).some(([o, l]) => !field.options?.includes(o) || typeof l !== "string"))
+        bad(`${path}.labels`, "選択肢と、その表示名の組が必要です");
       if ((field.type === "ref" && !bp.collections[field.to]) || (field.type === "rollup" && !bp.collections[field.from]))
         bad(path, `コレクション「${field.type === "ref" ? field.to : field.from}」はありません`);
       if (field.type === "formula" && !field.expr) bad(`${path}.expr`, "必須です");
@@ -435,6 +437,9 @@ export interface Change {
   kind: "add" | "change" | "remove";
   /** 人の判断が要る変更。権限、外への送信、いまある決まりや項目を変えるもの。 */
   careful: boolean;
+  /** careful のときだけ入る。認める人が、何がどう変わるかを見るため。 */
+  before?: unknown;
+  after?: unknown;
 }
 
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
@@ -452,7 +457,7 @@ export function canonical(value: unknown): string {
 
 export function diff(before: Blueprint, after: Blueprint): Change[] {
   const changes: Change[] = [];
-  const words = ({ label: _, description: __, ...rest }: Data) => rest;
+  const words = ({ label: _, description: __, labels: ___, ...rest }: Data) => rest;
   function section(
     at: string,
     a: Record<string, unknown> = {},
@@ -490,6 +495,7 @@ export function diff(before: Blueprint, after: Blueprint): Change[] {
   const deletes = (action: unknown) => (action as Action | undefined)?.steps.some((s) => s.delete) ?? false;
   section("actions", before.actions as Data, after.actions as Data, (kind, _, b) => kind !== "add" || deletes(b));
   for (const key of ["roles", "hooks", "jobs"] as const) section(key, before[key] as Data, after[key] as Data, () => true);
-  return changes;
+  const at = (bp: Blueprint, path: string) => path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);
+  return changes.map((c) => (c.careful ? { ...c, before: at(before, c.path) ?? null, after: at(after, c.path) ?? null } : c));
 }
 
