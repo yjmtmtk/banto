@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { call, callAndWait } from "../src/ops.ts";
+import type { Blobs } from "../src/store.ts";
+import type { Data } from "../src/types.ts";
+import { COPIES, NO_COPIES } from "../src/schema.ts";
+import { as, banto, inUse, open, owner } from "./helpers.ts";
+
+/**
+ * A record leaves its words in many places. The test takes one through all of them, erases it for good, and looks for its words in
+ * every table of the database, so a new place is found without anyone adding it here.
+ */
+test("a purge leaves the words of a record nowhere", async () => {
+  const s = open({
+    name: "x",
+    collections: {
+      people: { fields: { name: { type: "text" }, code: { type: "text", unique: true }, state: { type: "text", locked: true }, memo: { type: "markdown" }, doc: { type: "file" }, tags: { type: "select", options: ["a", "b"], multiple: true } } },
+      other: { fields: { t: { type: "text" } } },
+    },
+    actions: {
+      careful: { on: "people", input: { words: { type: "text" } }, ask: true, steps: [{ set: { memo: "=input.words" } }] },
+      add: { input: { words: { type: "text" } }, ask: "input.words != 'free'", steps: [{ create: "people", set: { name: "=input.words" }, as: "made" }] },
+      tells: { on: "people", steps: [{ set: { state: "told" } }, { tell: "owner", title: "=name", text: "=memo" }] },
+      came: { input: { who: { type: "text" } }, steps: [{ create: "people", set: { name: "=input.who" } }] },
+      late: { on: "people", input: { who: { type: "text" } }, require: [{ check: "name == 'nobody'", message: "No" }], steps: [{ set: { name: "=input.who" } }] },
+      stops: { on: "people", require: [{ check: "name == 'nobody'", message: "No" }], steps: [{ set: { state: "x" } }] },
+    },
+    jobs: { hourly: { every: "1h", run: "stops", where: "name != null" } },
+    hooks: { news: { on: ["people.create", "people.update"], url: "https://example.com/x", body: { text: "='About ' & name" } } },
+    inbox: {
+      made: { verify: { header: "X-Token", token: true }, secret: "$A", once: "n", run: "came", input: { who: "=who" } },
+      late: { verify: { header: "X-Token", token: true }, secret: "$A", once: "n", run: "late", id: "=person", input: { who: "=who" } },
+    },
+  });
+  inUse(s.workspace);
+  const kept = new Map<string, Uint8Array>();
+  s.workspace.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
+  const file = (id: string, name: string, content: string) => {
+    kept.set(id, new TextEncoder().encode(content));
+    s.workspace.addFile(owner, { id, name, type: "text/csv", size: content.length }, "own");
+    return id;
+  };
+  const go = (op: string, input: Data, who = banto) => callAndWait(s.workspace, who, op, input) as Promise<any>;
+  const approve = (asked: { id: string }) => call(s.workspace, owner, "decide", { id: asked.id, approve: true });
+  const WORD = "Canary";
+  const texts = Object.fromEntries(s.db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map((r) => [String(r.name), true]));
+  /** Every table that has the word somewhere. */
+  const holding = () => Object.keys(texts).filter((name) => {
+    try {
+      return s.db.all(`SELECT * FROM "${name}"`).some((r) => JSON.stringify(r).includes(WORD));
+    } catch {
+      return false;
+    }
+  });
+  const ids: string[] = [];
+  const keep = (id: string) => (ids.push(id), id);
+
+  // Written, sent again with a mark, changed, told, noted, and with a file whose name says it.
+  const first = keep(s.do(banto, "create", { collection: "people", requestId: "r1", reason: `${WORD} came by`, data: { name: `${WORD} One`, code: `${WORD}-1`, memo: `${WORD} says hello`, tags: ["a"], doc: file("file_one", `${WORD}.pdf`, "x") } }).record.id);
+  s.do(banto, "tells", { id: first });
+  s.do(banto, "note", { collection: "people", id: first, text: `Call ${WORD}` });
+  s.do(banto, "update", { collection: "people", id: first, data: { name: `${WORD} Two` }, requestId: "r2" });
+  // A message that went out, one that did not get through, and one that waits.
+  const [sent, failed] = s.db.all("SELECT id FROM outbox WHERE hook = 'news' ORDER BY id");
+  s.workspace.settleMessage(String(sent!.id), 1, null);
+  s.workspace.settleMessage(String(failed!.id), 9, `400 ${WORD} is not welcome`);
+  // Approved, declined, withdrawn, and still waiting. An approved new record has another id than in the request.
+  approve(s.do(banto, "careful", { id: first, words: `${WORD} approved` }).asked);
+  s.do(owner, "decide", { id: s.do(banto, "careful", { id: first, words: `${WORD} declined` }).asked.id, approve: false, note: `Not ${WORD}` });
+  s.do(banto, "withdraw", { id: s.do(banto, "careful", { id: first, words: `${WORD} withdrawn` }).asked.id });
+  s.do(banto, "careful", { id: first, words: `${WORD} waiting` });
+  approve(s.do(banto, "add", { words: `${WORD} by request` }).asked);
+  // Prepared: released, and waiting.
+  const plan = (data: Data) => s.do(banto, "prepare", { changes: [{ op: "create", collection: "people", data }, { op: "update", collection: "people", id: first, data: { memo: `${WORD} planned` } }] }).prepared;
+  const released = s.do(banto, "release", { id: plan({ name: `${WORD} released` }) });
+  if (released.asked) approve(released.asked);
+  plan({ name: "Somebody else" });
+  // From a file: tried with problems, brought in with problems, and brought in with a person's yes.
+  const rows = `name,code,state\n${WORD} Three,${WORD}-3,in\n${WORD} Four,${WORD}-1,in\n`;
+  await go("import_csv", { file: file("file_a", "a.csv", rows), collection: "people", skip: true, preview: true });
+  await go("import_csv", { file: file("file_b", "b.csv", rows), collection: "people", skip: true, columns: { name: "name", code: "code" }, data: { memo: `${WORD} from a file` } });
+  const asked = (await go("import_csv", { file: file("file_c", "c.csv", rows.replaceAll("-3", "-5").replaceAll("-1", "-6")), collection: "people" })) as Data;
+  if (asked.asked) approve(asked.asked as { id: string });
+  await new Promise((r) => setTimeout(r, 50));
+  await go("read_csv", { file: "file_c" });
+  // From another service: done, and one that cannot be dealt with.
+  s.workspace.receive("made", { n: 1, who: `${WORD} sent` }, null);
+  s.workspace.receive("late", { n: 2, who: `${WORD} sent`, person: first }, null);
+  s.advance(2 * 3_600_000);
+  s.workspace.tick();
+  s.do(as("banto", "banto", "agent"), "catch_up");
+
+  const before = holding();
+  for (const r of s.db.all(`SELECT id FROM c_people`)) if (!ids.includes(String(r.id))) keep(String(r.id));
+  s.do(owner, "delete", { collection: "people", ids, reason: `${WORD} asked us to` });
+  const { stillInFiles } = s.do(owner, "purge", { records: ids.map((id) => ({ collection: "people", id })) });
+  const tables = Object.keys(texts).filter((name) => !name.startsWith("c_") && !name.includes(":"));
+  assert.deepEqual(tables.filter((name) => !(COPIES as readonly string[]).includes(name) && !Object.hasOwn(NO_COPIES, name)), [], "say in schema.ts whether these keep words of records");
+  assert.deepEqual(COPIES.filter((name) => !before.includes(name)), [], "the record left no word here, so nothing was tested");
+  const left = holding().map((name) => s.db.all(`SELECT * FROM "${name}"`).filter((r) => JSON.stringify(r).includes(WORD)).map((r) => `${name}: ${JSON.stringify(Object.fromEntries(Object.entries(r).filter(([, v]) => String(v).includes(WORD))))}`));
+  assert.deepEqual(left.flat(), []);
+  assert.deepEqual(stillInFiles.sort(), ["file_b", "file_c"]);
+});

@@ -107,6 +107,14 @@ CREATE TABLE IF NOT EXISTS seen (work TEXT PRIMARY KEY, connection TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;
 
+/** The tables that keep words of records besides the records themselves. purge clears each of them, in this order. */
+export const COPIES = ["asks", "imports", "outbox", "journal", "requests", "notes", "notices", "inbox", "prepared", "files"] as const;
+/** The others, and why nothing of a record gets there. A new table belongs in one of the two lists; a test asks for it. */
+export const NO_COPIES: Record<string, string> = {
+  meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts",
+  uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read",
+};
+
 export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "file_uses", "notes", "prepared", "notices"] as const;
 
 export function createSystem(db: Db) {

@@ -38,7 +38,7 @@ import { toHtml } from "./markdown.ts";
 import type { Device } from "./push.ts";
 import { type Blobs, type Content, OWN } from "./store.ts";
 import { buildSearch, candidates, indexRecord, searchWaits } from "./search.ts";
-import { createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
+import { COPIES, createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { busiest, DAY, gaps, lengthOf, openHours, type Span, timeOf } from "./spans.ts";
 import { nextRun, noticed, passed } from "./schedule.ts";
@@ -93,21 +93,25 @@ interface Tx {
   approver: string | null;
   /** How we knew it was them. */
   proof?: Proof;
-  entries: Entry[];
+  /** One change for each record, however many steps wrote it: from what it was to what it is now. Whatever tells of the change goes by this. */
+  entries: Map<string, Entry>;
   asks: string[];
   subjects: Set<string>;
-  created: Set<string>;
   events: { event: string; collection?: string; record?: string }[];
-  /** What the changes set off (when), by name, and for which records it already ran. */
+  /** Records written since the blueprint last looked at what a change sets off. */
+  fresh: Set<string>;
   /** What else a preview should say. */
   more?: Data;
   /** Whom it tells what, for a preview. */
-  told?: Data[];
-  ran?: { names: Set<string>; done: Set<string>; from: number };
-  /** The part of the answer that shows records, read once more when something was set off. */
-  again?: () => Data;
+  told: Data[];
+  /** What waits until the change is complete, with all it set off: a notice that tells of it, a confirmation that looks at it. */
+  last: (() => void)[];
+  /** What the changes set off (when), by name, for which records it already ran, and how new records were when it first looked. */
+  ran: { names: Set<string>; done: Set<string>; made: Map<string, Data> };
   /** Nothing is set off: an undo takes back what was, and an import brings in what already exists. */
   quiet?: boolean;
+  /** Hooks hear nothing of it. */
+  silent?: boolean;
   /** Changes that are not records (blueprint, members). The journal keeps a summary. */
   notes: Data[];
   /** Changes that a person should see before approving, though they happen later. */
@@ -302,6 +306,29 @@ const mentions = (value: unknown): string[] => {
 };
 const TIDY_MS = 10 * 60_000;
 const HOLD_MAX_MS = 8 * 3_600_000;
+/** The fields in which two states of a record differ. */
+const differing = (a: Data | null | undefined, b: Data | null | undefined) =>
+  [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].filter((n) => canonical(a?.[n] ?? null) !== canonical(b?.[n] ?? null));
+/** A row of the journal, as a change. */
+const change = (r: SqlRow): Data => ({ collection: r.collection, record: r.record, before: r.before ? JSON.parse(String(r.before)) : null, after: r.after ? JSON.parse(String(r.after)) : null, reason: r.reason });
+/** Of several rows of the journal about one record in one transaction, the last. */
+const LAST_IN_TX = "NOT EXISTS (SELECT 1 FROM journal l WHERE l.collection = j.collection AND l.record = j.record AND l.tx = j.tx AND l.seq > j.seq)";
+/** One change for each record, from a list that can have several of it, the oldest first. */
+const netOf = (list: Entry[]): Entry[] => {
+  const found = new Map<string, Entry>();
+  for (const e of list) {
+    const first = found.get(`${e.collection}/${e.record}`);
+    found.set(`${e.collection}/${e.record}`, first ? { ...e, version: first.version, before: first.before } : e);
+  }
+  return [...found.values()].filter((e) => e.before || e.after);
+};
+/** The changes of a transaction. What came and went within it is none. */
+const changesOf = (tx: Tx) => [...tx.entries.values()].filter((e) => e.before || e.after);
+
+/** What a write answers. Where records are shown, it is worked out once the change is complete. */
+type Reply = Data | (() => Data);
+interface Glimpse { before: Data | null; after: Data | null; changed: string[]; /** Something else changed too, which this reader may not read. */ partly: boolean; title: string; reason: string | null }
+
 const workOf = (actor: Actor) => actor.work ?? actor.connection ?? null;
 const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
@@ -757,7 +784,7 @@ export class Workspace {
   /**
    * Every write enters here. What happens in fn is committed, rolled back after a preview, or turned into a request.
    */
-  write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data, approver: string | null = null): Data {
+  write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Reply, approver: string | null = null): Data {
     this.countWrite(actor, op);
     const key = options.requestId;
     const hash = key ? sha256(canonical([op, input])) : "";
@@ -782,8 +809,8 @@ export class Workspace {
           tx.around = { places: around, after: this.totalsOf(actor, around) };
         }
         if (options.preview || tx.asks.length) throw new Rollback(tx);
-        const alsoRan = tx.ran?.names.size && actor.kind !== "public" ? { alsoRan: [...tx.ran.names] } : {};
-        const response = tx.entries.length || tx.notes.length ? { ...result, ...alsoRan, tx: tx.id } : result;
+        const alsoRan = tx.ran.names.size && actor.kind !== "public" ? { alsoRan: [...tx.ran.names] } : {};
+        const response = changesOf(tx).length || tx.notes.length ? { ...result, ...alsoRan, tx: tx.id } : result;
         this.commit(tx);
         remember(response);
         return response;
@@ -802,11 +829,11 @@ export class Workspace {
           ...this.moved(actor, tx),
           ...(tx.answer ? { answer: tx.answer } : {}),
           ...tx.more,
-          ...(tx.told && this.runsWorkspace(actor) ? { notices: tx.told } : {}),
+          ...(tx.told.length && this.runsWorkspace(actor) ? { notices: tx.told.map(({ sent: _, ...n }) => n) } : {}),
         };
       return this.db.tx(() => {
         const id = newId("ask", tx.now.getTime());
-        const basis = { now: tx.now.toISOString(), entries: tx.entries, rev: this.rev };
+        const basis = { now: tx.now.toISOString(), entries: changesOf(tx), rev: this.rev };
         const { origin: _, ...who } = actor;
         this.db.all(
           "INSERT INTO asks(id,at,actor,op,subject,input,reason,why,preview,basis,state) VALUES(?,?,?,?,?,?,?,?,?,?,'waiting')",
@@ -855,7 +882,7 @@ export class Workspace {
 
   private begin(actor: Actor, op: string, reason: string | null = null, approver: string | null = null): Tx {
     const now = this.clock();
-    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: [], asks: [], subjects: new Set(), created: new Set(), events: [], notes: [], shown: [] };
+    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), fresh: new Set(), ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
   }
 
   private countWrite(actor: Actor, op = "", count = 1) {
@@ -888,13 +915,13 @@ export class Workspace {
 
   /** The changes shown in a request: only what changed, before and after. */
   private previewOf(tx: Tx): Data[] {
-    const titles = this.titlesOf(tx.entries.map((e) => ({ collection: e.collection, data: e.after ?? e.before ?? {} })));
+    const entries = changesOf(tx);
+    const titles = this.titlesOf(entries.map((e) => ({ collection: e.collection, data: e.after ?? e.before ?? {} })));
     return [
       ...tx.notes,
       ...tx.shown,
-      ...tx.entries.map((e, i) => {
-        const names = [...new Set([...Object.keys(e.before ?? {}), ...Object.keys(e.after ?? {})])];
-        const changed = names.filter((n) => canonical(e.before?.[n] ?? null) !== canonical(e.after?.[n] ?? null));
+      ...entries.map((e, i) => {
+        const changed = differing(e.before, e.after);
         const pick = (d: Data | null) => (d ? Object.fromEntries(changed.map((n) => [n, d[n] ?? null])) : null);
         return {
           collection: e.collection,
@@ -909,15 +936,33 @@ export class Workspace {
   }
 
   private previewFor(actor: Actor, changes: Data[]): Data[] {
-    const seen = this.seenIn(actor, changes);
+    const seen = this.glimpse(actor, changes);
     return changes.map((change, i) => {
       if (!change.collection) return change;
-      if (!seen.has(i)) return { collection: change.collection, kind: change.kind, before: null, after: null };
-      const readable = this.readable(actor, change.collection as string);
-      const pick = (d: unknown) =>
-        d ? Object.fromEntries(Object.entries(d as Data).filter(([name]) => readable.has(name))) : null;
-      const { title: _, ...rest } = change;
-      return { ...rest, before: pick(change.before), after: pick(change.after) };
+      const part = seen[i];
+      if (!part) return { collection: change.collection, kind: change.kind, before: null, after: null };
+      return { ...change, title: part.title, before: part.before, after: part.after };
+    });
+  }
+
+  /**
+   * What someone sees of changes to records, whether they are in the journal, waiting to be approved, prepared, or just tried. Every
+   * answer that tells of a change gets it here, so that none can show more than the reader may read. null stands for a change they do
+   * not hear of. stored says that the changes have happened, rather than being planned.
+   */
+  private glimpse(actor: Actor, changes: Data[], stored = false): (Glimpse | null)[] {
+    const all = this.runsWorkspace(actor);
+    const seen = all ? null : this.seenIn(actor, changes, stored);
+    return changes.map((c, i) => {
+      if (seen && !seen.has(i)) return null;
+      const may = all ? null : this.readable(actor, String(c.collection));
+      const pick = (d: unknown) => (d ? (may ? Object.fromEntries(Object.entries(d as Data).filter(([n]) => may.has(n))) : (d as Data)) : null);
+      const [before, after] = [pick(c.before), pick(c.after)];
+      const changed = differing(before, after);
+      // What was written about a change can tell what the hidden part of it was.
+      const partly = !!may && differing(c.before as Data | null, c.after as Data | null).some((n) => !may.has(n));
+      if (stored && partly && before && after && !changed.length) return null;
+      return { before, after, changed, partly, title: this.blueprint.collections[String(c.collection)] ? this.titleOf(String(c.collection), after ?? before ?? {}) : "", reason: partly ? null : ((c.reason as string | null | undefined) ?? null) };
     });
   }
 
@@ -1014,7 +1059,9 @@ export class Workspace {
 
   private put(tx: Tx, collection: string, id: string, before: Row | null, after: Data | null): number {
     const live = before && !before.deletedAt ? before.data : null;
-    const version = (before?.version ?? 0) + 1;
+    const key = `${collection}/${id}`;
+    const known = tx.entries.get(key);
+    const version = known?.version ?? (before?.version ?? 0) + 1;
     const at = tx.now.toISOString();
     this.db.all(
       `INSERT INTO ${table(collection)}(id,version,created_at,created_by,updated_at,updated_by,deleted_at,data) VALUES(?,?,?,?,?,?,?,?)
@@ -1022,11 +1069,10 @@ export class Workspace {
          updated_by=excluded.updated_by, deleted_at=excluded.deleted_at, data=excluded.data`,
       id, version, at, tx.actor.id, at, tx.actor.id, after ? null : at, JSON.stringify(after ?? before?.data ?? {}),
     );
-    if (!before) tx.created.add(id);
     indexRecord(this.db, this.blueprint.collections[collection], collection, id, live, after);
-    tx.entries.push({ collection, record: id, version, before: live, after });
+    tx.entries.set(key, { collection, record: id, version, before: known ? known.before : live, after });
+    tx.fresh.add(key);
     tx.subjects.add(collection);
-    tx.events.push({ event: `${collection}.${!live ? "create" : !after ? "delete" : "update"}`, collection, record: id });
 
     const uses = after ? this.filesIn(collection, after) : [];
     if (before || uses.length) this.useFiles(collection, id, uses, at, { by: tx.author ? [tx.actor, tx.author] : [tx.actor], again: tx.op === "undo" || tx.op === "restore" });
@@ -1197,17 +1243,17 @@ export class Workspace {
       if (verb === "create") fail("forbidden", `You may not create this in ${collection}`);
       fail("not_found", `There is no "${id}" in ${collection}`);
     }
-    this.maybeAsk(tx, grant, `${verb} in ${collection}`, make, { collection, id });
+    // Something the change sets off can still fill in what the condition looks at. Of what is deleted, nothing is left to look at then.
+    const judge = () => this.maybeAsk(tx, grant, `${verb} in ${collection}`, make, { collection, id });
+    if (verb === "delete") judge();
+    else if (grant.ask) tx.last.push(judge);
   }
 
   private maybeAsk(tx: Tx, grant: Grant, what: string, make: (p: Params) => Scope, record?: { collection: string; id: string }) {
     if (!grant.ask || tx.approver) return;
     // When the condition cannot be computed, ask a person.
-    if (typeof grant.ask === "string") {
-      const answer = this.evaluate([grant.ask], make, record)[0];
-      if (answer === 0) return;
-      tx.asks.push(`${what} (${grant.ask})`);
-    } else tx.asks.push(what);
+    if (typeof grant.ask === "string" && this.evaluate([grant.ask], make, record)[0] === 0) return;
+    tx.asks.push(typeof grant.ask === "string" ? `${what} (${grant.ask})` : what);
   }
 
   private createOne(tx: Tx, collection: string, data: Data, look = this.lookup(tx.actor), id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime())): string {
@@ -1225,19 +1271,11 @@ export class Workspace {
     return this.visible(actor, collection, id) ?? { id };
   }
 
-  /** The same as the answer of a write. What the change sets off can still change the record, and the answer shows how it ends up. */
-  private showing(tx: Tx, collection: string, id: string): { record: Record_ } {
-    const read = () => ({ record: this.after(tx.actor, collection, id) });
-    tx.again = read;
-    return read();
-  }
-
-  /** Closes a write, with what it set off, and gives the answer as things are then. */
-  private concluded(tx: Tx, first: Data) {
-    // What is set off runs actions too, and theirs is not the answer.
-    const again = tx.again;
+  /** Ends a write, with all it set off. Only then is there an answer, so that it tells how things ended up. */
+  private concluded(tx: Tx, reply: Reply) {
     const around = this.settle(tx);
-    return { result: again && tx.ran?.names.size ? { ...first, ...again() } : first, around };
+    const sent = tx.told.filter((n) => n.sent).map(({ member, state }) => ({ member, state }));
+    return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}) } as Data, around };
   }
 
   create(actor: Actor, input: Data, options: WriteOptions) {
@@ -1245,7 +1283,10 @@ export class Workspace {
     if (!data === !records) fail("invalid", "Send either data or records");
     if (records && (!records.length || records.length > PAGE_MAX)) fail("invalid", `records takes 1 to ${PAGE_MAX} items`);
     return this.write(actor, "create", input, options, (tx) => {
-      if (data) return this.showing(tx, collection, this.createOne(tx, collection, data));
+      if (data) {
+        const id = this.createOne(tx, collection, data);
+        return () => ({ record: this.after(actor, collection, id) });
+      }
       const look = this.lookup(actor);
       const ids = this.each(records!, (r) => this.createOne(tx, collection, r, look));
       return { created: ids.length, ids };
@@ -1287,7 +1328,7 @@ export class Workspace {
     if (!records === !id || !id !== !input.data) fail("invalid", "Send either id and data, or records");
     return this.write(actor, "update", input, options, (tx) => {
       const ids = this.change(tx, "update", input);
-      return records ? { updated: ids.length } : this.showing(tx, collection, id!);
+      return records ? { updated: ids.length } : () => ({ record: this.after(actor, collection, id!) });
     });
   }
 
@@ -1337,7 +1378,7 @@ export class Workspace {
     return found == null ? [] : (JSON.parse(String(found)) as Data[]);
   }
 
-  private perform(tx: Tx, name: string, grant: Grant, id: string | undefined, version: unknown, given: Data): Data {
+  private perform(tx: Tx, name: string, grant: Grant, id: string | undefined, version: unknown, given: Data): () => Data {
     const action = this.action(name);
     tx.subjects.add(name);
     const fields = action.input ?? {};
@@ -1371,9 +1412,8 @@ export class Workspace {
       this.maybeAsk(tx, { ask: action.ask }, action.label ?? name, make(), record);
 
     const made: Record<string, Data> = {};
-    const told: Data[] = [];
-    const tell = (step: Step, make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope, extra: Record<string, Var>) => told.push(...this.notify(tx, name, step, make, extra, record));
-    action.steps.forEach((step, i) => {
+    const steps = action.steps;
+    const work = (step: Step, i: number) => {
       const days = step.each ? daysOf(step.each) : null;
       const items = days ? this.datesOf(this.evaluate(days, make(), record), step.each!) : step.each ? this.linesOf(step.each, input, make, record) : [null];
       for (const item of items) {
@@ -1386,7 +1426,7 @@ export class Workspace {
           continue;
         }
         if (step.tell) {
-          tell(step, make, extra);
+          this.notify(tx, name, step, make, extra, record);
           continue;
         }
         this.step(tx, step, i, record, make, extra, (as, collection, created) => {
@@ -1396,18 +1436,21 @@ export class Workspace {
           if (!step.unless || this.visible(tx.actor, collection, created)) made[as] = { collection, id: created };
         });
       }
-    });
-    const shown = (): Data => {
-      const answer = action.answer && this.answerOf(action.answer, make(), record, vars, on);
-      return { ...(record ? { record: this.after(tx.actor, record.collection, record.id) } : {}), ...(answer ? { answer } : {}) };
     };
-    tx.again = shown;
+    steps.forEach((step, i) => {
+      // A notice at the end tells how things ended up. One before another change tells how they were.
+      if (step.tell && steps.slice(i).every((s) => s.tell)) tx.last.push(() => work(step, i));
+      else work(step, i);
+    });
     tx.events.push({ event: `run.${name}`, ...(record ? { collection: record.collection, record: record.id } : {}) });
-    return {
-      done: name,
-      ...shown(),
-      ...(Object.keys(made).length ? { made } : {}),
-      ...(told.length && this.runsWorkspace(tx.actor) ? { told } : {}),
+    return () => {
+      const answer = action.answer && this.answerOf(action.answer, make(), record, vars, on);
+      return {
+        done: name,
+        ...(record ? { record: this.after(tx.actor, record.collection, record.id) } : {}),
+        ...(Object.keys(made).length ? { made } : {}),
+        ...(answer ? { answer } : {}),
+      };
     };
   }
 
@@ -1508,7 +1551,7 @@ export class Workspace {
   }
 
   /** Leaves a notice for people's phones, in the same transaction as the change. Without the change there is no notice. */
-  private notify(tx: Tx, action: string, step: Step, make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope, extra: Record<string, Var>, record?: { collection: string; id: string }): Data[] {
+  private notify(tx: Tx, action: string, step: Step, make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope, extra: Record<string, Var>, record?: { collection: string; id: string }): void {
     const parts = [step.tell, step.title, step.text, step.once];
     const formulas = parts.map((p) => (isExpression(p) ? p.slice(1) : null));
     const values = this.evaluate(formulas.map((f) => f ?? "null"), make(extra), record);
@@ -1523,19 +1566,18 @@ export class Workspace {
       const order = this.orderBy(sort, s);
       const rows = this.query(`SELECT r.id AS id, ${shown} AS line, count(*) OVER () AS n FROM ${table(from)} r WHERE r.deleted_at IS NULL AND (${compile(where, { ...s, few: this.few })}) ORDER BY ${order} LIMIT ${LINES_MAX}`, params);
       // Nothing on the list is nothing to tell.
-      if (!rows.length) return [];
+      if (!rows.length) return;
       lines.push(...rows.map((r) => String(r.line ?? "")));
       if (Number(rows[0]!.n) > rows.length) lines.push(`+ ${Number(rows[0]!.n) - rows.length}`);
       records.push(...rows.map((r) => String(r.id)));
     }
-    if (to === null) return [];
+    if (to === null) return;
     const people = this.db.all("SELECT id FROM members WHERE disabled = 0 AND kind = 'person' AND (id = ?1 OR role = ?1) ORDER BY created_at LIMIT 100", to!);
     const body = [text, lines.join("\n")].filter(Boolean).join("\n").slice(0, NOTICE_MAX);
-    return people.flatMap(({ id }) => {
+    for (const { id } of people) {
       const state = this.leave({ member: String(id), title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records });
-      (tx.told ??= []).push({ member: id, title, ...(body ? { text: body } : {}), ...(step.hidden ? { hidden: true } : {}), state: state ?? "told before, so not again" });
-      return state ? [{ member: id, state }] : [];
-    });
+      tx.told.push({ member: id, title, ...(body ? { text: body } : {}), ...(step.hidden ? { hidden: true } : {}), state: state ?? "told before, so not again", sent: state !== null });
+    }
   }
 
   private leave(n: { member: string; title: string; text: string; hidden: boolean; once: string | null; records: string[] }): string | null {
@@ -1624,26 +1666,24 @@ export class Workspace {
   private setOff(tx: Tx) {
     const all = Object.entries(this.blueprint.when ?? {});
     if (!all.length || tx.quiet || tx.op === "undo" || tx.op === "restore") return;
-    const ran = (tx.ran ??= { names: new Set(), done: new Set(), from: 0 });
-    for (let round = 0; ran.from < tx.entries.length; round++) {
+    const { ran } = tx;
+    for (let round = 0; tx.fresh.size; round++) {
       // Only new records can go on without end.
       if (round === ROUNDS_MAX) fail("refused", `${[...ran.names].join(", ")} set each other off without an end`, "Each makes a new record that sets off the next. Give one of them a condition in if. Nothing was saved.");
-      const touched = new Set(tx.entries.slice(ran.from).map((e) => `${e.collection}/${e.record}`));
-      ran.from = tx.entries.length;
-      const net = new Map<string, Entry>();
-      for (const e of tx.entries) {
-        const key = `${e.collection}/${e.record}`;
-        if (touched.has(key)) net.set(key, { ...e, before: net.has(key) ? net.get(key)!.before : e.before });
-      }
-      for (const [key, { collection, record, before, after }] of net) {
+      const keys = [...tx.fresh];
+      tx.fresh.clear();
+      for (const key of keys) {
+        const { collection, record, before: old, after } = tx.entries.get(key)!;
+        // What is written to a new record after this first looked at it is an update, from how it was made.
+        const before = old ?? ran.made.get(key) ?? null;
         if (!before && !after) continue;
+        if (!before) ran.made.set(key, after!);
         const event = `${collection}.${!before ? "create" : !after ? "delete" : "update"}`;
         for (const [name, when] of all) {
           if (![when.on].flat().includes(event) || ran.done.has(`${name} ${key}`)) continue;
           const def = this.collection(collection);
           const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, vars: { actor: actorVar(tx.actor), before: beforeVar(def, before) }, row: { collection, alias: "r" } });
-          const at = tx.now.toISOString();
-          const row = after ? { collection, id: record } : { data: before!, at, by: tx.actor.id };
+          const row = { collection, id: record };
           if (when.if && this.evaluate([when.if], make, row)[0] !== 1) continue;
           ran.done.add(`${name} ${key}`);
           ran.names.add(name);
@@ -1673,6 +1713,7 @@ export class Workspace {
    */
   private settle(tx: Tx): { collection: string; id: string }[] {
     this.setOff(tx);
+    for (const act of tx.last.splice(0)) act();
     this.assertFree(tx);
     const all = this.blueprint.collections;
     const seen = new Set<string>();
@@ -1689,7 +1730,7 @@ export class Workspace {
         for (const field of Object.values(c.fields))
           if (field.type === "rollup" && field.from === collection) for (const id of [data[field.via]].flat()) visit(name, id);
     };
-    for (const e of tx.entries) {
+    for (const e of tx.entries.values()) {
       if (!all[e.collection]) continue;
       visit(e.collection, e.record);
       parents(e.collection, e.before);
@@ -1697,7 +1738,7 @@ export class Workspace {
     }
     this.askForRows(tx);
     // What this transaction wrote is at hand. Only the records around it need reading.
-    const written = new Map(tx.entries.map((e) => [`${e.collection}/${e.record}`, e.after]));
+    const written = new Map([...tx.entries].map(([key, e]) => [key, e.after]));
     for (let i = 0; i < queue.length; i++) {
       const { collection, id } = queue[i]!;
       const key = `${collection}/${id}`;
@@ -1787,7 +1828,7 @@ export class Workspace {
   /** A day that is closed later leaves the bookings that are there alone: whatever keeps to the time it already had is not looked at again. */
   private heldBefore(tx: Tx, collection: string, id: string, data: Data, rule: NoOverlap, start: unknown, end: unknown): boolean {
     if (tx.op === "undo") return true;
-    const old = tx.entries.find((e) => e.collection === collection && e.record === id)?.before;
+    const old = tx.entries.get(`${collection}/${id}`)?.before;
     if (!old || (old[rule.from] ?? null) === null) return false;
     const fields = this.collection(collection).fields;
     const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" } });
@@ -1999,15 +2040,10 @@ export class Workspace {
   /** Confirmations on a collection. They look at every record that ends up changed, whichever way it was written, so there is no way around. */
   private askForRows(tx: Tx) {
     if (tx.approver) return;
-    const net = new Map<string, Entry>();
-    for (const e of tx.entries) {
-      const key = `${e.collection}/${e.record}`;
-      net.set(key, { ...e, before: net.has(key) ? net.get(key)!.before : e.before });
-    }
     const asked = new Set<string>();
-    for (const { collection, record, before, after } of net.values()) {
+    for (const { collection, record, before, after } of changesOf(tx)) {
       const def = this.blueprint.collections[collection];
-      if (!def?.ask || (!before && !after)) continue;
+      if (!def?.ask) continue;
       const verb = !before ? "create" : !after ? "delete" : "update";
       const ask = def.ask[verb];
       if (!ask || asked.has(`${collection}.${verb}`) || this.approves(tx.actor, [collection])) continue;
@@ -2027,8 +2063,15 @@ export class Workspace {
         e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null, tx.actor.kind === "agent" ? (tx.actor.app ?? null) : null, workOf(tx.actor),
       );
     for (const note of tx.notes) log({ after: note });
-    for (const entry of tx.entries) log(entry);
-    this.enqueue(tx);
+    const entries = changesOf(tx);
+    for (const entry of entries) log(entry);
+    // What came and went within one change was never there.
+    for (const { collection, record, before, after } of tx.entries.values())
+      if (!before && !after) {
+        this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, record);
+        this.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ?", collection, record);
+      }
+    this.enqueue({ ...tx, events: tx.silent ? [] : [...entries.map(({ collection, record, before, after }) => ({ event: `${collection}.${!before ? "create" : !after ? "delete" : "update"}`, collection, record })), ...tx.events] });
   }
 
   // ---- Requests ----
@@ -2300,7 +2343,7 @@ export class Workspace {
     return now && { ...now, role: who.role === "banto" && now.role === "owner" ? "banto" : now.role, ...(who.app ? { app: who.app } : {}), ...(who.connection ? { connection: who.connection } : {}), ...(who.work ? { work: who.work } : {}) };
   }
 
-  private replay(tx: Tx, ask: AskRow): Data {
+  private replay(tx: Tx, ask: AskRow): Reply {
     const { input } = ask;
     // The person approved this role as it was then.
     if ((ask.op === "invite" || ask.op === "save_member") && ask.basis.rev !== this.rev)
@@ -2339,7 +2382,7 @@ export class Workspace {
   }
 
   /** One write to records, the way its operation does it. */
-  private redo(tx: Tx, op: string, input: Data, made?: string): Data {
+  private redo(tx: Tx, op: string, input: Data, made?: string): Reply {
     if (op.startsWith("run.")) {
       const action = op.slice(4);
       const grant = this.runGrant(tx.actor, action) ?? fail("refused", `${tx.actor.id} may not run ${action}`);
@@ -2357,7 +2400,9 @@ export class Workspace {
   /** Whether what happens now is what the person saw. Only times and new ids may differ. */
   private assertSame(ask: AskRow, tx: Tx) {
     const ids = (entries: Entry[]) => entries.filter((e) => e.version === 1).map((e) => e.record);
-    this.assertAlike([ask.basis.entries, new Date(ask.basis.now), ids(ask.basis.entries)], [tx.entries, tx.now, ids(tx.entries)]);
+    // A request from before 0.8.7 can have several changes of one record.
+    const [before, after] = [netOf(ask.basis.entries), changesOf(tx)];
+    this.assertAlike([before, new Date(ask.basis.now), ids(before)], [after, tx.now, ids(after)]);
   }
 
   /** The same for a release at a time, where only what changes counts and not what else happened to a record since. */
@@ -2410,34 +2455,23 @@ export class Workspace {
     const rows = this.db.all(
       `SELECT * FROM journal${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, ...params);
     const page = rows.slice(0, limit).map((r) => ({ r, collection: r.collection, record: r.record, before: r.before ? (JSON.parse(String(r.before)) as Data) : null, after: r.after ? (JSON.parse(String(r.after)) as Data) : null }));
-    const seen = all ? null : this.seenIn(actor, page.map(({ r: _, ...c }) => c), true);
-    const entries = page.flatMap(({ r, before, after }, i) => {
-      if (seen && !seen.has(i)) return [];
-      const may = seen && this.readable(actor, String(r.collection));
-      const allowed = (d: Data | null) => (d && may ? Object.fromEntries(Object.entries(d).filter(([n]) => may.has(n))) : d);
-      const [b, a] = [allowed(before), allowed(after)];
-      const changed = r.collection ? [...new Set([...Object.keys(b ?? {}), ...Object.keys(a ?? {})])].filter((n) => canonical(b?.[n] ?? null) !== canonical(a?.[n] ?? null)) : [];
-      // What was written about a change can tell what the hidden part of it was.
-      const partly = !!may && this.hides(may, before, after);
-      if (partly && before && after && !changed.length) return [];
-      const pick = (d: Data | null) => (d ? Object.fromEntries(changed.map((n) => [n, d[n] ?? null])) : null);
+    const seen = this.glimpse(actor, page.map(({ r, ...c }) => ({ ...c, reason: r.reason })), true);
+    const entries = page.flatMap(({ r }, i) => {
+      const part = seen[i];
+      if (!part) return [];
+      const pick = (d: Data | null) => (d ? Object.fromEntries(part.changed.map((n) => [n, d[n] ?? null])) : null);
       return [{
         seq: Number(r.seq), tx: r.tx, at: r.at, by: r.actor, ...(r.agent ? { viaAi: true } : {}), ...(r.via ? { via: r.via } : {}),
         ...(r.approver ? { approvedBy: r.approver } : {}),
         ...(r.proof ? { proof: r.proof } : {}),
         op: r.op,
-        ...(r.reason && !partly ? { reason: r.reason } : {}),
+        ...(part.reason ? { reason: part.reason } : {}),
         ...(r.collection
-          ? { collection: r.collection, id: r.record, title: this.titleOf(String(r.collection), a ?? b ?? {}), version: r.version, before: pick(b), after: pick(a) }
-          : { note: a }),
+          ? { collection: r.collection, id: r.record, title: part.title, version: r.version, before: pick(part.before), after: pick(part.after) }
+          : { note: part.after }),
       }];
     });
     return { entries, names: this.namesIn(entries, actor), next: rows.length > limit ? Number(page.at(-1)!.r.seq) : null };
-  }
-
-  /** Whether a change touched a field outside those that may be read. */
-  private hides(readable: Set<string>, before: Data | null, after: Data | null): boolean {
-    return [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].some((n) => !readable.has(n) && canonical(before?.[n] ?? null) !== canonical(after?.[n] ?? null));
   }
 
   private lastBy(collection: string, id: string): string {
@@ -2466,7 +2500,8 @@ export class Workspace {
     const keeper = this.runsWorkspace(actor);
     const lines = new Map<string, Data & { records?: Data[]; seen?: Map<unknown, Data> }>();
     let setup = false;
-    for (const r of rows) {
+    const told = this.glimpse(actor, rows.map(change), true);
+    for (const [i, r] of rows.entries()) {
       const collection = r.collection as string | null;
       const { by, via, op } = { by: r.actor, via: r.via, op: r.op };
       if (!collection) {
@@ -2475,16 +2510,12 @@ export class Workspace {
         continue;
       }
       if (!this.blueprint.collections[collection]) continue;
-      // Others may hold what this role cannot read, so it only hears of records it can still see.
-      if (!keeper && !this.visible(actor, collection, String(r.record))) continue;
-      const [b, a] = [r.before, r.after].map((v) => (v ? (JSON.parse(String(v)) as Data) : null));
-      const readable = this.readable(actor, collection);
-      const fields = b && a ? [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((n) => readable.has(n) && canonical(b[n] ?? null) !== canonical(a[n] ?? null)) : [];
-      if (b && a && !fields.length) continue;
-      const reason = keeper || (this.role(actor)?.journal && !this.hides(readable, b ?? null, a ?? null)) ? r.reason : null;
+      const part = told[i];
+      if (!part || (part.before && part.after && !part.changed.length)) continue;
+      const { before: b, after: a, changed: fields, title: name } = part;
+      const reason = keeper || this.role(actor)?.journal ? part.reason : null;
       const key = JSON.stringify([by, via, op, collection, reason]);
       const line = lines.get(key) ?? { at: r.at, by, ...(via ? { via } : {}), op, ...(reason ? { reason: String(reason).slice(0, 200) } : {}), collection, records: [], seen: new Map<unknown, Data>() };
-      const name = this.titleFor(actor, collection, a ?? b ?? {});
       const known = line.seen!.get(r.record);
       if (!known) {
         const entry = { id: r.record, ...(name ? { title: name } : {}), ...(!b ? { new: true } : !a ? { deleted: true } : { fields }) };
@@ -2612,10 +2643,10 @@ export class Workspace {
 
   /** An AI cannot write to a record that another AI has taken. People, visitors and jobs are never held up. */
   private assertFree(tx: Tx) {
-    if (tx.actor.kind !== "agent" || tx.approver || tx.due || !tx.entries.length) return;
+    if (tx.actor.kind !== "agent" || tx.approver || tx.due || !tx.entries.size) return;
     const taken = this.db.all("SELECT * FROM notes WHERE done_at IS NULL AND held_until > ? AND holder IS NOT ?", this.clock().toISOString(), workOf(tx.actor) ?? tx.actor.id);
     if (!taken.length) return;
-    for (const { collection, record } of tx.entries) {
+    for (const { collection, record } of tx.entries.values()) {
       const held = taken.find((n) => n.collection === collection && n.record === record);
       if (held)
         fail("conflict", `"${record}" in ${collection} is taken by ${String(held.holder_name)} until ${String(held.held_until)}`, "Do something else, or ask the person. If they tell you to go on, call note with take and over: true.");
@@ -2638,30 +2669,31 @@ export class Workspace {
   private revert(tx: Tx, id: string, leave = false): Data {
     const imported = this.db.all("SELECT * FROM imports WHERE tx = ?", id)[0];
     if (imported) return this.returnImport(tx, imported, leave);
-    const rows = this.db.all("SELECT * FROM journal WHERE tx = ? ORDER BY seq", id);
-    if (!rows.length) return fail("not_found", `There is no transaction "${id}"`);
-    if (rows.some((r) => !r.collection))
+    if (this.db.all("SELECT 1 FROM journal WHERE tx = ? AND collection IS NULL LIMIT 1", id).length)
       return fail("refused", "undo does not work on the blueprint or members", "To go back to an earlier blueprint, pass its number as revision to apply.");
-    const spans = new Map<string, { first: SqlRow; last: SqlRow }>();
-    for (const r of rows) {
-      const key = `${r.collection}/${r.record}`;
-      spans.set(key, { first: spans.get(key)?.first ?? r, last: r });
-    }
+    const changes = this.changesIn(id);
     // What was released can be corrected and released again.
     const again = this.db.all("UPDATE prepared SET done_at = NULL, tx = NULL WHERE tx = ? RETURNING *", id)[0];
     if (again) this.holdFiles(String(again.id), this.readPrepared(again).changes, tx.now.toISOString());
     const lost: Data[] = [];
-    for (const { first, last } of spans.values()) {
-      const collection = String(last.collection);
+    for (const { collection: name, record, version, before, after } of changes) {
+      const collection = String(name);
       if (!this.blueprint.collections[collection]) return fail("refused", `The blueprint no longer has the collection "${collection}"`);
-      const row = this.raw(collection, last.record);
+      const row = this.raw(collection, record);
       // What changed and was taken back since is as it was.
-      const still = row && canonical(row.deletedAt ? null : row.data) === canonical(last.after ? JSON.parse(String(last.after)) : null);
-      if (!row || (row.version !== last.version && !still))
-        return fail("conflict", `"${last.record}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
-      this.put(tx, collection, row.id, row, first.before ? this.restorable(collection, JSON.parse(String(first.before)) as Data, lost) : null);
+      const still = row && canonical(row.deletedAt ? null : row.data) === canonical(after ? JSON.parse(String(after)) : null);
+      if (!row || (row.version !== version && !still))
+        return fail("conflict", `"${record}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
+      this.put(tx, collection, row.id, row, before ? this.restorable(collection, JSON.parse(String(before)) as Data, lost) : null);
     }
-    return { undone: id, records: spans.size, ...(again ? { prepared: again.id } : {}), ...(lost.length ? { lost } : {}) };
+    return { undone: id, records: changes.length, ...(again ? { prepared: again.id } : {}), ...(lost.length ? { lost } : {}) };
+  }
+
+  /** What a transaction did to each record, from first to last, the newest first. An import writes in batches, so what one of them wrote another can go on with. */
+  private changesIn(id: string, below = Number.MAX_SAFE_INTEGER, limit = -1): SqlRow[] {
+    return this.db.all(
+      `SELECT j.seq, j.collection, j.record, j.version, j.after, (SELECT f.before FROM journal f WHERE f.collection = j.collection AND f.record = j.record AND f.tx = j.tx ORDER BY f.seq LIMIT 1) AS before
+        FROM journal j WHERE j.tx = ? AND j.seq < ? AND ${LAST_IN_TX} ORDER BY j.seq DESC LIMIT ?`, id, below, limit);
   }
 
   /** Earlier content, without files whose content is gone. Everything else comes back, and the answer says what did not. */
@@ -2700,20 +2732,20 @@ export class Workspace {
     if (!row || (!all && !may())) return fail("not_found", `There is no "${id}" in ${collection} that you may change`, "The history is for whoever may change the record.");
     const readable = all ? null : this.readable(actor, collection);
     const pick = (data: Data) => Object.fromEntries(Object.entries(data).filter(([name]) => (readable?.has(name) ?? true) && Object.hasOwn(this.collection(collection).fields, name)));
-    const differ = (a: Data, b: Data) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((n) => canonical(a[n] ?? null) !== canonical(b[n] ?? null));
-    const partly = (r: SqlRow) => !!readable && this.hides(readable, ...([r.before, r.after].map((v) => (v ? JSON.parse(String(v)) : null)) as [Data | null, Data | null]));
-    const who = (r: SqlRow) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(r.reason && !partly(r) ? { reason: r.reason } : {}), tx: r.tx });
+    const who = (r: SqlRow, reason = this.glimpse(actor, [change(r)], true)[0]?.reason) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(reason ? { reason } : {}), tx: r.tx });
 
     if (version === undefined) {
       if (compare !== undefined) return fail("invalid", "compare goes with version");
       const limit = Math.min(Math.max(1, Number(input.limit ?? 20)), PAGE_MAX);
       const rows = this.db.all(`SELECT * FROM journal WHERE collection = ? AND record = ?${before ? " AND version < ?" : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, collection, id, ...(before ? [before] : []));
       const short = (v: unknown) => (typeof v === "string" && v.length > 100 ? `${v.slice(0, 100)}… (${v.length} characters)` : (v ?? null));
-      const versions = rows.slice(0, limit).map((r) => {
-        const [b, a] = [r.before, r.after].map((v) => (v ? pick(JSON.parse(String(v)) as Data) : null));
+      const seen = this.glimpse(actor, rows.slice(0, limit).map(change), true);
+      const versions = rows.slice(0, limit).map((r, i) => {
+        // The number of a version goes on also when all that changed is hidden, or the versions would seem to have gaps.
+        const [b, a] = [seen[i]?.before, seen[i]?.after].map((d) => (d ? pick(d) : null));
         return {
-          version: r.version, ...who(r), ...(!b ? { new: true } : !a ? { deleted: true } : {}),
-          ...(a && b ? { changed: Object.fromEntries(differ(b, a).map((n) => [n, { before: short(b[n]), after: short(a[n]) }])) } : {}),
+          version: r.version, ...who(r, seen[i]?.reason), ...(!r.before ? { new: true } : !r.after ? { deleted: true } : {}),
+          ...(a && b ? { changed: Object.fromEntries(differing(b, a).map((n) => [n, { before: short(b[n]), after: short(a[n]) }])) } : {}),
         };
       });
       return { current: row.version, versions, next: rows.length > limit ? rows[limit - 1]!.version : null };
@@ -2732,7 +2764,7 @@ export class Workspace {
     const two = read(compare);
     return {
       from: one.about, to: two.about,
-      changed: Object.fromEntries(differ(one.data, two.data).map((name) => {
+      changed: Object.fromEntries(differing(one.data, two.data).map((name) => {
         const [a, b] = [one.data[name] ?? null, two.data[name] ?? null];
         // For a long text, only the lines that differ. The rest would fill the AI's context.
         return [name, typeof a === "string" && typeof b === "string" && a.length + b.length > 400 ? { lines: lines(a, b).map((l) => `${l.kind} ${l.text}`).join("\n") } : { from: a, to: b }];
@@ -2761,7 +2793,7 @@ export class Workspace {
     return this.write(actor, "restore", input, options, (tx) => this.bringBack(tx, input));
   }
 
-  private bringBack(tx: Tx, input: Data): Data {
+  private bringBack(tx: Tx, input: Data): Reply {
     const { collection, id, version } = input as { collection: string; id: string; version: number };
     const grant = this.need(tx.actor, collection, "update");
     if (this.runsWorkspace(tx.actor) && this.raw(collection, id)?.deletedAt) {
@@ -2799,7 +2831,7 @@ export class Workspace {
       ...(kept.length ? { kept, note: "The fields in kept stay as they are now, because only an action or someone else may change them." } : {}),
       ...(lost.length ? { lost } : {}),
     };
-    return { ...this.showing(tx, collection, id), restored: version, changed: Object.keys(changes), ...tx.more };
+    return () => ({ record: this.after(tx.actor, collection, id), restored: version, changed: Object.keys(changes), ...tx.more });
   }
 
   // ---- Prepared changes ----
@@ -2918,11 +2950,18 @@ export class Workspace {
       if (!(e instanceof BantoError)) throw e;
       problem = e.message;
     }
+    const seen = this.glimpse(actor, p.changes.map((c) => ({ collection: c.input.collection, record: c.id ?? c.input.id, before: c.was ?? null, after: c.input.data ?? null })));
     return {
       ...this.aboutPrepared(p),
       changes: p.changes.map((c, i) => {
+        const part = seen[i];
         const { input: given, ...rest } = c.op.startsWith("run.") ? { ...c.input, ...(c.input.input as Data) } as Data : c.input;
-        return { n: i + 1, op: c.op.replace("run.", ""), ...rest, ...(c.id ? { id: c.id } : {}), ...(c.was ? { before: c.was } : {}), by: c.who.id };
+        const mine = c.who.id === actor.id;
+        // Whoever wrote it knows what they wrote, but not what was there. Others of the role see neither where they may not read.
+        return {
+          n: i + 1, op: c.op.replace("run.", ""), ...rest, ...(c.input.data && !mine ? { data: part?.after ?? {} } : {}), ...(c.id ? { id: c.id } : {}),
+          ...(c.was && part?.before ? { before: part.before } : {}), by: c.who.id,
+        };
       }),
       ...(asks.length ? { needsApproval: [...new Set(asks)] } : {}),
       ...(clashes.length ? { conflicts: clashes } : {}),
@@ -3017,7 +3056,9 @@ export class Workspace {
          ON CONFLICT(id) DO UPDATE SET name = coalesce(?2, name), updated_at = ?3, changes = ?7, release_at = NULL, releaser = NULL, error = NULL`,
         key, name?.trim() ?? null, at, actor.id, actor.role, actor.kind === "agent" ? (actor.app ?? null) : null, JSON.stringify(list));
       this.holdFiles(key, list, at);
-      const titles = new Map(tx?.entries.map((e) => [e.record, this.titleOf(e.collection, e.after ?? e.before ?? {})]));
+      const entries = tx ? changesOf(tx) : [];
+      const seen = this.glimpse(actor, entries as unknown as Data[]);
+      const titles = new Map(entries.map((e, i) => [e.record, seen[i]?.title]));
       return {
         prepared: key,
         changes: list.map((c, i) => {
@@ -3033,14 +3074,7 @@ export class Workspace {
   }
 
   /** One change for each record, from what it was to what it becomes. */
-  private net(tx: Tx): Data[] {
-    const found = new Map<string, Entry>();
-    for (const e of tx.entries) {
-      const key = `${e.collection}/${e.record}`;
-      found.set(key, { ...e, before: found.has(key) ? found.get(key)!.before : e.before });
-    }
-    return this.previewOf({ ...tx, notes: [], shown: [], entries: [...found.values()].filter((e) => e.before || e.after) });
-  }
+  private net = (tx: Tx): Data[] => this.previewOf({ ...tx, notes: [], shown: [] });
 
   /** Does all prepared changes in one transaction, now or at a time. */
   release(actor: Actor, input: Data, options: WriteOptions): Data {
@@ -3060,7 +3094,7 @@ export class Workspace {
     this.carry(tx, p.changes);
     this.db.all("UPDATE prepared SET done_at = ?, tx = ?, release_at = NULL, releaser = NULL, error = NULL WHERE id = ?", tx.now.toISOString(), tx.id, id);
     this.holdFiles(id, [], tx.now.toISOString());
-    return { released: id, records: new Set(tx.entries.map((e) => `${e.collection}/${e.record}`)).size };
+    return { released: id, records: tx.entries.size };
   }
 
   private schedule(tx: Tx, input: Data, seen?: Data[]): Data {
@@ -3150,7 +3184,7 @@ export class Workspace {
     return this.peek(() => {
       const tx = this.begin(look.actor, "release", null, look.actor.id);
       if (look.set) this.carry(tx, this.preparedOf(null, look.set).changes, { authors: true, clashes: [] });
-      return fn(tx.entries.filter((e) => e.after).map((e) => ({ collection: e.collection, id: e.record })));
+      return fn(changesOf(tx).filter((e) => e.after).map((e) => ({ collection: e.collection, id: e.record })));
     }, look.at);
   }
 
@@ -3222,12 +3256,16 @@ export class Workspace {
     if (input.records !== undefined && (input.id !== undefined || input.collection !== undefined)) return fail("invalid", "Send either collection and id, or records");
     if (!all.length || all.length > PURGE_MAX) return fail("invalid", `records takes 1 to ${PURGE_MAX}`);
     if (all.some((r) => typeof r?.collection !== "string" || typeof r.id !== "string")) return fail("invalid", "purge needs collection and id, or records with both for each");
-    const purged = all.map((r) => this.erase(tx, r.collection as string, r.id as string));
+    const sources = new Set<string>();
+    const purged = all.map((r) => this.erase(tx, r.collection as string, r.id as string, sources));
     this.db.scrub?.();
-    return { purged: input.records ? purged : purged[0] };
+    return {
+      purged: input.records ? purged : purged[0],
+      ...(sources.size ? { stillInFiles: [...sources], note: "The files they were imported from still have them, along with others. delete_file removes such a file." } : {}),
+    };
   }
 
-  private erase(tx: Tx, collection: string, id: string): string {
+  private erase(tx: Tx, collection: string, id: string, sources: Set<string>): string {
     this.collection(collection);
     const row = this.raw(collection, id);
     if (!row) return fail("not_found", `There is no "${id}" in ${collection}`);
@@ -3236,32 +3274,49 @@ export class Workspace {
     this.db.all("DELETE FROM file_uses WHERE collection = ? AND record >= ? AND record < ?", `~${collection}`, `${id}/`, `${id}0`);
     const files = this.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ? RETURNING file", collection, id);
     this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
-    this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id);
-    // The request that is running this purge stays, because its result is written to it.
-    const asked = this.db.all("DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND instr(basis, ?) > 0 RETURNING at", id);
     // What a person approved ran again, with ids of its own. Such a request is known by the transaction it became, or the file it brought in.
     const made = JSON.stringify(this.db.all("SELECT DISTINCT tx FROM journal WHERE collection = ? AND record = ?", collection, id).map((r) => r.tx));
-    asked.push(...this.db.all("DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND EXISTS (SELECT 1 FROM json_each(?) j WHERE instr(result, j.value) > 0) RETURNING at", made));
-    asked.push(...this.db.all("DELETE FROM asks WHERE id IN (SELECT ask FROM imports WHERE tx IN (SELECT value FROM json_each(?))) RETURNING at", made));
-    this.db.all("UPDATE imports SET problems = '[]', input = json_remove(input, '$.data', '$.unsure') WHERE tx IN (SELECT value FROM json_each(?))", made);
-    this.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id);
-    this.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id);
-    // What was sent by versions before 0.8.3 still has its words.
-    this.db.all("UPDATE outbox SET body = '' WHERE state = 'sent' AND hook != '' AND body != ''");
-    // A message may hold its words without its id. Then it is known by the record or the moment it was about. One still waiting is not sent any more.
-    this.db.all("DELETE FROM outbox WHERE record = ?1 OR instr(body, ?1) > 0 OR (hook != '' AND state != 'sent' AND at IN (SELECT at FROM journal WHERE collection = ?2 AND record = ?1 UNION ALL SELECT value FROM json_each(?3)))", id, collection, JSON.stringify(asked.map((r) => r.at)));
-    this.db.all("UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE title IS NOT NULL AND instr(records, ?) > 0", id);
-    this.db.all("DELETE FROM inbox WHERE body IS NOT NULL AND instr(body, ?) > 0", id);
-    for (const r of this.db.all("SELECT * FROM prepared WHERE instr(changes, ?1) > 0 OR instr(releaser, ?1) > 0", id)) {
-      const rest = this.readPrepared(r).changes.filter((c) => !JSON.stringify(c).includes(id));
-      if (rest.length && !r.done_at) this.db.all("UPDATE prepared SET changes = ?, release_at = NULL, releaser = NULL WHERE id = ?", JSON.stringify(rest), r.id!);
-      else this.db.all("DELETE FROM prepared WHERE id = ?", r.id!);
-      if (!r.done_at) this.holdFiles(String(r.id), rest, tx.now.toISOString());
-    }
-    for (const { file } of files)
-      // What something else uses, now or in an earlier version, stays with the usual time.
-      this.db.all(`UPDATE files SET gone = 1, name = '' WHERE id = ?1 AND NOT EXISTS(SELECT 1 FROM links WHERE file = ?1)
-        AND NOT EXISTS(SELECT 1 FROM file_uses WHERE file = ?1)`, file!);
+    const asked: SqlRow[] = [];
+    // The request that is running this purge stays, because its result is written to it.
+    const drop = "DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND";
+    // One for each table that schema.ts says holds words of records. A test looks into all tables for what is left.
+    const clear: Record<(typeof COPIES)[number], () => void> = {
+      journal: () => this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id),
+      asks: () => {
+        asked.push(...this.db.all(`${drop} instr(basis, ?) > 0 RETURNING at`, id));
+        asked.push(...this.db.all(`${drop} EXISTS (SELECT 1 FROM json_each(?) j WHERE instr(result, j.value) > 0) RETURNING at`, made));
+        asked.push(...this.db.all("DELETE FROM asks WHERE id IN (SELECT ask FROM imports WHERE tx IN (SELECT value FROM json_each(?))) RETURNING at", made));
+      },
+      imports: () => {
+        for (const { file } of this.db.all(`UPDATE imports SET problems = '[]', input = json_remove(input, '$.data', '$.unsure') WHERE tx IN (SELECT value FROM json_each(?))
+          RETURNING (SELECT f.id FROM files f WHERE f.id = json_extract(input,'$.file') AND f.gone = 0) AS file`, made)) if (file) sources.add(String(file));
+      },
+      requests: () => this.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id),
+      notes: () => this.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id),
+      outbox: () => {
+        // What was sent by versions before 0.8.3 still has its words.
+        this.db.all("UPDATE outbox SET body = '' WHERE state = 'sent' AND hook != '' AND body != ''");
+        // A message may hold its words without its id. Then it is known by the record or the moment it was about. One still waiting is not sent any more.
+        this.db.all("DELETE FROM outbox WHERE record = ?1 OR instr(body, ?1) > 0 OR (hook != '' AND state != 'sent' AND at IN (SELECT at FROM journal WHERE collection = ?2 AND record = ?1 UNION ALL SELECT value FROM json_each(?3)))", id, collection, JSON.stringify(asked.map((r) => r.at)));
+      },
+      notices: () => this.db.all("UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE title IS NOT NULL AND instr(records, ?) > 0", id),
+      inbox: () => this.db.all("DELETE FROM inbox WHERE body IS NOT NULL AND instr(body, ?) > 0", id),
+      prepared: () => {
+        for (const r of this.db.all("SELECT * FROM prepared WHERE instr(changes, ?1) > 0 OR instr(releaser, ?1) > 0", id)) {
+          const rest = this.readPrepared(r).changes.filter((c) => !JSON.stringify(c).includes(id));
+          if (rest.length && !r.done_at) this.db.all("UPDATE prepared SET changes = ?, release_at = NULL, releaser = NULL WHERE id = ?", JSON.stringify(rest), r.id!);
+          else this.db.all("DELETE FROM prepared WHERE id = ?", r.id!);
+          if (!r.done_at) this.holdFiles(String(r.id), rest, tx.now.toISOString());
+        }
+      },
+      files: () => {
+        for (const { file } of files)
+          // What something else uses, now or in an earlier version, stays with the usual time.
+          this.db.all(`UPDATE files SET gone = 1, name = '' WHERE id = ?1 AND NOT EXISTS(SELECT 1 FROM links WHERE file = ?1)
+            AND NOT EXISTS(SELECT 1 FROM file_uses WHERE file = ?1)`, file!);
+      },
+    };
+    for (const name of COPIES) clear[name]();
     tx.subjects.add(collection);
     tx.notes.push({ purged: `${collection}/${id}` });
     return id;
@@ -4642,7 +4697,7 @@ export class Workspace {
     // Both trials, the one before a person is asked and the one after, count from the same moment, so they only differ when something changed.
     const trial = done === null;
     const attempt = (careful: boolean) => {
-      const tx: Tx = { ...this.begin(actor, "import_csv", job.reason, job.approver), id: job.tx, ...(trial ? { now: new Date(job.at) } : {}), ...(job.proof ? { proof: job.proof } : {}), quiet: !input.hooks, fills: (input.fills as string[] | undefined) ?? [] };
+      const tx: Tx = { ...this.begin(actor, "import_csv", job.reason, job.approver), id: job.tx, ...(trial ? { now: new Date(job.at) } : {}), ...(job.proof ? { proof: job.proof } : {}), quiet: !input.hooks, silent: !input.hooks, fills: (input.fills as string[] | undefined) ?? [] };
       if (input.fillsAsk && !job.approver) tx.asks.push(`fills ${tx.fills!.join(", ")} in ${collection}, which only actions change otherwise`);
       const look = this.lookup(actor);
       const counts: Counts = { created: 0, updated: 0, same: 0, misfits: 0 };
@@ -4650,7 +4705,7 @@ export class Workspace {
       const met: [string, number][] = [];
       const unsure: Misfit[] = [];
       const fresh = (part: Tx, line: number) => {
-        for (const { after } of part.entries)
+        for (const { after } of part.entries.values())
           for (const names of after ? uniques : []) {
             const values = names.map((n) => after![n] ?? null);
             if (values.some((v) => v === null || v === "")) continue;
@@ -4661,7 +4716,7 @@ export class Workspace {
           }
       };
       for (const row of good) {
-        const part: Tx = { ...tx, entries: [], events: [], created: new Set() };
+        const part = this.partOf(tx);
         const count = met.length;
         try {
           const kind = careful
@@ -4674,8 +4729,7 @@ export class Workspace {
             : one(part, row, look);
           if (!careful) fresh(part, row.line);
           counts[kind]++;
-          tx.entries.push(...part.entries);
-          tx.events.push(...part.events);
+          this.join(tx, part);
         } catch (e) {
           if (!careful || !(e instanceof BantoError)) throw e;
           met.length = count;
@@ -4690,7 +4744,7 @@ export class Workspace {
         }
       }
       if (!careful) this.settle(tx);
-      return { tx, counts, misfits, met, unsure, content: trial ? this.contentOf(tx.entries) : "" };
+      return { tx, counts, misfits, met, unsure, content: trial ? this.contentOf(changesOf(tx)) : "" };
     };
     const run = (slow: boolean): ReturnType<typeof attempt> => {
       let out!: ReturnType<typeof attempt>;
@@ -4703,7 +4757,6 @@ export class Workspace {
           if (tx.asks.length) fail("conflict", "The data changed after the trial, and now a person has to approve this");
           counts.misfits += rows.length - good.length;
           if (counts.misfits && !input.skip) throw new Undone();
-          if (!input.hooks) tx.events = [];
           this.commit(tx);
           const before = this.importing(job.id).counts;
           this.setImport(job.id, { done, tries: 0, counts: Object.fromEntries(Object.entries(before).map(([n, v]) => [n, v + counts[n as keyof Counts]])) });
@@ -4722,12 +4775,25 @@ export class Workspace {
     const go = trial || !counts.misfits || !!input.skip;
     const { content } = out;
     if (!go) this.breakImport(job.id, `Line ${all[0]!.line} does not fit: ${all[0]!.problem}`);
-    return { counts, problems: all, asks: tx.asks, shown: trial ? this.previewOf({ ...tx, entries: tx.entries.slice(0, 5) }) : [], go, content, unsure: out.unsure };
+    return { counts, problems: all, asks: tx.asks, shown: trial ? this.previewOf({ ...tx, entries: new Map([...tx.entries].slice(0, 5)) }) : [], go, content, unsure: out.unsure };
   }
 
   /** What a batch would write, in short, to compare it with what a person approved. Only the ids of new records differ each time. */
   private contentOf(entries: Entry[]): string {
     return sha256(canonical(entries.map((e) => [e.before ? e.record : null, e.after])));
+  }
+
+  /** One line of many, which can be taken back without the others. */
+  private partOf = (tx: Tx): Tx => ({ ...tx, entries: new Map(), fresh: new Set(), events: [], last: [] });
+
+  private join(tx: Tx, part: Tx) {
+    for (const [key, e] of part.entries) {
+      const known = tx.entries.get(key);
+      tx.entries.set(key, known ? { ...e, before: known.before } : e);
+      if (part.fresh.has(key)) tx.fresh.add(key);
+    }
+    tx.events.push(...part.events);
+    tx.last.push(...part.last);
   }
 
   /** All at once, or one by one when something is refused. */
@@ -4814,9 +4880,9 @@ export class Workspace {
     const job = this.readImport(row);
     if (job.state !== "done") return fail("conflict", "This import has not ended yet", "Wait for it with import_status, then undo it.");
     if (!this.blueprint.collections[job.collection]) return fail("refused", `The blueprint no longer has the collection "${job.collection}"`);
-    const total = Number(this.db.all("SELECT count(*) n FROM journal WHERE tx = ?", job.tx)[0]!.n);
+    const total = Number(this.db.all(`SELECT count(*) n FROM journal j WHERE j.tx = ? AND ${LAST_IN_TX}`, job.tx)[0]!.n);
     if (!total) return fail("not_found", "This import changed nothing");
-    const changed = Number(this.db.all(`SELECT count(*) n FROM journal j JOIN ${table(job.collection)} r ON r.id = j.record WHERE j.tx = ? AND r.version != j.version`, job.tx)[0]!.n);
+    const changed = Number(this.db.all(`SELECT count(*) n FROM journal j JOIN ${table(job.collection)} r ON r.id = j.record WHERE j.tx = ? AND j.collection = '${job.collection}' AND ${LAST_IN_TX} AND r.version != j.version`, job.tx)[0]!.n);
     if (changed === total) return fail("conflict", "Every record has changed since, or it was undone already");
     if (changed && !leave) return fail("conflict", `${changed} of ${total} records have changed since`, "Undo the newer transactions first, or pass leaveChanged: true to take back all the others.");
     tx.subjects.add(job.collection);
@@ -4830,7 +4896,7 @@ export class Workspace {
     if (job.state !== "returning") return false;
     const undo = job.kind === "undo";
     const [from, as] = undo ? [job.other!, job.tx] : [job.tx, job.other!];
-    const rows = this.db.all("SELECT * FROM journal WHERE tx = ? AND seq < ? ORDER BY seq DESC LIMIT 200", from, job.cursor ?? Number.MAX_SAFE_INTEGER);
+    const rows = this.changesIn(from, job.cursor ?? undefined, 200);
     if (!rows.length) {
       this.closeImport(id, undo ? "done" : "failed");
       return false;
@@ -4850,25 +4916,25 @@ export class Workspace {
           back(tx, r);
           continue;
         }
-        const part: Tx = { ...tx, entries: [], events: [], created: new Set() };
+        const part = this.partOf(tx);
         try {
           this.db.tx(() => {
             back(part, r);
             this.settle(part);
           });
-          tx.entries.push(...part.entries);
+          this.join(tx, part);
         } catch (e) {
           if (!(e instanceof BantoError)) throw e;
           left.push({ line: 0, record: String(r.record), problem: e.message });
         }
       }
       if (!slow) this.settle(tx);
-      tx.events = [];
+      tx.silent = true;
       this.commit(tx);
       const { counts, problems } = job;
       this.setImport(id, {
         cursor: Number(rows.at(-1)!.seq), done: undo ? job.done + rows.length : job.done, tries: 0,
-        ...(undo ? { counts: { ...counts, updated: counts.updated + tx.entries.length, misfits: counts.misfits + left.length } } : {}), problems: [...problems, ...left].slice(0, 100),
+        ...(undo ? { counts: { ...counts, updated: counts.updated + tx.entries.size, misfits: counts.misfits + left.length } } : {}), problems: [...problems, ...left].slice(0, 100),
       });
     }));
     return true;
