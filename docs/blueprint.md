@@ -8,7 +8,8 @@ An action works over HTTP, MCP and the CLI as soon as it is written.
   "name": "Workshop bookings",
   "description": "Workshop sessions and their bookings",
   "timezone": "Europe/London",
-  "collections": {}, "actions": {}, "roles": {}, "hooks": {}, "jobs": {}, "plugins": {}
+  "collections": {}, "actions": {}, "roles": {}, "hooks": {},
+  "jobs": {}, "when": {}, "inbox": {}, "plugins": {}
 }
 ```
 
@@ -176,13 +177,62 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 Field names work when every event in `on` is about the same collection. A failed message is sent again up to 8 times, with growing gaps.
 `ask.create` has `ask.id` `ask.title` `ask.reason` `ask.url`. `ask.url` is the link to the page for deciding.
 
-## jobs: on a schedule
+## What runs by itself
+
+Three things set off an action without anyone asking: a time (`jobs`), a change (`when`) and a notice from another service (`inbox`). Each names one action in `run` and can give it an `input`; a text there that begins with `=` is an expression.
+What the action does, its conditions and its `ask` stay in the action, in one place. An `ask` holds here too: nothing happens until a person says yes. To let what runs by itself pass, write it into the condition: `"ask": "actor.role != 'system' and total > 10000"`.
+
+### jobs: at a time
 
 ```json
-"expire": { "every": "1h", "run": "cancel_booking", "where": "state == 'requested' and createdAt < now('-2d')" }
+"expire":  { "every": "1h", "run": "cancel_booking", "where": "state == 'requested' and createdAt < now('-2d')" },
+"remind":  { "at": "09:00", "days": "mon-fri", "run": "send_reminder", "where": "date(startsAt) == today()", "missed": "2h" },
+"fees":    { "at": "09:00", "days": "1", "run": "charge", "where": "active", "input": { "month": "=month(job.due)" }, "missed": "each" },
+"closing": { "at": "23:30", "days": "last", "run": "close_month" }
 ```
 
-Runs the action on every record that matches, one at a time. Intervals are written `15m` `1h` `1d`.
+- Either `every` (`15m` `1h` `1d`, at least a minute) or `at`, one time of day or a list, in the time zone of the workspace.
+- `days` goes with `at`: `mon-fri`, `sat`, `25` (of the month; `31` is the last day of a shorter one), `last`, `2nd tue`, `last fri`, `04-01` (once a year), or a list of these. Every day without it.
+- With `where`, the action runs on every record that matches, each on its own, so one refusal does not stop the rest. An action without `on` runs once and takes no `where`.
+- `job.due` is the time it was due, also when it runs later. Use it rather than `today()` for what belongs to a period.
+- `missed` says what happens with times that passed while Banto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, and a note says how many there were. `"each"`: one run for each, oldest first. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder.
+- Nothing looks at the clock every minute. The workspace knows its next time and sleeps until then. On your own computer, jobs run while an AI is connected through `banto mcp`, or while `banto serve` runs.
+
+### when: a record changes
+
+```json
+"reorder": { "on": "products.update", "if": "before.stock >= 5 and stock < 5", "run": "order_more", "input": { "qty": "=20 - stock" } },
+"welcome": { "on": "bookings.create", "run": "count_visit", "id": "=customer" }
+```
+
+- `on` is `create`, `update` or `delete` of one collection, or a list. `before` has the fields as they were, so `before.stock >= 5 and stock < 5` is true only as it falls, not at every change below.
+- It is part of the same change. Both are saved or neither, `undo` takes both back, and `preview` shows both. If the action is refused or waits for a person, so does the change.
+- The action runs on the record that changed. `id` names another. After `delete`, `id` is needed, or an action without `on`.
+- It runs whoever made the change, whatever they may do themselves, and however it was written: by hand, by an action or by a job. Only an undo and an import set nothing off (`hooks: true` on an import does).
+- For one record it runs once per change. Two that set each other off come to an end.
+
+### inbox: another service sends a notice
+
+```json
+"stripe": {
+  "verify": "stripe", "secret": "$STRIPE_SECRET",
+  "if": "type == 'checkout.session.completed'",
+  "run": "mark_paid", "id": "=data.object.metadata.booking", "input": { "amount": "=data.object.amount_total" }
+},
+"line": { "verify": "line", "secret": "$LINE_SECRET", "if": "type == 'message'", "run": "receive_message", "input": { "from": "=source.userId", "text": "=message.text" } }
+```
+
+The other service sends to `https://<workspace>/inbox/<name>`. Only what it signed is let in; anything else gets 401 and leaves no trace.
+
+- `verify` is `stripe` `line` `github` `slack` `standard` ([standardwebhooks.com](https://www.standardwebhooks.com), which many follow) `svix` or `banto` (the hooks of another Banto). For others, describe it: `{ "header": "X-Signature", "algorithm": "sha256", "encoding": "hex", "prefix": "sha256=", "timestamp": "X-Time", "signed": "{timestamp}.{body}", "id": "X-Id" }`; all but `header` can be left out. If a service cannot sign, `{ "header": "Authorization", "token": true }` compares the header with the secret.
+- `secret` is the name of an environment variable, never the value. Set it with `npx wrangler secret put STRIPE_SECRET` on Cloudflare, or in the environment of `banto serve`. The person does this, so that the secret is in no conversation.
+- Expressions use the names in what was sent: `data.object.id`, `items.0.price` for the first of a list. Nobody can check these names beforehand; one that is not there is empty. Look at a real notice in the documentation of the service first.
+- `each` runs the action for every item of a list, whose names then go without a prefix; `sent.` has the whole. LINE needs nothing here: `events` is known.
+- The same notice twice runs once. It is known by the id the service gives, by `once` (such as `"once": "order.id"`), or else by its content.
+- A notice is kept before the action runs. If the action is refused, it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later. Then a note says so, and `retry` runs it once the cause is gone. What was in it is deleted as soon as it is dealt with.
+- Adding or changing an inbox asks a person.
+
+`messages` shows when each job runs next, what went wrong, and what came in.
 
 **Drafts of what is live** need no extra collection or state. `prepare` holds the next version of any record while the current one stays in use, `preview_link` shows it, and `release` switches, also at a set time. A state such as `draft` is for records that nobody has seen yet.
 
@@ -205,7 +255,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
 3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
    - giving a role more, or opening `public`. Adding any other new role goes through
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
-   - adding or changing `hooks`
+   - adding or changing `hooks` or `inbox`
    - changes that a plugin wants confirmed
    - changing an action that has `ask`, or the `locked` fields only it writes, so that nothing slips past. Adding an `ask` or making one stricter (`> 50` to `> 30`, or `old condition or new condition`) goes through
 

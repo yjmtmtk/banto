@@ -1,5 +1,7 @@
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, compile, daysOf, type Scope, scope, type Var } from "./expr.ts";
+import { actorVar, compile, daysOf, sentVar, type Scope, scope, type Var } from "./expr.ts";
+import { SIGNATURES } from "./inbox.ts";
+import { scheduleProblems } from "./schedule.ts";
 import { type Problem, record } from "./fields.ts";
 import { Params } from "./sql.ts";
 import type { AnyPlugin, PluginChange } from "./plugin.ts";
@@ -13,11 +15,15 @@ import {
   type Grant,
   isComputed,
   isSystemField,
+  type Inbox,
   type Job,
   type Permission,
   type Role,
+  type Signature,
   type Step,
+  type Trigger,
   type Verb,
+  type When,
 } from "./types.ts";
 
 export const EMPTY: Blueprint = { name: "New workspace", collections: {} };
@@ -31,7 +37,7 @@ const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 export const RESERVED = new Set([
   "describe", "openapi", "check", "guide", "hook_secret", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
   "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
-  "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "help", "invite", "join", "ask", "open",
+  "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "retry", "help", "invite", "join", "ask", "open",
 ]);
 
 type Shape = Record<string, "string" | "boolean" | "number" | "object" | "array" | "any">;
@@ -102,7 +108,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
 
   shape("", input, {
     name: "string", description: "string", timezone: "string", collections: "object",
-    actions: "object", roles: "object", hooks: "object", jobs: "object", plugins: "object", agentLimit: "string", session: "string", sessionMax: "string", keepFiles: "string",
+    actions: "object", roles: "object", hooks: "object", jobs: "object", when: "object", inbox: "object", plugins: "object", agentLimit: "string", session: "string", sessionMax: "string", keepFiles: "string",
   }, ["name", "collections"]);
   if (kindOf((input as Data | null)?.collections) !== "object") throwProblems(problems);
   const bp = structuredClone(input) as unknown as Blueprint;
@@ -311,12 +317,54 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   }
   for (const [name, value] of entries("jobs", bp.jobs, NAME)) {
     const at = `jobs.${name}`;
-    if (!shape(at, value, { every: "string", run: "string", where: "string" }, ["every", "run"])) continue;
-    const job = value as { every: string; run: string; where?: string };
-    if ((duration(job.every) ?? 0) < 60_000) bad(`${at}.every`, "must be 1m or longer (such as 15m, 1h, 1d)");
+    if (!shape(at, value, { every: "string", at: "any", days: "any", missed: "string", run: "string", where: "string", input: "object" }, ["run"])) continue;
+    const job = value as unknown as Job;
+    for (const [key, message] of scheduleProblems(job)) bad(key ? `${at}.${key}` : at, message);
     const action = bp.actions?.[job.run];
     if (!action) bad(`${at}.run`, "there is no such action");
     else if (!!action.on !== (job.where !== undefined)) bad(`${at}.where`, "is required for an action with on, and not allowed without");
+  }
+  /** An action on a record needs to know which. */
+  const targeted = (at: string, run: string, id: string | undefined, own?: string[]) => {
+    const action = bp.actions?.[run];
+    if (!action) bad(`${at}.run`, "there is no such action");
+    else if (!action.on && id !== undefined) bad(`${at}.id`, `is not allowed, because ${run} does not work on a record`);
+    else if (action.on && id === undefined && !own?.every((c) => c === action.on)) bad(`${at}.id`, `is required: which record of ${action.on}, such as "=customer"`);
+    if (id !== undefined && !isExpression(id)) bad(`${at}.id`, 'is an expression and starts with "="');
+  };
+  for (const [name, value] of entries("when", bp.when, NAME)) {
+    const at = `when.${name}`;
+    if (!shape(at, value, { on: "any", if: "string", run: "string", id: "string", input: "object" }, ["on", "run"])) continue;
+    const { on, run, id } = value as unknown as When;
+    const places: string[] = [];
+    for (const event of [on].flat()) {
+      const [collection, verb, more] = String(event).split(".");
+      if (!bp.collections[collection!] || !["create", "update", "delete"].includes(verb!) || more) bad(`${at}.on`, `there is no change "${event}" (such as bookings.create)`);
+      else places.push(collection!);
+      if (verb === "delete" && id === undefined && bp.actions?.[run]?.on) bad(`${at}.id`, "is required: a record that was just deleted cannot be worked on");
+    }
+    if (new Set(places).size > 1) bad(`${at}.on`, "must be about one collection. Write one entry for each");
+    targeted(at, run, id, places);
+  }
+  for (const [name, value] of entries("inbox", bp.inbox, NAME)) {
+    const at = `inbox.${name}`;
+    if (!shape(at, value, { verify: "any", secret: "string", if: "string", each: "string", once: "string", run: "string", id: "string", input: "object" }, ["verify", "secret", "run"])) continue;
+    const { verify, secret, run, id, each } = value as unknown as Inbox;
+    if (!/^\$[A-Z][A-Z0-9_]*$/.test(secret) || secret.startsWith("$BANTO_")) bad(`${at}.secret`, "is $NAME for an environment variable, never the secret itself, and not a setting of Banto");
+    if (typeof verify === "string") {
+      if (!Object.hasOwn(SIGNATURES, verify)) bad(`${at}.verify`, `must be one of ${Object.keys(SIGNATURES).join(", ")}, or a description such as { "header": "X-Signature", "encoding": "hex" }`);
+    } else if (shape(`${at}.verify`, verify, { header: "string", algorithm: "string", encoding: "string", prefix: "string", signed: "string", timestamp: "string", id: "string", token: "boolean" }, ["header"])) {
+      const v = verify as unknown as Signature;
+      if (v.algorithm && !["sha256", "sha1", "sha512"].includes(v.algorithm)) bad(`${at}.verify.algorithm`, "must be sha256, sha1 or sha512");
+      if (v.encoding && !["hex", "base64"].includes(v.encoding)) bad(`${at}.verify.encoding`, "must be hex or base64");
+      for (const key of ["header", "timestamp", "id"] as const) if (v[key] !== undefined && !/^[A-Za-z0-9-]+$/.test(v[key])) bad(`${at}.verify.${key}`, "must be the name of a header");
+      if (v.signed !== undefined && !v.signed.includes("{body}")) bad(`${at}.verify.signed`, "must contain {body}, or anyone could change what was sent");
+      if (v.signed?.includes("{timestamp}") && !v.timestamp) bad(`${at}.verify.timestamp`, "is required for {timestamp} in signed");
+      if (v.timestamp && !v.signed?.includes("{timestamp}")) bad(`${at}.verify.signed`, "must contain {timestamp}, or anyone could change the time");
+      if (v.signed?.includes("{id}") && !v.id) bad(`${at}.verify.id`, "is required for {id} in signed");
+    }
+    if (each !== undefined && !/^[A-Za-z_]\w*(\.\w+)*$/.test(each)) bad(`${at}.each`, "is the name of a list in what is sent, such as events");
+    targeted(at, run, id);
   }
   for (const [name, config] of entries("plugins", bp.plugins, NAME)) {
     const plugin = plugins.find((p) => p.name === name);
@@ -351,6 +399,14 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
     }
   };
   const row = (collection: string) => ({ row: { collection, alias: "r" } });
+  /** What something that runs by itself hands to its action. */
+  const given = (at: string, trigger: Trigger & { id?: string }, make: Partial<Scope>) => {
+    const fields = bp.actions?.[trigger.run]?.input ?? {};
+    if (trigger.id) attempt(`${at}.id`, trigger.id.slice(1), make);
+    values(`${at}.input`, trigger.input ?? {}, fields, make);
+    for (const [name, field] of Object.entries(fields))
+      if (field.required && field.default === undefined && trigger.input?.[name] === undefined) bad(`${at}.input.${name}`, `is required by ${trigger.run}`);
+  };
   const values = (at: string, set: Data, fields: Record<string, Field>, make: Partial<Scope>) => {
     for (const [name, value] of Object.entries(set)) {
       const field = fields[name];
@@ -463,9 +519,27 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
   }
   for (const [name, job] of Object.entries(bp.jobs ?? {})) {
     const on = bp.actions?.[job.run]?.on;
-    if (job.where && on) attempt(`jobs.${name}.where`, job.where, row(on));
+    const make = { vars: JOB_VARS, ...(on ? row(on) : {}) };
+    if (job.where && on) attempt(`jobs.${name}.where`, job.where, make);
+    given(`jobs.${name}`, job, make);
+  }
+  for (const [name, when] of Object.entries(bp.when ?? {})) {
+    const collection = [when.on].flat()[0]!.split(".")[0]!;
+    const make = { vars: { actor: someone, before: beforeVar(bp.collections[collection]!, null) }, ...row(collection) };
+    if (when.if) attempt(`when.${name}.if`, when.if, make);
+    given(`when.${name}`, when, make);
+  }
+  for (const [name, inbox] of Object.entries(bp.inbox ?? {})) {
+    const sent = sentVar({}, new Params());
+    const make = { sent, vars: { sent } };
+    if (inbox.if) attempt(`inbox.${name}.if`, inbox.if, make);
+    if (inbox.once) attempt(`inbox.${name}.once`, inbox.once, make);
+    given(`inbox.${name}`, inbox, make);
   }
 }
+
+/** What the expressions of a job know about it: the time it was due, also when it runs later. */
+const JOB_VARS: Record<string, Var> = { job: { kind: "value", value: {}, fields: { due: { type: "datetime" } } } };
 
 /** What item. is in a step that repeats over days: the date, and which one it is, from 1. */
 export const DAY_FIELDS: Record<string, Field> = { date: { type: "date" }, number: { type: "number" } };
@@ -600,9 +674,6 @@ function guarded(bp: Blueprint) {
   );
   const written = (action: Action) =>
     action.steps.flatMap((s) => Object.keys(s.set ?? {}).map((f) => `${s.create ?? s.update ?? action.on}.${f}`));
-  const asked = new Set(Object.entries(bp.collections).filter(([, c]) => c.ask).map(([name]) => name));
-  const touches = (action: Action | undefined) =>
-    !!action?.steps.some((s) => asked.has(String(s.create ?? s.update ?? (typeof s.delete === "string" ? s.delete : action.on))));
   for (const [name, a] of Object.entries(bp.actions ?? {})) if (a.faceId) actions.add(name);
   // What a confirmation or a condition of a role is computed from decides as much as the condition itself.
   const asks = new Set<string>();
@@ -611,7 +682,7 @@ function guarded(bp: Blueprint) {
     if (/^(collections|actions)\.\w+\.ask\b|^roles\..*\.ask$/.test(at)) asks.add(`${collection}.${field}`);
     else if (/^roles\..*\.where$/.test(at)) shows.add(`${collection}.${field}`);
   });
-  return { actions, written, touches, asks, shows, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
+  return { actions, written, asks, shows, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
 }
 
 /** Whether renaming this field could free its name for one that no longer stops anyone. */
@@ -753,8 +824,6 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
       if (!same(a[key], b[key]))
         changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
   });
-  // Jobs run without asking, so a path from a job to anything that asks must not appear silently.
-  const scheduled = new Set([before, after].flatMap((bp) => Object.values(bp.jobs ?? {}).map((j) => j.run)));
   // Adding a confirmation or making one stricter does not keep anyone waiting.
   const onlyTighter = (old: unknown, now: unknown) =>
     !!old && !!now && same({ ...words(old as Data), ask: null, faceId: null }, { ...words(now as Data), ask: null, faceId: null }) && (!(old as Action).faceId || !!(now as Action).faceId) && tighter((old as Action).ask, (now as Action).ask);
@@ -763,10 +832,14 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     && Object.values(before.roles ?? {}).some((r) => r.run && (Object.hasOwn(r.run, name) ? r.run[name] : r.run["*"]));
   section("actions", before.actions as Data, after.actions as Data, (_, name, old, now) => !onlyTighter(old, now) && (
     tells(name, old as Action | undefined, now as Action | undefined) ||
-    guard.actions.has(name) || (scheduled.has(name) && guard.touches(now as Action | undefined)) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
+    guard.actions.has(name) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
   section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower(old as Role, now as Role)) || (kind === "add" && (name === "public" || (held.has(name) && !narrower({}, now as Role)))));
+  // A confirmation of the action or of a collection holds whatever sets it off. One that only a role has would be gone around.
+  const unasked = (now: unknown) => !!now && guard.actions.has((now as Trigger).run) && !after.actions?.[(now as Trigger).run]?.ask;
   section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");
-  section("jobs", before.jobs as Data, after.jobs as Data, (kind, _, __, now) => kind !== "remove" && (guard.actions.has((now as Job).run) || guard.touches(after.actions?.[(now as Job).run])));
+  section("jobs", before.jobs as Data, after.jobs as Data, (_, __, ___, now) => unasked(now));
+  section("when", before.when as Data, after.when as Data, (_, __, ___, now) => unasked(now));
+  section("inbox", before.inbox as Data, after.inbox as Data, (kind) => kind !== "remove");
   const at = (bp: Blueprint, path: string) => path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);
   const parts: Change[] = [...new Set([...Object.keys(before.plugins ?? {}), ...Object.keys(after.plugins ?? {})])].flatMap((name) => {
     const [old, now] = [before.plugins?.[name] ?? null, after.plugins?.[name] ?? null];

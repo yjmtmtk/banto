@@ -60,6 +60,7 @@ Only these ask from the start. Without them the other protections mean nothing.
 | Changing what a confirmation or a condition of a role is computed from | The confirmation would stay, and never come |
 | Adding a role back that members still have | They would have its rights at once |
 | Adding or changing messages to the outside | Data leaves and cannot be taken back |
+| Opening an inbox for another service, or changing one | Someone outside can then set off an action |
 | Removing a confirmation, or adding an action that gets around it | The confirmation would mean nothing |
 | Undoing what a person approved | An AI would overturn a person's decision |
 
@@ -194,6 +195,7 @@ HTTP    MCP    CLI
 Besides bookings, we ran seven kinds of work through the blueprint alone: stock, claims, a website, film projects with review of drawings and films, attendance, customer support and inspections of equipment. What was missing for several of them went into the core, such as `noOverlap` and changing many records in one call. These stay outside, on purpose:
 
 - **Opening the content of files.** Banto keeps films and drawings, streams them, and holds remarks with a time in them. It does not convert films, show CAD drawings, or read what is on a picture. The AI, or a service that a webhook tells, does that.
+- **Steps that wait.** Each thing that runs by itself runs one action, at once. What takes days, such as a reminder three days after an offer, is a state on the record and a job that looks for it. So it can be seen, corrected and undone like any record, and nothing invisible is under way.
 - **Sending mail or messages itself.** A webhook hands over each event once it is stored, and the service of your choice sends it.
 - **Rules within the rows of a `list`.** A list belongs to its record and is not summed or checked row by row. What needs that, such as a measured value against its limit, gets its own collection.
 - **Holidays and wage law.** Hours, breaks and overtime above a number are expressions. Premiums for nights and public holidays differ by country and change, so they are computed outside from `summarize`, or go into a collection of the workspace's own.

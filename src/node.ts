@@ -208,7 +208,7 @@ export async function serve(
       const body = req.method === "GET" || req.method === "HEAD" ? null : (Readable.toWeb(req) as unknown as ReadableStream);
       const request = new Request(new URL(req.url ?? "/", base), { method: req.method ?? "GET", headers, ...(body ? { body, duplex: "half" } : {}) } as RequestInit);
       const forwarded = options.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1)!.trim() : "";
-      const response = await handle(request, { ...local, origin: forwarded || (req.socket.remoteAddress ?? ""), ...(options.pages ? { pages: options.pages } : {}), ...(process.env.BANTO_RECOVER ? { recover: process.env.BANTO_RECOVER } : {}) });
+      const response = await handle(request, { ...local, secrets: process.env, origin: forwarded || (req.socket.remoteAddress ?? ""), ...(options.pages ? { pages: options.pages } : {}), ...(process.env.BANTO_RECOVER ? { recover: process.env.BANTO_RECOVER } : {}) });
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body && req.method !== "HEAD") pipe(Readable.fromWeb(response.body as unknown as NodeStream), res, () => {});
       else res.end();
@@ -222,6 +222,7 @@ export async function serve(
     server.once("error", reject);
     server.listen(options.port ?? 0, host, resolve);
   });
+  local.workspace.hasSecret = (name) => !!process.env[name];
   let working = false;
   const round = async () => {
     if (working) return;

@@ -27,7 +27,7 @@ export type Node =
   | { t: "binary"; op: string; left: Node; right: Node };
 
 const TOKEN =
-  /\s*(?:(\d+(?:\.\d+)?)|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)|(==|!=|<=|>=|&&|\|\||[-+*\/%<>()[\],!&]))/y;
+  /\s*(?:(\d+(?:\.\d+)?)|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([A-Za-z_][A-Za-z0-9_]*(?:\.(?:[A-Za-z_][A-Za-z0-9_]*|\d+))*)|(==|!=|<=|>=|&&|\|\||[-+*\/%<>()[\],!&]))/y;
 
 const ALIASES: Record<string, string> = { "&&": "and", "||": "or", "!": "not" };
 const PRECEDENCE: Record<string, number> = {
@@ -183,13 +183,17 @@ export function parse(source: string): Node {
 /** The names an expression can see. row is the record at hand, vars are values with a prefix such as actor. or input. */
 export type Var =
   | { kind: "row"; collection: string; id: string | null }
-  | { kind: "value"; value: Data; fields?: Record<string, Field> };
+  | { kind: "value"; value: Data; fields?: Record<string, Field> }
+  /** What another service sent. Nobody here knows its fields, so what is not there is empty. */
+  | { kind: "sent"; at: string };
 
 export interface Scope {
   blueprint: Blueprint;
   params: Params;
   now: Date;
   row?: { collection: string; alias: string };
+  /** What another service sent, whose fields go without a prefix. */
+  sent?: Var & { kind: "sent" };
   vars: Record<string, Var>;
   /** For expressions a caller wrote. Throws when one touches a field they cannot read. Does not look inside computed fields. */
   guard?: (collection: string, field: string) => void;
@@ -220,6 +224,12 @@ export function actorVar(actor: Actor): Var {
     fields: { id: { type: "text" }, name: { type: "text" }, role: { type: "text" }, kind: { type: "text" } },
   };
 }
+
+/** Puts what was sent into the parameters, once for all the expressions that look into it. */
+export const sentVar = (value: unknown, params: Params): Var & { kind: "sent" } => ({ kind: "sent", at: params.add(value) });
+
+/** A place inside a JSON parameter. */
+const inside = (at: string, path: string[]) => at.replace(/'\)$/, `${path.map((name) => (/^\d+$/.test(name) ? `[${name}]` : `."${name}"`)).join("")}')`);
 
 export const table = (collection: string) => `"c_${collection}"`;
 /** The values of a field that holds several, each with the records that have it. SQLite keeps it in step, see schema.ts. */
@@ -321,6 +331,7 @@ export function compile(source: string, s: Scope): string {
     const variable = Object.hasOwn(s.vars, head) ? s.vars[head] : undefined;
     if (variable && rest.length) {
       if (variable.kind === "row") return follow(variable.collection, s.params.add(variable.id), rest);
+      if (variable.kind === "sent") return inside(variable.at, rest);
       const [name, ...deeper] = rest as [string, ...string[]];
       const field = variable.fields?.[name];
       if (variable.fields && !field)
@@ -332,6 +343,7 @@ export function compile(source: string, s: Scope): string {
       return broken(source, `${deeper.join(".")} cannot be followed from ${head}.${name}`);
     }
     if (s.row) return fromRow(s.row.collection, s.row.alias, path);
+    if (s.sent) return inside(s.sent.at, path);
     return unknown(`there is no name ${path.join(".")}`, Object.keys(s.vars).map((n) => `${n}.…`));
   }
 

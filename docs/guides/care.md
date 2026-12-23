@@ -5,7 +5,7 @@ For: "is everything all right?". Only when they ask.
 1. `catch_up`: what others changed, and open notes. Tell the person only what matters to them.
 2. `describe`: `attention` lists settings that may not do what people think.
 3. `asks`: what waits for a person. What they no longer want: `withdraw` takes back your own, and they decline the others.
-4. `messages`: what could not be sent to other services. Usually the address or its secret changed.
+4. `messages`: jobs that did not go through, what could not be sent to other services, and notices from them that failed. Usually an address or a secret changed. Once the cause is gone, `retry` with the id.
 5. `prepared`: next versions that nobody released, or that failed at their time.
 6. `files` with `unused: true`: how much space goes by itself, and when. `problem` means the store does not work.
 7. `members`: keys and people nobody uses any more. Say which; the person decides.

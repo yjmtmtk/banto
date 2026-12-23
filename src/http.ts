@@ -1,6 +1,7 @@
 import { BantoError, fail } from "./errors.ts";
 import { handleFiles, keep, tidy } from "./files.ts";
 import { runImports } from "./imports.ts";
+import { contentOf, genuine, wayOf } from "./inbox.ts";
 import { sha256 } from "./ids.ts";
 import { asAgent, type Extras, handleMcp } from "./mcp.ts";
 import { handleOauth } from "./oauth.ts";
@@ -28,6 +29,8 @@ export interface Backend {
   setup?: string;
   /** A secret whoever runs the server sets when the owner lost every device and key. It registers one device at /join, once. */
   recover?: string;
+  /** Environment variables, for the secrets that services sign with. */
+  secrets?: Record<string, string | undefined>;
   /** How the pages people see look. The default is src/pages.ts. */
   pages?: Pages;
 }
@@ -139,6 +142,8 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const lang = request.headers.get("Accept-Language");
   const visitor: Actor = { ...PUBLIC, ...(origin ? { origin } : {}), ...(lang ? { lang } : {}) };
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  // A page of a site may have this address too. Only what is sent goes to the inbox.
+  if (request.method === "POST" && path.startsWith("/inbox/")) return receive(request, path.slice(7), backend);
   if (!CORE_PATH.test(path))
     for (const { plugin, config } of active(workspace.plugins, workspace.blueprint)) {
       const answer = await plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => call(workspace, visitor, op, input) as Data }, request, url);
@@ -222,6 +227,21 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const input = request.method === "GET" ? fromQuery(workspace, actor, op, url.searchParams) : await readJson(request, large ? LOAD_MAX : JSON_MAX);
   const result = (await callAndWait(workspace, actor, op, input)) as Data;
   return json(linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
+}
+
+/** A notice from another service. It says to the sender only what the sender needs. */
+async function receive(request: Request, name: string, { workspace, secrets = {} }: Backend): Promise<Response> {
+  const all = workspace.blueprint.inbox ?? {};
+  const inbox = Object.hasOwn(all, name) ? all[name]! : fail("not_found", "There is nothing here");
+  const body = await readBody(request, JSON_MAX);
+  const secret = secrets[inbox.secret.slice(1)];
+  if (!secret) return json({ error: { code: "refused", message: "This inbox is not ready yet: its secret is not set" } }, 503);
+  const way = wayOf(inbox);
+  if (!genuine(way, secret, request.headers, body, workspace.time())) return json({ error: { code: "unauthorized", message: "The signature is not right, or too old" } }, 401);
+  const sent = contentOf(request.headers.get("Content-Type") ?? "", body);
+  // Slack asks once whether the address is ours.
+  if (inbox.verify === "slack" && sent.type === "url_verification") return json({ challenge: sent.challenge });
+  return json(workspace.receive(name, sent, way.id ? request.headers.get(way.id) : null));
 }
 
 /** Why a message was not sent, in words of our own. */

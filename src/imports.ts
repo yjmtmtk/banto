@@ -137,15 +137,15 @@ function gather(list: Problem[], problem: Problem) {
 const alike = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s_-]/g, "");
 
 /** The field a heading most likely means, by its name or label. Only what matches exactly, because a guess looks like a decision. */
-function suggest(workspace: Workspace, actor: Actor, collection: string, headings: string[]): Record<string, string> {
+function suggest(workspace: Workspace, actor: Actor, collection: string, headings: string[], locked = false): Record<string, string> {
   const names = new Map<string, string>();
   const { fields } = workspace.blueprint.collections[collection]!;
   for (const [name, field] of [...Object.entries(fields)].reverse()) {
-    if (field.type === "formula" || field.type === "rollup" || field.locked) continue;
+    if (field.type === "formula" || field.type === "rollup" || !!field.locked !== locked) continue;
     const through = field.type === "ref" ? workspace.handle(actor, field.to) : null;
     for (const label of [field.label, name]) if (label) names.set(alike(label), through ? `${name}.${through}` : name);
   }
-  names.set("id", "id");
+  if (!locked) names.set("id", "id");
   const used = new Set<string>();
   return Object.fromEntries(headings.flatMap((h) => {
     const name = names.get(alike(h));
@@ -319,6 +319,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
     // It may fill locked fields, which the batches have to know.
     job = workspace.beginImport(job.id, actor, targets, {
       ...(input.columns ? {} : { used: Object.fromEntries(targets.map((t) => [t.heading, t.via ? `${t.name}.${t.via.name}` : t.name])) }), total, encoding: opened.encoding, delimiter: opened.delimiter, ignored: opened.headings.filter((_, i) => !targets.some((t) => t.at === i)),
+      ...(input.columns ? {} : { locked: suggest(workspace, actor, job.collection, opened.headings, true) }),
     });
   }
   const write = job.state === "running";

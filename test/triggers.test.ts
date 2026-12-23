@@ -1,0 +1,294 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { test } from "node:test";
+import { handle } from "../src/http.ts";
+import { nextRun, passed } from "../src/schedule.ts";
+import type { Data, Job } from "../src/types.ts";
+import { as, banto, inUse, open, owner, refuses } from "./helpers.ts";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+test("schedules: times of day, weekdays, month ends and the clocks changing", () => {
+  const list = (job: Partial<Job>, from: string, zone: string, count: number) => {
+    const found: string[] = [];
+    for (let at = new Date(from); found.length < count; ) found.push((at = nextRun({ run: "x", ...job }, at, zone)).toISOString().slice(0, 16));
+    return found;
+  };
+  const tokyo = "Asia/Tokyo";
+  assert.deepEqual(list({ at: "09:00" }, "2026-12-23T00:00:00Z", tokyo, 2), ["2026-12-24T00:00", "2026-12-25T00:00"], "at the very time it goes to the next");
+  assert.deepEqual(list({ at: ["18:00", "09:00"], days: "mon-fri" }, "2026-12-25T01:00:00Z", tokyo, 3), ["2026-12-25T09:00", "2026-12-28T00:00", "2026-12-28T09:00"]);
+  assert.deepEqual(list({ at: "00:00", days: "last" }, "2027-01-01T00:00:00Z", "UTC", 3), ["2027-01-31T00:00", "2027-02-28T00:00", "2027-03-31T00:00"]);
+  assert.deepEqual(list({ at: "00:00", days: "31" }, "2027-01-31T00:00:00Z", "UTC", 2), ["2027-02-28T00:00", "2027-03-31T00:00"], "a short month ends earlier");
+  assert.deepEqual(list({ at: "12:00", days: ["2nd tue", "last fri"] }, "2027-01-01T00:00:00Z", "UTC", 3), ["2027-01-12T12:00", "2027-01-29T12:00", "2027-02-09T12:00"]);
+  assert.deepEqual(list({ at: "12:00", days: "04-01" }, "2027-04-01T12:00:00Z", "UTC", 1), ["2028-04-01T12:00"]);
+  assert.deepEqual(list({ at: "12:00", days: "fri-mon" }, "2027-01-01T13:00:00Z", "UTC", 4).map((d) => d.slice(8, 10)), ["02", "03", "04", "08"]);
+  // 2:30 does not exist on 14 March 2027 in New York, and comes twice on 7 November.
+  assert.deepEqual(list({ at: "02:30" }, "2027-03-13T08:00:00Z", "America/New_York", 2).map((d) => d.slice(0, 10)), ["2027-03-14", "2027-03-15"]);
+  assert.equal(list({ at: "01:30" }, "2027-11-06T12:00:00Z", "America/New_York", 2)[1]!.slice(0, 10), "2027-11-08", "once a day, also when an hour repeats");
+  assert.deepEqual(passed({ run: "x", at: "00:00", days: "1" }, new Date("2026-05-01"), new Date("2026-10-15"), "UTC"), { last: new Date("2026-10-01"), before: 5 });
+  assert.deepEqual(passed({ run: "x", every: "1h" }, new Date("2026-05-01T00:00Z"), new Date("2026-05-01T05:30Z"), "UTC"), { last: new Date("2026-05-01T05:00Z"), before: 5 });
+});
+
+const club = (job: Data = {}, more: Data = {}) => ({
+  name: "Club", timezone: "Asia/Tokyo",
+  collections: {
+    members: { fields: { name: { type: "text", required: true }, active: { type: "boolean", default: true } } },
+    fees: { fields: { member: { type: "ref", to: "members", required: true }, month: { type: "text", required: true }, amount: { type: "number", required: true } } },
+  },
+  actions: { charge: { on: "members", input: { month: { type: "text", required: true } }, steps: [{ create: "fees", set: { member: "=target.id", month: "=input.month", amount: 3000 } }] } },
+  jobs: { fees: { at: "09:00", days: "1", run: "charge", where: "active", input: { month: "=month(job.due)" }, ...job } },
+  ...more,
+});
+const months = (t: ReturnType<typeof open>) => (t.do(owner, "find", { collection: "fees", sort: "month", limit: 500 }).records as Data[]).map((f) => f.month);
+/** Runs all rounds that follow at once. */
+const round = (t: ReturnType<typeof open>) => { do t.workspace.tick(); while (t.workspace.busy); };
+
+test("jobs: run at their time, once for each record, and know when they were due", () => {
+  const t = open(club(), "2026-12-23T00:00:00Z");
+  t.do(owner, "create", { collection: "members", records: Array.from({ length: 450 }, (_, i) => ({ name: `m${i}`, active: i !== 7 })) });
+  assert.equal(new Date(t.workspace.nextWake()!).toISOString(), "2027-01-01T00:00:00.000Z", "9 in the morning in Tokyo, and nothing before that");
+  round(t);
+  assert.equal(months(t).length, 0);
+  t.clock.now = new Date("2027-01-01T00:00:02Z");
+  round(t);
+  assert.equal(t.do(owner, "summarize", { collection: "fees", group: ["month"], measures: { n: "count()" } }).rows[0].n, 449, "more than one round holds");
+  round(t);
+  assert.equal(t.do(owner, "summarize", { collection: "fees" }).rows[0].count, 449);
+  assert.equal(t.do(banto, "messages").jobs[0].nextAt, "2027-02-01T00:00:00.000Z");
+  assert.equal(t.do(banto, "catch_up").notes, undefined, "nothing to say when all is well");
+});
+
+test("jobs: what passed while nothing ran is made up for once, each time, or not at all", () => {
+  const after = (missed?: string) => {
+    const t = open(club(missed ? { missed } : {}), "2026-04-23T00:00:00Z");
+    t.do(owner, "create", { collection: "members", data: { name: "a" } });
+    t.clock.now = new Date("2026-10-15T00:00:00Z");
+    round(t);
+    return { t, months: months(t), notes: (t.do(banto, "catch_up").notes ?? []) as Data[] };
+  };
+  const once = after();
+  assert.deepEqual(once.months, ["2026-10"]);
+  assert.match(String(once.notes[0]!.text), /should have run 6 times since 2026-05-01 09:00.*"each"/);
+  assert.equal(once.t.do(banto, "messages").jobs[0].nextAt, "2026-11-01T00:00:00.000Z");
+  const each = after("each");
+  assert.deepEqual(each.months, ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"]);
+  assert.equal(each.notes.length, 0);
+  const late = after("2h");
+  assert.deepEqual([late.months, late.notes.length], [[], 0], "they said it need not");
+  late.t.clock.now = new Date("2026-11-01T01:00:00Z");
+  round(late.t);
+  assert.deepEqual(late.t.workspace.db.all("SELECT count(*) n FROM c_fees")[0]!.n, 1, "an hour late is not too late");
+});
+
+test("jobs: a new schedule counts at once, the same one keeps its time, and one refusal is told once", () => {
+  const t = open(club({ at: undefined, days: undefined, every: "1d" }), "2026-12-23T00:00:00Z");
+  const next = () => t.do(banto, "messages").jobs[0].nextAt;
+  assert.equal(next(), "2026-12-24T00:00:00.000Z");
+  t.advance(HOUR);
+  t.do(owner, "apply", { patch: { jobs: { fees: { where: "active == true" } } } });
+  assert.equal(next(), "2026-12-24T00:00:00.000Z");
+  t.do(owner, "apply", { patch: { jobs: { fees: { every: "2h" } } } });
+  assert.equal(next(), "2026-12-23T03:00:00.000Z");
+  t.do(owner, "apply", { patch: { collections: { fees: { rules: [{ check: "amount < 1000", message: "Too much" }] } } } });
+  t.do(owner, "create", { collection: "members", records: [{ name: "a" }, { name: "b" }] });
+  for (let i = 0; i < 3; i++) (t.advance(2 * HOUR), round(t));
+  const notes = t.do(banto, "catch_up").notes;
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].text, /fees ran at .*Too much/);
+  t.do(owner, "apply", { patch: { collections: { fees: { rules: null } } } });
+  t.advance(2 * HOUR);
+  round(t);
+  assert.equal(t.do(banto, "catch_up").notes, undefined, "the note goes when it works again");
+  assert.equal(next(), "2026-12-23T11:00:00.000Z");
+  refuses("invalid", () => t.do(owner, "apply", { patch: { jobs: { fees: { at: "09:00" } } } }));
+  for (const bad of [{ days: "mon" }, { every: null, at: "9:00" }, { every: null, at: "09:00", days: "tues" }, { every: null, at: "09:00", days: "32" }, { missed: "never" }, { input: {} }, { input: { month: "=job.when" } }])
+    refuses("invalid", () => t.do(owner, "apply", { patch: { jobs: { fees: { ...bad, ...("input" in bad ? { input: { month: null, ...bad.input } } : {}) } } } }));
+});
+
+test("jobs: an action that asks waits for a person, is not asked twice, and a no is respected", () => {
+  const t = open(club({ at: undefined, days: undefined, every: "1h" }));
+  t.do(owner, "apply", { patch: { actions: { charge: { ask: true } } } });
+  const [a, b] = t.do(owner, "create", { collection: "members", records: [{ name: "a" }, { name: "b" }] }).ids;
+  for (let i = 0; i < 3; i++) (t.advance(HOUR), round(t));
+  const asks = t.do(owner, "asks").asks as Data[];
+  assert.equal(asks.length, 2);
+  assert.equal(months(t).length, 0);
+  const of = (id: string) => (t.db.all("SELECT id FROM asks WHERE json_extract(input,'$.id') = ?", id)[0]!.id as string);
+  assert.equal(t.do(owner, "decide", { id: of(a), approve: true }).state, "approved");
+  assert.equal(months(t).length, 1);
+  t.do(owner, "decide", { id: of(b), approve: false });
+  t.do(owner, "update", { collection: "members", id: a, data: { active: false } });
+  t.advance(HOUR);
+  round(t);
+  assert.equal(t.db.all("SELECT 1 FROM asks WHERE state = 'waiting'").length, 0, "nobody is asked again about the same thing");
+  t.do(owner, "update", { collection: "members", id: b, data: { name: "B" } });
+  t.advance(HOUR);
+  round(t);
+  assert.equal(t.db.all("SELECT 1 FROM asks WHERE state = 'waiting'").length, 1, "now it is another thing");
+});
+
+const stock = (when: Data, more: Data = {}) => ({
+  name: "Stock",
+  collections: {
+    products: { fields: { name: { type: "text" }, stock: { type: "number", default: 10, min: 0 }, note: { type: "text" } } },
+    orders: { fields: { product: { type: "ref", to: "products" }, qty: { type: "number" }, by: { type: "text" } } },
+  },
+  actions: {
+    order: { on: "products", input: { qty: { type: "number", required: true } }, steps: [{ create: "orders", set: { product: "=target.id", qty: "=input.qty", by: "=actor.id" } }] },
+    mark: { on: "products", steps: [{ set: { note: "=coalesce(note, '') & 'x'" } }] },
+    copy: { on: "products", steps: [{ create: "products", set: { name: "=target.name" } }] },
+    log: { input: { text: { type: "text" } }, steps: [{ create: "orders", set: { by: "=input.text" } }] },
+    ...((more.actions as Data) ?? {}),
+  },
+  roles: { seller: { can: { products: true } } },
+  when,
+});
+const low = { on: "products.update", if: "before.stock >= 5 and stock < 5", run: "order", input: { qty: "=20 - stock" } };
+
+test("when: runs with the change, is taken back with it, and stops it when it cannot run", () => {
+  const t = open(stock({ low }));
+  const seller = as("seller");
+  const id = t.do(owner, "create", { collection: "products", data: { name: "A" } }).record.id;
+  const set = (stock: number, extra: Data = {}) => t.do(seller, "update", { collection: "products", id, data: { stock }, ...extra });
+  const orders = () => t.do(owner, "find", { collection: "orders" }).records as Data[];
+  assert.equal(set(6).alsoRan, undefined);
+  assert.deepEqual(set(3, { preview: true }).changes[1], { collection: "orders", kind: "create", before: null, after: null }, "a role hears no more of it than it may read");
+  assert.equal(orders().length, 0);
+  const done = set(3);
+  assert.deepEqual(done.alsoRan, ["low"]);
+  assert.deepEqual(orders().map((o) => [o.product, o.qty, o.by]), [[id, 17, "seller"]], "the role itself may not make orders");
+  set(2);
+  assert.equal(orders().length, 1, "only when it falls below");
+  t.do(owner, "undo", { tx: t.db.all("SELECT tx FROM journal ORDER BY seq DESC LIMIT 1")[0]!.tx });
+  t.do(owner, "undo", { tx: done.tx });
+  assert.equal(orders().length, 0);
+  assert.equal(t.do(owner, "get", { collection: "products", id }).record.stock, 6, "and the undo sets nothing off");
+  t.do(owner, "apply", { patch: { collections: { orders: { rules: [{ check: "qty < 5", message: "Too many" }] } } } });
+  refuses("refused", () => set(1), /Too many/);
+  assert.equal(t.do(owner, "get", { collection: "products", id }).record.stock, 6);
+});
+
+test("when: circles end, new records without end are refused, deletions and other records work", () => {
+  const mark = (on: string) => ({ on, run: "mark" });
+  const t = open(stock({ a: mark("products.update"), b: { ...mark("products.update"), if: "contains(note, 'x')" } }));
+  const id = t.do(owner, "create", { collection: "products", data: { name: "A" } }).record.id;
+  const done = t.do(owner, "update", { collection: "products", id, data: { name: "B" } });
+  assert.deepEqual(done.alsoRan, ["a", "b"]);
+  assert.equal(t.do(owner, "get", { collection: "products", id }).record.note, "xx", "each once");
+  t.do(owner, "apply", { patch: { when: { a: { on: "products.create", run: "copy" }, b: null } } });
+  refuses("refused", () => t.do(owner, "create", { collection: "products", data: { name: "C" } }), /without an end/);
+  assert.equal(t.do(owner, "summarize", { collection: "products" }).rows[0].count, 1);
+  t.do(owner, "apply", { patch: { when: { a: { on: "products.delete", run: "log", input: { text: "='gone: ' & name & before.stock" } } } } });
+  t.do(owner, "delete", { collection: "products", id });
+  assert.equal(t.do(owner, "find", { collection: "orders" }).records[0].by, "gone: B10");
+  refuses("invalid", () => t.do(owner, "apply", { patch: { when: { a: { on: "products.delete", run: "mark", input: null } } } }));
+  refuses("invalid", () => t.do(owner, "apply", { patch: { when: { a: { on: "orders.create", run: "mark", input: null } } } }));
+  t.do(owner, "apply", { patch: { when: { a: { on: "orders.create", if: "product != null", run: "mark", id: "=product", input: null } } } });
+  const p = t.do(owner, "create", { collection: "products", data: { name: "D" } }).record.id;
+  t.do(owner, "create", { collection: "orders", data: { product: p } });
+  assert.equal(t.do(owner, "get", { collection: "products", id: p }).record.note, "x");
+});
+
+test("when: a confirmation of the action holds the whole change", () => {
+  const t = open(stock({ low }));
+  t.do(owner, "apply", { patch: { actions: { order: { ask: "input.qty > 15" } } } });
+  const id = t.do(owner, "create", { collection: "products", data: { name: "A" } }).record.id;
+  const { asked } = t.do(banto, "update", { collection: "products", id, data: { stock: 1 } });
+  assert.ok(asked);
+  assert.equal(t.do(owner, "get", { collection: "products", id }).record.stock, 10);
+  t.do(owner, "decide", { id: asked.id, approve: true });
+  assert.equal(t.do(owner, "find", { collection: "orders" }).records[0].qty, 19);
+  assert.equal(t.do(owner, "get", { collection: "products", id }).record.stock, 1);
+});
+
+const pay = {
+  name: "Pay",
+  collections: { bookings: { fields: { code: { type: "text" }, paid: { type: "number", default: 0 }, times: { type: "number", default: 0 } } } },
+  actions: {
+    paid: { on: "bookings", input: { amount: { type: "number", required: true } }, steps: [{ set: { paid: "=input.amount", times: "=times + 1" } }] },
+    hear: { input: { text: { type: "text" } }, steps: [{ create: "bookings", set: { code: "=input.text" } }] },
+  },
+  inbox: {
+    stripe: { verify: "stripe", secret: "$STRIPE_SECRET", if: "type == 'payment.succeeded'", run: "paid", id: "=data.object.metadata.booking", input: { amount: "=data.object.amount / 100" } },
+    line: { verify: "line", secret: "$LINE_SECRET", if: "type == 'message'", run: "hear", input: { text: "=message.text & ' to ' & sent.destination" } },
+    github: { verify: "github", secret: "$GITHUB_SECRET", run: "hear", input: { text: "=commits.0.id" } },
+    slack: { verify: "slack", secret: "$SLACK_SECRET", run: "hear", input: { text: "=event.text" } },
+    standard: { verify: "standard", secret: "$STANDARD_SECRET", run: "hear", input: { text: "=a" } },
+    own: { verify: { header: "X-Token", token: true }, secret: "$OWN_SECRET", once: "n", run: "hear", input: { text: "=n" } },
+  },
+};
+const secrets = { STRIPE_SECRET: "whsec_a", LINE_SECRET: "line", GITHUB_SECRET: "gh", SLACK_SECRET: "sl", STANDARD_SECRET: `whsec_${Buffer.from("standard").toString("base64")}`, OWN_SECRET: "open sesame" };
+
+test("inbox: only what is genuine comes in, once, and what cannot be dealt with is kept and tried again", async () => {
+  const t = open(pay);
+  const post = async (name: string, body: string, headers: Record<string, string>) => {
+    const answer = await handle(new Request(`http://localhost/inbox/${name}`, { method: "POST", body, headers: { "Content-Type": "application/json", ...headers } }), { workspace: t.workspace, blobs: null, secrets });
+    return { status: answer.status, body: (await answer.json()) as Data };
+  };
+  const mac = (key: string | Buffer, text: string, form: "hex" | "base64" = "hex") => createHmac("sha256", key).update(text).digest(form);
+  const seconds = () => Math.floor(t.clock.now.getTime() / 1000);
+  const stripe = (body: string, at = seconds(), key = "whsec_a") => post("stripe", body, { "Stripe-Signature": `t=${at},v1=${"0".repeat(64)},v1=${mac(key, `${at}.${body}`)},v0=1,secret=whsec_*` });
+  const booking = (id: string) => t.do(owner, "get", { collection: "bookings", id }).record;
+  const id = t.do(owner, "create", { collection: "bookings", data: { code: "a" } }).record.id;
+  const event = (n: string, booking: string, type = "payment.succeeded") => JSON.stringify({ id: n, type, data: { object: { amount: 120000, metadata: { booking } } } });
+
+  assert.equal((await stripe(event("e0", id), seconds(), "wrong")).status, 401);
+  assert.equal((await stripe(event("e0", id), seconds() - 600)).status, 401, "an old one may have been listened to");
+  assert.equal((await post("stripe", event("e0", id), {})).status, 401);
+  assert.equal((await post("nothing", "{}", {})).status, 404);
+  assert.deepEqual((await stripe(event("e0", id, "other"))).body, { received: 1, ignored: 1 });
+  assert.deepEqual((await stripe(event("e1", id))).body, { received: 1, done: 1 });
+  assert.deepEqual((await stripe(event("e1", id))).body, { received: 1, again: 1 });
+  assert.deepEqual([booking(id).paid, booking(id).times], [1200, 1]);
+  assert.equal(t.db.all("SELECT body FROM inbox")[0]!.body, null, "what was sent is not kept once it is dealt with");
+  assert.equal(t.do(banto, "journal", { id }).entries[0].reason, "Inbox stripe");
+
+  // The notice overtakes the booking.
+  assert.deepEqual((await stripe(event("e2", "book_later"))).body, { received: 1, waiting: 1 });
+  assert.match(t.do(banto, "messages").received[0].error, /book_later/);
+  t.db.all("INSERT INTO c_bookings SELECT 'book_later', 1, created_at, created_by, updated_at, updated_by, NULL, '{\"times\":0}' FROM c_bookings LIMIT 1");
+  t.advance(61_000);
+  round(t);
+  assert.equal(booking("book_later").times, 1);
+  await stripe(event("e3", "never"));
+  for (let i = 0; i < 6; i++) (t.advance(7 * HOUR), round(t));
+  const failed = t.do(banto, "messages").received.find((r: Data) => r.id === "stripe:e3");
+  assert.equal(failed.state, "failed");
+  assert.match(t.do(banto, "catch_up").notes[0].text, /stripe:e3/);
+  assert.equal(t.do(banto, "retry", { id: "stripe:e3" }).state, "waiting");
+  refuses("not_found", () => t.do(banto, "retry", { id: "stripe:e1" }));
+
+  const line = JSON.stringify({ destination: "U1", events: [{ type: "message", webhookEventId: "w1", message: { text: "やあ" } }, { type: "follow", webhookEventId: "w2" }] });
+  const signed = { "x-line-signature": mac("line", line, "base64") };
+  assert.deepEqual((await post("line", line, signed)).body, { received: 2, done: 1, ignored: 1 });
+  assert.deepEqual((await post("line", line, signed)).body, { received: 2, again: 1, ignored: 1 });
+  const empty = '{"destination":"U1","events":[]}';
+  assert.equal((await post("line", empty, { "x-line-signature": mac("line", empty, "base64") })).status, 200, "the check of the console");
+  const push = JSON.stringify({ commits: [{ id: "c1" }] });
+  assert.equal((await post("github", push, { "X-Hub-Signature-256": `sha256=${mac("gh", push)}`, "X-GitHub-Delivery": "d1" })).body.done, 1);
+  const slack = (body: string) => post("slack", body, { "X-Slack-Request-Timestamp": String(seconds()), "X-Slack-Signature": `v0=${mac("sl", `v0:${seconds()}:${body}`)}` });
+  assert.deepEqual((await slack('{"type":"url_verification","challenge":"abc"}')).body, { challenge: "abc" });
+  assert.equal((await slack('{"event_id":"E1","event":{"text":"hi"}}')).body.done, 1);
+  assert.equal((await post("standard", '{"a":"s"}', { "webhook-id": "m1", "webhook-timestamp": String(seconds()), "webhook-signature": `v1,AAAA v1,${mac(Buffer.from("standard"), `m1.${seconds()}.{"a":"s"}`, "base64")}` })).body.done, 1);
+  assert.equal((await post("own", "n=form", { "Content-Type": "application/x-www-form-urlencoded", "X-Token": "open sesame" })).body.done, 1);
+  assert.equal((await post("own", "n=form", { "X-Token": "open" })).status, 401);
+  assert.deepEqual(t.do(owner, "find", { collection: "bookings", where: "createdBy == 'system'", sort: "id" }).records.map((r: Data) => r.code).sort(), ["c1", "form", "hi", "s", "やあ to U1"].sort());
+});
+
+test("inbox: opening one takes a person, and mistakes in it are found before it is used", () => {
+  const { inbox, ...rest } = pay;
+  const t = open(rest);
+  inUse(t.workspace);
+  t.workspace.hasSecret = () => false;
+  const set = (inbox: Data) => t.do(banto, "apply", { patch: { inbox: { x: inbox } } });
+  const { asked } = set(inbox.stripe);
+  assert.ok(asked);
+  t.do(owner, "decide", { id: asked.id, approve: true });
+  assert.match(t.do(banto, "messages").inbox[0].missing, /STRIPE_SECRET/);
+  assert.ok(!t.do(banto, "apply", { patch: { inbox: { x: null } } }).asked, "closing it does not");
+  for (const bad of [
+    { secret: "whsec_abc" }, { secret: "$BANTO_SETUP" }, { verify: "strip" }, { id: undefined }, { run: "none" }, { input: {} }, { if: "type = 1" },
+    { verify: { header: "X-S", signed: "{timestamp}" } }, { verify: { header: "X-S", timestamp: "X-T" } }, { verify: { header: "X S" } },
+  ]) refuses("invalid", () => set({ ...inbox.stripe, ...bad }));
+});

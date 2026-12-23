@@ -225,7 +225,7 @@ export const STANDARD: Op[] = [
     clear: flag("true empties the field where a cell is empty. Otherwise an empty cell changes nothing"),
     dates: text("How 1/2/2026 is meant: mdy or dmy. Dates that begin with the year need nothing"),
     decimal: text('"," when 1.200,50 means one thousand two hundred and a half'),
-    hooks: flag("true sends the messages of hooks for every record. Otherwise an import sends none"),
+    hooks: flag("true sends the messages of hooks and runs what when sets off, for every record. Otherwise an import does neither"),
     ...FORMAT,
   }, ["file", "collection"], imports, (workspace, actor, input, options) => finished(workspace, actor, workspace.importCsv(actor, input, options), PATIENCE), { args: ["file", "collection"] }),
 
@@ -308,8 +308,11 @@ export const STANDARD: Op[] = [
   op("members", "See the members", "Returns the people and AIs, their roles, and when their keys expire. Never the keys themselves.", "read", {}, [], keeper,
     (workspace, actor) => workspace.members(actor)),
 
-  op("messages", "See outgoing messages", "Returns messages waiting to be sent, and those that failed.", "read", {}, [], keeper,
+  op("messages", "See jobs and messages", "Returns when each job runs next and what went wrong with it, the messages waiting to be sent or that failed, and what other services sent in.", "read", {}, [], keeper,
     (workspace, actor) => workspace.messages(actor)),
+
+  op("retry", "Try again", "Tries at once what failed: a message to another service, or a notice from one.", "write", { id: text("id from messages") }, ["id"], keeper,
+    (workspace, actor, input, options) => (options.preview ? { preview: true } : workspace.retry(actor, String(input.id))), { args: ["id"] }),
 
   op("hook_secret", "Secret of a hook", "Returns the secret with which the receiver of a hook checks Banto-Signature.", "read", { hook: text("Name of the hook") }, ["hook"], owner,
     (workspace, _, input) => {
@@ -460,6 +463,8 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
   if (!found) {
     if (actor.kind === "public") return fail("unauthorized", "This operation needs a key", "Add Authorization: Bearer <key>.");
     // The operations of Banto are no secret. What the workspace adds is.
+    if (STANDARD.some((o) => o.name === name) && keeper(workspace, actor) && !Object.keys(workspace.blueprint.collections).length)
+      return fail("refused", `${name} needs a collection, and there is none yet`, "Make one with apply first. The guide start shows how.");
     if (STANDARD.some((o) => o.name === name)) return fail("forbidden", `Your role cannot use ${name} here`, `You can use: ${all.map((o) => o.name).join(", ")}`);
     return fail("not_found", `There is no operation "${name}"`, `You can use: ${all.map((o) => o.name).join(", ")}`);
   }

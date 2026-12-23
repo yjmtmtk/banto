@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import iconv from "iconv-lite";
@@ -87,6 +88,42 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     const { tables } = (await post("dump", {}, keys.owner)).body;
     assert.ok(tables.includes("c_bookings"));
     assert.equal((await mf.dispatchFetch(`${url}/ask/${asked}`)).status, 200);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("what runs by itself runs on workerd too", async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup", GITHUB_SECRET: "gh" },
+  }));
+  try {
+    const url = "http://workspace.example";
+    const post = async (op: string, body: unknown, key: string) =>
+      (await (await mf.dispatchFetch(`${url}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body) })).json()) as any;
+    const keys = await post("open", {}, "0123456789abcdef-setup");
+    await post("apply", { blueprint: {
+      name: "a", timezone: "Asia/Tokyo",
+      collections: { news: { fields: { text: { type: "text" }, seen: { type: "number", default: 0 } } } },
+      actions: { hear: { input: { text: { type: "text" } }, steps: [{ create: "news", set: { text: "=input.text" } }] }, count: { on: "news", steps: [{ set: { seen: "=seen + 1" } }] } },
+      jobs: { nightly: { at: "03:00", days: ["last", "2nd tue"], run: "count", where: "seen > 0 and createdAt < job.due" } },
+      when: { first: { on: "news.create", if: "before.text == null and text != null", run: "count" } },
+      inbox: { push: { verify: "github", secret: "$GITHUB_SECRET", if: "len(commits.0.id) > 1", run: "hear", input: { text: "=commits.0.id & sent.ref" } } },
+    } }, keys.owner);
+    const body = JSON.stringify({ ref: "/main", commits: [{ id: "abc" }] });
+    const send = async (key: string) => {
+      const answer = await mf.dispatchFetch(`${url}/inbox/push`, { method: "POST", headers: { "X-Hub-Signature-256": `sha256=${createHmac("sha256", key).update(body).digest("hex")}`, "X-GitHub-Delivery": "1" }, body });
+      return [answer.status, await answer.json()];
+    };
+    assert.equal((await send("no"))[0], 401);
+    assert.deepEqual(await send("gh"), [200, { received: 1, done: 1 }]);
+    assert.deepEqual(await send("gh"), [200, { received: 1, again: 1 }]);
+    const [news] = (await post("find", { collection: "news" }, keys.banto)).records;
+    assert.deepEqual([news.text, news.seen], ["abc/main", 1]);
+    const { jobs, inbox } = await post("messages", {}, keys.banto);
+    assert.match(jobs[0].nextAt, /T18:00:00.000Z$/);
+    assert.deepEqual(inbox, [{ name: "push", url: `${url}/inbox/push` }]);
   } finally {
     await mf.dispose();
   }

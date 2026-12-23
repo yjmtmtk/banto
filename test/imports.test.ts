@@ -319,6 +319,8 @@ test("older records come with their locked states, when a person agrees", async 
   const s = setup({ collections: { orders: { fields: { no: { type: "text", unique: true }, state: { type: "select", options: ["new", "paid"], default: "new", locked: true } } } }, roles: { staff: { can: { orders: true } } } });
   const text = "no,state\n1,paid\n2,new\n";
   const input = { collection: "orders", columns: { no: "no", state: "state" } };
+  const left = await s.go(banto, "import_csv", { collection: "orders", file: s.file(text), preview: true });
+  assert.deepEqual([left.ignoredColumns, left.lockedColumns], [["state"], { state: "state" }], "says why a column that fits was left out");
   // While the workspace is being set up, nobody has to answer.
   assert.equal((await s.go(banto, "import_csv", { ...input, file: s.file(text), preview: true })).needsApproval, undefined);
   s.do(owner, "create", { collection: "orders", data: { no: "0" } });

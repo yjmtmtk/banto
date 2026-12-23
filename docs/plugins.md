@@ -62,4 +62,4 @@ The core enforces these. It does not trust the plugin to.
 
 This protects the workspace from settings, and from HTML an AI wrote. The code itself runs in the same place as the workspace, so install only what you trust.
 
-For now a plugin has settings and HTTP. Receiving calls from outside to run actions, or adding tools for AIs, will come when needed. Sending messages out is `hooks` in the core.
+For now a plugin has settings and HTTP. Adding tools for AIs will come when needed. Sending messages out is `hooks` in the core, and receiving them is `inbox`.

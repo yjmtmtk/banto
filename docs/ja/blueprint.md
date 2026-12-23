@@ -10,7 +10,8 @@
   "name": "体験予約の店",
   "description": "体験の開催回と予約",
   "timezone": "Asia/Tokyo",
-  "collections": {}, "actions": {}, "roles": {}, "hooks": {}, "jobs": {}, "plugins": {}
+  "collections": {}, "actions": {}, "roles": {}, "hooks": {},
+  "jobs": {}, "when": {}, "inbox": {}, "plugins": {}
 }
 ```
 
@@ -178,13 +179,62 @@
 項目名を使えるのは、`on` がすべて同じコレクションの出来事のとき。失敗したら、間隔を空けて 8 回まで送り直す。
 `ask.create` では `ask.id` `ask.title` `ask.reason` `ask.url` を使える。`ask.url` は、確認のページのリンク。
 
-## jobs: 定期実行
+## ひとりでに動くもの
+
+誰かが頼まなくても操作を動かすきっかけは 3 つある。時刻（`jobs`）、変更（`when`）、ほかのサービスからの知らせ（`inbox`）。どれも `run` に操作を 1 つ書き、`input` で値を渡せる。`=` で始まる文字は式になる。
+何をするか、条件、`ask` は、操作の側に 1 か所だけ書く。`ask` はここでも効き、人が「はい」と言うまで何も起きない。ひとりでに動く分だけ通したいなら、条件に書く: `"ask": "actor.role != 'system' and total > 10000"`。
+
+### jobs: 決まった時刻に
 
 ```json
-"expire": { "every": "1h", "run": "cancel_booking", "where": "state == 'requested' and createdAt < now('-2d')" }
+"expire":  { "every": "1h", "run": "cancel_booking", "where": "state == 'requested' and createdAt < now('-2d')" },
+"remind":  { "at": "09:00", "days": "mon-fri", "run": "send_reminder", "where": "date(startsAt) == today()", "missed": "2h" },
+"fees":    { "at": "09:00", "days": "1", "run": "charge", "where": "active", "input": { "month": "=month(job.due)" }, "missed": "each" },
+"closing": { "at": "23:30", "days": "last", "run": "close_month" }
 ```
 
-条件に合う行に、1 件ずつ操作を行う。間隔は `15m` `1h` `1d` のように書く。
+- `every`（`15m` `1h` `1d`。1 分以上）か、`at`（時刻を 1 つ、またはいくつか並べる。ワークスペースの時間帯）の、どちらか。
+- `days` は `at` と一緒に使う。`mon-fri`、`sat`、`25`（毎月 25 日。`31` は、短い月ではその末日）、`last`（月末）、`2nd tue`（第 2 火曜）、`last fri`（最後の金曜）、`04-01`（年に 1 度）。並べてもよい。書かなければ毎日。
+- `where` があると、合う記録のすべてに、1 件ずつ別々に操作を行う。1 件が断られても、残りは進む。`on` のない操作は 1 回だけ動き、`where` は書かない。
+- `job.due` は、動くはずだった時刻。遅れて動いたときも変わらない。月会費のように期間に属するものには、`today()` ではなくこれを使う。
+- `missed` は、パソコンが切れていたなどで Banto が動いていなかった間の分をどうするか。`"once"`（書かないときもこれ）は、まとめて 1 回だけ動き、何回分だったかを伝言に残す。`"each"` は、古い順に 1 回分ずつすべて動く。月会費のように 1 回ずつに意味があるものに使う。`"2h"` のような長さは、それより遅れたら動かない。お知らせなどに使う。
+- 毎分時計を見に行くことはない。次の時刻を知っていて、それまで眠っている。手元のパソコンでは、AI が `banto mcp` でつながっているか、`banto serve` が動いている間だけ動く。
+
+### when: 記録が変わったとき
+
+```json
+"reorder": { "on": "products.update", "if": "before.stock >= 5 and stock < 5", "run": "order_more", "input": { "qty": "=20 - stock" } },
+"welcome": { "on": "bookings.create", "run": "count_visit", "id": "=customer" }
+```
+
+- `on` は、1 つのコレクションの `create` `update` `delete`。並べてもよい。`before` に変わる前の値が入っているので、`before.stock >= 5 and stock < 5` は、下回った瞬間だけ成り立ち、その後の変更では成り立たない。
+- 元の変更と一体になっている。両方とも保存されるか、どちらも保存されないか。`undo` は両方を戻し、`preview` は両方を見せる。操作が断られたり人を待ったりすれば、元の変更もそうなる。
+- 操作は、変わった記録に対して動く。別の記録なら `id` で指す。`delete` の後は、`id` か、`on` のない操作が要る。
+- 誰が変えたか、その人に何ができるかに関係なく動く。手で書いても、操作でも、定期の仕事でも同じ。動かないのは、取り消しと取り込みだけ（取り込みは `hooks: true` なら動く）。
+- 1 つの記録には、1 回の変更で 1 度だけ動く。互いに動かし合う 2 つも、そこで終わる。
+
+### inbox: ほかのサービスから知らせが来たとき
+
+```json
+"stripe": {
+  "verify": "stripe", "secret": "$STRIPE_SECRET",
+  "if": "type == 'checkout.session.completed'",
+  "run": "mark_paid", "id": "=data.object.metadata.booking", "input": { "amount": "=data.object.amount_total" }
+},
+"line": { "verify": "line", "secret": "$LINE_SECRET", "if": "type == 'message'", "run": "receive_message", "input": { "from": "=source.userId", "text": "=message.text" } }
+```
+
+相手のサービスは `https://<ワークスペース>/inbox/<名前>` へ送る。相手の署名があるものだけを受け入れ、ほかは 401 を返して何も残さない。
+
+- `verify` は `stripe` `line` `github` `slack` `standard`（多くのサービスが従う [standardwebhooks.com](https://www.standardwebhooks.com)）`svix` `banto`（ほかの Banto の hooks）。それ以外は形を書く: `{ "header": "X-Signature", "algorithm": "sha256", "encoding": "hex", "prefix": "sha256=", "timestamp": "X-Time", "signed": "{timestamp}.{body}", "id": "X-Id" }`。`header` のほかは省ける。署名できない相手なら、`{ "header": "Authorization", "token": true }` で、ヘッダーと秘密の値を比べる。
+- `secret` は環境変数の名前で、値そのものは書かない。Cloudflare では `npx wrangler secret put STRIPE_SECRET`、手元では `banto serve` の環境に設定する。会話に秘密を残さないため、本人が行う。
+- 式では、届いた中身の名前を使う。`data.object.id`、並びの最初なら `items.0.price`。この名前は前もって確かめられず、無いものは空になる。先に、相手のサービスの説明書で実際の知らせの形を見る。
+- `each` は、並びの 1 つずつに操作を動かす。その中の名前は前置きなしで使え、全体は `sent.` で見える。LINE の `events` は決まっているので、書かなくてよい。
+- 同じ知らせが 2 度来ても、動くのは 1 度。相手が付けた番号、`once`（`"once": "order.id"` など）、どちらもなければ中身で見分ける。
+- 知らせは、操作を動かす前に保存する。操作が断られたら、1 分後、10 分後、1 時間後、6 時間後にやり直す。それでもだめなら伝言に残るので、原因を直してから `retry` で動かす。中身は、片付いたらすぐに消す。
+- 足すときと変えるときは、人に確かめる。
+
+`messages` で、それぞれの仕事が次に動く時刻、うまくいかなかったこと、届いた知らせが見える。
 
 **公開中のものの下書き**に、別のコレクションや状態は要らない。`prepare` は、いまのものを使ったまま、どの記録の次の版も預かる。`preview_link` で見せ、`release` で切り替える（日時も決められる）。`draft` のような状態は、まだ誰にも見せていない記録のために使う。
 
@@ -207,7 +257,7 @@
 3. `apply` する。項目、決まり、操作を足すのも変えるのも、そのまま通る。人に確かめるのは、次のものを含むときだけ。
    - 役割にできることを増やす変更と、`public` を開くこと。`public` 以外の新しい役割を足すだけなら、そのまま通る
    - `agentLimit` `session` `sessionMax` を緩める、ファイルを残す期間（`keepFiles`）を短くする、`faceId` を外す
-   - `hooks` を足す、変える
+   - `hooks` と `inbox` を足す、変える
    - 部品が「確かめる」としている変更
    - `ask` の付いた操作の変更と、その操作だけが書く `locked` の項目に触れる変更（すり抜けを防ぐため）。`ask` を足すだけ、きつくするだけ（`> 5000` を `> 3000` に、`元の条件 or 新しい条件` に）なら、そのまま通る
 

@@ -59,6 +59,7 @@ export class BantoShop extends DurableObject<Env> {
     const found = places(env.FILES ? bucket(env.FILES, sized) : null, env as unknown as Record<string, unknown>, sized);
     this.places = found;
     this.workspace.useStores(found);
+    this.workspace.hasSecret = (name) => !!(env as unknown as Record<string, unknown>)[name];
     this.workspace.wake = () => void ctx.waitUntil(this.wake());
     // The settings may just have been corrected, so do not wait to try them again.
     if (this.workspace.unproven) this.workspace.restFiles(null);
@@ -69,6 +70,7 @@ export class BantoShop extends DurableObject<Env> {
       workspace: this.workspace,
       ...this.places,
       pages: this.pages,
+      secrets: this.env as unknown as Record<string, string>,
       origin: request.headers.get("CF-Connecting-IP") ?? "",
       ...(this.env.BANTO_SETUP ? { setup: this.env.BANTO_SETUP } : {}),
       ...(this.env.BANTO_RECOVER ? { recover: this.env.BANTO_RECOVER } : {}),

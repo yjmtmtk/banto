@@ -30,7 +30,7 @@ For: a spreadsheet, a CSV file, another system, or a pile of paper.
 
 - One import counts as one write for every 500 rows, against the limit of the role or the 1,000 an hour of an AI.
 - When a row needs a person, one request covers the whole file.
-- Hooks stay silent, so that nobody gets 10,000 messages. `hooks: true` sends them.
+- Hooks stay silent, so that nobody gets 10,000 messages, and `when` sets nothing off. `hooks: true` does both.
 - After others changed some of the records, `undo` refuses. `leaveChanged: true` takes back the rest.
 - A file can have 500,000 rows and 200 MB. The uploaded file goes away by itself after 7 days.
 

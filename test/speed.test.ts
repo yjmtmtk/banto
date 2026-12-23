@@ -90,7 +90,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
     ["purge", 14, () => s.do(owner, "purge", { collection: "bookings", id })],
-    ["the regular round", 14, () => s.workspace.tick()],
+    ["the regular round", 16, () => s.workspace.tick()],
     ["the next wake", 7, () => s.workspace.nextWake()],
   ];
   for (const [what, most, run] of limits) {

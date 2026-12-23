@@ -359,6 +359,8 @@ test("blueprint: what can be undone goes through; removing a stop, or sending da
     { actions: { wipe: { on: "bookings", steps: [{ delete: true }] } } },
     { roles: { helper: { can: { sessions: "read" } } } },
     { actions: { wipe: { ask: true } } },
+    // The confirmation of the action holds a job too.
+    { jobs: { nightly: { every: "1d", run: "wipe", where: "seats > 0" } } },
   ];
   for (const patch of free) assert.ok(t.do(banto, "apply", { patch }).revision, JSON.stringify(patch));
   const rev = t.workspace.rev;
@@ -367,10 +369,10 @@ test("blueprint: what can be undone goes through; removing a stop, or sending da
     { hooks: { leak: { on: "bookings.create", url: "https://example.com" } } },
     { actions: { cancel_booking: { ask: null } } },
     { actions: { cancel_booking: { require: [] } } },
-    { actions: { wipe: null } },
+    { actions: { wipe: null }, jobs: null },
     { collections: { bookings: { fields: { refund: { locked: false } } } } },
     { actions: { force: { on: "bookings", steps: [{ set: { refund: 99999 } }] } } },
-    { jobs: { nightly: { every: "1d", run: "wipe", where: "seats > 0" } } },
+    { inbox: { pay: { verify: "stripe", secret: "$PAY", run: "wipe", id: "=id" } } },
   ];
   for (const patch of risky) {
     assert.equal(t.do(banto, "plan", { patch }).needsApproval, true, JSON.stringify(patch));
@@ -636,7 +638,10 @@ test("confirmations on a collection: hold whichever action writes, and jobs or b
   assert.ok(t.do(banto, "delete", { collection: "sessions", id: b }).asked);
   t.do(banto, "apply", { patch: { actions: { wipe: { on: "sessions", steps: [{ delete: true }] } } } });
   assert.ok(t.do(banto, "wipe", { id: b }).asked, "deleting through a new action stops too");
-  assert.ok(t.do(banto, "apply", { patch: { jobs: { wipe: { every: "1h", run: "wipe", where: "true" } } } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: { jobs: { wipe: { every: "1h", run: "wipe", where: "true" } } } }).revision);
+  t.advance(3_600_000);
+  t.workspace.tick();
+  assert.equal(t.do(owner, "find", { collection: "sessions" }).records.length, 2, "a job stops at it too");
   assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { min: null } } } } } }).asked);
   assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { label: "料金" } } } } } }).asked, "what the person reads before saying yes");
   assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { description: "税込" } } } } } }).revision, "a description does not ask");

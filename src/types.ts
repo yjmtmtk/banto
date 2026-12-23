@@ -126,10 +126,53 @@ export interface Hook {
   url: string;
   body?: Json;
 }
-export interface Job {
-  every: string;
+/** What runs by itself runs one action. */
+export interface Trigger {
   run: string;
+  /** The input of the action. A text that begins with = is an expression. */
+  input?: Data;
+}
+/** At times. Either every (an interval) or at (times of day, in the time zone of the workspace). */
+export interface Job extends Trigger {
+  every?: string;
+  at?: string | string[];
+  days?: string | string[];
   where?: string;
+  /** Times that passed while Banto was not running: once for all of them, each of them, or not when later than this, such as 2h. */
+  missed?: string;
+}
+/** When a record changes. Part of the same change: both happen, or neither. */
+export interface When extends Trigger {
+  on: string | string[];
+  if?: string;
+  /** The record the action runs on, when it is not the one that changed. */
+  id?: string;
+}
+/** When another service sends something to /inbox/<name>. */
+export interface Inbox extends Trigger {
+  /** Whose way of signing, or a description of it. */
+  verify: string | Signature;
+  secret: string;
+  if?: string;
+  /** A list in what was sent. The action then runs for each of its items. */
+  each?: string;
+  /** What two copies of one notice have in common. Known by itself for the services in verify. */
+  once?: string;
+  id?: string;
+}
+/** How a service proves that a notice comes from it. */
+export interface Signature {
+  header: string;
+  algorithm?: "sha256" | "sha1" | "sha512";
+  encoding?: "hex" | "base64";
+  prefix?: string;
+  /** What is signed, such as {timestamp}.{body}. The body alone unless set. */
+  signed?: string;
+  timestamp?: string;
+  /** The header with the id of the notice. */
+  id?: string;
+  /** The header holds the secret itself. For services that cannot sign. */
+  token?: boolean;
 }
 /** One JSON for the whole workspace: the shape of the data, the rules, the actions, and who may do what. */
 export interface Blueprint {
@@ -149,6 +192,8 @@ export interface Blueprint {
   roles?: Record<string, Role>;
   hooks?: Record<string, Hook>;
   jobs?: Record<string, Job>;
+  when?: Record<string, When>;
+  inbox?: Record<string, Inbox>;
   /** Plugins in use, with their settings. */
   plugins?: Record<string, Data>;
 }
