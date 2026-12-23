@@ -59,8 +59,10 @@ const WHERE = "A condition, such as state == 'open' and total >= 1000";
 
 const keeper = (workspace: Workspace, actor: Actor) => ["owner", "banto"].includes(actor.role);
 const checkers = (workspace: Workspace) => active(workspace.plugins, workspace.blueprint).filter(({ plugin }) => plugin.inspect);
-/** What the owner and banto can also look at as another member would, to check what a role shows. */
-const AS_OTHERS = new Set(["describe", "find", "get", "summarize", "free_time", "history", "journal"]);
+/** What the owner and banto can also do as another member would, to check a role: look, and try what writes. */
+const AS_OTHERS = new Set(["describe", "find", "get", "summarize", "free_time", "history", "journal", "create", "update", "delete", "restore"]);
+const LOOK_AS = { as: text("For the owner and banto, to check a role: answers as this member would see it, or as a visitor with public") };
+const TRY_AS = { as: text("For the owner and banto, to check a role: only tries it, as this member, or as a visitor with public. Never saves") };
 
 const owner = (_: Workspace, actor: Actor) => actor.role === "owner" && actor.kind === "person";
 const verb = (...verbs: ("read" | "create" | "update" | "delete")[]) => (workspace: Workspace, actor: Actor) =>
@@ -74,7 +76,7 @@ function op(
 ): Op {
   return {
     name, title, description, effect, required, open, run,
-    input: effect !== "read" ? { ...input, ...WRITE } : AS_OTHERS.has(name) ? { ...input, as: text("For the owner and banto, to check a role: answers as this member would see it, or as a visitor with public") } : input,
+    input: { ...input, ...(effect !== "read" ? WRITE : {}), ...(!AS_OTHERS.has(name) ? {} : effect !== "read" ? TRY_AS : LOOK_AS) },
     args: required, mcp: true, ...more,
   };
 }
@@ -367,6 +369,7 @@ function custom(workspace: Workspace, actor: Actor): Op[] {
         ...(action.on ? { id: text(`id of the record in ${action.on}`), version } : {}),
         ...Object.fromEntries(Object.entries(fields).map(([n, f]) => [n, jsonSchema(f)])),
         ...WRITE,
+        ...(keeper(workspace, actor) && !Object.hasOwn(fields, "as") ? TRY_AS : {}),
       },
       required: [...(action.on ? ["id"] : []), ...Object.entries(fields).filter(([, f]) => f.required && f.default === undefined).map(([n]) => n)],
       open: () => true,
@@ -475,11 +478,11 @@ function assertInput(found: Op, input: Data) {
 /** What shows records or adds them up. */
 const FIGURES = new Set(["find", "get", "summarize"]);
 
-/** Every entrance comes through here. Checks that the caller sees the operation and the shape of the input, then hands it to the workspace. */
-export function call(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp = false): unknown {
-  if (actor.kind !== "public") return carryOut(workspace, actor, name, input, viaMcp);
+/** Every entrance comes through here. triedBy is whoever tries this in the place of actor. Checks that the caller sees the operation and the shape of the input, then hands it to the workspace. */
+export function call(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp = false, triedBy?: Actor): unknown {
+  if (actor.kind !== "public") return carryOut(workspace, actor, name, input, viaMcp, triedBy);
   try {
-    return carryOut(workspace, actor, name, input, viaMcp);
+    return carryOut(workspace, actor, name, input, viaMcp, triedBy);
   } catch (e) {
     // A visitor hears the message somebody wrote for them, not the condition behind it, which names fields nobody showed them.
     if (e instanceof BantoError && ["refused", "conflict", "forbidden"].includes(e.code)) throw new BantoError(e.code, e.message, undefined, undefined, e.say);
@@ -487,7 +490,7 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
   }
 }
 
-function carryOut(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp: boolean): unknown {
+function carryOut(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp: boolean, triedBy?: Actor): unknown {
   const all = available(workspace, actor).filter((o) => o.mcp || !viaMcp);
   const found = all.find((o) => o.name === name);
   if (!found) {
@@ -501,13 +504,15 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, input: unkno
   if (!TYPES.object!(input)) return fail("invalid", "The input must be an object");
   if (deeper(input, DEEP)) return fail("invalid", `The input is nested more than ${DEEP} levels deep`);
   assertInput(found, input as Data);
-  if ((input as Data).as !== undefined && AS_OTHERS.has(name)) {
+  if ((input as Data).as !== undefined && (AS_OTHERS.has(name) || found.input.as === TRY_AS.as)) {
     // Only for those who can read everything anyway, so nobody sees more than before.
     const { as, ...own } = input as Data;
     if (!keeper(workspace, actor)) return fail("forbidden", "Only the owner and banto can look as someone else");
     const other = as === "public" ? PUBLIC : workspace.member(String(as)) ?? fail("not_found", `There is no member "${String(as)}"`, "members lists them; one that is disabled can see nothing. For visitors, use public.");
     if (!available(workspace, other).some((o) => o.name === name)) return fail("forbidden", `${as === "public" ? "Visitors" : String(as)} cannot use ${name}`, "What they may use is in describe with the same as.");
-    return { ...(call(workspace, other, name, own) as Data), seenAs: { id: other.id, role: other.role } };
+    const seenAs = { id: other.id, role: other.role };
+    if (found.effect === "read") return { ...(call(workspace, other, name, own) as Data), seenAs };
+    return { ...(call(workspace, other, name, { ...own, preview: true }, viaMcp, actor) as Data), seenAs, message: "Only tried. Nothing was saved." };
   }
   const { reason, requestId, preview, ...rest } = input as Data;
   if (found.effect === "read") {
@@ -521,5 +526,6 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, input: unkno
     ...(reason ? { reason: (reason as string).replace(/\s+/g, " ").trim() } : {}),
     ...(requestId ? { requestId: requestId as string } : {}),
     ...(preview ? { preview: true } : {}),
+    ...(triedBy ? { triedBy } : {}),
   });
 }

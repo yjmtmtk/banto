@@ -134,6 +134,8 @@ export interface WriteOptions {
   reason?: string;
   requestId?: string;
   preview?: boolean;
+  /** Whoever tries this in the place of the actor. It counts as theirs. */
+  triedBy?: Actor;
 }
 export type Record_ = { id: string } & Data;
 /** One write that waits in a prepared set. */
@@ -892,7 +894,7 @@ export class Workspace {
    * Every write enters here. What happens in fn is committed, rolled back after a preview, or turned into a request.
    */
   write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Reply, approver: string | null = null): Data {
-    this.countWrite(actor, op);
+    this.countWrite(options.triedBy ?? actor, op);
     const key = options.requestId;
     const hash = key ? sha256(canonical([op, input])) : "";
     if (key && !options.preview) {

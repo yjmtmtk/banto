@@ -339,3 +339,49 @@ test("a formula that shows visitors what they may not read asks a person", () =>
   s.do(owner, "update", { collection: "c", id, data: { name: "y" } });
   assert.deepEqual(s.do(owner, "restore", { collection: "c", id, version: 1, preview: true }).kept, ["phone"]);
 });
+
+test("trying as someone else says what they would hear, saves nothing and counts as one's own", () => {
+  const s = open({ name: "a", collections: {
+    bosses: { fields: { name: { type: "text" } } },
+    claims: { fields: { n: { type: "number", required: true }, by: { type: "member", default: "=actor.id", locked: true }, boss: { type: "ref", to: "bosses" }, cost: { type: "number", default: 7 } }, rules: [{ check: "n < 1000", message: "Too much" }] },
+  }, actions: {
+    pay: { on: "claims", label: "Pay", require: [{ check: "n > 10", message: "Too little to pay" }], steps: [{ set: { cost: 9 } }] },
+    send: { input: { n: { type: "number" }, as: { type: "text" } }, steps: [{ create: "claims", set: { n: "=input.n" } }] },
+    ring: { input: { n: { type: "number" } }, ask: "input.n > 100", steps: [{ create: "claims", set: { n: "=input.n" } }] },
+  }, roles: {
+    staff: { can: { claims: { read: { fields: ["n", "by"], where: "by == actor.id" }, create: true, update: { fields: ["n"], where: "by == actor.id" } } }, run: { pay: true, ring: true }, limit: "5/hour" },
+    public: { run: { ring: true }, limit: "5/hour" },
+  } } as Data);
+  const ann = s.member("ann", "staff");
+  s.member("ben", "staff");
+  const visitor = { id: "public", name: "Visitor", role: "public", kind: "public" } as const;
+  const mine = s.do(owner, "create", { collection: "claims", data: { n: 5 } }).record.id;
+  const heard = (run: () => Data) => { try { const r = run(); return r.asked ? "asks" : "done"; } catch (e) { return `${(e as { code: string }).code} ${(e as Error).message}`; } };
+  const tries: [string, Data][] = [
+    ["create", { collection: "claims", data: { n: 5 } }], ["create", { collection: "claims", data: { n: 5000 } }], ["create", { collection: "claims", data: { n: 1, by: "ben" } }],
+    ["update", { collection: "claims", id: mine, data: { n: 6 } }], ["delete", { collection: "claims", id: mine }], ["create", { collection: "bosses", data: { name: "x" } }],
+    ["pay", { id: mine }], ["ring", { n: 5 }], ["ring", { n: 500 }],
+  ];
+  const all = () => JSON.stringify([s.do(owner, "find", { collection: "claims" }), s.do(owner, "asks")]);
+  for (const [name, input] of tries)
+    for (const [who, id] of [[ann, "ann"], [visitor, "public"]] as const) {
+      const before = all();
+      let trial: Data = {};
+      const said = heard(() => (trial = s.do(banto, name, { ...input, as: id })).needsApproval ? { asked: true } : trial);
+      assert.equal(all(), before, "nothing was saved");
+      if (Object.keys(trial).length) {
+        assert.deepEqual([trial.preview, (trial.seenAs as Data).id], [true, id]);
+        assert.equal(JSON.stringify(trial).includes('"cost"'), false, "no more than they may read");
+      }
+      s.db.all("DELETE FROM rates");
+      const real = heard(() => s.do(who, name, input));
+      if (said.startsWith("forbidden") && said.includes("cannot use")) assert.match(real, /^(forbidden|unauthorized)/);
+      else assert.equal(said, real, `${name} as ${id}`);
+    }
+  s.db.all("DELETE FROM rates");
+  for (let i = 0; i < 9; i++) s.do(banto, "create", { collection: "claims", data: { n: 1 }, as: "ann" });
+  s.do(ann, "create", { collection: "claims", data: { n: 1 } });
+  refuses("forbidden", () => s.do(ann, "create", { collection: "claims", data: { n: 1 }, as: "ben" }));
+  // An action may have a field of this name. Then it is that field.
+  assert.ok(s.do(banto, "send", { n: 1, as: "ann" }).tx);
+});
