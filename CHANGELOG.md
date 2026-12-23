@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.5.2
+
+2026-12-23
+
+- Counting the records with one tag takes about 2 milliseconds even when 50,000 have it, instead of 80. This holds for those who may read all records of the collection.
+- Writing records with several values is faster. What keeping them ready costs went down by about a third.
+
 ## 0.5.1
 
 2026-12-23
