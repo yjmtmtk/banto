@@ -237,12 +237,12 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       const path = `${at}.steps[${i}]`;
       if (!shape(path, step, {
         if: "string", each: "string", set: "object", create: "string", unless: "string", as: "string", update: "string",
-        delete: "any", where: "string", find: "string", message: "string",
+        delete: "any", where: "string", find: "string", sort: "string", message: "string",
         tell: "string", title: "string", text: "string", list: "object", once: "string", hidden: "boolean",
       })) return;
       const s = step as Step;
       if (s.tell !== undefined) {
-        for (const key of ["set", "create", "unless", "as", "update", "delete", "where", "find", "message"] as const)
+        for (const key of ["set", "create", "unless", "as", "update", "delete", "where", "find", "sort", "message"] as const)
           if (s[key] !== undefined) bad(`${path}.${key}`, "does not go with tell. Write another step");
         if (!s.title) bad(`${path}.title`, "is required with tell");
         if (!s.tell) bad(`${path}.tell`, 'is the id of a member, a role, or an expression that gives the id, such as "=staff.account"');
@@ -263,8 +263,8 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       if (s.delete !== undefined && (s.set || (s.delete !== true && typeof s.delete !== "string")))
         bad(path, "delete is true or a collection name, and cannot be combined with set");
       if (s.unless !== undefined && s.create === undefined) bad(`${path}.unless`, "goes with create");
-      if (s.find !== undefined && (s.set || s.each || !s.as)) bad(path, "find takes where, as and message, without set and each");
-      if (s.message !== undefined && s.find === undefined) bad(`${path}.message`, "goes with find");
+      if (s.find !== undefined && (s.set || s.each || !s.as)) bad(path, "find takes where, as, sort and message, without set and each");
+      for (const key of ["message", "sort"] as const) if (s[key] !== undefined && s.find === undefined) bad(`${path}.${key}`, "goes with find");
       if (s.as !== undefined && ((s.create === undefined && s.find === undefined) || s.each || !FIELD_NAME.test(s.as)))
         bad(`${path}.as`, "as names the record of a create or find without each");
     });
@@ -455,7 +455,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (isComputed(field) && attempt(`${at}.fields.${f}`, f, row(name))) computed.push(f);
     }
     // Reading a record computes all of them at once, so together they have to fit too.
-    const own = { ...row(name), state: { aliases: 0, lookups: 0, depth: 0, size: 0 } };
+    const own = { ...row(name), state: { aliases: 0, lookups: 0, size: 0 } };
     if (!reads) computed.every((f) => attempt(`${at}.fields.${f}`, f, own));
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
     c.unique?.forEach((u, i) => { if (!Array.isArray(u) && u.where) attempt(`${at}.unique[${i}].where`, u.where, row(name)); });
@@ -498,6 +498,7 @@ function expressions(bp: Blueprint, bad: (field: string, message: string) => voi
       if (step.unless && step.create) attempt(`${path}.unless`, step.unless, { vars: local, ...row(step.create) });
       const other = step.find ?? step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
       if (other) attempt(`${path}.where`, step.where!, { vars: local, ...row(other) });
+      if (step.find) for (const key of sorted(step.sort)) attempt(`${path}.sort`, key.replace(/^-/, ""), row(step.find));
       for (const key of ["tell", "title", "text", "once"] as const) {
         const value = step[key];
         if (isExpression(value)) attempt(`${path}.${key}`, value.slice(1), { vars: local, ...own });

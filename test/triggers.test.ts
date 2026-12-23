@@ -266,7 +266,7 @@ test("when: circles end, new records without end are refused, deletions and othe
   assert.deepEqual(done.alsoRan, ["a", "b"]);
   assert.equal(t.do(owner, "get", { collection: "products", id }).record.note, "xx", "each once");
   t.do(owner, "apply", { patch: { when: { a: { on: "products.create", run: "copy" }, b: null } } });
-  refuses("refused", () => t.do(owner, "create", { collection: "products", data: { name: "C" } }), /without an end/);
+  refuses("refused", () => t.do(owner, "create", { collection: "products", data: { name: "C" } }), /more than 10 times in a row/);
   assert.equal(t.do(owner, "summarize", { collection: "products" }).rows[0].count, 1);
   t.do(owner, "apply", { patch: { when: { a: { on: "products.delete", run: "log", input: { text: "='gone: ' & name & before.stock" } } } } });
   t.do(owner, "delete", { collection: "products", id });

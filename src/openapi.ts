@@ -3,7 +3,7 @@ import { isCondition } from "./expr.ts";
 import { jsonSchema } from "./fields.ts";
 import type { Op } from "./ops.ts";
 import type { Workspace } from "./workspace.ts";
-import { type Actor, type Data, type Field, isComputed } from "./types.ts";
+import { type Actor, type Blueprint, type Data, type Field, isComputed } from "./types.ts";
 
 type Schema = Record<string, unknown>;
 
@@ -20,10 +20,10 @@ const empty = (schema: Schema): Schema => {
   return typeof schema.type === "string" ? { ...schema, type: [schema.type, "null"] } : schema;
 };
 
-function shown(field: Field): Schema {
+function shown(field: Field, bp: Blueprint, collection: string): Schema {
   if (!isComputed(field)) return empty(jsonSchema(field));
   const about = [field.label, field.description].filter(Boolean).join(": ");
-  const type = field.type === "rollup" && ["count", "sum"].includes(field.op) ? { type: "number" } : field.type === "formula" && isCondition(field.expr) ? { type: ["boolean", "null"] } : {};
+  const type = field.type === "rollup" && ["count", "sum"].includes(field.op) ? { type: "number" } : field.type === "formula" && isCondition(field.expr, bp, collection) ? { type: ["boolean", "null"] } : {};
   return { ...type, readOnly: true, ...(about ? { description: about } : {}) };
 }
 
@@ -45,7 +45,7 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
     const about = [c.label, c.description].filter(Boolean).join(": ");
     if (readable.size) {
       const system = Object.fromEntries(Object.entries({ createdAt: time, createdBy: string, updatedAt: time, updatedBy: string }).filter(([n]) => readable.has(n)));
-      schemas[name] = { ...object({ id: string, version: { type: "integer" }, ...system, ...Object.fromEntries(fields.filter(([n]) => readable.has(n)).map(([n, f]) => [n, shown(f)])) }, ["id", "version"]), ...(about ? { description: about } : {}) };
+      schemas[name] = { ...object({ id: string, version: { type: "integer" }, ...system, ...Object.fromEntries(fields.filter(([n]) => readable.has(n)).map(([n, f]) => [n, shown(f, bp, name)])) }, ["id", "version"]), ...(about ? { description: about } : {}) };
     }
     for (const verb of ["create", "update"] as const) {
       const grant = workspace.grant(actor, name, verb);

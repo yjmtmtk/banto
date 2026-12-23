@@ -276,7 +276,7 @@ test("the journal tells nothing of hidden records, fields and settings, and a pu
   assert.deepEqual(s.do(banto, "journal", { as: "ann" }).entries, seen.entries);
   assert.deepEqual(Object.keys(s.do(banto, "find", { collection: "jobs", as: "ann", fields: ["title"] }).records[0]), ["id", "title"]);
   refuses("forbidden", () => s.do(ann, "find", { collection: "jobs", as: "owner" }));
-  refuses("unauthorized", () => s.do(banto, "find", { collection: "jobs", as: "public" }));
+  refuses("forbidden", () => s.do(banto, "find", { collection: "jobs", as: "public" }));
   refuses("invalid", () => s.do(ann, "find", { collection: "jobs", fields: ["cost"] }));
 
   const { asked } = s.do(banto, "add", { title: "Yamada" });

@@ -617,7 +617,7 @@ export class Workspace {
     const fields = this.collection(collection).fields;
     const all = this.readable(actor, collection);
     const { only } = options;
-    for (const name of only ?? []) if (!all.has(name)) fail("invalid", `There is no field "${name}" in ${collection}`, `You can use: ${[...all].join(", ")}`);
+    for (const name of only ?? []) if (!all.has(name)) fail("invalid", `There is no field "${name}" in ${collection}`, `${name.includes(".") ? "fields takes the record's own fields. To see what a reference leads to, use expand. " : ""}You can use: ${[...all].join(", ")}`);
     const readable = only ? new Set(["id", ...only]) : all;
     const params = new Params();
     const now = this.clock();
@@ -634,7 +634,7 @@ export class Workspace {
     Object.assign(s.state, { lookups: 0, size: 0 });
     const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
     const { where, extra = "", order = "" } = clause(params, s);
-    const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr)).map(([name]) => name));
+    const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr, this.blueprint, collection)).map(([name]) => name));
     const rows = this.query(
       `SELECT ${columns.join(", ")}, r.data AS "$data"${extra} FROM ${table(collection)} r` +
         ` WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order}`,
@@ -774,7 +774,7 @@ export class Workspace {
     // Every value of one is paired with every value of the next.
     if (several.filter(Boolean).length > (actor.kind === "public" ? 1 : 2)) fail("invalid", "Only a few fields with several values can be grouped by at once", "Leave some out of group.");
     const keys = groups.map((g) => compile(g, s));
-    const yesNo = groups.map((g) => { const f = fields[g.trim()]; return f?.type === "boolean" || isCondition(f?.type === "formula" ? f.expr : g); });
+    const yesNo = groups.map((g) => isCondition(g, this.blueprint, collection));
     const columns = [
       ...keys.map((g, i) => `${several[i] ? `e${i}.value` : g} AS g${i}`),
       ...Object.values(measures).map((m, i) => {
@@ -901,7 +901,7 @@ export class Workspace {
       const pick = (d: Data) => Object.fromEntries(names.map((n) => [n, d[n] ?? null]));
       return names.length ? [{ collection, record: id, before: old ? pick(old) : null, after: pick(now!) }] : [];
     });
-    return computed.length ? { computed } : {};
+    return computed.length ? { computed, ...(around.places.length > TOTALS_MAX ? { computedOf: `${TOTALS_MAX} of the ${around.places.length} records around this change` } : {}) } : {};
   }
 
   private begin(actor: Actor, op: string, reason: string | null = null, approver: string | null = null): Tx {
@@ -1493,7 +1493,7 @@ export class Workspace {
     };
     return { ...answer, ...Object.fromEntries(named.map(([key, e], i) => {
       const known = field(e.slice(1));
-      const yesNo = isCondition(e.slice(1)) || (known?.type === "formula" && isCondition(known.expr));
+      const yesNo = isCondition(e.slice(1), this.blueprint, on, vars);
       return [key, yesNo && values[i] !== null ? values[i] === 1 : known ? fromSql(known, values[i]) : values[i]];
     })) };
   }
@@ -1548,7 +1548,7 @@ export class Workspace {
       const params = new Params();
       const s = make(extra, step.find)(params);
       const where = compile(step.where!, { ...s, few: this.few });
-      const order = this.orderBy(step.find, s);
+      const order = this.orderBy(step.find, s, step.sort);
       const there = this.query(`SELECT r.id FROM ${table(step.find)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${order} LIMIT 1`, params)[0];
       if (!there && step.message) fail("refused", step.message, `No record in ${step.find} where ${step.where}`);
       return name(step.as!, step.find, there ? String(there.id) : null);
@@ -1615,7 +1615,7 @@ export class Workspace {
     const { ran } = tx;
     for (let round = 0; tx.fresh.size; round++) {
       // Only new records can go on without end.
-      if (round === ROUNDS_MAX) fail("refused", `${[...ran.names].join(", ")} set each other off without an end`, "Each makes a new record that sets off the next. Give one of them a condition in if. Nothing was saved.");
+      if (round === ROUNDS_MAX) fail("refused", `${[...ran.names].join(", ")} set each other off more than ${ROUNDS_MAX} times in a row`, "Each makes a new record that sets off the next. If that should end, a condition in if ends it sooner. For a longer row, use one action with each. Nothing was saved.");
       const keys = [...tx.fresh];
       tx.fresh.clear();
       for (const key of keys) {
@@ -3157,7 +3157,11 @@ export class Workspace {
       for (const row of rows.slice(0, SURVEY_MAX)) {
         const [id, data] = [String(row.id), JSON.parse(String(row.data)) as Data];
         const problems: Problem[] = [];
-        checkRecord(stored, Object.fromEntries(Object.entries(data).filter(([name]) => Object.hasOwn(stored, name))), { zone: this.zone }, problems);
+        const held = Object.fromEntries(Object.entries(data).filter(([name]) => Object.hasOwn(stored, name)));
+        const kept = checkRecord(stored, held, { zone: this.zone }, problems);
+        // Writing it would tidy it. Until then no condition finds it and no sum counts it.
+        for (const name of Object.keys(held))
+          if (!problems.some((p) => p.field === name) && canonical(held[name] ?? null) !== canonical(kept[name] ?? null)) problems.push({ field: name, message: `is kept in another form than ${stored[name]!.type} is, so conditions and sums miss it. Writing the same value again with update puts it right` });
         for (const p of problems) note(`${p.field}: ${p.message}`, id);
         try {
           const as = { collection, record: id, version: Number(row.version), before: data, after: data };

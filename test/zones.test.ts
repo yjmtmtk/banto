@@ -65,3 +65,54 @@ test("a time written in a condition is read like one written to a field, and a d
   for (const where of ["at == 'soon'", "d == '2027/06/03'", "d == '2027-6-3'", "d == '2027-06'", "at < '2027-06-03 25:00'", "days(d, 'x') > 1"]) refuses("invalid", () => count("p", where), /is not a (date|time)/);
   refuses("invalid", () => s.do(owner, "plan", { patch: { collections: { p: { rules: [{ check: "d > 'x'", message: "m" }] } } } }));
 });
+
+test("a time means the same wherever it is written: made-up conditions, against the same worked out here", () => {
+  let seed = Number(process.env.FROM ?? 1);
+  const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
+  for (const zone of ["Asia/Tokyo", "Europe/London", "America/New_York", "Asia/Kathmandu"]) {
+    const s = open({ name: "x", timezone: zone, collections: { p: { fields: { at: { type: "datetime" }, d: { type: "date" }, n: { type: "number" }, start: { type: "formula", expr: "coalesce(at, '2027-06-02 09:00')" } } } } });
+    const utc = (text: string) => Date.parse(normalizeDateTime(text, zone)!);
+    const days = ["2027-06-01", "2027-06-02", "2027-06-03"];
+    const times = days.flatMap((d) => [`${d} 00:00`, `${d} 09:00`, `${d} 23:30`]);
+    const records = Array.from({ length: 12 }, (_, n) => ({ n, at: n % 5 ? pick(times) : null, d: n % 4 ? pick(days) : null }));
+    s.do(owner, "create", { collection: "p", records });
+    type Row = (typeof records)[number];
+    /** An expression that gives a moment, or a day standing for its beginning, and what it is for a record. */
+    type Made = [string, (r: Row) => number | null];
+    const moment = (deep: number): Made => {
+      const [a, b] = deep ? [moment(deep - 1), moment(deep - 1)] : [];
+      if (a && b) {
+        const k = pick([0, 3, 7, 20]);
+        const all = (r: Row, of: (...n: number[]) => number) => { const [x, y] = [a[1](r), b[1](r)]; return x === null || y === null ? null : of(x, y); };
+        return pick<Made>([
+          [`if(n > ${k}, ${a[0]}, ${b[0]})`, (r) => (r.n > k ? a : b)[1](r)],
+          [`coalesce(${a[0]}, ${b[0]})`, (r) => a[1](r) ?? b[1](r)],
+          [`max(${a[0]}, ${b[0]})`, (r) => all(r, Math.max)],
+          [`min(${a[0]}, ${b[0]})`, (r) => all(r, Math.min)],
+        ]);
+      }
+      const [t, d] = [pick(times), pick(days)];
+      const iso = new Date(utc(t)).toISOString();
+      return pick<Made>([
+        ["at", (r) => (r.at ? utc(r.at) : null)], ["start", (r) => utc(r.at ?? "2027-06-02 09:00")], ["d", (r) => (r.d ? utc(r.d) : null)],
+        [`'${pick([t, t.replace(" ", "T"), `${t}:00`, iso, iso.replace(".000", "")])}'`, () => utc(t)], [`'${d}'`, () => utc(d)],
+        [`date('${t}')`, () => utc(t.slice(0, 10))], [`add('${t}', 2, 'hours')`, () => utc(t) + 2 * HOUR], [`add('${d}', 1, 'days')`, () => utc(d) + DAY],
+        [`add(if(n > 5, '${t}', '${d}'), 0, 'hours')`, (r) => utc(r.n > 5 ? t : d)], [`add(coalesce(d, '${t}'), 1, 'hours')`, (r) => utc(r.d ?? t) + HOUR],
+      ]);
+    };
+    const tests: Record<string, (a: number | null, b: number | null) => boolean> = {
+      "==": (a, b) => a === b, "!=": (a, b) => a !== b, "<": (a, b) => a !== null && b !== null && a < b, ">=": (a, b) => a !== null && b !== null && a >= b,
+    };
+    for (let i = 0; i < Number(process.env.RANDOM ?? 150); i++) {
+      // One side is a moment for sure. Of two that could each be a day, days are compared.
+      const [a, b] = [moment(pick([0, 1, 2])), moment(pick([0, 1, 2]))];
+      const op = pick(Object.keys(tests));
+      const [left, right] = random() < 0.5 ? [`max(${a[0]}, '2020-01-01 00:00', at)`, b[0]] : [`coalesce(at, ${a[0]})`, b[0]];
+      const value = (r: Row) => { const at = r.at ? utc(r.at) : null; const x = a[1](r); return left.startsWith("max") ? (at === null || x === null ? null : Math.max(at, x)) : at ?? x; };
+      const where = `${left} ${op} ${right}`;
+      const found = (s.do(owner, "find", { collection: "p", where, sort: "n", limit: 50 }).records as Data[]).map((r) => r.n);
+      assert.deepEqual(found, records.filter((r) => tests[op]!(value(r), b[1](r))).map((r) => r.n), `${zone}: ${where}`);
+    }
+  }
+});

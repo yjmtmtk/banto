@@ -82,6 +82,8 @@ export interface Step {
   as?: string;
   /** Looks up a record, which later steps and answer use by the name in as. With message, refuses when there is none. */
   find?: string;
+  /** Which one find takes when several match. Without it, the order of the collection. */
+  sort?: string;
   message?: string;
   update?: string;
   delete?: string | true;

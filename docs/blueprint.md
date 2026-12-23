@@ -51,6 +51,8 @@ Use `description` for what the values cannot tell: what the sign of a number mea
 
 Any field takes `label` `description` `required` `default` (a value or `"=expression"`) `unique` `locked`. A unit in the label, like `Refund (USD)`, is shown after the number.
 
+A confirmation names a record by its first `text` field that has a value, so put the name or the number people know it by before codes and units.
+
 - A `default` can use the other fields of the same record: `"price": { "default": "=product.price", "locked": true }` keeps the price of that day, so that a later price does not change old orders. They are worked out in the order they need each other, wherever the fields stand. In an action on a record, the default of an input can use that record: `"refund": { "default": "=amount" }`.
 - Nobody writes a **`locked`** field directly. Only actions change it. Use it for states, who approved, and amounts that are settled.
 - **Compute numbers that keep changing. Do not store them.** Make seats left, stock and balances a `rollup`. Nothing is forgotten or returned twice.
@@ -105,7 +107,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 | Change other records | `{ "update": "tasks", "where": "project == target.id", "set": {…} }` |
 | Delete | `{ "delete": true }` or `{ "delete": "moves", "where": "order == target.id" }` |
 | Create unless it is there | `{ "create": "customers", "as": "customer", "unless": "email == input.email", "set": {…} }` creates nothing when one matches, and `customer` is the one that was there, or the first in the order of the collection's `sort` |
-| Look up | `{ "find": "repairs", "where": "code == input.code", "as": "repair", "message": "No repair with this number" }` takes the first that matches, in the order of the collection's `sort`, or else the oldest. With `"sort": "-since"` on a price list, that is the newest price. Without `message` it goes on, and `repair.id` is empty |
+| Look up | `{ "find": "repairs", "where": "code == input.code", "as": "repair", "message": "No repair with this number" }` takes the first that matches, in the order of `sort` here, or else of the collection, or else the oldest. With `"sort": "-since"` in a price list, that is the newest price. Without `message` it goes on, and `repair.id` is empty |
 | Only sometimes | Add `"if": "input.total > 10000"`. What a step left out would have named with `as` is empty for the later ones, so `order.id != null` tells whether it ran |
 | Tell a person | `{ "tell": "owner", "title": "='Rent late: ' & target.tenant.name", "once": "=target.id" }` sends a notice to their phone. See "Telling a person" |
 | Repeat for each line | Add `"each": "input.lines"` and read it with `item.` A list on the record works too, `target.lines`, and one on what they refer to, such as the parts of a product: `input.product.parts` |
@@ -119,7 +121,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 
 ## Expressions
 
-- Compare: `==` `!=` `<` `<=` `>` `>=` `in ['a', 'b']`. Combine: `and` `or` `not`. Compute: `+ - * / %`. Join text: `&`
+- Compare: `==` `!=` `<` `<=` `>` `>=` `in ['a', 'b']` `not in ['a', 'b']`. Combine: `and` `or` `not`. Compute: `+ - * / %`. Join text: `&`
 - Text goes in `'…'`. Empty is `null`.
 - References can be followed: `session.title`, `order.customer.name`
 - Names: fields, `actor.id` `actor.role`, `input.…`, `target.…` (the record of an action), `item.…` (one line of a repeat)
@@ -247,7 +249,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 - The action runs on the record that changed. `id` names another. After `delete`, `id` is needed, or an action without `on`.
 - It runs whoever made the change, whatever they may do themselves, and however it was written: by hand, by an action or by a job. Only an undo and an import set nothing off (`hooks: true` on an import does).
 - It hears of what is written to a record. A `rollup` or `formula` moves without the record being written, so watch the collection it is computed from.
-- For one record it runs once per change, however many steps wrote it: `before` is how it was before all of them. When something set off writes to a record made in the same change, that counts as an update from how it was made. Two that set each other off come to an end.
+- For one record it runs once per change, however many steps wrote it: `before` is how it was before all of them. When something set off writes to a record made in the same change, that counts as an update from how it was made. Two that set each other off come to an end. New records that set off the next can go on for 10 in a row; more is refused, and nothing is saved.
 
 ### inbox: another service sends a notice
 
@@ -290,7 +292,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
 ## Changing it
 
 1. Give `plan` a `patch` with only what changes. `null` removes.
-2. `misfits` counts existing records that do not fit. That does not stop the change. A value of another kind stays as it is, and sums do not count it, until someone corrects it. A record that breaks a new rule, `unique` or `noOverlap` is refused the next time it is written, until it fits. In a collection of more than 5,000 records, the newest are looked at.
+2. `misfits` counts existing records that do not fit. That does not stop the change. A value of another kind, or in another form, such as a day in a field that now takes a moment, stays as it is, and conditions and sums miss it, until someone writes it again. A record that breaks a new rule, `unique` or `noOverlap` is refused the next time it is written, until it fits. In a collection of more than 5,000 records, the newest are looked at.
 3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
    - giving a role more, or opening `public`. Adding any other new role goes through
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`

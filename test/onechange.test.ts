@@ -193,3 +193,51 @@ test("whatever picks one record or lists several goes by the usual order of the 
   assert.equal(s.do(owner, "make").answer.since, "2027-01-03");
   assert.equal(s.do(owner, "list", { preview: true }).notices[0].text, "2027-01-03\n2027-01-02\n2027-01-01");
 });
+
+test("what the blueprint computes is the workspace's own: it says yes or no, does not count as asked for, and only a real circle is one", () => {
+  const f = (expr: string) => ({ type: "formula", expr });
+  const link = { type: "ref", to: "p" };
+  const ups = Array.from({ length: 5 }, (_, i) => `up${i}`);
+  const t = open({ name: "x", collections: { p: { fields: {
+    name: { type: "text" }, n: { type: "number", default: 5 }, flag: { type: "boolean", default: true }, ...Object.fromEntries(ups.map((u) => [u, link])),
+    deep: f(Array.from({ length: 5 }, (_, i) => ups.map((u) => `coalesce(${u}.n, ${i})`).join(" + ")).join(" + ")), more: f("deep + deep + deep"),
+    a: f("if(n > 3, n > 4, false)"), b: f("flag"), c: f("coalesce(up0.flag, a)"), d: f("if(flag, 1, false)"), e: f("not b"),
+  } } } });
+  const id = t.do(owner, "create", { collection: "p", data: { name: "A" } }).record.id;
+  const { a, b, c, d, e } = t.do(owner, "get", { collection: "p", id }).record;
+  assert.deepEqual([a, b, c, d, e], [true, true, true, 1, false]);
+  assert.deepEqual(t.do(owner, "summarize", { collection: "p", group: ["c"] }).rows, [{ c: true, count: 1 }]);
+  assert.equal(t.do(owner, "find", { collection: "p", where: "more > 0", sort: "more" }).records.length, 1, "75 references are inside, and the caller asked for one field");
+  refuses("invalid", () => t.do(owner, "find", { collection: "p", where: Array.from({ length: 61 }, () => "up0.n == 1").join(" or ") }), /too many references/);
+  const plan = (fields: Data) => () => t.do(owner, "plan", { patch: { collections: { p: { fields } } } });
+  const chain = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, f(i ? `s${i - 1} + 1` : "n")]));
+  plan(chain(12))();
+  assert.match(JSON.stringify(refuses("invalid", plan(chain(13))).details), /more than 12 computed fields inside each other/);
+  assert.match(JSON.stringify(refuses("invalid", plan({ x: f("y + 1"), y: f("up0.x") })).details), /refers to itself \(It goes p\.x, p\.y, p\.x/);
+});
+
+test("a value that a new type would keep in another form is counted, because no condition finds it until it is written again", () => {
+  const type = (d: string) => ({ name: "x", timezone: "Asia/Tokyo", collections: { p: { fields: { d: { type: d } } } } });
+  for (const [from, to, value, where] of [["date", "datetime", "2027-02-21", "d == '2027-02-21'"], ["text", "datetime", "2027-02-21 08:30", "d == '2027-02-21 08:30'"], ["text", "number", "12", "d == 12"]] as const) {
+    const t = open(type(from));
+    const id = t.do(owner, "create", { collection: "p", data: { d: value } }).record.id;
+    const { misfits } = t.do(owner, "apply", { blueprint: type(to) });
+    assert.match(misfits[0].problem, /another form/);
+    assert.equal(misfits[0].count, 1);
+    t.do(owner, "update", { collection: "p", id, data: { d: value } });
+    assert.equal(t.do(owner, "find", { collection: "p", where }).records.length, 1);
+    assert.deepEqual(t.do(owner, "apply", { patch: { collections: { p: { label: "P" } } } }).misfits, []);
+  }
+});
+
+test("what AIs kept writing works: not in, and sort in a step that looks up", () => {
+  const t = open({ name: "x", collections: { prices: { fields: { since: { type: "date" }, price: { type: "number" } } } },
+    actions: { now: { steps: [{ find: "prices", where: "price > 0", sort: "-since", as: "p" }], answer: { price: "=p.price" } } } });
+  t.do(owner, "create", { collection: "prices", records: [{ since: "2027-01-01", price: 1 }, { since: "2027-03-01", price: 3 }, { since: "2027-02-01", price: 2 }] });
+  assert.equal(t.do(owner, "now", {}).answer.price, 3);
+  const prices = (where: string) => t.do(owner, "find", { collection: "prices", where, sort: "price" }).records.map((r: Data) => r.price);
+  assert.deepEqual(prices("price not in [1, 2]"), [3]);
+  assert.deepEqual(prices("price > 1 and price not in [2] or price == 1"), [1, 3]);
+  assert.deepEqual(prices("not price in [1]"), [2, 3]);
+  refuses("invalid", () => prices("price not 3"));
+});

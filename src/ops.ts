@@ -495,6 +495,7 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
     const { as, ...own } = input as Data;
     if (!keeper(workspace, actor)) return fail("forbidden", "Only the owner and banto can look as someone else");
     const other = as === "public" ? PUBLIC : workspace.member(String(as)) ?? fail("not_found", `There is no member "${String(as)}"`, "members lists them; one that is disabled can see nothing. For visitors, use public.");
+    if (!available(workspace, other).some((o) => o.name === name)) return fail("forbidden", `${as === "public" ? "Visitors" : String(as)} cannot use ${name}`, "What they may use is in describe with the same as.");
     return { ...(call(workspace, other, name, own) as Data), seenAs: { id: other.id, role: other.role } };
   }
   const { reason, requestId, preview, ...rest } = input as Data;
