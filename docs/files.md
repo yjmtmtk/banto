@@ -75,6 +75,8 @@ npx wrangler secret put BANTO_FILES     # on Cloudflare: paste the JSON when it 
 
 On Node, set an environment variable with the same JSON. `region` is taken from the endpoint and can be given. `prefix` puts everything in one folder of the bucket. With Backblaze B2, make an application key for that one bucket which can read, write and delete.
 
+Before the first file goes there, Banto writes, reads and deletes a small one of its own, whole and in parts. Until that works, files stay where they were going, and the shop is open all along. `https://your-shop.example/health` and `files` say what is wrong. For Backblaze B2, note that the master key does not work: make an application key for the one bucket, with read and write.
+
 **Moving.** Once `BANTO_FILES` is set, files kept so far move there by themselves, a little at a time, and are served from where they are until then. `files` shows how much is left. To move from one such store to another, set the old one as `BANTO_FILES_FROM`. To come back, remove `BANTO_FILES` and set it as `BANTO_FILES_FROM`. When nothing is left, remove `BANTO_FILES_FROM`.
 
 Banto only ever deletes objects it put there itself.

@@ -141,6 +141,8 @@ export function openLocal(folder: string, create = false, plugins: readonly AnyP
   const found = places(fileBlobs(join(home, "files")), process.env);
   if (found.problem) console.error(`${found.problem}. Files stay in ${join(home, "files")} until this is right.`);
   shop.useStores(found);
+  // The settings may just have been corrected, so do not wait to try them again.
+  if (shop.unproven) shop.restFiles(null);
   return { folder, shop, ...found, blobs: found.blobs!, created, close: () => db.close() };
 }
 

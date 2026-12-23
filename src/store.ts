@@ -84,6 +84,18 @@ function readSettings(text: string): S3Settings | string {
 }
 
 /** Makes a stream carry its length, or fail when it is not exactly that long. Cloudflare has its own way. */
+/** What looks wrong with the keys of a Backblaze account. It answers every mistake with the same code, so this says which one it probably is. */
+function suspicion({ endpoint, keyId, key }: S3Settings): string {
+  const region = /-(\d{3})\.backblazeb2\.com/.exec(endpoint)?.[1];
+  if (!region) return "";
+  if (/^K\d{3}/.test(keyId)) return ". keyId and key look swapped";
+  if (/^[0-9a-f]{12}$/.test(keyId)) return ". keyId is that of the master key, which does not work here. Make a new application key";
+  if (!/^\d{3}[0-9a-f]{22}$/.test(keyId)) return `. keyId should have 25 characters, digits and a to f, and this has ${keyId.length}`;
+  if (keyId.slice(0, 3) !== region) return `. The endpoint is of region ${region}, but the key belongs to region ${keyId.slice(0, 3)}`;
+  if (!/^K\d{3}[\w+/=-]{27}$/.test(key)) return `. key should start with K and have 31 characters, and this has ${key.length}`;
+  return ". Both keys have the right form, so the key may have been deleted, or a character differs";
+}
+
 export type Sized = (body: ReadableStream, size: number) => ReadableStream;
 export const counted: Sized = (body, size) => {
   let left = size;
@@ -191,7 +203,7 @@ export function s3(settings: S3Settings, sized: Sized = counted): Blobs {
         try {
           return await run();
         } catch (e) {
-          throw new Error(`${what} does not work: ${e instanceof Error ? e.message : String(e)}`);
+          throw new Error(`${what} does not work: ${e instanceof Error ? e.message : String(e)}${/ 40[13] /.test(String(e)) ? suspicion(settings) : ""}`);
         }
       };
       const bytes = async (content: Content | null) => new Uint8Array(await new Response(content as BodyInit).arrayBuffer());

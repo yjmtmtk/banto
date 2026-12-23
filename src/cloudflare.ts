@@ -53,6 +53,8 @@ export class BantoShop extends DurableObject<Env> {
     const found = places(env.FILES ? bucket(env.FILES, sized) : null, env as unknown as Record<string, unknown>, sized);
     this.places = found;
     this.shop.useStores(found);
+    // The settings may just have been corrected, so do not wait to try them again.
+    if (this.shop.unproven) this.shop.restFiles(null);
   }
 
   override async fetch(request: Request): Promise<Response> {
