@@ -378,6 +378,42 @@ test("a trial does not refuse a row for what comes far above it in the file", as
   assert.equal(s.do(owner, "summarize", { collection: "moves" }).rows[0].count, 300);
 });
 
+test("the preview of taking back an import says what the undo then does", async () => {
+  const s = setup({
+    collections: {
+      a: { fields: { n: { type: "number", unique: true }, m: { type: "number" } }, ask: { delete: "before.n == 299" } },
+      b: { fields: { a: { type: "ref", to: "a" } } },
+    }, roles: {},
+  });
+  const imported = async (rows: number, m = (i: number) => i) =>
+    (await s.go(banto, "import_csv", { file: s.file(["n,m", ...Array.from({ length: rows }, (_, i) => `${i},${m(i)}`)].join("\n")), collection: "a", key: "n" })).tx as string;
+  const at = (i: number) => s.do(owner, "find", { collection: "a", where: `n == ${i}` }).records[0].id as string;
+  const compare = async (tx: string, returned: number, left: number, gone = returned) => {
+    const trial = (await s.go(banto, "undo", { tx, preview: true, leaveChanged: true })).changes[0].imported;
+    assert.deepEqual([trial.returned, trial.left ?? 0], [returned, left]);
+    const before = s.count("a");
+    const { asked } = await s.go(banto, "undo", { tx, leaveChanged: true });
+    if (asked) assert.deepEqual((s.workspace.slip(asked.id, owner).changes as Data[])[0]!.imported, trial, "a person is told the same");
+    const id = asked ? s.do(owner, "decide", { id: asked.id, approve: true }).import : s.db.all("SELECT id FROM imports ORDER BY id DESC LIMIT 1")[0]!.id as string;
+    while (s.workspace.importStatus(owner, id).unfinished) await runImports(s.workspace, 0);
+    const end = s.workspace.importStatus(owner, id);
+    assert.deepEqual([end.records, end.left ?? 0, end.problems], [returned, left, trial.problems]);
+    assert.equal(before - s.count("a"), gone);
+  };
+  await compare(await imported(250), 250, 0);
+  const tx = await imported(300);
+  s.do(owner, "create", { collection: "b", data: { a: at(3) } });
+  s.do(owner, "create", { collection: "b", data: { a: at(290) } });
+  s.do(owner, "update", { collection: "a", id: at(7), data: { m: 1 } });
+  s.do(owner, "create", { collection: "b", data: { a: at(299) } });
+  await compare(tx, 296, 4);
+  // What a rule made since no longer allows stays too.
+  await imported(10);
+  const changed = await imported(10, () => 100);
+  s.do(owner, "apply", { patch: { collections: { a: { rules: [{ check: "m >= 5", message: "Too small" }] } } } });
+  await compare(changed, 5, 5, 0);
+});
+
 test("taking back an import asks what taking back each of its records would ask", async () => {
   const n = { n: { type: "number" }, closed: { type: "boolean", default: true } };
   const s = setup({ collections: { a: { fields: n, ask: { delete: "before.closed and before.n > 1" } } }, roles: {} });
@@ -391,8 +427,8 @@ test("taking back an import asks what taking back each of its records would ask"
   assert.equal(s.count("a"), 3, "nothing happens before the answer");
   s.do(owner, "decide", { id: asked.id, approve: true });
   while (s.count("a")) await runImports(s.workspace, 0);
-  // Of a long one every record is not tried first. It asks where a confirmation could apply.
-  const long = await imported(...Array.from({ length: 501 }, () => 0));
+  // Of a very long one not every record is tried first. It asks where a confirmation could apply.
+  const long = await imported(...Array.from({ length: 5001 }, () => 0));
   assert.ok((await s.go(banto, "undo", { tx: long })).asked);
   assert.equal((await s.go(owner, "undo", { tx: long })).asked, undefined);
   assert.equal(s.count("a"), 0);

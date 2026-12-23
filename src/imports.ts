@@ -11,7 +11,8 @@ import type { Importing, Workspace } from "./workspace.ts";
  * Every row is tried first and taken back, and only when all fit are they written, a few hundred at a time, so that
  * other requests get their turn in between. All of it is one transaction in the journal, and one undo takes it back.
  */
-const BATCH = 200;
+/** Records written, or taken back, at a time. */
+export const BATCH = 200;
 const ROWS_MAX = 500_000;
 const FILE_MAX = 200 * 1024 * 1024;
 /** Beyond this many rows that do not fit, the columns are wrong rather than the rows. */

@@ -36,7 +36,7 @@ import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
-import { assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
+import { BATCH, assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
@@ -240,6 +240,9 @@ class Rollback extends Error {
   }
 }
 
+/** The first records that could not go back, and why. */
+const whyLeft = (left: Misfit[]) => left.slice(0, 100).map(({ record, problem }) => ({ record, problem }));
+
 /** Ends a transaction that was only to look. */
 class Undone extends Error {}
 
@@ -253,6 +256,9 @@ const PAGE = 50;
 /** How many records of a collection a new blueprint is held against. */
 const SURVEY_MAX = 5000;
 const PAGE_MAX = 500;
+
+/** Records of an import that are tried before it is taken back. A trial is one step, and nobody else can be served during it. */
+const TRY_BACK = 5000;
 /** From this many records on that have the value looked for, a page is found sooner along the order of the list. */
 const FEW = 5000;
 /** How many records around a tried change show what it does to their computed fields. */
@@ -4767,34 +4773,47 @@ export class Workspace {
     if (changed === total) return fail("conflict", "Every record has changed since, or it was undone already");
     if (changed && !leave) return fail("conflict", `${changed} of ${total} records have changed since`, "Undo the newer transactions first, or pass leaveChanged: true to take back all the others.");
     tx.subjects.add(job.collection);
-    if (!tx.approver) tx.asks.push(...this.asksBefore(tx, job.tx, total));
-    tx.shown.push({ imported: { file: job.input.name, collection: job.collection, returned: total - changed } });
+    if (!tx.approver) {
+      const { asks, ...trial } = this.tryBack(tx, job.tx, total);
+      tx.asks.push(...asks);
+      tx.shown.push({ imported: { file: job.input.name, collection: job.collection, ...trial } });
+    }
     return { import: this.addImport(tx, "undo", job.collection, { name: job.input.name }, "returning", { other: job.tx, total }) };
   }
 
   /**
-   * What a person has to say before an import is taken back. That happens in batches later, when nobody can be asked any more, so it is found out now:
-   * by trying, or for a long one by asking wherever a confirmation could apply.
+   * What taking back an import would do and what a person has to say first. It happens in batches later, when nobody can be asked any more,
+   * so the same batches run now and are thrown away. Of a very long import only the newest records are tried, and the rest asks wherever a confirmation could apply.
    */
-  private asksBefore(tx: Tx, imported: string, total: number): string[] {
+  private tryBack(tx: Tx, imported: string, total: number): Data & { asks: string[] } {
+    const asks: string[] = [];
+    const left: Misfit[] = [];
+    let [tried, below] = [0, Number.MAX_SAFE_INTEGER];
+    this.peek(() => {
+      while (tried < Math.min(total, TRY_BACK)) {
+        const rows = this.changesIn(imported, below, BATCH);
+        this.orSlowly((slow) => this.db.tx(() => {
+          const trial: Tx = { ...this.partOf(tx), asks: [], was: new Map(), id: newId("tx", tx.now.getTime()) };
+          left.push(...this.takeBack(trial, rows, slow, false));
+          asks.push(...trial.asks);
+        }));
+        tried += rows.length;
+        below = Number(rows.at(-1)!.seq);
+      }
+    });
+    return {
+      returned: tried - left.length, ...(tried < total ? { tried, of: total } : {}), ...(left.length ? { left: left.length, problems: whyLeft(left) } : {}),
+      asks: [...new Set([...asks, ...(tried < total ? this.asksPossible(tx.actor, imported) : [])])],
+    };
+  }
+
+  /** Every confirmation that taking this back could need. */
+  private asksPossible(actor: Actor, imported: string): string[] {
     const verbs = this.db.all(`SELECT DISTINCT collection, CASE WHEN before IS NULL THEN 'delete' WHEN after IS NULL THEN 'create' ELSE 'update' END AS verb FROM journal WHERE tx = ?`, imported);
-    const could = verbs.flatMap((r) => {
+    return verbs.flatMap((r) => {
       const [collection, verb] = [String(r.collection), String(r.verb) as Verb & "create"];
       const ask = this.blueprint.collections[collection]?.ask?.[verb];
-      return !ask || this.approves(tx.actor, [collection]) ? [] : [`${verb} in ${collection}${typeof ask === "string" ? ` (${ask})` : ""}`];
-    });
-    if (!could.length || total > PAGE_MAX) return could;
-    return this.orSlowly((slow) => {
-      const trial = { ...this.partOf(tx), asks: [] as string[], was: new Map(), id: newId("tx", tx.now.getTime()) };
-      try {
-        this.db.tx(() => {
-          this.takeBack(trial, this.changesIn(imported), slow, false);
-          throw new Undone();
-        });
-      } catch (e) {
-        if (!(e instanceof Undone)) throw e;
-      }
-      return trial.asks;
+      return !ask || this.approves(actor, [collection]) ? [] : [`${verb} in ${collection}${typeof ask === "string" ? ` (${ask})` : ""}`];
     });
   }
 
@@ -4836,7 +4855,7 @@ export class Workspace {
     if (job.state !== "returning") return false;
     const undo = job.kind === "undo";
     const [from, as] = undo ? [job.other!, job.tx] : [job.tx, job.other!];
-    const rows = this.changesIn(from, job.cursor ?? undefined, 200);
+    const rows = this.changesIn(from, job.cursor ?? undefined, BATCH);
     if (!rows.length) {
       this.closeImport(id, undo ? "done" : "failed");
       return false;
@@ -4868,7 +4887,7 @@ export class Workspace {
     const unfinished = ["checking", "running", "returning"].includes(state);
     if (kind === "undo") {
       const { updated: returned, misfits: left } = counts;
-      return { ...base, unfinished, state: unfinished ? "undoing" : state, undone: job.other, records: returned, ...(unfinished ? { of: total } : {}), ...(left ? { left, problems: problems.map(({ line: _, ...p }) => p) } : {}), ...(state === "done" ? { tx: job.tx } : {}), ...(error ? { because: error } : {}) };
+      return { ...base, unfinished, state: unfinished ? "undoing" : state, undone: job.other, records: returned, ...(unfinished ? { of: total } : {}), ...(left ? { left, problems: whyLeft(problems) } : {}), ...(state === "done" ? { tx: job.tx } : {}), ...(error ? { because: error } : {}) };
     }
     // An import sets nothing off unless told to. Whoever counts on it, such as for a bill with every order, has to hear that.
     const silent = input.hooks ? [] : Object.entries(this.blueprint.when ?? {}).filter(([, { on }]) => [on].flat().some((event) => (event === `${collection}.create` && counts.created) || (event === `${collection}.update` && counts.updated))).map(([name]) => name);
