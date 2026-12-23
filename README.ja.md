@@ -34,10 +34,10 @@ Node.js 22.18 以上が必要です。`npm install` は要りません。
 ```sh
 git clone https://github.com/yjmtmtk/banto && cd banto
 node src/cli.ts init ../myshop --preset booking --lang ja
-claude mcp add banto -- node $PWD/src/cli.ts mcp --dir $PWD/../myshop
+cd ../myshop && claude
 ```
 
-最後の行は Claude Code の例です。stdio で MCP につなぐ AI なら、同じ命令で動きます。あとは「藍染め体験を 5 月 1 日の 10 時に、定員 6 人で」と話しかけてください。
+Claude Code は、フォルダの中の `.mcp.json` を読んで店を見つけます。stdio で MCP につなぐほかの AI には、`node …/banto/src/cli.ts mcp --dir …/myshop` を登録してください。あとは「藍染め体験を 5 月 1 日の 10 時に、定員 6 人で」と話しかけてください。
 
 `init` が表示する `http://localhost:8787/join#…` を、AI をつないだ状態で開くと、その端末の指紋や顔で確認に答えられるようになります。見本は `booking`（予約）、`stock`（在庫と受注）、`news`（お知らせのサイト。Banto CMS）、`approval`（経費の承認）の 4 つです。日本語のひな形は `--lang ja` で選べます（端末の言語が日本語なら、付けなくても日本語になります）。`--preset` を付けなければ、空の店から始まります。
 
@@ -72,15 +72,17 @@ banto undo <tx>                                    # 元に戻る
 ## Cloudflare に置く
 
 ```sh
-npx wrangler r2 bucket create banto-files
-npx wrangler deploy
-npx wrangler secret put BANTO_SETUP        # 16 文字以上の、推測できない合言葉
-BANTO_URL=https://あなたの店 BANTO_KEY=合言葉 node src/cli.ts open
+banto deploy
 ```
 
-ファイルの置き場所（R2）を使うには、Cloudflare の管理画面で支払い方法の登録が必要です。[ほかの置き場所](docs/ja/files.md#置き場所)も使えます。最後の行で、鍵と、端末を登録するリンクが 1 度だけ表示されます。スマホでリンクを開いて登録すれば、以後、鍵は要りません。終わったら `npx wrangler secret delete BANTO_SETUP` で合言葉を消せます。手元の店は `banto export 店.json --owner` で書き出し、置いた先に `import` できます。写真などのファイルも一緒に移ります。
+店のフォルダで実行します。Cloudflare へのサインイン、Worker とファイルの置き場所の用意、いまある店の中身の引っ越しまで済ませ、スマートフォンを登録するリンクを表示します。その後は、このフォルダの Claude Code が、公開した店につながります。もう一度実行すると、エンジンだけが新しくなります。データも鍵もそのままです。
 
-エンジンを新しくするときは、Cloudflare の Worker の設定（Settings → Build）で、このリポジトリか、自分の複製をつなぎます。入力は初期値のままで動き、以後は `main` に入るたびに自動で入れ替わります。店のデータと鍵は変わりません。
+- `--name` で Worker の名前を選べます。同じ名前の Worker がすでにあれば、上書きせずに止まります。
+- `--temporary` を付けると、アカウントなしで試せます。残す手続きをしなければ、1 時間で消えます。
+- ファイルの置き場所は R2 です（Cloudflare の管理画面で支払い方法の登録が要ります）。[ほかのストレージ](docs/ja/files.md)も使えます。
+- GitHub から公開したいときは、Worker の設定（Settings → Build）に、このレポジトリの写しをつなぎます。`main` が変わるたびに公開されます。初回だけ、16 文字以上の秘密 `BANTO_SETUP` を設定し、`BANTO_URL=https://あなたの店 BANTO_KEY=その秘密 banto open` で店を開きます。
+
+`banto export shop.json --owner` と `import` で、ほかの場所にも、ファイルごと引っ越せます。
 
 ## 速さ
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { open } from "node:fs/promises";
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { deploy } from "./deploy.ts";
 import { BantoError, fail } from "./errors.ts";
 import { PART, partSize } from "./files.ts";
 import { handle } from "./http.ts";
@@ -21,6 +22,7 @@ Start
   banto init [folder] [--preset booking|stock|approval|news] [--lang ja]   make a shop
   banto serve [--port 8787]                                                run it
   banto mcp                                                                run it as tools for an AI (stdio)
+  banto deploy [--name myshop] [--temporary]                               put it on Cloudflare, or bring it up to date there
 
 Use
   banto describe [collection]
@@ -61,7 +63,7 @@ interface Parsed {
 }
 
 /** Flags without a value. Any other --name takes the next word. */
-const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force"]);
+const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary"]);
 
 function parseArgs(argv: string[]): Parsed {
   const out: Parsed = { words: [], flags: {}, pairs: [] };
@@ -112,6 +114,23 @@ function coerce(field: Field | undefined, value: string): unknown {
 
 type Request_ = (path: string, init?: RequestInit) => Promise<Response>;
 
+const far = (url: string, key: string): Request_ => (path, init) =>
+  fetch(url + path, { ...init, redirect: "error", headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${key}` } });
+
+/** Tells Claude Code about the shop of a folder. Other servers named there stay. Answers whether it is ours to write. */
+function tellAi(folder: string, server: Data): boolean {
+  const path = join(folder, ".mcp.json");
+  let all: { mcpServers?: Record<string, Data> } = {};
+  try {
+    if (existsSync(path)) all = JSON.parse(readFileSync(path, "utf8")) as typeof all;
+  } catch {
+    return false;
+  }
+  all.mcpServers = { ...all.mcpServers, banto: server };
+  writeFileSync(path, `${JSON.stringify(all, null, 2)}\n`);
+  return true;
+}
+
 /** A shop here and a shop far away are both used through HTTP, so both go through the same checks. */
 function connect(folder: string, owner: boolean): { request: Request_; key: string; close: () => void; url: string } {
   const url = process.env.BANTO_URL?.replace(/\/$/, "");
@@ -120,10 +139,7 @@ function connect(folder: string, owner: boolean): { request: Request_; key: stri
     if (!key) fail("unauthorized", "BANTO_KEY is not set");
     const { protocol, hostname } = new URL(url);
     if (protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) fail("invalid", "Use an https URL, so that nobody can read the key on the way");
-    return {
-      url, key: key!, close: () => {},
-      request: (path, init) => fetch(url + path, { ...init, redirect: "error", headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${key}` } }),
-    };
+    return { url, key: key!, close: () => {}, request: far(url, key!) };
   }
   const local = openLocal(folder);
   const own = localKeys(folder)[owner ? "owner" : "banto"];
@@ -192,6 +208,67 @@ async function api(request: Request_, op: string, input: Data): Promise<Data> {
   return body;
 }
 
+async function exportTo(request: Request_, path: string, contents = true): Promise<{ files: number; lost: string[] }> {
+  const { tables } = (await api(request, "dump", {})) as { tables: string[] };
+  const out: Record<string, unknown[]> = {};
+  for (const table of tables) {
+    out[table] = [];
+    for (let offset: number | null = 0; offset !== null; ) {
+      const page = (await api(request, "dump", { table, offset })) as { rows: unknown[]; next: number | null };
+      out[table].push(...page.rows);
+      offset = page.next;
+    }
+  }
+  // The first line holds the tables, then one file per line. Even many pictures are never in memory all at once.
+  writeFileSync(path, `${JSON.stringify({ banto: 1, tables: out })}\n`, { mode: 0o600 });
+  const files = (out.files as { id: string; name: string; size: number; gone: number }[]).filter((f) => contents && !f.gone);
+  const lost: string[] = [];
+  for (const file of files) {
+    // A large file takes several lines, one for each part.
+    const step = partSize(file.size);
+    for (let from = 0, n = 1; from < Math.max(file.size, 1); from += step, n++) {
+      const response = await request(`/files/${file.id}`, file.size > step ? { headers: { Range: `bytes=${from}-${from + step - 1}` } } : {});
+      if (!response.ok) {
+        lost.push(file.name);
+        break;
+      }
+      appendFileSync(path, `${JSON.stringify({ file: file.id, ...(file.size > step ? { part: n } : {}), base64: Buffer.from(await response.arrayBuffer()).toString("base64") })}\n`);
+    }
+  }
+  return { files: files.length - lost.length, lost };
+}
+
+/** With again, goes on after an import that broke off: what is there already is no mistake. */
+async function importFrom(request: Request_, path: string, again = false): Promise<Data> {
+  let loaded: Data | null = null;
+  let files = 0;
+  for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
+    if (!line.trim()) continue;
+    const part = JSON.parse(line) as { tables?: unknown; file?: string; part?: number; base64?: string };
+    if (part.tables) loaded = await api(request, "load", { tables: part.tables }).catch((e: unknown) => {
+      if (again && e instanceof BantoError && e.code === "refused") return { loaded: 0 };
+      throw e;
+    });
+    else if (part.file && part.part) {
+      const { upload, parts, have } = (await api(request, "uploads", { restore: part.file })) as { upload?: string; parts: number; have: number[] };
+      if (!upload || have.includes(part.part)) continue;
+      const check = async (response: Response) => {
+        if (!response.ok) throw Object.assign(new Error(), { body: await response.json() });
+      };
+      await check(await request(`/api/uploads/${upload}/${part.part}`, { method: "PUT", ...sized(Buffer.from(part.base64 ?? "", "base64")) }));
+      if (have.length + 1 === parts) {
+        await check(await request(`/api/uploads/${upload}`, { method: "POST" }));
+        files++;
+      }
+    } else if (part.file) {
+      const response = await request(`/api/files/${part.file}`, { method: "PUT", ...sized(Buffer.from(part.base64 ?? "", "base64")) });
+      if (!response.ok) throw Object.assign(new Error(), { body: await response.json() });
+      files++;
+    }
+  }
+  return { ...(loaded ?? fail("invalid", "This is not a Banto export")), files };
+}
+
 const print = (value: unknown) => console.log(typeof value === "string" ? value : JSON.stringify(value, null, 2));
 
 async function main(argv: string[]) {
@@ -218,15 +295,58 @@ async function main(argv: string[]) {
       await api(shop.request, "apply", { blueprint: JSON.parse(readFileSync(file, "utf8")), reason: `Preset ${preset}` });
       shop.close();
     }
+    const self = fileURLToPath(import.meta.url);
+    // From npm it is found again by its name. From a copy of the repository, by its path.
+    const told = tellAi(target, /[\\/]node_modules[\\/]/.test(self) ? { command: "npx", args: ["-y", "banto", "mcp"] } : { command: process.execPath, args: [self, "mcp"] });
+    const at = target === process.cwd() ? "" : ` --dir ${rest[0]}`;
     return print(`Your shop is open: ${target}
 
-  Run it              banto serve${target === process.cwd() ? "" : ` --dir ${rest[0]}`}
-  Connect an AI       banto mcp${target === process.cwd() ? "" : ` --dir ${rest[0]}`} (this alone is enough while connected)
+  Claude Code         ${told ? `${at ? `cd ${rest[0]} && ` : ""}claude (it finds the shop through .mcp.json)` : "claude mcp add banto, with the command below"}
+  Any other AI        banto mcp${at} (tools over stdio)
   Register a device   http://localhost:8787/join#${keys.invite}
+                      (open it while an AI is connected, or while banto serve${at} runs)
+  Put it online       banto deploy${at}
 
 There is no admin screen. Ask the AI you connect.
 Once a device is registered, you answer the AI's confirmations with a fingerprint or face. The link works once, within 3 days.
 The keys of the owner and banto are in .banto/keys.json (git ignores it).`);
+  }
+
+  if (command === "deploy") {
+    const shop = connect(folder, true);
+    try {
+      if (shop.url !== "http://localhost:8787") fail("invalid", "deploy starts from the shop in a folder. Leave out BANTO_URL");
+      const { revision } = (await api(shop.request, "blueprint", {})) as { revision: number };
+      const temporary = flags.temporary === true;
+      let lost: string[] = [];
+      const out = await deploy(folder, {
+        ...(typeof flags.name === "string" ? { name: flags.name } : {}), temporary, full: revision > 0,
+        move: async (url, key, files) => {
+          const path = join(folder, ".banto", "moving.json");
+          try {
+            lost = (await exportTo(shop.request, path, files)).lost;
+            await importFrom(far(url, key), path, true);
+          } finally {
+            rmSync(path, { force: true });
+          }
+        },
+      });
+      const told = out.keys && !temporary && tellAi(folder, { type: "http", url: `${out.url}/mcp` });
+      return print(`${out.keys ? "Your shop is online" : "Your shop is up to date"}: ${out.url}
+${out.keys ? `
+  Register a device   ${out.keys.join}
+  Connect an AI       ${out.url}/mcp (claude.ai, ChatGPT and others take this as a connector)${told ? `
+  Claude Code         claude, in this folder. .mcp.json now points to the shop online` : ""}
+
+Register your phone first. The link works once, within 3 days, and then Face ID or a fingerprint is all you need.
+The keys are in .banto/${temporary ? "cloudflare-trial" : "cloudflare"}/place.json, in case you lose the device.` : ""}${out.moved ? `
+Everything in the shop on this computer was copied. From now on use the one online: changes in one do not reach the other.` : ""}${out.files ? "" : `
+Files cannot be sent yet. ${temporary ? "A shop without an account has no place for them." : "Turn on R2 in the Cloudflare dashboard, or set up another store (docs/files.md), and run banto deploy again."}`}${lost.length ? `
+Files whose content is missing: ${lost.join(", ")}` : ""}${temporary ? `
+This one goes away after an hour, unless you keep it with the claim link above.` : ""}`);
+    } finally {
+      shop.close();
+    }
   }
 
   if (command === "serve" || command === "dev") {
@@ -319,62 +439,11 @@ Ctrl+C stops it`);
       return print({ ...keys, message: "Shown only now. Open join on your phone to answer the AI's confirmations there. owner is your own key, to keep in case you lose the device. banto is the key for an AI or a program." });
     }
     if (command === "export") {
-      const { tables } = (await api(shop.request, "dump", {})) as { tables: string[] };
-      const out: Record<string, unknown[]> = {};
-      for (const table of tables) {
-        out[table] = [];
-        for (let offset: number | null = 0; offset !== null; ) {
-          const page = (await api(shop.request, "dump", { table, offset })) as { rows: unknown[]; next: number | null };
-          out[table].push(...page.rows);
-          offset = page.next;
-        }
-      }
-      // The first line holds the tables, then one file per line. Even many pictures are never in memory all at once.
       const path = rest[0] ?? "banto-export.json";
-      writeFileSync(path, `${JSON.stringify({ banto: 1, tables: out })}\n`, { mode: 0o600 });
-      const files = (out.files as { id: string; name: string; size: number; gone: number }[]).filter((f) => !f.gone);
-      const lost: string[] = [];
-      for (const file of files) {
-        // A large file takes several lines, one for each part.
-        const step = partSize(file.size);
-        for (let from = 0, n = 1; from < Math.max(file.size, 1); from += step, n++) {
-          const response = await shop.request(`/files/${file.id}`, file.size > step ? { headers: { Range: `bytes=${from}-${from + step - 1}` } } : {});
-          if (!response.ok) {
-            lost.push(file.name);
-            break;
-          }
-          appendFileSync(path, `${JSON.stringify({ file: file.id, ...(file.size > step ? { part: n } : {}), base64: Buffer.from(await response.arrayBuffer()).toString("base64") })}\n`);
-        }
-      }
-      return print(`Exported to ${path}.${files.length ? ` It has the content of ${files.length - lost.length} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
+      const { files, lost } = await exportTo(shop.request, path);
+      return print(`Exported to ${path}.${files ? ` It has the content of ${files} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
     }
-    if (command === "import") {
-      const path = rest[0] ?? fail("invalid", "A file name is needed");
-      let loaded: Data | null = null;
-      let files = 0;
-      for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
-        if (!line.trim()) continue;
-        const part = JSON.parse(line) as { tables?: unknown; file?: string; part?: number; base64?: string };
-        if (part.tables) loaded = await api(shop.request, "load", { tables: part.tables });
-        else if (part.file && part.part) {
-          const { upload, parts, have } = (await api(shop.request, "uploads", { restore: part.file })) as { upload?: string; parts: number; have: number[] };
-          if (!upload || have.includes(part.part)) continue;
-          const check = async (response: Response) => {
-            if (!response.ok) throw Object.assign(new Error(), { body: await response.json() });
-          };
-          await check(await shop.request(`/api/uploads/${upload}/${part.part}`, { method: "PUT", ...sized(Buffer.from(part.base64 ?? "", "base64")) }));
-          if (have.length + 1 === parts) {
-            await check(await shop.request(`/api/uploads/${upload}`, { method: "POST" }));
-            files++;
-          }
-        } else if (part.file) {
-          const response = await shop.request(`/api/files/${part.file}`, { method: "PUT", ...sized(Buffer.from(part.base64 ?? "", "base64")) });
-          if (!response.ok) throw Object.assign(new Error(), { body: await response.json() });
-          files++;
-        }
-      }
-      return print({ ...(loaded ?? fail("invalid", "This is not a Banto export")), files });
-    }
+    if (command === "import") return print(await importFrom(shop.request, rest[0] ?? fail("invalid", "A file name is needed")));
 
     const sugar = command === "approve" || command === "decline";
     const name = sugar ? "decide" : command.replace(/-/g, "_");

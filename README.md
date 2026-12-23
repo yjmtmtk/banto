@@ -34,10 +34,10 @@ You need Node.js 22.18 or later. No `npm install`.
 ```sh
 git clone https://github.com/yjmtmtk/banto && cd banto
 node src/cli.ts init ../myshop --preset booking
-claude mcp add banto -- node $PWD/src/cli.ts mcp --dir $PWD/../myshop
+cd ../myshop && claude
 ```
 
-The last line is for Claude Code. Any AI that speaks MCP over stdio runs with the same command. Then say "add an indigo dyeing workshop on May 1st at 10, for 6 people".
+Claude Code finds the shop through the `.mcp.json` in its folder. For any other AI that speaks MCP over stdio, the command is `node …/banto/src/cli.ts mcp --dir …/myshop`. Then say "add an indigo dyeing workshop on May 1st at 10, for 6 people".
 
 `init` prints `http://localhost:8787/join#…`. Open it while the AI is connected, and that device can answer confirmations with a fingerprint or face. The presets are `booking`, `stock` (stock and orders), `news` (a website with news; Banto CMS) and `approval` (expense claims). `--lang ja` gives them in Japanese. Without `--preset` you start with an empty shop.
 
@@ -72,15 +72,17 @@ To make your own, see [Plugins](docs/plugins.md).
 ## On Cloudflare
 
 ```sh
-npx wrangler r2 bucket create banto-files
-npx wrangler deploy
-npx wrangler secret put BANTO_SETUP        # a secret of 16 or more characters nobody can guess
-BANTO_URL=https://your-shop.example BANTO_KEY=the-secret node src/cli.ts open
+banto deploy
 ```
 
-Files live in R2, which needs a payment method in the Cloudflare dashboard, or in [another store](docs/files.md#where-files-are). The last line shows the keys and a link for registering a device, once. Open the link on your phone and you will not need the keys again. Then `npx wrangler secret delete BANTO_SETUP` removes the secret. To move a shop from your computer, `banto export shop.json --owner` there and `import` here. Pictures and other files move too.
+Run it in the folder of a shop. It signs you in to Cloudflare, makes the Worker and the place for files, copies everything the shop already has, and shows a link for registering your phone. After that, Claude Code in this folder works with the shop online. Run it again to bring the engine up to date; data and keys stay as they are.
 
-To keep the engine up to date, connect this repository, or your copy, in the settings of the Worker (Settings → Build). The defaults work, and every change on `main` is deployed. The shop's data and keys stay as they are.
+- `--name` chooses the name of the Worker. A Worker that already has this name is never replaced.
+- `--temporary` tries it without an account. The shop goes away after an hour unless you keep it.
+- Files live in R2, which needs a payment method in the Cloudflare dashboard, or in [another store](docs/files.md#where-files-are).
+- To deploy from GitHub instead, connect your copy of this repository in the settings of the Worker (Settings → Build). Every change on `main` is then deployed. The first time, set a secret `BANTO_SETUP` of 16 or more characters, and open the shop with `BANTO_URL=https://your-shop.example BANTO_KEY=the-secret banto open`.
+
+`banto export shop.json --owner` and `import` move a shop anywhere else, files included.
 
 ## Speed
 
