@@ -77,6 +77,8 @@ On Node, set an environment variable with the same JSON. `region` is taken from 
 
 Before the first file goes there, Banto writes, reads and deletes a small one of its own, whole and in parts. Until that works, files stay where they were going, and the shop is open all along. `https://your-shop.example/health` and `files` say what is wrong. For Backblaze B2, note that the master key does not work: make an application key for the one bucket, with read and write.
 
+To try it with a large file, `scripts/try-files.sh` sends 300 MB, breaks off on the way, goes on, and reads it back. It needs only curl and the links an AI makes with `upload_link` and `file_link`.
+
 **Moving.** Once `BANTO_FILES` is set, files kept so far move there by themselves, a little at a time, and are served from where they are until then. `files` shows how much is left. To move from one such store to another, set the old one as `BANTO_FILES_FROM`. To come back, remove `BANTO_FILES` and set it as `BANTO_FILES_FROM`. When nothing is left, remove `BANTO_FILES_FROM`.
 
 Banto only ever deletes objects it put there itself.
