@@ -30,7 +30,8 @@
         "state": { "type": "select", "label": "状態", "options": ["requested", "confirmed", "cancelled"], "labels": {"requested": "申し込み", "confirmed": "確定", "cancelled": "取り消し"}, "default": "requested", "locked": true },
         "cancelledAt": { "type": "datetime", "label": "取消日時", "locked": true },
         "refund": { "type": "number", "label": "返金額（円）", "integer": true, "min": 0, "locked": true },
-        "amount": { "type": "formula", "label": "金額（円）", "expr": "seats * session.price" }
+        "price": { "type": "number", "label": "そのときの料金（円）", "min": 0, "default": "=session.price", "locked": true },
+        "amount": { "type": "formula", "label": "金額（円）", "expr": "seats * price" }
       }
     }
   },

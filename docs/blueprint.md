@@ -50,6 +50,7 @@ Use `description` for what the values cannot tell: what the sign of a number mea
 
 Any field takes `label` `description` `required` `default` (a value or `"=expression"`) `unique` `locked`. A unit in the label, like `Refund (USD)`, is shown after the number.
 
+- A `default` can use the other fields of the same record: `"price": { "default": "=product.price", "locked": true }` keeps the price of that day, so that a later price does not change old orders. In an action on a record, the default of an input can use that record: `"refund": { "default": "=amount" }`.
 - Nobody writes a **`locked`** field directly. Only actions change it. Use it for states, who approved, and amounts that are settled.
 - **Compute numbers that keep changing. Do not store them.** Make seats left, stock and balances a `rollup`. Nothing is forgotten or returned twice.
 - **`rules`** are checked at the end of every write, on the record and on the parents that sum it up. Adding one booking is enough to protect `left >= 0` of its session.

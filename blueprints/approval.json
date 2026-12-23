@@ -27,6 +27,7 @@
     },
     "approve_expense": {
       "label": "Approve",
+      "ask": true,
       "on": "expenses",
       "input": { "comment": { "type": "text", "label": "Comment", "maxLength": 500 } },
       "require": [
@@ -68,6 +69,7 @@
       "label": "Manager",
       "can": { "expenses": { "read": true, "create": true, "update": { "where": "applicant == actor.id and state in ['draft', 'returned']" } } },
       "run": { "submit": { "where": "applicant == actor.id" }, "approve_expense": true, "return_expense": true },
+      "approve": ["approve_expense", "expenses"],
       "upload": true
     },
     "accounting": {

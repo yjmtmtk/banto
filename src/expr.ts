@@ -216,6 +216,14 @@ export const column = (alias: string, field: string) =>
 const isField = (sql: string) => /^json_extract\(\w+\.data,'\$\.\w+'\)$/.test(sql);
 const plain = (sql: string, other: string) => (isField(other) && !sql.startsWith("json_extract(") ? `+${sql}` : sql);
 
+const YES_NO = new Set(["empty", "contains", "startsWith", "has"]);
+const CONDITIONS = new Set(["==", "!=", "<", "<=", ">", ">=", "in", "and", "or"]);
+/** Whether an expression answers yes or no. SQLite says 1 and 0, and what comes back should say true and false. */
+export function isCondition(source: string): boolean {
+  const node = parse(source);
+  return (node.t === "binary" && CONDITIONS.has(node.op)) || (node.t === "unary" && node.op === "not") || (node.t === "lit" && typeof node.v === "boolean") || (node.t === "call" && YES_NO.has(node.name));
+}
+
 const zoneOf = (s: Scope) => s.blueprint.timezone ?? "UTC";
 
 export function compile(source: string, s: Scope): string {

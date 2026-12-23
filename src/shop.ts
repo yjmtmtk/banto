@@ -22,7 +22,7 @@ import {
 } from "./blueprint.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, type Scope, scope, table, type Var } from "./expr.ts";
+import { actorVar, column, compile, isCondition, type Scope, scope, table, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
@@ -435,6 +435,7 @@ export class Shop {
     ];
     const policy = this.policy(actor, collection, "read", "r", params, now, s.state);
     const { where, extra = "", order = "" } = clause(params, s);
+    const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr)).map(([name]) => name));
     const rows = this.query(
       `SELECT ${columns.join(", ")}, r.data AS "$data"${extra} FROM ${table(collection)} r` +
         ` WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order}`,
@@ -445,7 +446,7 @@ export class Shop {
       const out: Record_ & { $sort?: SqlValue[] } = { id: String(row.id) };
       for (const f of system) out[f] = row[f];
       for (const [name, field] of visible) {
-        const value = isComputed(field) ? fromSql(field, row[`x_${name}`]) : (data[name] ?? null);
+        const value = yesNo.has(name) ? row[`x_${name}`] === null ? null : row[`x_${name}`] === 1 : isComputed(field) ? fromSql(field, row[`x_${name}`]) : (data[name] ?? null);
         out[name] = options.html && field.type === "markdown" && typeof value === "string" ? toHtml(value) : value;
       }
       const keys = Object.keys(row).filter((k) => k.startsWith("$s"));
@@ -952,13 +953,19 @@ export class Shop {
     });
   }
 
+  /** Whoever cannot see a record is not told that it exists. Whoever can hears why they may not change it. */
+  private outOfReach(actor: Actor, collection: string, id: string, where: string): never {
+    if (id && this.visible(actor, collection, id)) return fail("forbidden", `You may not do this with "${id}" as it is now`, `Your role can when: ${where}`);
+    return fail("not_found", `There is no "${id}" in ${collection}`);
+  }
+
   /** Fetches the record to change or delete, with permissions. */
   private target(tx: Tx, collection: string, id: string, version: unknown, grant: Grant): Row {
     const row = this.raw(collection, id);
     const make = (params: Params) =>
       scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" }, vars: { actor: actorVar(tx.actor) } });
-    if (!row || row.deletedAt || (grant.where && this.evaluate([grant.where], make, { collection, id })[0] !== 1))
-      return fail("not_found", `There is no "${id}" in ${collection}`);
+    if (!row || row.deletedAt) return fail("not_found", `There is no "${id}" in ${collection}`);
+    if (grant.where && this.evaluate([grant.where], make, { collection, id })[0] !== 1) return this.outOfReach(tx.actor, collection, id, grant.where);
     if (version !== undefined && version !== row.version)
       fail("conflict", `It changed after you read it (version is now ${row.version}${this.lastBy(collection, id)})`, "Read it again with get, look at your change, then send it.");
     return row;
@@ -1022,7 +1029,7 @@ export class Shop {
         ...(row ? { row: { collection: row, alias: "r" } } : {}),
       });
     if (grant.where && this.evaluate([grant.where], make(), record)[0] !== 1)
-      return fail("not_found", `There is no "${id}" in ${on}`);
+      return this.outOfReach(tx.actor, on!, id!, grant.where);
     for (const rule of action.require ?? [])
       if (this.evaluate([rule.check], make(), record)[0] !== 1) fail("refused", rule.message, `Condition: ${rule.check}`);
     this.maybeAsk(tx, grant, action.label ?? name, make(), record);
@@ -1161,7 +1168,7 @@ export class Shop {
         const where = set.map((name, n) => `${column("r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
         const clash = this.query(
           `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where} AND r.id != ${params.add(id)} LIMIT 1`, params);
-        if (clash.length) fail("refused", `${collection} already has a record with the same ${set.join(" and ")}`, "Use another value.");
+        if (clash.length) fail("refused", `${collection} already has a record with ${set.map((name, n) => `${name} ${JSON.stringify(values[n])}`).join(" and ")}`, "Use another value.");
       }
     }
   }
@@ -1848,6 +1855,8 @@ export class Shop {
   private mayChange(actor: Actor, collection: string, row: Row): boolean {
     const grant = this.grant(actor, collection, "update");
     if (!grant || !grant.where) return !!grant;
+    // Someone's own record stays theirs to look back on, also once it is approved or published.
+    if (row.createdBy === actor.id && this.visible(actor, collection, row.id)) return true;
     return !row.deletedAt && this.evaluate([grant.where], (params) =>
       scope({ blueprint: this.blueprint, params, now: this.clock(), row: { collection, alias: "r" }, vars: { actor: actorVar(actor) } }), { collection, id: row.id })[0] === 1;
   }

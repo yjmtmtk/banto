@@ -84,7 +84,7 @@ test("claims: see only your own, cannot approve them, and rules hold when the am
   refuses("refused", () => t.do(hana, "submit", { id: mine.id }), /領収書/);
   t.do(hana, "update", { collection: "expenses", id: mine.id, data: { amount: 900 } });
   t.do(hana, "submit", { id: mine.id });
-  refuses("not_found", () => t.do(hana, "update", { collection: "expenses", id: mine.id, data: { amount: 9000 } }));
+  refuses("forbidden", () => t.do(hana, "update", { collection: "expenses", id: mine.id, data: { amount: 9000 } }));
   t.do(boss, "approve_expense", { id: mine.id });
   const own = t.do(boss, "create", { collection: "expenses", data: { title: "会食", amount: 900 } }).record.id;
   t.do(boss, "submit", { id: own });

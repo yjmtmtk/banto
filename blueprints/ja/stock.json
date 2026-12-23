@@ -22,6 +22,7 @@
       "fields": {
         "product": { "type": "ref", "label": "商品", "to": "products", "required": true, "locked": true },
         "qty": { "type": "number", "label": "数", "integer": true, "required": true, "locked": true },
+        "price": { "type": "number", "label": "そのときの単価（円）", "min": 0, "default": "=product.price", "locked": true },
         "kind": { "type": "select", "label": "種類", "options": ["receive", "ship", "adjust"], "labels": {"receive": "入庫", "ship": "出荷", "adjust": "棚卸し"}, "required": true, "locked": true },
         "order": { "type": "ref", "label": "注文", "to": "orders", "locked": true }
       }

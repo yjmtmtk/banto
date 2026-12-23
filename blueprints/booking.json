@@ -30,7 +30,8 @@
         "state": { "type": "select", "label": "State", "options": ["requested", "confirmed", "cancelled"], "labels": {"requested": "Requested", "confirmed": "Confirmed", "cancelled": "Cancelled"}, "default": "requested", "locked": true },
         "cancelledAt": { "type": "datetime", "label": "Cancelled at", "locked": true },
         "refund": { "type": "number", "label": "Refund (USD)", "min": 0, "locked": true },
-        "amount": { "type": "formula", "label": "Amount (USD)", "expr": "seats * session.price" }
+        "price": { "type": "number", "label": "Price at the time (USD)", "min": 0, "default": "=session.price", "locked": true },
+        "amount": { "type": "formula", "label": "Amount (USD)", "expr": "seats * price" }
       }
     }
   },

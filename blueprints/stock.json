@@ -22,6 +22,7 @@
       "fields": {
         "product": { "type": "ref", "label": "Product", "to": "products", "required": true, "locked": true },
         "qty": { "type": "number", "label": "Quantity", "integer": true, "required": true, "locked": true },
+        "price": { "type": "number", "label": "Price at the time (USD)", "min": 0, "default": "=product.price", "locked": true },
         "kind": { "type": "select", "label": "Kind", "options": ["receive", "ship", "adjust"], "labels": {"receive": "Received", "ship": "Shipped", "adjust": "Stock count"}, "required": true, "locked": true },
         "order": { "type": "ref", "label": "Order", "to": "orders", "locked": true }
       }
