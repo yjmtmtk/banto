@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.11.2
+
+2026-12-24
+
+- "Lock it now", said to the AI in the folder of a workspace, closes the owner's dashboard for approving too. 0.11.0 closed only what belonged to the AI.
+- A yes to a shortcut no longer takes away what its maker changed in it since they asked.
+
 ## 0.11.1
 
 2026-12-24
