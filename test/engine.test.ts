@@ -874,6 +874,26 @@ test("a day and a moment meet at midnight where the workspace is", () => {
   refuses("invalid", () => s.do(owner, "find", { collection: "a", where: "replace(t, 'a', 'aa') == 'x'" }), /cannot be longer/);
 });
 
+test("where the clocks change, each date has the offset of its own day", () => {
+  const s = open({ name: "a", timezone: "Europe/London", collections: { a: { fields: { at: { type: "datetime" }, d: { type: "date" }, on: { type: "formula", expr: "date(at)" } }, rules: [{ check: "at >= add(date(at), 9, 'hours') and at <= add(date(at), 18, 'hours')", message: "closed" }] } } }, "2027-01-10T00:00:00Z");
+  const book = (at: string) => s.do(owner, "create", { collection: "a", data: { at, d: at.slice(0, 10) } }).record.id;
+  book("2027-07-20 09:00");
+  book("2027-01-20 09:00");
+  book("2027-01-20 18:00");
+  refuses("refused", () => book("2027-07-20 18:30"));
+  refuses("refused", () => book("2027-07-20 08:30"));
+  const ask = (at: string, what: string) => s.do(owner, "find", { collection: "a", where: `at == '${at}' and ${what}` }).records.length;
+  assert.equal(ask("2027-07-20T08:00:00.000Z", "time(at) == '09:00' and round(days(d, at) * 24) == 9 and on == '2027-07-20'"), 1);
+  assert.equal(ask("2027-01-20T09:00:00.000Z", "time(at) == '09:00' and round(days(d, at) * 24) == 9"), 1);
+  s.do(owner, "apply", { patch: { timezone: "America/New_York" } });
+  assert.equal(ask("2027-07-20T08:00:00.000Z", "time(at) == '04:00' and weekday(at) == 2"), 1, "another zone from now on");
+  // A preview that is taken back must not leave the workspace without its offsets.
+  const fresh = open({ name: "a", timezone: "Europe/London", collections: { a: { fields: { t: { type: "text" }, at: { type: "datetime" } }, rules: [{ check: "time(at) != '03:00'", message: "no" }] } } });
+  for (const preview of [true, true]) assert.equal(fresh.do(owner, "create", { collection: "a", data: { at: "2027-07-01 10:00" }, preview }).preview, true);
+  refuses("refused", () => fresh.do(owner, "create", { collection: "a", data: { at: "2027-07-01 03:00" } }));
+  assert.equal(fresh.do(owner, "create", { collection: "a", data: { at: "2027-07-01 10:00" } }).record.at, "2027-07-01T09:00:00.000Z");
+});
+
 test("noOverlap: an end without a start is refused, and the plan says what is not held", () => {
   const blueprint = { name: "a", collections: { shifts: { fields: { who: { type: "text" }, from: { type: "datetime" }, to: { type: "datetime" } }, noOverlap: [{ by: ["who"], from: "from", to: "to", message: "Taken" }] } } };
   const s = open(blueprint);

@@ -43,7 +43,7 @@ import { type Db, Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { busiest, DAY, gaps, lengthOf, openHours, type Span, timeOf } from "./spans.ts";
 import { nextRun, noticed, passed } from "./schedule.ts";
 import { wayOf } from "./inbox.ts";
-import { duration, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
+import { clockChanges, duration, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
   type Action,
   type Actor,
@@ -310,7 +310,18 @@ export class Workspace {
   private loaded: { rev: number; blueprint: Blueprint } | null = null;
 
   constructor(db: Db, clock: () => Date = () => new Date(), plugins: readonly AnyPlugin[] = []) {
-    this.db = db;
+    this.db = {
+      ...db,
+      tx: (fn) => {
+        try {
+          return db.tx(fn);
+        } catch (e) {
+          // What was kept for a zone went back with everything else.
+          this.zones.clear();
+          throw e;
+        }
+      },
+    };
     this.clock = clock;
     this.plugins = plugins;
     createSystem(db);
@@ -501,7 +512,21 @@ export class Workspace {
 
   /** Runs SQL made from expressions. Some use no values at all. */
   private query(sql: string, params: Params): SqlRow[] {
+    for (const [, zone] of sql.includes("FROM offsets z") ? sql.matchAll(/FROM offsets z WHERE z\.zone = '([^']+)'/g) : []) if (!this.zones.has(zone!)) this.keepOffsets(zone!);
     return params.values.length ? this.db.all(sql, params.json) : this.db.all(sql);
+  }
+
+  private readonly zones = new Set<string>();
+
+  /** When the clocks of a zone change, for the expressions. Governments change their minds, so it is made anew every year. */
+  private keepOffsets(zone: string) {
+    const year = this.clock().getUTCFullYear();
+    // The mark sorts after every date.
+    if (!this.db.all("SELECT 1 FROM offsets WHERE zone = ? AND since = '~' AND minutes = ?", zone, year).length) {
+      this.db.all("DELETE FROM offsets WHERE zone = ?", zone);
+      this.db.all("INSERT INTO offsets(zone,since,local,minutes) SELECT ?1, j.value->>'since', j.value->>'local', j.value->>'minutes' FROM json_each(?2) j", zone, JSON.stringify([...clockChanges(zone), { since: "~", local: "~", minutes: year }]));
+    }
+    this.zones.add(zone);
   }
 
   /** Computes expressions for one record, or for the data of one that is not stored yet. No record is needed when they do not look at one. */
@@ -1631,7 +1656,7 @@ export class Workspace {
     }
     if (where && this.evaluate([where], make, { collection, id })[0] !== 1) return;
     if (end !== null && String(end) <= String(start)) fail("refused", message, `${to} must be after ${from}. Nothing was saved.`);
-    if (rule.closed) {
+    if (rule.closed && !this.heldBefore(tx, collection, id, data, rule, start, end)) {
       const until = end === null ? Infinity : timeOf(end);
       const shut = this.closures(collection, rule, timeOf(start), until).find((c) => c.holds(data));
       if (shut) fail("refused", rule.closed.message ?? message, `Closed${shut.to === Infinity ? "" : ` until ${this.clockOf(String(start).length === 10 ? new Date(shut.to).toISOString().slice(0, 10) : new Date(shut.to).toISOString())}`} by "${shut.id}" in ${rule.closed.in}. Nothing was saved.`);
@@ -1649,6 +1674,20 @@ export class Workspace {
       `SELECT r.id AS id, ${column("r", from)} AS start, ${compile(to, make(params))} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column("r", from)} DESC LIMIT 10`, params);
     const hit = near.find((n) => n.start !== null && (n.until === null || String(n.until) > String(start)));
     if (hit) fail("refused", message, `Taken${this.inTheWay(tx.actor, collection, String(hit.id))} from ${this.clockOf(hit.start)} to ${this.clockOf(hit.until)}. Nothing was saved.`);
+  }
+
+  /** A day that is closed later leaves the bookings that are there alone: whatever keeps to the time it already had is not looked at again. */
+  private heldBefore(tx: Tx, collection: string, id: string, data: Data, rule: NoOverlap, start: unknown, end: unknown): boolean {
+    if (tx.op === "undo") return true;
+    const old = tx.entries.find((e) => e.collection === collection && e.record === id)?.before;
+    if (!old || (old[rule.from] ?? null) === null) return false;
+    const fields = this.collection(collection).fields;
+    const make = (params: Params) => scope({ blueprint: this.blueprint, params, now: tx.now, row: { collection, alias: "r" } });
+    const then = { data: old, at: tx.now.toISOString(), by: tx.actor.id };
+    if (rule.where && this.evaluate([rule.where], make, then)[0] !== 1) return false;
+    const last = isComputed(fields[rule.to]!) ? (this.evaluate([rule.to], make, then)[0] ?? null) : (old[rule.to] ?? null);
+    return (rule.by ?? []).every((name) => canonical(old[name] ?? null) === canonical(data[name] ?? null))
+      && String(start) >= String(old[rule.from]) && (last === null || (end !== null && String(end) <= String(last)));
   }
 
   /** When nothing is open between two moments. Days are closed from the first to the last, both included. */

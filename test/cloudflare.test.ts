@@ -128,6 +128,9 @@ test("what runs by itself runs on workerd too", async () => {
     assert.deepEqual([news.text, news.seen], ["abc/main", 1]);
     const sums = await post("summarize", { collection: "news", measures: { h: "max(round(days(date(createdAt), createdAt) * 24))", at: "max(add('2027-01-10', 9, 'hours'))", r: "max(replace(text, '/', ''))" } }, keys.banto);
     assert.deepEqual([sums.rows[0].h < 25, sums.rows[0].at, sums.rows[0].r], [true, "2027-01-10T00:00:00.000Z", "abcmain"]);
+    await post("apply", { patch: { timezone: "Europe/London" } }, keys.owner);
+    assert.deepEqual((await post("summarize", { collection: "news", measures: { s: "max(time('2027-07-01T08:00:00.000Z'))", w: "max(time('2027-01-01T08:00:00.000Z'))", a: "max(add('2027-07-01', 9, 'hours'))" } }, keys.banto)).rows, [{ s: "09:00", w: "08:00", a: "2027-07-01T08:00:00.000Z" }]);
+    await post("apply", { patch: { timezone: "Asia/Tokyo" } }, keys.owner);
     const { told } = await post("ring", {}, keys.banto);
     assert.deepEqual([told, (await post("ring", {}, keys.banto)).told], [[{ member: "owner", state: "nobody" }], undefined]);
     assert.equal((await post("messages", {}, keys.banto)).notices[0].text, "at 00:00\nabc/main");

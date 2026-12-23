@@ -255,3 +255,21 @@ test("closed days hold for whom they name, refuse bookings, and are never called
   refuses("refused", () => s.do(owner, "create", { collection: "visits", data: { at: "2027-03-01 11:00", until: "2027-03-01 12:00" } }), /taken/);
   assert.equal(free({ collection: "visits", from: "2027-02-02", to: "2027-02-05" }).length, 0);
 });
+
+test("a booking that a later closure covers can still be changed", () => {
+  const s = open({ name: "a", collections: {
+    closures: { fields: { first: { type: "date" }, last: { type: "date" } } },
+    stays: { fields: { room: { type: "text" }, name: { type: "text" }, from: { type: "date" }, to: { type: "date" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", message: "taken", closed: { in: "closures", from: "first", to: "last", message: "closed" } }] },
+  } });
+  const id = s.do(owner, "create", { collection: "stays", data: { room: "1", from: "2027-03-01", to: "2027-03-05" } }).record.id;
+  s.do(owner, "create", { collection: "closures", data: { first: "2027-03-02", last: "2027-03-03" } });
+  const set = (data: Data) => s.do(owner, "update", { collection: "stays", id, data });
+  set({ name: "x" });
+  refuses("refused", () => set({ to: "2027-03-06" }), /closed/);
+  refuses("refused", () => set({ room: "2" }), /closed/);
+  set({ to: "2027-03-04" });
+  const { tx } = s.do(owner, "delete", { collection: "stays", id });
+  refuses("refused", () => s.do(owner, "create", { collection: "stays", data: { room: "1", from: "2027-03-02", to: "2027-03-03" } }), /closed/);
+  s.do(owner, "undo", { tx });
+  assert.equal(s.do(owner, "get", { collection: "stays", id }).record.to, "2027-03-04");
+});

@@ -188,7 +188,7 @@ HTTP    MCP    CLI
 - What `purge` erased stays in earlier exports, and in the point in time history of Cloudflare for 30 days. The database file and its log on your own computer keep nothing.
 - Anyone who has the owner's key can do everything.
 - Adding `rules` does not fix older records. They are checked the next time they are written.
-- In places with daylight saving time, `date()` in an expression uses the current offset. Times around a change can fall on the wrong day.
+- In places with daylight saving time, every date in an expression uses the offset of its own day. A time that is skipped counts on from before the change, and one that comes twice is the first.
 
 ## What it leaves out
 

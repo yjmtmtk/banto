@@ -1,6 +1,6 @@
 import { fail } from "./errors.ts";
 import type { Params } from "./sql.ts";
-import { duration, localDate, offsetMinutes } from "./time.ts";
+import { duration, localDate, neverChanges, offsetMinutes } from "./time.ts";
 import {
   type Actor,
   type Blueprint,
@@ -265,6 +265,16 @@ export function isCondition(source: string): boolean {
 const DIGITS = (value: string) => `CAST(printf('%.15g',${value}) AS REAL)`;
 
 const zoneOf = (s: Scope) => s.blueprint.timezone ?? "UTC";
+/**
+ * The step from UTC to the clock on the wall, or back, at the time in value. Where the clocks change it depends on the date, so SQLite looks it up;
+ * the workspace fills that table when a query needs it.
+ */
+const shift = (s: Scope, value: string, back = false) => {
+  const zone = zoneOf(s);
+  if (neverChanges(zone)) return `'${(back ? -1 : 1) * offsetMinutes(s.now, zone)} minutes'`;
+  const by = back ? "local" : "since";
+  return `(SELECT ${back ? "-" : ""}z.minutes FROM offsets z WHERE z.zone = '${zone.replace(/'/g, "''")}' AND z.${by} <= ${value} ORDER BY z.${by} DESC LIMIT 1) || ' minutes'`;
+};
 
 export function compile(source: string, s: Scope): string {
   const node = parse(source);
@@ -425,13 +435,11 @@ export function compile(source: string, s: Scope): string {
         return s.params.add(localDate(shifted(), zoneOf(s)));
       case "date": {
         arity(1);
-        const minutes = offsetMinutes(s.now, zoneOf(s));
-        return once(arg(0), (value) => `CASE WHEN length(${value}) = 10 THEN ${value} ELSE date(${value},'${minutes} minutes') END`);
+        return once(arg(0), (value) => `CASE WHEN length(${value}) = 10 THEN ${value} ELSE date(${value},${shift(s, value)}) END`);
       }
       case "time": {
         arity(1);
-        const minutes = offsetMinutes(s.now, zoneOf(s));
-        return `strftime('%H:%M',${arg(0)},'${minutes} minutes')`;
+        return once(arg(0), (value) => `CASE WHEN length(${value}) = 10 THEN '00:00' ELSE strftime('%H:%M',${value},${shift(s, value)}) END`);
       }
       case "month":
         arity(1);
@@ -447,13 +455,12 @@ export function compile(source: string, s: Scope): string {
         const unit = args[2]!;
         // A day has no time of its own. With hours added it is a moment, counted from midnight where the workspace is.
         const timed = unit.t === "lit" && (unit.v === "minutes" || unit.v === "hours");
-        const minutes = -offsetMinutes(s.now, zoneOf(s));
         if (unit.t !== "lit" || !["minutes", "hours", "days", "months"].includes(String(unit.v)))
           broken(source, "the unit of add(date, number, unit) is 'minutes', 'hours', 'days' or 'months'");
         return once(arg(1), (amount) => once(arg(0), (value) => {
           // A month after January 31 is the last day of February, as people count it.
           const step = `(${amount}) || ' ${(unit as { v: string }).v}'${unit.t === "lit" && unit.v === "months" ? ",'floor'" : ""}`;
-          return `CASE WHEN length(${value}) = 10 THEN ${timed ? `strftime('%Y-%m-%dT%H:%M:%fZ',${value},'${minutes} minutes',${step})` : `date(${value},${step})`} ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${value},${step}) END`;
+          return `CASE WHEN length(${value}) = 10 THEN ${timed ? `strftime('%Y-%m-%dT%H:%M:%fZ',${value},${shift(s, value, true)},${step})` : `date(${value},${step})`} ELSE strftime('%Y-%m-%dT%H:%M:%fZ',${value},${step}) END`;
         }));
       }
       case "days":
@@ -461,7 +468,7 @@ export function compile(source: string, s: Scope): string {
         if (kindOf(args[0]!) && kindOf(args[0]!) === kindOf(args[1]!)) return `(julianday(${arg(1)}) - julianday(${arg(0)}))`;
         // Between a day and a moment, the day begins at midnight where the workspace is.
         return once(arg(0), (a) => once(arg(1), (b) => {
-          const from = (value: string) => `CASE WHEN length(${value}) = 10 THEN julianday(${value},'${-offsetMinutes(s.now, zoneOf(s))} minutes') ELSE julianday(${value}) END`;
+          const from = (value: string) => `CASE WHEN length(${value}) = 10 THEN julianday(${value},${shift(s, value, true)}) ELSE julianday(${value}) END`;
           return `CASE WHEN (length(${a}) = 10) = (length(${b}) = 10) THEN julianday(${b}) - julianday(${a}) ELSE ${from(b)} - ${from(a)} END`;
         }));
       case "if":

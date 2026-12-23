@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { handle } from "../src/http.ts";
 import { openLocal, serve } from "../src/node.ts";
 import { call } from "../src/ops.ts";
+import { clockChanges, neverChanges, normalizeDateTime, offsetMinutes } from "../src/time.ts";
 import { nextRun, passed } from "../src/schedule.ts";
 import type { Data, Job } from "../src/types.ts";
 import { as, banto, inUse, open, owner, refuses } from "./helpers.ts";
@@ -32,6 +33,20 @@ test("schedules: times of day, weekdays, month ends and the clocks changing", ()
   // 2:30 does not exist on 14 March 2027 in New York, and comes twice on 7 November.
   assert.deepEqual(list({ at: "02:30" }, "2027-03-13T08:00:00Z", "America/New_York", 2).map((d) => d.slice(0, 10)), ["2027-03-14", "2027-03-15"]);
   assert.equal(list({ at: "01:30" }, "2027-11-06T12:00:00Z", "America/New_York", 2)[1]!.slice(0, 10), "2027-11-08", "once a day, also when an hour repeats");
+  assert.deepEqual(list({ at: "00:00" }, "2027-09-04T12:00:00Z", "America/Santiago", 2), ["2027-09-05T04:00", "2027-09-06T03:00"], "a midnight that is skipped is the first moment of its day");
+  assert.equal(normalizeDateTime("2027-03-14 02:30", "America/New_York"), "2027-03-14T07:30:00.000Z");
+  assert.equal(normalizeDateTime("2027-11-07 01:30", "America/New_York"), "2027-11-07T05:30:00.000Z");
+  assert.equal(normalizeDateTime("2027-10-31 00:30", "Europe/London"), "2027-10-30T23:30:00.000Z");
+  assert.deepEqual([neverChanges("Asia/Tokyo"), neverChanges("UTC"), neverChanges("Africa/Casablanca"), neverChanges("Australia/Lord_Howe")], [true, true, false, false]);
+  for (const zone of ["America/Santiago", "Australia/Lord_Howe", "Africa/Casablanca", "Europe/London"]) {
+    const changes = clockChanges(zone);
+    for (let at = Date.UTC(2020, 0, 1); at < Date.UTC(2030, 0, 1); at += 13 * DAY + 5 * HOUR) {
+      const text = new Date(at).toISOString();
+      assert.equal(changes.findLast((c) => c.since <= text)!.minutes, offsetMinutes(new Date(at), zone), `${zone} ${text}`);
+      const day = text.slice(0, 10);
+      assert.equal(new Date(Date.parse(day) - changes.findLast((c) => c.local <= day)!.minutes * 60_000).toISOString(), normalizeDateTime(day, zone), `${zone} ${day}`);
+    }
+  }
   assert.deepEqual(passed({ run: "x", at: "00:00", days: "1" }, new Date("2026-05-01"), new Date("2026-10-15"), "UTC"), { last: new Date("2026-10-01"), before: 5 });
   assert.deepEqual(passed({ run: "x", every: "1h" }, new Date("2026-05-01T00:00Z"), new Date("2026-05-01T05:30Z"), "UTC"), { last: new Date("2026-05-01T05:00Z"), before: 5 });
 });
