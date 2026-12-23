@@ -30,6 +30,10 @@ test("what the documents promise: raw HTML is text, links run nothing, and table
   for (const part of ["<h1>Title</h1>", "<del>old</del><br>", '<img src="/files/file_x" alt="p" loading="lazy">', '<td align="right">2</td>', "<blockquote>", "<ol>\n<li>one", "<hr>", '<a href="https://example.com">']) assert.ok(html.includes(part), part);
 });
 
+test("a link inside a link is only text, so the outer link stays whole", () => {
+  assert.equal(toHtml("[write to <a@example.com> now](https://example.com/)"), '<p><a href="https://example.com/">write to a@example.com now</a></p>\n');
+});
+
 test("text made to stall it does not", () => {
   const started = performance.now();
   for (const part of ["http://a(", ">", "[", "*a ", "http", "- "]) toHtml(part.repeat(50_000));

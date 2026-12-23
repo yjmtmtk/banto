@@ -21,7 +21,6 @@ export function useMarkdown(compiled: WebAssembly.Module) {
 }
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 export function toHtml(source: string): string {
   if (!module) throw new Error("Markdown is not set up. Import node.ts or cloudflare.ts, or call useMarkdown");
@@ -36,7 +35,8 @@ export function toHtml(source: string): string {
     const at = Number(packed & 0xffffffffn);
     const length = Number(packed >> 32n);
     // Rendering may have grown the memory, which replaces the buffer.
-    const html = decoder.decode(new Uint8Array(memory.buffer, at, length));
+    // On Cloudflare a Buffer reads Japanese text twice as fast as TextDecoder.
+    const html = Buffer.from(memory.buffer, at, length).toString();
     free_output(at, length);
     return html;
   } catch (e) {
