@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.8.17
+
+2026-12-24
+
+- **Changing where a line is does not ask.** Points, prices and states that visitors see are often computed with a condition on a field they may not read. 0.8.16 asked at every change of such a formula. Now it asks when a field comes in new, or when its value itself comes out instead of a condition on it.
+- **A refusal and a free time are answers too.** Where someone chooses what a hidden field is compared with, in an action or in a rule, a few tries give its value. `free_time` could show numbers and conditions of the bookings behind it. Such a change of the blueprint asks a person now.
+
 ## 0.8.16
 
 2026-12-24

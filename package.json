@@ -1,6 +1,6 @@
 {
   "name": "banto",
-  "version": "0.8.16",
+  "version": "0.8.17",
   "private": true,
   "license": "MIT",
   "description": "AI runs it, people decide: a small business backend that works from a single blueprint",
