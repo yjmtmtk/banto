@@ -45,19 +45,28 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
     removeEventListener("message", ready);
     area.contentWindow.postMessage({ html, me, lang: document.documentElement.lang, data: withMore(data, more) }, "*", [port2]);
   });
-  card.fresh = (d, m) => port.postMessage({ data: withMore(d, m) });
+  card.fresh = (d, m) => read(d) && port.postMessage({ data: withMore(d, m) });
   port.onmessage = async ({ data: m }) => {
     if (m.height) return (area.style.height = `${Math.min(Math.max(m.height, 20), 4000)}px`);
     if (m.wrong) return card.trouble(m.wrong);
     if (!m.n) return;
     try { port.postMessage({ n: m.n, value: await answer(m) }); } catch (e) { port.postMessage({ n: m.n, error: { message: e.message, code: e.code } }); }
   };
+  // The files a card may show are those in what it read, and those sent with it.
+  const files = new Set();
+  const read = (v) => { if (typeof v === "string") { if (v.startsWith("file_")) files.add(v); } else if (v && typeof v === "object") Object.values(v).forEach(read); return v; };
+  read(data);
   async function answer(m) {
-    if (typeof m.load === "string") return (await say({ card: id, load: m.load, input: m.input })).rows;
-    if (typeof m.file === "string") return (await say({ card: id, file: m.file })).url;
+    if (typeof m.load === "string") return read((await say({ card: id, load: m.load, input: m.input })).rows);
+    if (typeof m.file === "string") {
+      if (!files.has(m.file)) throw new Error("banto.file shows the files in what the card read");
+      return (await say({ card: id, file: m.file })).url;
+    }
+    // Nothing is written by a card that nobody has touched yet.
+    if ((m.send || typeof m.do === "string") && !m.touched) throw new Error("banto.do and banto.send work once the person has pressed something in the card");
     if (m.send instanceof Blob) {
       const { key } = await say({ card: id, send: true });
-      return (await sendFile("", m.send, key)).id;
+      return read((await sendFile("", m.send, key)).id);
     }
     if (typeof m.open === "string") {
       const to = URL.canParse(m.open) ? new URL(m.open) : null;
@@ -65,8 +74,6 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
       return sheet(t("dashboardLeave"), to.href, to.href, t("dashboardOpen"));
     }
     if (typeof m.do === "string") {
-      // Nothing is written by a card that nobody has touched yet.
-      if (navigator.userActivation && !navigator.userActivation.hasBeenActive) throw new Error("banto.do works once the person has pressed something");
       const { result, asked } = await say({ card: id, do: m.do, input: m.input });
       if (asked) sheet(t("dashboardAsked"), t(asked.yours ? "dashboardAskedYou" : "dashboardAskedOther"), asked.yours && asked.url, t("dashboardDecide"));
       if (!trying) setTimeout(refresh);

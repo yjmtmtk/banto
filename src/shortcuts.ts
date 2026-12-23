@@ -61,6 +61,9 @@ export interface Offer {
   version: number;
   for: string[];
   forNames: string[];
+  /** Who has the one it takes the place of. Taking it from them is as much a decision as giving it. */
+  had: string[];
+  losesNames: string[];
   reads: string[];
   does: { op: string; what: string }[];
   again: boolean;
@@ -207,9 +210,11 @@ export class Shortcuts {
     for (const r of roles) if (r !== "owner" && (r === "public" || !Object.hasOwn(names, r))) return fail("invalid", `There is no role "${r}" with people who sign in`, `You can use: ${["owner", ...Object.keys(names).filter((n) => n !== "public")].join(", ")}`);
     const card = this.card(own.id, own.version);
     const again = own.owner ? known : own;
+    const had = again?.roles ?? [];
+    const nameOf = (r: string) => (r === "owner" ? "owner" : (names[r]?.label ?? r));
     return {
       id: again?.id ?? newId("sc", this.on.time().getTime()), title: card.title, source: own.id, version: own.version,
-      for: roles, forNames: roles.map((r) => (r === "owner" ? "owner" : (names[r]!.label ?? r))),
+      for: roles, forNames: roles.map(nameOf), had, losesNames: had.filter((r) => !roles.includes(r)).map(nameOf),
       reads: [...new Set(Object.values(card.data).map((q) => this.labelOf(q.collection)))],
       does: card.does.map((d) => { const [op, collection] = parts(d); return collection ? { op, what: this.labelOf(collection) } : { op: "run", what: this.on.blueprint.actions?.[d]?.label ?? d }; }),
       again: !!again,
@@ -217,7 +222,12 @@ export class Shortcuts {
   }
   private labelOf = (collection: string) => this.on.blueprint.collections[collection]?.label ?? collection;
 
+  /** Everyone it concerns: who gets it, and who has the one it replaces. */
+  concerned = (offer: Offer) => [...new Set([...offer.for, ...offer.had])];
+
   place(actor: Actor, offer: Offer): Data {
+    const now = this.one(offer.id)?.roles ?? [];
+    if ([...now].sort().join() !== [...offer.had].sort().join()) return fail("conflict", "Who has this shortcut changed after this was asked");
     const own = this.one(offer.source);
     // One that was shared before may go to other roles as it is.
     const same = own && !own.owner;
@@ -357,6 +367,7 @@ function remarks({ html, data, does }: Card): string[] {
     ...(/<(script|link|img|iframe)\b[^>]*\s(src|href)\s*=\s*["']?(https?:)?\/\//i.test(code) || /@import|url\(\s*["']?https?:/i.test(code) ? ["The card cannot load anything from other sites. Put scripts, styles and pictures into html itself, or upload pictures as files."] : []),
     ...(/\b(fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage)\b/.test(code) ? ["fetch, WebSocket and localStorage do not work in a card. Use banto.load and banto.do."] : []),
     ...(/\b(alert|confirm|prompt)\(/.test(code) ? ["alert, confirm and prompt do not work in a card. Show it in the card."] : []),
+    ...(/<(iframe|frame|object|embed)\b|createElement\(\s*["'`](iframe|frame|object|embed)|RTCPeerConnection/i.test(code) ? ["A card has no use for frames or RTCPeerConnection, and they are a way out for what it shows. Leave them out."] : []),
     ...[...used("load")].filter((n) => !Object.hasOwn(data, n)).map((n) => `banto.load("${n}"): there is no data called ${n}`),
     ...[...used("do")].filter((n) => !does.includes(n)).map((n) => `banto.do("${n}"): it is not in does`),
     ...(!/banto\.(show|load)\(/.test(code) && Object.keys(data).length ? ["The card never reads its data. Call banto.show((data) => …)."] : []),

@@ -89,7 +89,7 @@ Some work is the same every day, and not everyone has an AI. For that people hav
 
 - **A shortcut says beforehand what it reads and does.** Its page can choose what to look for, but not what to ask. So whoever agrees to share one sees all it can do, and a change to the blueprint names the ones it breaks.
 - **It has the rights of whoever opens it.** Sharing one gives nobody anything. Its writes count as those of an AI, so confirmations hold there.
-- **Its page is a stranger.** Records hold what others wrote, and a page may be made badly. Each runs in an origin of its own, without network, storage, passkeys or a way to the rest of the dashboard.
+- **Its page is a stranger.** Records hold what others wrote, and a page may be made badly. Each runs in an origin of its own, without network, storage, passkeys or a way to the rest of the dashboard. It writes nothing before somebody pressed something in it. One gap is known: browsers have no rule against calls between devices (WebRTC), so a page made to do harm could send out what it shows. Whoever agrees to share one trusts the one who made it that far.
 - **What is shared is a copy.** What the maker changes later is not what somebody agreed to, so it reaches the others only when it is shared again.
 
 ### Showing who you are once at the start, then in the conversation

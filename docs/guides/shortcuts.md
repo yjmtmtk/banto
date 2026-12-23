@@ -30,9 +30,9 @@ You make the page, Banto keeps it. Make one when the person asks for it, not on 
 | --- | --- |
 | `banto.show((data) => …)` | Draws. Called now and again whenever something may have changed. `data.items` is an array of records; `data.more` names those with more than shown |
 | `await banto.load("items", { day })` | One of `data` with input. Returns the array |
-| `await banto.do("count", { id, n: 5 })` | One of `does`. The same input as the operation: `{ data }` for create, `{ id, data }` for update, `{ id, …input }` for an action. Works once the person has pressed something |
+| `await banto.do("count", { id, n: 5 })` | One of `does`. The same input as the operation: `{ data }` for create, `{ id, data }` for update, `{ id, …input }` for an action. Works once the person has pressed something in the card |
 | `await banto.send(file)` | Sends a file from `<input type="file">` and returns its id, to put into a field |
-| `await banto.file(id)` | The address of a file, for `<img>` |
+| `await banto.file(id)` | The address of a file in what the card read, for `<img>` |
 | `banto.me.name`, `banto.lang` | Who has it open, and their language |
 
 - When the workspace refuses, `do` and `load` throw, and `e.message` is what to show. When a person has to approve, `do` returns `{ asked: true }` and the dashboard says so by itself. Do not write "saved" then.

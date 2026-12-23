@@ -113,6 +113,19 @@ test("the owner entrusts it once, and only for the roles named", () => {
   refuses("invalid", () => t.do(owner, "apply", { patch: { roles: { manager: { shortcuts: ["cook"] } } } }));
 });
 
+test("taking one from somebody is decided by who may give it to them", () => {
+  const t = cafeOpen();
+  const { shortcut } = t.do(owner, "share_shortcut", { id: t.do(owner, "save_shortcut", card).shortcut.id, for: ["staff", "manager"] });
+  const copy = t.do(t.ken, "save_shortcut", { id: shortcut.id, title: "Mine" }).shortcut.id;
+  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id: copy, for: ["staff"] });
+  refuses("not_found", () => t.workspace.offered(t.mori, asked.id));
+  assert.deepEqual(t.workspace.offered(owner, asked.id).losesNames, ["manager"]);
+  assert.ok(t.do(t.agent(t.mori), "share_shortcut", { id: shortcut.id, for: ["staff"] }).asked, "nor at once by who places for the staff alone");
+  // What was agreed to is what they saw, also in who loses it.
+  t.do(owner, "share_shortcut", { id: shortcut.id, for: ["staff", "manager", "helper"] });
+  refuses("conflict", () => t.do(owner, "decide", { id: asked.id, approve: true }));
+});
+
 test("one that is shared is changed as a copy, which then takes its place", () => {
   const t = cafeOpen();
   const { shortcut } = t.do(t.mori, "share_shortcut", { id: t.mine(t.mori), for: ["staff"] });
@@ -234,6 +247,7 @@ test("whoever is asked can try the card, and nothing is saved", async () => {
   const item = shown.data.items[0];
   assert.ok((await b.board({ try: asked.id, card: shown.id, do: "count", input: { id: item.id, n: 99 } })).result);
   assert.equal(t.do(owner, "get", { collection: "items", id: item.id }).record.stock, 5);
+  assert.equal((await b.board({ try: asked.id, card: shown.id, send: true })).error.code, "refused");
   const other = browser(t);
   await other.enter("aoi");
   assert.equal((await other.board({ try: asked.id })).error.code, "not_found");
@@ -245,5 +259,5 @@ test("the frame of a card is closed to everything but its page", async () => {
   const policy = frame.headers.get("Content-Security-Policy")!;
   assert.match(policy, /sandbox allow-scripts allow-forms;.*default-src 'none'/);
   assert.doesNotMatch(policy, /allow-same-origin|connect-src|allow-popups|allow-top/);
-  assert.match(page.headers.get("Content-Security-Policy")!, /frame-src 'self'/, "so a card cannot lead its frame elsewhere");
+  assert.match(page.headers.get("Content-Security-Policy")!, /frame-src https:\/\/w\.example\/dashboard\/card;/, "so a card cannot lead its frame elsewhere");
 });

@@ -258,8 +258,8 @@ dialog{border:0;border-radius:var(--radius);padding:22px;max-width:min(420px,cal
 /** Words the script on the page needs. JSON inside HTML, so "<" must not close the element. */
 const words = (speak: Voice) => JSON.stringify(speak.all).replace(/</g, "\\u003c");
 
-export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect" | "upload" | "notify" | "dashboard"; app?: string; status?: number; target?: URL }): Response {
-  const { name, app, status = 200, target, speak, pages } = options;
+export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect" | "upload" | "notify" | "dashboard"; app?: string; status?: number; target?: URL; /** The one page that may stand in a frame here. */ frame?: string }): Response {
+  const { name, app, status = 200, target, frame, speak, pages } = options;
   const action = target ? ` ${target.host ? target.origin : target.protocol}` : "";
   // Pictures and fonts from elsewhere are allowed only when the installer added their own look.
   const own = pages.css || pages.logo ? " https: data:" : "";
@@ -271,7 +271,7 @@ export function page(title: string, body: string, options: { speak: Voice; pages
       status,
       headers: {
         "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Vary: "Accept-Language", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self';${app === undefined ? "" : " manifest-src 'self';"}${name === "dashboard" ? " frame-src 'self';" : ""} style-src 'unsafe-inline'${own ? " https:" : ""};${own ? ` img-src${own}; font-src${own};` : ""} form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
+        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self';${app === undefined ? "" : " manifest-src 'self';"}${frame ? ` frame-src ${frame};` : ""} style-src 'unsafe-inline'${own ? " https:" : ""};${own ? ` img-src${own}; font-src${own};` : ""} form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
       },
     },
   );

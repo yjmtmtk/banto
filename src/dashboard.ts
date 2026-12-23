@@ -42,7 +42,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
   if (request.method === "GET") {
     if (path === "/dashboard.js") return script(DASHBOARD);
     if (path === `${PATH}/card`) return cardPage(url);
-    if (path === PATH) return page(speak.t("dashboardTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "dashboard", speak, pages, app: workspace.blueprint.name });
+    if (path === PATH) return page(speak.t("dashboardTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "dashboard", frame: `${url.origin}${PATH}/card`, speak, pages, app: workspace.blueprint.name });
     return null;
   }
   if (path !== PATH || request.method !== "POST") return null;
@@ -117,6 +117,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     if (typeof given !== "object" || Array.isArray(given)) return fail("invalid", "input is an object");
     if (typeof input.load === "string") return workspace.shortcuts.ask(person, card, input.load, given) as unknown as Data;
     if (typeof input.file === "string") return { url: url.origin + workspace.fileLink(person, input.file).path };
+    if (input.send === true && trying) return fail("refused", speak.t("dashboardTryFile"));
     if (input.send === true) return { key: workspace.uploadLink(person).path.split("#")[1] };
     if (typeof input.do !== "string") return fail("invalid", "Send load, do, file or send");
     const write = Shortcuts.write(card, input.do, given);

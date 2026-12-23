@@ -2381,7 +2381,7 @@ export class Workspace {
     if (ask.op.startsWith("run.") || ["create", "update", "delete"].includes(ask.op)) return this.redo(tx, ask.op, input);
     switch (ask.op) {
       case "share_shortcut":
-        return this.placeShortcut(tx, ask.preview[0]!.shortcut as Offer);
+        return this.placeShortcut(tx, { had: [], losesNames: [], ...(ask.preview[0]!.shortcut as Omit<Offer, "had" | "losesNames">) });
       case "restore":
         return this.bringBack(tx, input);
       case "release":
@@ -3633,13 +3633,13 @@ export class Workspace {
   shareShortcut(actor: Actor, input: Data, options: WriteOptions) {
     return this.write(actor, "share_shortcut", input, options, (tx) => {
       const offer = this.shortcuts.offer(actor, input);
-      if (!this.shortcuts.mayPlace(actor, offer.for)) tx.asks.push({ why: this.opName("share_shortcut") });
+      if (!this.shortcuts.mayPlace(actor, this.shortcuts.concerned(offer))) tx.asks.push({ why: this.opName("share_shortcut") });
       return this.placeShortcut(tx, offer);
     });
   }
 
   private placeShortcut(tx: Tx, offer: Offer): Data {
-    for (const subject of this.shortcuts.subjects(offer.for)) tx.subjects.add(subject);
+    for (const subject of this.shortcuts.subjects(this.shortcuts.concerned(offer))) tx.subjects.add(subject);
     tx.notes.push({ shortcut: offer });
     return this.shortcuts.place(tx.actor, offer);
   }

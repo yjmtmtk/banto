@@ -12,8 +12,11 @@ addEventListener("message", (first) => {
   let last = 0;
   let now = data;
   let draw = null;
-  const ask = (what, extra = []) => new Promise((yes, no) => { waiting.set(++last, { yes, no }); port.postMessage({ n: last, ...what }, extra); });
-  const tell = (e) => port.postMessage({ wrong: String(e?.message ?? e).slice(0, 300) });
+  // Only a press of the person's own counts. The page can neither make one nor get at the port to say so itself.
+  let touched = false;
+  const post = port.postMessage.bind(port);
+  const ask = (what, extra = []) => new Promise((yes, no) => { waiting.set(++last, { yes, no }); post({ n: last, ...what, touched }, extra); });
+  const tell = (e) => post({ wrong: String(e?.message ?? e).slice(0, 300) });
   const redraw = async () => { try { await draw?.(now); } catch (e) { tell(e); } };
   port.onmessage = ({ data: m }) => {
     if (m.data) return (now = m.data), redraw();
@@ -41,6 +44,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 4px;border-bottom:1p
   document.open();
   // Opening the document drops the listeners of the window, so what has to hear them comes after.
   document.write(`<!doctype html><html lang="${lang.replace(/[^\w-]/g, "")}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${style}</style>`);
+  for (const kind of ["pointerup", "keydown"]) addEventListener(kind, (e) => { touched ||= e.isTrusted; }, true);
   addEventListener("error", (e) => tell(e.error ?? e.message));
   addEventListener("unhandledrejection", (e) => tell(e.reason));
   // A link leads out of the frame, so the dashboard asks the person first.
@@ -53,7 +57,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 4px;border-bottom:1p
   addEventListener("submit", (e) => e.preventDefault());
   document.write(html);
   document.close();
-  const size = () => port.postMessage({ height: Math.ceil(document.documentElement.getBoundingClientRect().height) });
+  const size = () => post({ height: Math.ceil(document.documentElement.getBoundingClientRect().height) });
   new ResizeObserver(size).observe(document.documentElement);
   size();
 }, { once: true });

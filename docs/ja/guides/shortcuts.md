@@ -30,9 +30,9 @@
 | --- | --- |
 | `banto.show((data) => …)` | 描く。今すぐと、何かが変わったかもしれないたびに呼ばれる。`data.items` はレコードの配列。`data.more` は、出した分よりまだあるものの名前 |
 | `await banto.load("items", { day })` | `data` の 1 つを、input を付けて読む。配列を返す |
-| `await banto.do("count", { id, n: 5 })` | `does` の 1 つ。渡すものはその操作と同じ。create は `{ data }`、update は `{ id, data }`、操作は `{ id, …input }`。人が何かを押してからでないと動かない |
+| `await banto.do("count", { id, n: 5 })` | `does` の 1 つ。渡すものはその操作と同じ。create は `{ data }`、update は `{ id, data }`、操作は `{ id, …input }`。人がカードの中で何かを押してからでないと動かない |
 | `await banto.send(file)` | `<input type="file">` のファイルを送り、項目に入れる id を返す |
-| `await banto.file(id)` | ファイルのアドレス。`<img>` に使う |
+| `await banto.file(id)` | カードが読んだものの中にあるファイルのアドレス。`<img>` に使う |
 | `banto.me.name`、`banto.lang` | 開いている人と、その言語 |
 
 - ワークスペースが断ると、`do` と `load` は例外になる。`e.message` をそのまま見せる。人の承認が要るときは、`do` が `{ asked: true }` を返し、ダッシュボードが自分で知らせる。そのときに「保存しました」と書かない。
