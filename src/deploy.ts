@@ -172,7 +172,7 @@ export async function deploy(folder: string, options: Options): Promise<Deployed
 
 /** The version before may go on answering for a few seconds. */
 async function answers(url: string) {
-  const until = Date.now() + Number(process.env.BANTO_PATIENCE ?? 60_000);
+  const until = Date.now() + Number(process.env.BANTO_PATIENCE ?? 120_000);
   for (;;) {
     const there = await versionAt(url);
     if (there?.version === VERSION) return;

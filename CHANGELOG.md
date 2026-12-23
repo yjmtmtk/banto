@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.2.2
+
+2026-12-23
+
+- Check lists in Markdown (`- [ ]` and `- [x]`) show as boxes.
+- What Markdown can do is written down in [Writing a blueprint](docs/blueprint.md).
+
 ## 0.2.1
 
 2026-12-23

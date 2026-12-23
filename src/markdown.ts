@@ -88,7 +88,9 @@ export function toHtml(source: string, depth = 0): string {
       const tag = ordered ? "ol" : "ul";
       out.push(`<${tag}${start}>${items.map((item) => {
         const nested = item.length > 1 && depth < 8 ? toHtml(item.slice(1).join("\n"), depth + 1) : "";
-        return `<li>${inline(item[0]!)}${nested}</li>`;
+        const task = /^\[([ xX])\] +(?=\S)/.exec(item[0]!);
+        const box = task ? `<input type="checkbox" disabled${task[1] === " " ? "" : " checked"}> ` : "";
+        return `<li>${box}${inline(item[0]!.slice(task?.[0].length ?? 0))}${nested}</li>`;
       }).join("")}</${tag}>`);
       continue;
     }
