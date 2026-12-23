@@ -111,6 +111,9 @@ export const STANDARD: Op[] = [
     (shop, actor) => actor.kind === "person" && (actor.role === "owner" || !!shop.role(actor)?.approve),
     (shop, actor, input) => shop.decide(actor, input), { mcp: false, args: ["id"] }),
 
+  op("end_session", "会話の中での確認を終える", "会話の中で確認に答えられる時間を、いますぐ終える。次の確認では、端末で本人を確かめる。「もう閉じて」と言われたら使う。", "write",
+    {}, [], (_, actor) => actor.kind !== "public", (shop, actor, _, options) => (options.preview ? { preview: true } : shop.endSession(actor))),
+
   op("file_link", "ファイルを人に見せる", "ファイルを人がブラウザで開ける、15 分だけのリンクを作る。", "read", { id: text("ファイルの id") }, ["id"],
     (_, actor) => actor.kind !== "public", (shop, actor, input) => shop.fileLink(actor, String(input.id))),
 

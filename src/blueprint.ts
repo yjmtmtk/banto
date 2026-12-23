@@ -102,7 +102,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
 
   shape("", input, {
     name: "string", description: "string", timezone: "string", collections: "object",
-    actions: "object", roles: "object", hooks: "object", jobs: "object", plugins: "object", agentLimit: "string",
+    actions: "object", roles: "object", hooks: "object", jobs: "object", plugins: "object", agentLimit: "string", session: "string", sessionMax: "string",
   }, ["name", "collections"]);
   if (kindOf((input as Data | null)?.collections) !== "object") throwProblems(problems);
   const bp = structuredClone(input) as unknown as Blueprint;
@@ -174,7 +174,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", sort: "string", ask: "object",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", sort: "string", ask: "object", faceId: "boolean",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
@@ -194,7 +194,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     const at = `actions.${name}`;
     if (RESERVED.has(name)) bad(at, "標準の道具と同じ名前です");
     if (!shape(at, value, {
-      label: "string", description: "string", on: "string", input: "object", require: "array", ask: "any", steps: "array",
+      label: "string", description: "string", on: "string", input: "object", require: "array", ask: "any", faceId: "boolean", steps: "array",
     }, ["steps"])) continue;
     const a = value as unknown as Action;
     if (a.ask !== undefined && a.ask !== true && typeof a.ask !== "string") bad(`${at}.ask`, "true か式が必要です");
@@ -259,6 +259,10 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     if (role.approve !== undefined && typeof role.approve !== "boolean" && !Array.isArray(role.approve))
       bad(`${at}.approve`, "true か、コレクションと操作の名前の配列が必要です");
     if (role.limit !== undefined && !parseLimit(role.limit)) bad(`${at}.limit`, "10/minute のように書きます（second minute hour day）");
+  }
+  for (const key of ["session", "sessionMax"] as const) {
+    const ms = typeof bp[key] === "string" ? duration(bp[key]) : 0;
+    if (ms === null || ms < 0 || ms > SESSION_MAX_MS) bad(key, "8h のように、0m から 7d までで書きます");
   }
   if (typeof bp.agentLimit === "string" && !parseLimit(bp.agentLimit)) bad("agentLimit", "1000/hour のように書きます（second minute hour day）");
   for (const [name, value] of entries("hooks", bp.hooks, NAME)) {
@@ -423,6 +427,9 @@ function walk(value: unknown, visit: (expression: string) => void) {
 
 /** 暴走の歯止め。ふつうの仕事では届かず、同じことを繰り返す AI は 1 時間のうちに止まる。まとめて 500 件作るのも 1 回と数える。 */
 export const AGENT_LIMIT = "1000/hour";
+export const SESSION = "8h";
+export const SESSION_MAX = "24h";
+const SESSION_MAX_MS = 7 * 86_400_000;
 
 /** 上限を緩めているか。回数か、時間あたりの速さの、どちらかでも増えるなら緩めている。 */
 function looser(before = AGENT_LIMIT, after = AGENT_LIMIT) {
@@ -520,6 +527,10 @@ export function liftAsks(bp: Blueprint): Blueprint | null {
   return found.size ? next : null;
 }
 
+/** 本人を確かめる決まりそのものを緩める変更。これだけは、開いている間でも、もう 1 度端末で確かめる。 */
+export const loosensProof = (changes: Change[]) => changes.some((c) => c.careful && (
+  c.path === "session" || c.path === "sessionMax" || c.path.endsWith(".faceId") || ((c.before as Data | null)?.faceId === true && (c.after as Data | null)?.faceId !== true)));
+
 /** 承認の条件が付いた操作と、それが書く項目。ここを変えられると、承認が抜け道だらけになる。 */
 function guarded(bp: Blueprint) {
   const actions = new Set(
@@ -535,6 +546,7 @@ function guarded(bp: Blueprint) {
   const asked = new Set(Object.entries(bp.collections).filter(([, c]) => c.ask).map(([name]) => name));
   const touches = (action: Action | undefined) =>
     !!action?.steps.some((s) => asked.has(String(s.create ?? s.update ?? (typeof s.delete === "string" ? s.delete : action.on))));
+  for (const [name, a] of Object.entries(bp.actions ?? {})) if (a.faceId) actions.add(name);
   return { actions, written, touches, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
 }
 
@@ -608,21 +620,25 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   if (before.agentLimit !== after.agentLimit)
     changes.push({ path: "agentLimit", kind: !before.agentLimit ? "add" : !after.agentLimit ? "remove" : "change", careful: looser(before.agentLimit, after.agentLimit) });
 
+  for (const [key, usual] of [["session", SESSION], ["sessionMax", SESSION_MAX]] as const)
+    if (before[key] !== after[key])
+      changes.push({ path: key, kind: !before[key] ? "add" : !after[key] ? "remove" : "change", careful: duration(after[key] ?? usual)! > duration(before[key] ?? usual)! });
+
   const holds = (collection: string) => [...guard.fields].some((f) => f.startsWith(`${collection}.`));
-  section("collections", before.collections, after.collections, (kind, name) => kind === "remove" && (holds(name) || !!before.collections[name]!.ask), (collection, path, a, b) => {
+  section("collections", before.collections, after.collections, (kind, name) => kind === "remove" && (holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId), (collection, path, a, b) => {
     section(`${path}.fields`, a.fields as Data, b.fields as Data, (kind, field, old, now) =>
       kind !== "add" && !same(plain(old), plain(now)) && Object.values((a.ask as Collection["ask"]) ?? {}).some((ask) => typeof ask === "string" && new RegExp(`\\b${field}\\b`).test(ask)) ||
       kind !== "add" && guard.fields.has(`${collection}.${field}`) && !!(old as Field).locked && !(now as Field | undefined)?.locked);
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!same(a[key], b[key]))
-        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
+        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: (key === "faceId" && !!a.faceId) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
   });
   // 定期実行は人に尋ねずに動くので、確認の付いた台帳に届く道を、黙って作らせない。
   const scheduled = new Set([before, after].flatMap((bp) => Object.values(bp.jobs ?? {}).map((j) => j.run)));
   // 確認を足すだけ、きつくするだけなら、人を待たせない。
   const onlyTighter = (old: unknown, now: unknown) =>
-    !!old && !!now && same({ ...words(old as Data), ask: null }, { ...words(now as Data), ask: null }) && tighter((old as Action).ask, (now as Action).ask);
+    !!old && !!now && same({ ...words(old as Data), ask: null, faceId: null }, { ...words(now as Data), ask: null, faceId: null }) && (!(old as Action).faceId || !!(now as Action).faceId) && tighter((old as Action).ask, (now as Action).ask);
   section("actions", before.actions as Data, after.actions as Data, (_, name, old, now) => !onlyTighter(old, now) && (
     guard.actions.has(name) || (scheduled.has(name) && guard.touches(now as Action | undefined)) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
   section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower(old as Role, now as Role)) || (kind === "add" && name === "public"));

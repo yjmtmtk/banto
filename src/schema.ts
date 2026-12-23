@@ -21,14 +21,14 @@ CREATE TABLE IF NOT EXISTS passkeys (
 CREATE TABLE IF NOT EXISTS journal (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, tx TEXT NOT NULL, at TEXT NOT NULL, actor TEXT NOT NULL,
   approver TEXT, op TEXT NOT NULL, collection TEXT, record TEXT, version INTEGER,
-  before TEXT, after TEXT, reason TEXT, agent INTEGER
+  before TEXT, after TEXT, reason TEXT, agent INTEGER, proof TEXT
 );
 CREATE INDEX IF NOT EXISTS journal_tx ON journal(tx);
 CREATE INDEX IF NOT EXISTS journal_record ON journal(collection, record, seq);
 CREATE TABLE IF NOT EXISTS asks (
   id TEXT PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, op TEXT NOT NULL, subject TEXT NOT NULL,
   input TEXT NOT NULL, reason TEXT, why TEXT NOT NULL, preview TEXT NOT NULL, basis TEXT NOT NULL,
-  state TEXT NOT NULL, decided_by TEXT, decided_at TEXT, note TEXT, result TEXT
+  state TEXT NOT NULL, decided_by TEXT, decided_at TEXT, note TEXT, result TEXT, proof TEXT
 );
 CREATE INDEX IF NOT EXISTS asks_state ON asks(state, id);
 CREATE TABLE IF NOT EXISTS requests (
@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS outbox (
 CREATE INDEX IF NOT EXISTS outbox_due ON outbox(state, next_at);
 CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, next_at TEXT NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS rates (key TEXT PRIMARY KEY, since INTEGER NOT NULL, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (connection TEXT PRIMARY KEY, member TEXT NOT NULL, proven_at TEXT NOT NULL, answered_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;
 
@@ -59,8 +60,8 @@ export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys
 export function createSystem(db: Db) {
   db.tx(() => {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
-    for (const [name, column] of [["files", "used"], ["journal", "agent"]] as const)
-      if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} INTEGER`);
+    for (const [name, column, type] of [["files", "used", "INTEGER"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["asks", "proof", "TEXT"]] as const)
+      if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} ${type}`);
   });
 }
 

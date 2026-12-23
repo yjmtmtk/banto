@@ -1,5 +1,6 @@
 import { BantoError } from "./errors.ts";
-import { available, callAndWait, inputSchema, linked } from "./ops.ts";
+import { issue, type Mode, question, redeem } from "./confirm.ts";
+import { available, callAndWait, inputSchema, linked, WAIT_MAX } from "./ops.ts";
 import type { Shop } from "./shop.ts";
 import type { Actor, Data } from "./types.ts";
 
@@ -28,6 +29,46 @@ export interface Extras {
 /** AI の接続は、誰の鍵を使っていても AI として扱う。持ち主の鍵でつないでも、立場は番頭になる。 */
 export const asAgent = (actor: Actor): Actor => ({ ...actor, kind: "agent", role: actor.role === "owner" ? "banto" : actor.role });
 
+/** 伺いになった呼び出しを、その場で人に尋ねる形にする。尋ねられないときは null で、リンクを渡すだけになる。 */
+function confirm(shop: Shop, person: Actor, id: string, elicitation: Data | undefined, base: string | undefined, call: Data): Data | null {
+  if (!elicitation || person.kind !== "person" || !person.connection || !shop.mayAnswer(id, person)) return null;
+  const can = (mode: Mode) => mode in elicitation || (mode === "form" && !Object.keys(elicitation).length);
+  const slip = shop.slip(id, null);
+  const message = shop.chatty(id, person, person.connection) && can("form") ? question(slip) : null;
+  if (!message && !(can("url") && base)) return null;
+  const params = message
+    ? { mode: "form", message, requestedSchema: { type: "object", properties: {} } }
+    : { mode: "url", url: `${base}/ask/${id}`, message: `${slip.title}。Face ID で${slip.session ? `1 度確かめると、このあと ${slip.session}は会話の中で答えられます` : "確かめてください"}。内容は、開いたページに出ます。` };
+  return {
+    resultType: "input_required",
+    inputRequests: { confirm: { method: "elicitation/create", params } },
+    requestState: issue(shop, id, message ? "form" : "url", person.connection, call),
+  };
+}
+
+/** 尋ねた後の、もう 1 度の呼び出し。操作はやり直さず、書き留めた伺いを決める。 */
+async function settled(shop: Shop, person: Actor, state: ReturnType<typeof redeem> & object, answer: Data | undefined): Promise<Data> {
+  const { ask: id, mode, fast, expired } = state;
+  const agent = asAgent(person);
+  const action = expired ? "cancel" : answer?.action;
+  const mine = mode === "form" && shop.chatty(id, person, person.connection);
+  if (mine && (action === "accept" || (action === "decline" && !fast))) shop.answered(person.connection!);
+  if (mine && action === "accept") {
+    const { result } = shop.decide(person, { id, approve: true }, "chat");
+    return { ...(result as Data), confirmed: "人が会話の中で認め、実行した" };
+  }
+  if (mine && action === "decline" && !fast) {
+    shop.decide(person, { id, approve: false }, "chat");
+    return { declined: id, message: "人が断った。何も変えていない。" };
+  }
+  const { asks } = (await callAndWait(shop, agent, "asks", { id, ...(mode === "url" && action === "accept" ? { wait: WAIT_MAX } : {}) }, true)) as { asks: Data[] };
+  const [ask] = asks;
+  if (ask!.state === "approved") return { ...(ask!.result as Data), confirmed: "人が認め、実行した" };
+  if (ask!.state === "declined") return { declined: id, message: "人が断った。何も変えていない。", ...(ask!.note ? { note: ask!.note } : {}) };
+  if (ask!.state === "failed") return ask!.result as Data;
+  return { asked: { id }, message: "まだ何も変えていない。人は、まだ答えていない。asked.url を見せて、決めてもらう。" };
+}
+
 function instructions(shop: Shop, actor: Actor): string {
   const bp = shop.blueprint;
   const names = Object.entries(bp.collections)
@@ -42,6 +83,7 @@ function instructions(shop: Shop, actor: Actor): string {
     "- この店に管理画面はない。人が見たいもの、変えたいものは、あなたがここの道具で行い、会話で答える。",
     "- 元に戻せる変更は、いちいち確認を求めずに行い、したことを短く伝える。間違えたら undo で戻す。",
     "- 応答に asked があれば、まだ実行されていない。asked.url を、開いて決めてもらうリンクとしてそのまま人に見せる。自分では開かない。同じ依頼を繰り返さない。",
+    "- 確認は、この接続のアプリが人に直接尋ねることがある。そのときは、答えが出た後の結果だけが返る。confirmed なら実行済み、declined なら人が断った。断られたことを、別のやり方で通そうとしない。",
     "- リンクを見せたら、「承認した」と言われるのを待たずに、続けて asks を id と wait: 45 で呼ぶ。決まればすぐに返るので、結果を伝え、頼まれた仕事の続きをする。waiting のままなら、もう 2 回まで呼ぶ。それでも決まらなければ、まだ待っていると伝えて終える。リンクは後でも使える。",
     "- 「これは毎回確認して」「もう確認しなくていい」と言われたら、設計図の ask を付け外しする。操作（返金など）なら actions の ask、台帳の作成・変更・削除そのものなら collections の ask。役割の ask は番頭に効かないので使わない。付けたら、その条件で本当に止まるかを preview: true で確かめてから、できたと伝える。",
     "- describe に attention があれば、店の人の思いとずれている恐れがある。はじめに人に伝え、直すか尋ねる。",
@@ -150,9 +192,21 @@ export async function handleMcp(shop: Shop, who: Actor, message: unknown, extras
       const name = String(params.name);
       const input = (params.arguments ?? {}) as Data;
       try {
+        const call = { name, input };
+        const capable = modern ? (meta[`${META}clientCapabilities`] as Data | undefined)?.elicitation as Data | undefined : undefined;
+        if (params.requestState !== undefined) {
+          const state = who.connection ? redeem(shop, params.requestState, who.connection, call) : null;
+          if (!state) return error(400, -32602, "Invalid requestState");
+          const done = await settled(shop, who, state, (params.inputResponses as Data | undefined)?.confirm as Data | undefined);
+          const shown = extras.base === undefined ? done : linked(done, extras.base);
+          return ok({ content: [{ type: "text", text: JSON.stringify(shown) }], structuredContent: shown, ...(done.error ? { isError: true } : {}) });
+        }
         const result = (name === "upload" && extras.upload && shop.canUpload(actor)
           ? await extras.upload(actor, input)
           : await callAndWait(shop, actor, name, input, true)) as Data;
+        const asked = (result.asked as Data | undefined)?.id;
+        const request = asked ? confirm(shop, who, String(asked), capable, extras.base, call) : null;
+        if (request) return ok(request);
         const shown = extras.base === undefined ? result : linked(result, extras.base);
         return ok({ content: [{ type: "text", text: JSON.stringify(shown) }], structuredContent: shown });
       } catch (e) {

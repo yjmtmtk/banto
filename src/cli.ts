@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { BantoError, fail } from "./errors.ts";
 import { handle } from "./http.ts";
+import { newId } from "./ids.ts";
 import { handleMcp } from "./mcp.ts";
 import { localKeys, openLocal, serve } from "./node.ts";
 import { STANDARD, waits } from "./ops.ts";
@@ -195,7 +196,8 @@ async function main(argv: string[]) {
   if (command === "mcp") {
     const remote = process.env.BANTO_URL ? connect(folder, false) : null;
     const local = remote ? null : openLocal(folder);
-    const actor = local ? local.shop.authenticate(localKeys(folder).banto).actor : null;
+    // 手元の人が開いた AI なので、持ち主の AI として扱う。本人の確認は、起動ごとに別に数える。
+    const actor = local ? { ...local.shop.authenticate(localKeys(folder).owner).actor, connection: newId("conn") } : null;
     // 承認のページが開けるように、手元の窓口も一緒に開く。もう動いていれば、そちらに任せる。
     const port = Number(flags.port ?? process.env.PORT ?? 8787);
     const window = local ? await serve(local, { port }).catch((e: NodeJS.ErrnoException) => {

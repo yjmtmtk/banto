@@ -114,7 +114,8 @@ export async function handlePerson(shop: Shop, request: Request, url: URL, read:
   const person = proven(shop, url, `${id}:${answer}`, input.passkey);
   if (answer === "view") return json({ ...shop.slip(id, person), full: true });
   const note = typeof input.note === "string" && input.note ? { note: input.note.slice(0, 500) } : {};
-  const done = shop.decide(person, { id, approve: answer === "approve", ...note });
+  const done = shop.decide(person, { id, approve: answer === "approve", ...note }, "faceId");
+  if (answer === "approve") shop.startAfter(id, person);
   return json({ state: done.state, ...(done.result ? { result: linked(done.result as Data, url.origin) } : {}) });
 }
 

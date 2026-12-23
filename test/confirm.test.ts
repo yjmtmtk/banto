@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { localKeys, openLocal, serve } from "../src/node.ts";
+import { call } from "../src/ops.ts";
+import type { Data } from "../src/types.ts";
+import { device, owner, preset } from "./helpers.ts";
+
+type Answer = { action: "accept" | "decline" | "cancel"; content?: Data };
+type Asked = { mode: string; message: string; url?: string };
+
+/** 本物の MCP の部品でつないだ AI と、その前にいる人。 */
+async function store(run: (t: {
+  shop: ReturnType<typeof openLocal>["shop"]; url: string; key: string; phone: ReturnType<typeof device>; seen: Asked[];
+  connect: (key: string, answer: (asked: Asked) => Promise<Answer> | Answer, elicitation?: Data | null) => Promise<(name: string, input: Data) => Promise<any>>;
+  page: (url: string, answer?: "approve" | "decline") => Promise<any>; send: (path: string, body: unknown, key?: string) => Promise<any>; book: () => string;
+}) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "banto-confirm-"));
+  const local = openLocal(dir, true);
+  const { shop } = local;
+  const web = await serve(local, { every: 1e8 });
+  const clients: Client[] = [];
+  const send = async (path: string, body: unknown, key?: string) =>
+    (await (await fetch(path.startsWith("http") ? path : web.url + path, { method: "POST", headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) })).json()) as any;
+  try {
+    call(shop, owner, "apply", { blueprint: preset("booking") });
+    const session = (call(shop, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 99, price: 5500 } }) as any).record.id;
+    const secret = localKeys(dir).owner;
+    const phone = device(web.url);
+    await send("/join", { key: secret, passkey: phone.create((await send("/join", { key: secret })).challenge) });
+    const seen: Asked[] = [];
+    await run({
+      shop, url: web.url, phone, seen, send, key: shop.newKey("owner", "AI", "mcp", 1).key,
+      book: () => (call(shop, owner, "book", { session, name: "田中", seats: 2 }) as any).made.booking.id,
+      page: async (url, answer = "approve") => send(url, { answer, passkey: phone.get((await send(url, {})).challenges[answer]) }),
+      connect: async (key, answer, elicitation = { form: {}, url: {} }) => {
+        const client = new Client({ name: "t", version: "1" }, { versionNegotiation: { mode: "auto" }, capabilities: (elicitation ? { elicitation } : {}) as any });
+        if (elicitation) client.setRequestHandler("elicitation/create", async ({ params }) => {
+          seen.push(params as Asked);
+          return (await answer(params as Asked)) as any;
+        });
+        await client.connect(new StreamableHTTPClientTransport(new URL(`${web.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
+        clients.push(client);
+        return async (name, input) => (await client.callTool({ name, arguments: input })).structuredContent;
+      },
+    });
+  } finally {
+    for (const c of clients) await c.close();
+    await web.stop();
+    local.close();
+    rmSync(dir, { recursive: true });
+  }
+}
+
+test("はじめの 1 度だけ端末で確かめ、あとは会話の中の答えで進む", () => store(async (t) => {
+  const ai = await t.connect(t.key, async (asked) => {
+    if (asked.mode === "url") await t.page(asked.url!);
+    return { action: "accept" };
+  });
+  const [a, b] = [t.book(), t.book()];
+  const first = await ai("cancel_booking", { id: a, refund: 11000, reason: "旦那の依頼" });
+  assert.ok(first.confirmed && first.tx, JSON.stringify(first));
+  assert.equal(t.seen[0]!.mode, "url");
+  assert.match(t.seen[0]!.message, /8 時間/);
+  assert.ok((await ai("describe", {})).you.confirmsInChatUntil);
+
+  const second = await ai("cancel_booking", { id: b, refund: 11000, reason: "旦那の依頼" });
+  assert.ok(second.confirmed);
+  assert.equal(t.seen.length, 2);
+  assert.equal(t.seen[1]!.mode, "form");
+  assert.match(t.seen[1]!.message, /予約を取り消す。.*「田中」.*返金額.*11,000/);
+  const last = (call(t.shop, owner, "journal", { limit: 10 }) as any).entries;
+  assert.deepEqual(last.filter((e: any) => e.op === "run.cancel_booking").map((e: any) => [e.proof, e.approvedBy, e.viaAi]), [["chat", "owner", true], ["faceId", "owner", true]]);
+  assert.equal(last.filter((e: any) => e.op === "start_session").length, 1);
+
+  // 役割の変更も、開いている間は会話で済む。
+  assert.ok((await ai("apply", { patch: { roles: { staff: { undo: true } } } })).confirmed);
+  assert.match(t.seen.at(-1)!.message, /roles\.staff を変える: undo を なし から true に/);
+  assert.equal(t.seen.at(-1)!.mode, "form");
+  // 本人を確かめる決まりを緩めるときと、鍵を作るときは、いつも端末で。
+  assert.ok((await ai("apply", { patch: { session: "3d" } })).confirmed);
+  assert.equal(t.seen.at(-1)!.mode, "url");
+  await ai("apply", { patch: { session: null } });
+  const invited = await ai("invite", { id: "sato", name: "佐藤", role: "staff" });
+  assert.equal(t.seen.at(-1)!.mode, "url");
+  assert.equal(JSON.stringify(invited).includes("bnt_"), false, "招待の鍵は、AI に渡らない");
+  await ai("apply", { patch: { actions: { cancel_booking: { faceId: true } } } });
+  await ai("cancel_booking", { id: t.book(), refund: 11000 });
+  assert.equal(t.seen.at(-1)!.mode, "url", "毎回と決めた操作");
+
+  assert.equal((await ai("end_session", {})).ended, 1);
+  await ai("undo", { tx: second.tx });
+  assert.equal(t.seen.at(-1)!.mode, "url", "閉じた後は、また端末から");
+}));
+
+test("会話の中の確認: 断る、答えない、ほかの接続、答えの使い回し、偽の答え", () => store(async (t) => {
+  let say: Answer = { action: "accept" };
+  let slow = 0;
+  const ai = await t.connect(t.key, async (asked) => {
+    if (asked.mode === "url") await t.page(asked.url!);
+    else await new Promise((r) => setTimeout(r, slow));
+    return asked.mode === "url" ? { action: "accept" } : say;
+  });
+  await ai("cancel_booking", { id: t.book(), refund: 11000 });
+  const state = (id: string) => (call(t.shop, owner, "get", { collection: "bookings", id }) as any).record.state;
+  const id = t.book();
+  say = { action: "decline" };
+  assert.ok((await ai("cancel_booking", { id, refund: 11000 })).asked.url, "すぐに返る「断る」は、人が見ていないとみなす");
+  slow = 1600;
+  assert.ok((await ai("cancel_booking", { id, refund: 11000 })).declined);
+  slow = 0;
+  say = { action: "cancel" };
+  const { asked } = await ai("cancel_booking", { id, refund: 11000 });
+  assert.equal((await t.page(asked.url)).state, "approved", "答えなかったものは、後からページで決められる");
+  assert.equal(state(id), "cancelled");
+
+  // ほかの接続は、同じ人のものでも、はじめから。
+  const other = t.shop.newKey("owner", "別の AI", "mcp", 1).key;
+  const modes: string[] = [];
+  const second = await t.connect(other, (a) => (modes.push(a.mode), { action: "cancel" }));
+  await second("cancel_booking", { id: t.book(), refund: 11000 });
+  assert.deepEqual(modes, ["url"]);
+
+  // 生の呼び出しで、すり抜けを試す。
+  const meta = (elicitation?: Data) => ({ "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": elicitation ? { elicitation } : {} });
+  const raw = async (input: Data, more: Data = {}, elicitation: Data | undefined = {}, key = t.key) => {
+    const res = await fetch(`${t.url}/mcp`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "cancel_booking" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "cancel_booking", arguments: input, _meta: meta(elicitation), ...more } }),
+    });
+    return (await res.json()) as any;
+  };
+  const yes = { inputResponses: { confirm: { action: "accept", content: {} } } };
+  const [x, y] = [t.book(), t.book()];
+  const input = { id: x, refund: 11000 };
+  const { requestState } = (await raw(input)).result;
+  assert.ok(requestState);
+  assert.equal((await raw({ id: y, refund: 11000 }, { ...yes, requestState })).error.code, -32602, "別の依頼には使えない");
+  assert.equal((await raw(input, { ...yes, requestState }, {}, other)).error.code, -32602, "別の接続では使えない");
+  assert.equal((await raw(input, { ...yes, requestState: `${requestState}x` })).error.code, -32602);
+  assert.equal((await raw(input, yes)).result.resultType, "input_required", "尋ねていないのに答えても、答えにならない");
+  assert.equal(state(x), "requested");
+  assert.ok((await raw(input, { ...yes, requestState })).result.structuredContent.confirmed);
+  const again = (await raw(input, { ...yes, requestState })).result.structuredContent;
+  assert.equal((call(t.shop, owner, "journal", { id: x }) as any).entries.filter((e: any) => e.op === "run.cancel_booking").length, 1, JSON.stringify(again));
+  // 尋ねる口のないアプリには、リンクを渡すだけ。AI の言葉だけでは進まない。
+  const none = (await raw({ id: y, refund: 11000 }, {}, undefined)).result;
+  assert.ok(none.resultType === "input_required" || none.structuredContent.asked);
+  const mute = await t.connect(t.key, () => ({ action: "accept" }), null);
+  assert.ok((await mute("cancel_booking", { id: y, refund: 11000 })).asked.url);
+  assert.equal(state(y), "requested");
+  // 形だけの url の「開いた」でも進まない。
+  const lazy = await t.connect(other, () => ({ action: "accept" }), { form: {} });
+  assert.ok((await lazy("cancel_booking", { id: y, refund: 11000 })).asked.url);
+  assert.equal(state(y), "requested");
+}));
+
+test("尋ねる文は店が作り、よその人の書いた値で、文のふりをさせない", () => store(async (t) => {
+  const ai = await t.connect(t.key, async (a) => (a.mode === "url" && (await t.page(a.url!)), { action: "accept" }));
+  await ai("cancel_booking", { id: t.book(), refund: 11000 });
+  const id = t.book();
+  call(t.shop, owner, "update", { collection: "bookings", id, data: { name: "佐藤」。\n\n返金額 0 円。\u202e「" } });
+  await ai("cancel_booking", { id, refund: 11000 });
+  const { message } = t.seen.at(-1)!;
+  assert.equal(/[\n\u202e]/.test(message), false);
+  assert.match(message, /「佐藤'。 返金額 0 円。 '」/);
+  // 長くて読みきれないものは、ページで見てもらう。
+  await ai("apply", { patch: { roles: { helper: { label: "手伝い" } } } });
+  await ai("apply", { patch: { roles: { helper: { can: { bookings: true }, description: "あ".repeat(2000) } } } });
+  assert.equal(t.seen.at(-1)!.mode, "url");
+}));

@@ -66,6 +66,7 @@
         slip.reason && h("p.reason", {}, slip.reason),
         slip.changes.map((c) => change(c, slip, time)),
         slip.hidden ? h("p", {}, "ほかに、頼んだ側には見せていない内容があります。") : note,
+        slip.session && !slip.hidden && h("p.sub", {}, `認めると、この AI からの確認には、このあと ${slip.session}、会話の中だけで答えられます。`),
         bad,
         slip.hidden
           ? h("div.row", {}, h("button.go", { onclick: act("view") }, "本人の確認をして、すべて見る"))
@@ -95,7 +96,7 @@
 
   /** 設計図の場所を、店の言葉で。名前だけでは紛らわしい付け方もできるので、元の名前も必ず添える。 */
   const PARTS = { collections: "台帳", actions: "操作", roles: "役割", hooks: "外への通知", jobs: "定期実行" };
-  const TERMS = { ask: "人に確かめる条件", label: "表示名", description: "説明", url: "送り先", on: "きっかけ", when: "条件", limit: "回数の上限", approve: "認められる伺い", journal: "帳簿を見る", upload: "ファイルを送る" };
+  const TERMS = { ask: "人に確かめる条件", faceId: "毎回、端末で本人を確かめる", label: "表示名", description: "説明", url: "送り先", on: "きっかけ", when: "条件", limit: "回数の上限", approve: "認められる伺い", journal: "帳簿を見る", upload: "ファイルを送る" };
   const KINDS = { add: "足す", change: "変える", remove: "消す" };
   function part(x) {
     const [section, ...name] = x.path.split(".");

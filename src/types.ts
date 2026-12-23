@@ -44,6 +44,8 @@ export interface Collection {
   sort?: string;
   /** 人の承認が要る条件。どの操作を通って書いても、自分で承認できる人のほかは、番頭も含めた全員に効く。 */
   ask?: Partial<Record<"create" | "update" | "delete", true | string>>;
+  /** true なら、確認のたびに端末で本人を確かめる。 */
+  faceId?: boolean;
 }
 export interface Step {
   if?: string;
@@ -63,6 +65,8 @@ export interface Action {
   require?: Check[];
   /** 人の承認が要る条件。自分で承認できる人が行うときを除き、番頭も含めた全員に効く。 */
   ask?: true | string;
+  /** true なら、確認のたびに端末で本人を確かめる。 */
+  faceId?: boolean;
   steps: Step[];
 }
 export interface Grant {
@@ -101,6 +105,10 @@ export interface Blueprint {
   timezone?: string;
   /** AI やプログラム 1 つあたりの、書き込みの上限。役割に limit があれば、そちらを使う。 */
   agentLimit?: string;
+  /** 端末で本人を確かめた接続で、会話の中で答えられる時間。最後に人が答えてから数える。既定は 8h、0m なら毎回。 */
+  session?: string;
+  /** 答え続けていても、端末での確認からこの時間で終わる。既定は 24h。 */
+  sessionMax?: string;
   collections: Record<string, Collection>;
   actions?: Record<string, Action>;
   roles?: Record<string, Role>;
@@ -119,6 +127,8 @@ export interface Actor {
   kind: Kind;
   /** 公開の書き込みを数える単位（IP アドレスなど）。 */
   origin?: string;
+  /** どの接続から来たか。本人の確認が効くのは、この接続だけ。 */
+  connection?: string;
 }
 
 export interface Row {

@@ -60,6 +60,12 @@ export function normalizeDateTime(value: string, zone: string): string | null {
 
 const UNIT_MS = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
 
+/** 人が読む長さ。 */
+export function span(ms: number): string {
+  const [unit, word] = ms % 86_400_000 === 0 ? [86_400_000, "日"] : ms % 3_600_000 === 0 ? [3_600_000, "時間"] : [60_000, "分"];
+  return `${ms / (unit as number)} ${word}`;
+}
+
 /** "15m" "2h" "-3d" "1w" をミリ秒にする。 */
 export function duration(text: string): number | null {
   const m = /^([+-]?\d{1,6})([mhdw])$/.exec(text.trim());

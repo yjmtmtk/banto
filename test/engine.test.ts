@@ -638,3 +638,29 @@ test("役割にだけ確認が付いた店でも、操作に確認を足すの�
   const t = open(bp);
   assert.equal(t.do(banto, "apply", { patch: { actions: { cancel_booking: { ask: "input.refund > 5000" } } } }).revision, 2);
 });
+
+test("会話の中で答えられる時間: 人が答えたときだけ延び、端末での確認から 24 時間で終わる", () => {
+  const t = open(preset("booking"));
+  t.shop.startSession(owner, "c1", "owner");
+  const until = () => t.shop.sessionOf("c1")?.until.slice(0, 16) ?? null;
+  const at = t.clock.now.getTime();
+  const plus = (h: number) => new Date(at + h * 3_600_000).toISOString().slice(0, 16);
+  assert.equal(until(), plus(8));
+  t.advance(5 * 3_600_000);
+  t.do(banto, "find", { collection: "bookings" });
+  assert.equal(until(), plus(8), "AI が働いても延びない");
+  t.shop.answered("c1");
+  assert.equal(until(), plus(13));
+  for (const _ of [1, 2]) (t.advance(7 * 3_600_000), t.shop.answered("c1"));
+  assert.equal(until(), plus(24), "答え続けていても、24 時間で終わる");
+  t.advance(5 * 3_600_000 + 1);
+  assert.equal(until(), null);
+  assert.equal(t.shop.sessionOf("c2"), null);
+  t.shop.startSession(owner, "c1", "sato");
+  assert.equal(until(), null, "ほかの人の接続は開けない");
+  t.shop.startSession(owner, "c1", "owner");
+  assert.ok(!t.do(banto, "apply", { patch: { session: "0m" } }).asked);
+  assert.equal(until(), null, "短くすれば、すぐに効く");
+  assert.ok(t.do(banto, "apply", { patch: { session: null } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: { sessionMax: "3d" } }).asked);
+});

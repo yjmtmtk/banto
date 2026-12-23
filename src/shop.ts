@@ -10,6 +10,9 @@ import {
   normalizePermission,
   AGENT_LIMIT,
   askNotes,
+  loosensProof,
+  SESSION,
+  SESSION_MAX,
   beforeVar,
   liftAsks,
   parseLimit,
@@ -23,7 +26,7 @@ import { newId, newSecret, sha256 } from "./ids.ts";
 import { toHtml } from "./markdown.ts";
 import { createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, type SqlRow, type SqlValue } from "./sql.ts";
-import { duration, localDate } from "./time.ts";
+import { duration, localDate, span } from "./time.ts";
 import {
   type Action,
   type Actor,
@@ -48,6 +51,8 @@ export interface Entry {
   before: Data | null;
   after: Data | null;
 }
+/** 端末のパスキー、会話の中の答え、鍵。 */
+export type Proof = "faceId" | "chat" | "key";
 interface Tx {
   id: string;
   now: Date;
@@ -56,6 +61,8 @@ interface Tx {
   reason: string | null;
   /** 伺いを認めた人。入っていれば、伺いの判定を通り越す。 */
   approver: string | null;
+  /** 何で本人だと確かめたか。 */
+  proof?: Proof;
   entries: Entry[];
   asks: string[];
   subjects: Set<string>;
@@ -84,6 +91,7 @@ interface AskRow {
   state: string;
   decidedBy: string | null;
   decidedAt: string | null;
+  proof: string | null;
   note: string | null;
   result: unknown;
 }
@@ -1018,9 +1026,9 @@ export class Shop {
     const at = tx.now.toISOString();
     const log = (e: Partial<Entry> & { after?: unknown }) =>
       this.db.all(
-        "INSERT INTO journal(tx,at,actor,approver,op,collection,record,version,before,after,reason,agent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO journal(tx,at,actor,approver,op,collection,record,version,before,after,reason,agent,proof) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
         tx.id, at, tx.actor.id, tx.approver, tx.op, e.collection ?? null, e.record ?? null, e.version ?? null,
-        e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null, tx.reason, tx.actor.kind === "agent" ? 1 : null,
+        e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null,
       );
     for (const note of tx.notes) log({ after: note });
     for (const entry of tx.entries) log(entry);
@@ -1037,7 +1045,7 @@ export class Shop {
       id: String(r.id), at: String(r.at), actor: json(r.actor), op: String(r.op), subject: json(r.subject),
       input: json(r.input), reason: r.reason as string | null, why: json(r.why), preview: json(r.preview),
       basis: json(r.basis), state: String(r.state), decidedBy: r.decided_by as string | null,
-      decidedAt: r.decided_at as string | null, note: r.note as string | null, result: json(r.result),
+      decidedAt: r.decided_at as string | null, proof: r.proof as string | null, note: r.note as string | null, result: json(r.result),
     };
   }
 
@@ -1075,6 +1083,7 @@ export class Shop {
       id: ask.id, state: ask.state, at: ask.at, title: this.opName(ask.op), reason: ask.reason,
       by: { name: ask.actor.name, kind: ask.actor.kind }, shop: { name: bp.name, timezone: this.zone },
       ...(ask.state === "waiting" ? { changes: seen, names: this.namesIn(seen), words } : {}),
+      ...(ask.state === "waiting" && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) ? { session: span(this.sessionMs) } : {}),
       hidden: !full && canonical(seen) !== canonical(ask.preview),
       ...(ask.state === "failed" ? { problem: ((ask.result as Data).error as Data).message } : {}),
     };
@@ -1095,9 +1104,10 @@ export class Shop {
     const asks = rows.map((r) => this.readAsk(String(r.id))!).flatMap((ask) => {
       const decides = this.mayDecide(actor, ask);
       if (!decides && ask.actor.id !== actor.id && !this.runsShop(actor)) return [];
-      const { basis: _, actor: by, preview, ...rest } = ask;
+      const { basis: _, actor: by, preview, proof, ...rest } = ask;
       return [{
         ...rest,
+        ...(proof ? { proof } : {}),
         by: { id: by.id, name: by.name, kind: by.kind },
         ...(decides || this.runsShop(actor) ? { changes: preview, names: this.namesIn(preview) } : {}),
         youCanDecide: decides && ask.state === "waiting",
@@ -1107,7 +1117,68 @@ export class Shop {
     return { asks };
   }
 
-  decide(actor: Actor, input: Data): Data {
+  /** 端末で本人を確かめた接続か。人ではなく、接続ごとに見る。長さは読むときに数えるので、縮めればすぐに効く。 */
+  sessionOf(connection: string | undefined): { member: string; until: string } | null {
+    const row = connection ? this.db.all("SELECT member, proven_at, answered_at FROM sessions WHERE connection = ?", connection)[0] : undefined;
+    if (!row) return null;
+    const until = Math.min(Date.parse(String(row.answered_at)) + this.sessionMs, Date.parse(String(row.proven_at)) + duration(this.blueprint.sessionMax ?? SESSION_MAX)!);
+    return until > this.clock().getTime() ? { member: String(row.member), until: new Date(until).toISOString() } : null;
+  }
+
+  get sessionMs(): number {
+    return Math.min(duration(this.blueprint.session ?? SESSION)!, duration(this.blueprint.sessionMax ?? SESSION_MAX)!);
+  }
+
+  /** 本人を確かめた端末の持ち主と、接続の持ち主が同じときだけ、しばらく会話の中で答えられるようにする。 */
+  startSession(person: Actor, connection: string, member: string) {
+    if (person.kind !== "person" || person.id !== member || !this.sessionMs) return;
+    const now = this.clock();
+    const at = now.toISOString();
+    this.db.tx(() => {
+      this.db.all("INSERT INTO sessions(connection,member,proven_at,answered_at) VALUES(?1,?2,?3,?3) ON CONFLICT(connection) DO UPDATE SET member = ?2, proven_at = ?3, answered_at = ?3", connection, member, at);
+      this.db.all("INSERT INTO journal(tx,at,actor,op,after,proof) VALUES(?,?,?,'start_session',?,'faceId')", newId("tx", now.getTime()), at, member, JSON.stringify({ connection }));
+    });
+  }
+
+  /** 人が会話の中で答えた。延びるのはこのときだけで、AI が働いても延びない。 */
+  answered(connection: string) {
+    this.db.all("UPDATE sessions SET answered_at = ? WHERE connection = ?", this.clock().toISOString(), connection);
+  }
+
+  /** ページで伺いを認めたら、それを頼んだ接続を開く。 */
+  startAfter(id: string, person: Actor) {
+    const by = this.readAsk(id)?.actor;
+    if (by?.connection) this.startSession(person, by.connection, by.id);
+  }
+
+  /** その人の、開いている接続をすべて閉じる。きつくするだけなので、AI からでも頼める。 */
+  endSession(actor: Actor): Data {
+    return this.db.tx(() => {
+      const ended = this.db.all("DELETE FROM sessions WHERE member = ? RETURNING connection", actor.id).length;
+      const now = this.clock();
+      if (ended) this.db.all("INSERT INTO journal(tx,at,actor,op,after,agent) VALUES(?,?,?,'end_session',?,?)", newId("tx", now.getTime()), now.toISOString(), actor.id, JSON.stringify({ ended }), actor.kind === "agent" ? 1 : null);
+      return { ended, message: "次の確認では、はじめに端末で本人を確かめます。" };
+    });
+  }
+
+  /** この伺いに、この人が、この接続の会話の中で答えてよいか。 */
+  chatty(id: string, person: Actor, connection: string | undefined): boolean {
+    const ask = this.readAsk(id);
+    if (!ask || ask.state !== "waiting" || !connection || ask.actor.connection !== connection || !this.mayDecide(person, ask)) return false;
+    if (this.sessionOf(connection)?.member !== person.id || !this.sessionMs) return false;
+    // 鍵や招待は、認めた人にだけ見せる。会話の中に出すと、AI にも渡ってしまう。
+    if (ask.op === "issue_key" || ask.op === "invite") return false;
+    const bp = this.blueprint;
+    if (ask.subject.some((s) => bp.actions?.[s]?.faceId || bp.collections[s]?.faceId)) return false;
+    return !ask.preview.some((c) => Array.isArray(c.changes) && loosensProof(c.changes as Change[]));
+  }
+
+  mayAnswer(id: string, person: Actor): boolean {
+    const ask = this.readAsk(id);
+    return ask?.state === "waiting" && this.mayDecide(person, ask);
+  }
+
+  decide(actor: Actor, input: Data, proof: Proof = "key"): Data {
     const { id, approve, note } = input as { id: string; approve: boolean; note?: string };
     const ask = this.readAsk(id);
     if (!ask || (!this.mayDecide(actor, ask) && ask.actor.id !== actor.id && !this.runsShop(actor)))
@@ -1117,8 +1188,8 @@ export class Shop {
     if (ask.state !== "waiting") return fail("conflict", `この伺いは、もう決まっています（${ask.state}）`);
     const settle = (state: string, result: unknown = null) =>
       this.db.all(
-        "UPDATE asks SET state=?, decided_by=?, decided_at=?, note=?, result=? WHERE id=?",
-        state, actor.id, this.clock().toISOString(), note ?? null, result === null ? null : JSON.stringify(result), id,
+        "UPDATE asks SET proof=?, state=?, decided_by=?, decided_at=?, note=?, result=? WHERE id=?",
+        proof, state, actor.id, this.clock().toISOString(), note ?? null, result === null ? null : JSON.stringify(result), id,
       );
     if (!approve) {
       this.db.tx(() => settle("declined"));
@@ -1132,7 +1203,7 @@ export class Shop {
         const as: Actor = { ...requester, role: ask.actor.role === "banto" && requester.role === "owner" ? "banto" : requester.role };
         const tx: Tx = {
           id: newId("tx", this.clock().getTime()), now: this.clock(), actor: as, op: ask.op, reason: ask.reason,
-          approver: actor.id, entries: [], asks: [], subjects: new Set(), created: new Set(), events: [], notes: [],
+          approver: actor.id, proof, entries: [], asks: [], subjects: new Set(), created: new Set(), events: [], notes: [],
         };
         const result = this.replay(tx, ask);
         this.settle(tx);
@@ -1250,6 +1321,7 @@ export class Shop {
       return {
         seq: Number(r.seq), tx: r.tx, at: r.at, by: r.actor, ...(r.agent ? { viaAi: true } : {}),
         ...(r.approver ? { approvedBy: r.approver } : {}),
+        ...(r.proof ? { proof: r.proof } : {}),
         op: r.op,
         ...(r.reason ? { reason: r.reason } : {}),
         ...(r.collection
@@ -1578,6 +1650,7 @@ export class Shop {
     const row = this.db.all("UPDATE keys SET revoked_at = coalesce(revoked_at, ?) WHERE id = ? RETURNING member", this.clock().toISOString(), id)[0]
       ?? this.db.all("DELETE FROM passkeys WHERE id = ? RETURNING member", id)[0];
     if (!row) return fail("not_found", `鍵「${id}」は見つかりません`);
+    this.db.all("DELETE FROM sessions WHERE connection = ?", id);
     tx.notes.push({ revokedKey: id, member: row.member });
     return { revoked: id };
   }
@@ -1615,10 +1688,10 @@ export class Shop {
 
   /** 鍵から、誰かを決める。リクエストの中の名乗りは使わない。 */
   authenticate(secret: string): { actor: Actor; scope: string } {
-    const row = this.db.all("SELECT member, scope FROM keys WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", sha256(secret), this.clock().toISOString())[0];
+    const row = this.db.all("SELECT id, member, scope FROM keys WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", sha256(secret), this.clock().toISOString())[0];
     const actor = row ? this.member(String(row.member)) : null;
     if (!row || !actor) return fail("unauthorized", "この鍵は使えません", "鍵が正しいか、期限が切れていないかを確かめてください。");
-    return { actor, scope: String(row.scope) };
+    return { actor: { ...actor, connection: String(row.id) }, scope: String(row.scope) };
   }
 
   /** 最初の 1 回だけ、持ち主と番頭の鍵を作る。 */
@@ -1818,6 +1891,7 @@ export class Shop {
     this.db.all("DELETE FROM requests WHERE at < ?", old);
     this.db.all("DELETE FROM outbox WHERE state != 'waiting' AND at < ?", old);
     this.db.all("DELETE FROM oauth WHERE expires_at < ?", now.toISOString());
+    this.db.all("DELETE FROM sessions WHERE proven_at < ?", new Date(now.getTime() - 7 * 86_400_000).toISOString());
     this.db.all("DELETE FROM rates WHERE since < ?", now.getTime() - 86_400_000);
     this.sweepFiles(now);
   }

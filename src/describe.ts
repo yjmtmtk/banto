@@ -46,7 +46,7 @@ export function describe(shop: Shop, actor: Actor, only?: string) {
   );
   return {
     shop: { name: bp.name, ...(bp.description ? { description: bp.description } : {}), timezone: bp.timezone ?? "UTC" },
-    you: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind },
+    you: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind, ...(actor.kind === "agent" && shop.sessionOf(actor.connection) ? { confirmsInChatUntil: shop.sessionOf(actor.connection)!.until } : {}) },
     collections,
     actions,
     ...(!only && ["owner", "banto"].includes(actor.role) && askNotes(bp).length ? { attention: askNotes(bp) } : {}),

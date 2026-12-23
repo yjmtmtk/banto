@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { newSecret, sha256 } from "./ids.ts";
 import { challenge as prove, escape, page, proven } from "./person.ts";
 import type { Shop } from "./shop.ts";
+import { span } from "./time.ts";
 import type { Data } from "./types.ts";
 
 /**
@@ -99,7 +100,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL): Promi
         const { actor, scope } = passkey ? { actor: proven(shop, url, `connect:${challenge}`, JSON.parse(passkey)), scope: "all" } : shop.authenticate((form.get("key") ?? "").trim());
         if (scope !== "all") throw new Error("scope");
         const code = newSecret("code");
-        put(shop, "code", code, { member: actor.id, client: clientId, name: client.name, redirect, challenge }, CODE_MS);
+        put(shop, "code", code, { member: actor.id, proven: !!passkey, client: clientId, name: client.name, redirect, challenge }, CODE_MS);
         return back({ code });
       } catch {
         notice = "本人だと確かめられませんでした。もう一度お試しください。";
@@ -111,7 +112,7 @@ export async function handleOauth(shop: Shop, request: Request, url: URL): Promi
       "AI をつなぐ",
       `<h1>AI をつなぐ</h1><p><b>${escape(String(client.name))}</b> が「${escape(shop.blueprint.name)}」につなごうとしています。</p>
        <p class="sub">戻り先: ${escape(new URL(redirect).host || new URL(redirect).protocol)}</p>
-       <ul><li>できることは、あなたの役割の範囲までです。</li><li>つないだ AI が、伺いを認めることはできません。</li><li>接続は ${KEY_DAYS} 日で切れます。いつでも止められます。</li></ul>
+       <ul><li>できることは、あなたの役割の範囲までです。</li><li>つないだ AI が、伺いを認めることはできません。</li>${device && shop.sessionMs ? `<li>本人の確認をしてつなぐと、${span(shop.sessionMs)}は、確認に会話の中で答えられます。</li>` : ""}<li>接続は ${KEY_DAYS} 日で切れます。いつでも止められます。</li></ul>
        <p class="bad" role="alert">${notice}</p><form method="post" action="/oauth/authorize">${keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes">
        ${device ? `<div class="row"><button type="button" class="go" data-prove="${prove(shop, `connect:${challenge}`)}">本人の確認をして、つなぐ</button></div><details><summary>鍵でつなぐ</summary>` : ""}
        <label>あなたの鍵<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
@@ -135,7 +136,9 @@ export async function handleOauth(shop: Shop, request: Request, url: URL): Promi
       createHash("sha256").update(verifier).digest("base64url") !== code.challenge)
       return problem("invalid_grant", "the code is not valid");
     if (!shop.member(String(code.member))) return problem("invalid_grant", "the member is gone");
-    const { key } = shop.newKey(String(code.member), `${String(code.name)}（MCP）`, "mcp", KEY_DAYS);
+    const { id, key } = shop.newKey(String(code.member), `${String(code.name)}（MCP）`, "mcp", KEY_DAYS);
+    // つなぐときに本人を確かめたなら、それを仕事のはじめの 1 度に数える。
+    if (code.proven) shop.startSession(shop.member(String(code.member))!, id, String(code.member));
     return json({ access_token: key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
   }
   return null;
