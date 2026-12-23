@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.10.3
+
+2026-12-24
+
+- A shortcut cannot pretend that somebody pressed something in it. That travels a way of its own now, which the page of a card never meets.
+
 ## 0.10.2
 
 2026-12-24
