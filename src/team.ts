@@ -26,8 +26,8 @@ export interface Room {
   raw(collection: string, id: unknown): Row | null;
   visible(actor: Actor, collection: string, id: string): Data | null;
   titlesOf(reader: Actor | null, list: { collection: string; data: Data }[]): string[];
-  glimpse(actor: Actor, changes: Data[], brief: boolean): (Glimpse | null)[];
-  write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data): Data;
+  glimpse(actor: Actor, changes: Data[], brief?: boolean): (Glimpse | null)[];
+  write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data, approver?: string | null): Data;
   prepared(actor: Actor): Data[];
   importsSince(from: string, work: string): Importing[];
   decidedSince(from: string, connection: string): Data[];

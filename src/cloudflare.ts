@@ -112,7 +112,7 @@ export class BantoShop extends DurableObject<Env> {
     const workspace = new Workspace(this.db, undefined, PLUGINS);
     if (kept) {
       await this.remember(workspace);
-      workspace.returned(kept);
+      workspace.eraser.afterReturn(kept);
       await this.beside().forget();
     }
     workspace.shelf.useStores(this.places);

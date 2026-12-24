@@ -35,7 +35,7 @@ function travel() {
       const kept = JSON.parse(pieces(keep(s.db, { token: "t1", at: s.clock.now.toISOString(), to: moment(s.db, to, s.clock.now), undo: "u" })).join("")) as Kept;
       const db = openDb(path);
       const workspace = new Workspace(db, () => new Date(s.clock.now), PLUGINS);
-      workspace.returned(kept);
+      workspace.eraser.afterReturn(kept);
       return { db, workspace, do: (op: string, input: Data = {}, actor = owner) => call(workspace, actor, op, input) as any };
     },
     since: () => since(s.db, aim(s.db, to).seq),

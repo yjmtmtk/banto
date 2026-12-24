@@ -15,8 +15,7 @@ export interface Reader {
   holds(condition: string, make: (params: Params) => Scope, record: Subject): boolean;
   over(collection: string, now: Date, vars?: Record<string, Var>, alias?: string): (params: Params) => Scope;
 }
-/** A record that is stored, or the data of one that is not. */
-/** One on record, with was as it stood before this change, or one not saved yet. */
+/** A record that is stored, with was as it stood before this change, or the data of one not saved yet. */
 export type Subject = { collection: string; id: string; was?: Data | null } | { data: Data; at: string; by: string };
 /** The change a record is judged in. */
 interface Moving {

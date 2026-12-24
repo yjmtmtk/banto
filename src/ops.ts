@@ -119,12 +119,12 @@ function planned(workspace: Workspace, actor: Actor, change: Data, i: number): D
 
 function previewLink(workspace: Workspace, actor: Actor, input: Data): Data {
   if (input.path !== undefined && !/^\/(?![/\\])/.test(String(input.path))) fail("invalid", "path starts with /");
-  const { look, until } = workspace.lookLink(actor, input);
+  const { look, until } = workspace.drafts.link(actor, input);
   const end = { until, message: "Give this link to the person. Whoever has it can open it, so it is only for those who may see it. It ends with the release." };
   if (look.list) return { path: `/preview/${look.token}`, shows: "every change, before and after", ...end };
   const pages = active(workspace.plugins, workspace.blueprint).filter(({ plugin }) => plugin.fetch);
   const visit = (op: string, given: Data) => call(workspace, PUBLIC, op, given) as Data;
-  const found = workspace.inside(look, (records) => records.flatMap(({ collection, id }) => pages.flatMap(({ plugin, config }) => {
+  const found = workspace.drafts.inside(look, (records) => records.flatMap(({ collection, id }) => pages.flatMap(({ plugin, config }) => {
     const at = plugin.page?.({ config, blueprint: workspace.blueprint, visit, former: (...of) => workspace.former(PUBLIC, ...of) }, collection, id);
     return at === undefined ? [] : [{ collection, id, at }];
   })));
@@ -224,7 +224,7 @@ export const STANDARD: Op[] = [
     (workspace, actor) => actor.kind !== "public" && workspace.shelf.canUpload(actor), (workspace, actor, input) => workspace.shelf.list(actor, input)),
 
   op("delete_file", "Delete a file for good", "Deletes the content of a file at once, also from earlier versions of records. Cannot be undone. A record that uses it goes on without it. For files sent by mistake. An unused file needs no deleting, because it goes by itself.", "danger",
-    { id: text("id of the file") }, ["id"], (workspace, actor) => actor.kind !== "public" && workspace.shelf.canUpload(actor), (workspace, actor, input, options) => workspace.deleteFile(actor, input, options), { args: ["id"] }),
+    { id: text("id of the file") }, ["id"], (workspace, actor) => actor.kind !== "public" && workspace.shelf.canUpload(actor), (workspace, actor, input, options) => workspace.eraser.file(actor, input, options), { args: ["id"] }),
 
   op("read_csv", "Look into a CSV file", "Returns the headings, the first rows and the number of rows of a CSV file that was uploaded, and the choices in columns with few different values. With collection, also suggests which column goes to which field. The first step of an import. The rows stay out of the conversation.", "read",
     { file: text("id of the file"), collection: text("Where the rows should go"), ...FORMAT }, ["file"], looks, (workspace, actor, input) => readCsv(workspace, actor, input), { args: ["file", "collection"] }),
@@ -268,10 +268,10 @@ export const STANDARD: Op[] = [
     id: text("id of prepared changes, to add to them. Left out, starts new ones"), name: text("What they are for, such as Spring prices"),
     changes: { type: "array", items: { type: "object" }, description: 'Each is an operation with its input: { "op": "update", "collection": "…", "id": "…", "data": {…} }. op is create, update, delete, or an action of this workspace. The id of a create comes back, and later changes can use it. Sending a field again replaces it' },
     drop: { type: "array", items: { type: "integer" }, description: "Numbers (n) of changes to take out" }, discard: flag("true throws all of them away"),
-  }, [], writes, (workspace, actor, input, options) => workspace.prepare(actor, input.changes ? { ...input, changes: (input.changes as Data[]).map((c, i) => planned(workspace, actor, c, i)) } : input, options)),
+  }, [], writes, (workspace, actor, input, options) => workspace.drafts.prepare(actor, input.changes ? { ...input, changes: (input.changes as Data[]).map((c, i) => planned(workspace, actor, c, i)) } : input, options)),
 
   op("prepared", "See prepared changes", "Returns the changes that wait for their release. With id, returns each change, whether a person must approve, and what stands in the way.", "read",
-    { id: text("id of the prepared changes") }, [], writes, (workspace, actor, input) => workspace.prepared(actor, input), { args: ["id"] }),
+    { id: text("id of the prepared changes") }, [], writes, (workspace, actor, input) => workspace.drafts.list(actor, input), { args: ["id"] }),
 
   op("preview_link", "Show how it will look", "Makes a link where a person sees the workspace as a visitor will after prepared changes, at a time, or both. Only whoever has the link sees it. Forms work there, but nothing is kept. Without a page to show, or with changes: true, the link compares before and after.", "read", {
     id: text("id of the prepared changes"), at: text("The time to look at. Left out, the planned time, or now"), path: text("The page to open. Left out, the page of the first change"),
@@ -280,7 +280,7 @@ export const STANDARD: Op[] = [
 
   op("release", "Release prepared changes", "Does all prepared changes in one go, now or at a time. The usual rules, permissions and approvals apply. If someone changed the same field meanwhile, you get conflict. undo takes the release back and the changes are prepared again.", "write", {
     id: text("id of the prepared changes"), at: text("When, such as 2027-04-01T00:00. Left out, now"), cancel: flag("true takes back the planned time"),
-  }, ["id"], writes, (workspace, actor, input, options) => workspace.release(actor, input, options)),
+  }, ["id"], writes, (workspace, actor, input, options) => workspace.drafts.release(actor, input, options)),
 
   op("catch_up", "See what others did", "Returns what other AIs and people changed since this connection last looked, what was decided about its requests, open notes, and work that is taken. The workspace remembers the place. describe includes the same at the start.", "read",
     {}, [], (_, actor) => actor.kind !== "public", (workspace, actor) => workspace.team.catchUp(actor)),
@@ -354,7 +354,7 @@ export const STANDARD: Op[] = [
     }, { mcp: false, args: ["hook"] }),
 
   op("purge", "Purge", "Removes a deleted record for good, its content in the journal included. Cannot be undone. For erasing personal data.", "danger",
-    { collection, id, records: { type: "array", items: { type: "object" }, description: 'Up to 100 at once, of any collections, with one approval. Each is { "collection": "…", "id": "…" }' } }, [], keeper, (workspace, actor, input, options) => workspace.purge(actor, input, options), { args: ["collection", "id"] }),
+    { collection, id, records: { type: "array", items: { type: "object" }, description: 'Up to 100 at once, of any collections, with one approval. Each is { "collection": "…", "id": "…" }' } }, [], keeper, (workspace, actor, input, options) => workspace.eraser.records(actor, input, options), { args: ["collection", "id"] }),
 
   op("save_member", "Save a member", "Adds a person or an AI, or changes their role. disabled stops them.", "write", {
     id: text("Lowercase letters, digits, - and _"), name: text("Display name"), role: text("Name of the role"),

@@ -86,8 +86,8 @@ export interface Books {
   restorable(collection: string, data: Data, lost: Data[]): Data;
 
   // Writing.
-  write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data): Data;
-  begin(actor: Actor, op: string, reason: string | null, approver: string | null): Tx;
+  write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data, approver?: string | null): Data;
+  begin(actor: Actor, op: string, reason?: string | null, approver?: string | null): Tx;
   lookup(actor: Actor): Lookup;
   /** What was given for these fields, as they take it, or a refusal. */
   valid(actor: Actor, fields: Record<string, Field>, input: Data): Data;
@@ -99,7 +99,7 @@ export interface Books {
   commit(tx: Tx): void;
   previewOf(tx: Tx): Data[];
   /** Runs fn and takes everything back. */
-  peek<T>(fn: () => T): T;
+  peek<T>(fn: () => T, at?: Date): T;
 }
 
 /** What becomes of an import and the undo of one, a batch at a time: queued, tried, asked about, written, taken back. The file itself is read in imports.ts. */

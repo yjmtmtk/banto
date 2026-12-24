@@ -10,7 +10,7 @@ import { active, apart } from "./plugin.ts";
 import { escape } from "./reply.ts";
 import type { Actor, Data } from "./types.ts";
 import { moment, type Row, type Slip, view } from "./view.ts";
-import type { Look } from "./workspace.ts";
+import type { Look } from "./drafts.ts";
 
 /**
  * The workspace as it will be, for whoever has the link: prepared changes done, at the planned time, seen by a visitor.
@@ -30,15 +30,15 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
     if (api) {
       if (request.method !== "POST") return fail("invalid", "Use POST here");
       const input = await read();
-      const look = workspace.look(token);
-      return json(workspace.inside(look, () => linked(call(workspace, visitor, api, input) as Data, url.origin)));
+      const look = workspace.drafts.look(token);
+      return json(workspace.drafts.inside(look, () => linked(call(workspace, visitor, api, input) as Data, url.origin)));
     }
     if (request.method !== "GET" && request.method !== "HEAD") return fail("refused", speak.t("previewOnly"));
-    const look = workspace.look(token);
-    if (look.list) return changes(workspace.comparison(look) as unknown as Slip, look, speak, pages);
+    const look = workspace.drafts.look(token);
+    if (look.list) return changes(workspace.drafts.comparison(look) as unknown as Slip, look, speak, pages);
     const file = /^\/files\/(?:([\w-]+)|([a-z][a-z0-9_]*)\/([\w-]+)\/([A-Za-z]\w*))$/.exec(rest ?? "");
     if (file) {
-      const info = workspace.inside(look, () => (file[1] ? workspace.shelf.get(visitor, file[1]) : workspace.shelf.at(visitor, file[2]!, file[3]!, file[4]!)));
+      const info = workspace.drafts.inside(look, () => (file[1] ? workspace.shelf.get(visitor, file[1]) : workspace.shelf.at(visitor, file[2]!, file[3]!, file[4]!)));
       // Whether they may see it is decided. The content goes out the usual way, ranges included.
       const to = new URL(workspace.shelf.link(look.actor, info.id).path, url.origin);
       return await handleFiles(request, to, backend, visitor, read, json, true);
@@ -62,8 +62,8 @@ async function visit(request: Request, url: URL, { workspace }: Backend, visitor
   for (const { plugin, config } of active(workspace.plugins, workspace.blueprint)) {
     // What a plugin reads before it first waits is read in one go. Anything later does the changes again.
     let together = true;
-    const within = <T>(ask: () => T) => (together ? ask() : workspace.inside(look, ask));
-    const answer = workspace.inside(look, () => plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => within(() => call(workspace, visitor, op, input) as Data), former: (...of) => within(() => workspace.former(visitor, ...of)) }, request, url));
+    const within = <T>(ask: () => T) => (together ? ask() : workspace.drafts.inside(look, ask));
+    const answer = workspace.drafts.inside(look, () => plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => within(() => call(workspace, visitor, op, input) as Data), former: (...of) => within(() => workspace.former(visitor, ...of)) }, request, url));
     together = false;
     const done = await answer;
     if (done) return done;

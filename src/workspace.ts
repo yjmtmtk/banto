@@ -1,9 +1,11 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { PUBLIC, SYSTEM_ACTOR, sender, voiceOf, workOf } from "./actors.ts";
+import { SYSTEM_ACTOR, voiceOf, workOf } from "./actors.ts";
 import { type Books, Imports } from "./batches.ts";
 import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, validate, wellNamed } from "./blueprint.ts";
-import { type Entry, change, changesOf, differing, distinct, type Glimpse, isChange, KEEP_REQUESTS_MS, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { type Entry, change, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { type Change, diff, liftAsks, loosensProof } from "./diff.ts";
+import { Drafts, type Stage } from "./drafts.ts";
+import { Eraser, type Ground } from "./eraser.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
 import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
@@ -20,15 +22,14 @@ import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones
 import { active, type AnyPlugin } from "./plugin.ts";
 import { Post, type Sender } from "./post.ts";
 import { askNotes, holdsBack, newlySeen, silentTells } from "./reach.ts";
-import { type Kept, putBack } from "./rewind.ts";
 import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf } from "./rights.ts";
-import { COPIES, createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
+import { createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
-import { type Keeper, mentions, Shelf, showSize } from "./shelf.ts";
+import { type Keeper, Shelf, showSize } from "./shelf.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { lengthOf, openHours, timeOf } from "./spans.ts";
 import { type Db, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
-import { NOTE_MAX, type Room, Team } from "./team.ts";
+import { type Room, Team } from "./team.ts";
 import { DAY, clockChanges, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
   type Action,
@@ -51,43 +52,6 @@ import { FORMAT } from "./version.ts";
 /** What nobody can take back once it is done, and what hands out a way in, which an AI would see in the conversation. An answer alone is not enough for these. */
 const FOR_GOOD = ["purge", "delete_file", "issue_key", "invite"];
 type Record_ = { id: string } & Data;
-/** One write that waits in a prepared set. */
-export interface Planned {
-  /** create, update, delete, or run.<action>. */
-  op: string;
-  input: Data;
-  /** The id a new record will have, given at once so that later changes can refer to it. */
-  id?: string;
-  who: Actor;
-  /** What the fields held when they were prepared. If one is different at the release, someone else changed it meanwhile. */
-  was?: Data;
-  version?: number;
-  /** What a person must approve because of the role of whoever prepared it. */
-  asks?: Need[];
-}
-interface Prepared {
-  id: string;
-  name: string | null;
-  at: string;
-  updatedAt: string;
-  actor: string;
-  role: string;
-  via: string | null;
-  changes: Planned[];
-  releaseAt: string | null;
-  /** approved is what the person saw, when someone had to approve it. */
-  releaser: { who: Actor; approver: string | null; reason: string | null; approved?: { now: string; rows: Data[] } } | null;
-  error: string | null;
-}
-/** What a preview link shows: a prepared set, a time, or both. */
-export interface Look {
-  token: string;
-  set: string | null;
-  actor: Actor;
-  at: Date;
-  /** Shows what changes, field by field, instead of the pages of a plugin. */
-  list: boolean;
-}
 interface AskRow {
   id: string;
   at: string;
@@ -122,9 +86,6 @@ class Rollback extends Error {
 /** One thing summarize computes, such as sum(price * qty). */
 const MEASURE = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/;
 
-const PREPARED_MAX = 200;
-const LOOK_DAYS = 7;
-const LOOK_DAYS_MAX = 30;
 const PAGE = 50;
 /** How many records of a collection a new blueprint is held against. */
 const SURVEY_MAX = 5000;
@@ -159,8 +120,6 @@ const ASK_STATES = ["waiting", "approved", "declined", "withdrawn", "failed", "a
 /** Only the owner decides these, whatever else a role may approve. */
 const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
 const STEP_MAX = 1000;
-/** How many records one purge erases. A person looks through them before approving. */
-const PURGE_MAX = 100;
 const DAYS_MAX = 400;
 const FREE_DAYS = 400;
 /** How many rooms, people or machines one question about free time looks at. */
@@ -249,6 +208,9 @@ export class Workspace {
     get zone() { return on.zone; },
     get base() { return on.base; },
     get phones() { return on.phones; },
+    get shelf() { return on.shelf; },
+    get jobs() { return on.jobs; },
+    get drafts() { return on.drafts; },
     time: () => on.clock(),
     sign: (text) => on.sign(text),
     wake: () => on.wake?.(),
@@ -303,7 +265,15 @@ export class Workspace {
     settle: (tx) => on.settle(tx),
     commit: (tx) => on.commit(tx),
     previewOf: (tx) => on.previewOf(tx),
-    peek: (fn) => on.peek(fn),
+    peek: (...given) => on.peek(...given),
+    redo: (...given) => on.redo(...given),
+    net: (tx) => on.net(tx),
+    assertAsApproved: (...given) => on.assertAsApproved(...given),
+    approves: (...given) => on.approves(...given),
+    lastBy: (...given) => on.lastBy(...given),
+    previewFor: (...given) => on.previewFor(...given),
+    namesIn: (...given) => on.namesIn(...given),
+    wordsFor: (...given) => on.wordsFor(...given),
     handed: (...given) => on.handed(...given),
     run: (...given) => on.run(...given),
 
@@ -316,14 +286,14 @@ export class Workspace {
     waitingFor: (...given) => on.waitingFor(...given),
     awaited: (shortcut) => on.db.all("SELECT preview FROM asks WHERE state = 'waiting' AND op = 'share_shortcut'")
       .flatMap((r) => (JSON.parse(String(r.preview)) as { shortcut?: Offer }[]).flatMap(({ shortcut: s }) => (s?.source === shortcut ? [s.version] : []))),
-    prepared: (actor) => on.prepared(actor).prepared as Data[],
-    sharesPrepared: (actor, id) => on.db.all("SELECT * FROM prepared WHERE id = ?", id).some((row) => on.sharesPrepared(actor, on.readPrepared(row))),
+    prepared: (actor) => on.drafts.list(actor).prepared as Data[],
+    sharesPrepared: (...given) => on.drafts.shared(...given),
     importsSince: (...given) => on.imports.since(...given),
     tell: (...given) => on.team.tell(...given),
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room)(this);
+  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground)(this);
 
   readonly people = new People(this.own);
   readonly shelf = new Shelf(this.own);
@@ -333,6 +303,8 @@ export class Workspace {
   readonly jobs = new Jobs(this.own);
   readonly imports = new Imports(this.own);
   readonly team = new Team(this.own);
+  readonly drafts = new Drafts(this.own);
+  readonly eraser = new Eraser(this.own);
   private readonly overlaps = new Overlaps(this.own);
 
   // ---- Blueprint ----
@@ -1962,6 +1934,28 @@ export class Workspace {
     this.post.queue({ ...tx, events: tx.silent ? [] : [...entries.map(({ collection, record, before, after }) => ({ event: `${collection}.${!before ? "create" : !after ? "delete" : "update"}`, collection, record })), ...tx.events] });
   }
 
+  /**
+   * Runs fn and takes everything back, so that a question like "what if" gets the answer of the real engine.
+   * fn must be synchronous. Nothing else can run in between.
+   */
+  private peek<T>(fn: () => T, at?: Date): T {
+    const { clock } = this;
+    let out: { value: T } | undefined;
+    try {
+      this.db.tx(() => {
+        if (at) this.clock = () => new Date(at);
+        out = { value: fn() };
+        throw new Undone();
+      });
+    } catch (e) {
+      if (!(e instanceof Undone)) throw e;
+    } finally {
+      this.clock = clock;
+      this.forget();
+    }
+    return out!.value;
+  }
+
   // ---- Requests ----
 
   private readAsk(id: string): AskRow | null {
@@ -2238,15 +2232,15 @@ export class Workspace {
       case "restore":
         return this.bringBack(tx, input);
       case "release":
-        return input.at ? this.schedule(tx, input, ask.preview) : this.carryOut(tx, String(input.id));
+        return input.at ? this.drafts.schedule(tx, input, ask.preview) : this.drafts.carryOut(tx, String(input.id));
       case "undo":
         return this.revert(tx, input.tx as string, input.leaveChanged === true);
       case "import_csv":
         return this.imports.approved(tx, String(input.import));
       case "purge":
-        return this.eraseAll(tx, input);
+        return this.eraser.all(tx, input);
       case "delete_file":
-        return this.dropFile(tx, String(input.id));
+        return this.eraser.dropFile(tx, String(input.id));
       case "save_member":
         return this.people.save(tx, input);
       case "invite":
@@ -2278,6 +2272,9 @@ export class Workspace {
     const ids = this.change(tx, op as "update" | "delete", input);
     return op === "delete" ? { deleted: ids.length > 1 ? ids.length : ids[0]! } : { id: ids[0]! };
   }
+
+  /** One change for each record, from what it was to what it becomes. */
+  private net = (tx: Tx): Data[] => this.previewOf({ ...tx, notes: [], shown: [] });
 
   /** Whether what happens now is what the person saw. Only times and new ids may differ. */
   private assertSame(ask: AskRow, tx: Tx) {
@@ -2390,8 +2387,7 @@ export class Workspace {
       return fail("refused", "undo does not work on the blueprint or members", "To go back to an earlier blueprint, pass its number as revision to apply.");
     const changes = this.changesIn(id);
     // What was released can be corrected and released again.
-    const again = this.db.all("UPDATE prepared SET done_at = NULL, tx = NULL WHERE tx = ? RETURNING *", id)[0];
-    if (again) this.holdFiles(String(again.id), this.readPrepared(again).changes, tx.now.toISOString());
+    const prepared = this.drafts.takenBack(tx, id);
     const lost: Data[] = [];
     for (const { collection: name, record, version, before, after } of changes) {
       const collection = String(name);
@@ -2403,7 +2399,7 @@ export class Workspace {
         return fail("conflict", `"${record}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
       this.put(tx, collection, row.id, row, before ? this.restorable(collection, JSON.parse(String(before)) as Data, lost) : null);
     }
-    return { undone: id, records: changes.length, ...(again ? { prepared: again.id } : {}), ...(lost.length ? { lost } : {}) };
+    return { undone: id, records: changes.length, ...(prepared ? { prepared } : {}), ...(lost.length ? { lost } : {}) };
   }
 
   /** What a transaction did to each record, from first to last, the newest first. An import writes in batches, so what one of them wrote another can go on with. */
@@ -2550,519 +2546,6 @@ export class Workspace {
       ...(lost.length ? { lost } : {}),
     };
     return () => ({ record: this.after(tx.actor, collection, id), restored: version, changed: Object.keys(changes), ...tx.more });
-  }
-
-  // ---- Prepared changes ----
-
-  /**
-   * Runs fn and takes everything back, so that a question like "what if" gets the answer of the real engine.
-   * fn must be synchronous. Nothing else can run in between.
-   */
-  private peek<T>(fn: () => T, at?: Date): T {
-    const { clock } = this;
-    let out: { value: T } | undefined;
-    try {
-      this.db.tx(() => {
-        if (at) this.clock = () => new Date(at);
-        out = { value: fn() };
-        throw new Undone();
-      });
-    } catch (e) {
-      if (!(e instanceof Undone)) throw e;
-    } finally {
-      this.clock = clock;
-      this.forget();
-    }
-    return out!.value;
-  }
-
-  /** Does the changes one by one: as whoever prepared each, to look, or as the one who releases them. */
-  private carry(tx: Tx, changes: Planned[], how: { authors?: boolean; clashes?: string[]; fresh?: Map<Planned, Set<string>> } = {}) {
-    changes.forEach((c, i) => {
-      const what = `Change ${i + 1} (${c.op.replace("run.", "")})`;
-      const actor = how.authors ? this.asNow(c.who) : tx.actor;
-      if (!actor) return fail("refused", `${what}: whoever prepared it is no longer a member`, "Drop it, or prepare it again.");
-      try {
-        const collection = c.input.collection as string;
-        const row = c.was || c.version !== undefined ? this.raw(collection, c.input.id) : null;
-        const fresh = how.fresh?.get(c);
-        if (row && fresh) {
-          if (c.op === "delete") c.version = row.version;
-          else for (const name of fresh) c.was![name] = row.data[name] ?? null;
-        }
-        const clash = !row ? [] : c.op === "delete" ? (row.version === c.version ? [] : ["the record"]) : Object.keys(c.was!).filter((n) => !alike(row.data[n], c.was![n]));
-        if (clash.length) {
-          const text = `${clash.join(", ")} of "${row!.id}" changed after this was prepared${this.lastBy(collection, row!.id)}`;
-          if (!how.clashes) fail("conflict", text, "Look at both with prepared, then prepare those fields again with the value you want, or drop the change.");
-          else how.clashes.push(`${what}: ${text}`);
-        }
-        const asks = tx.asks.length;
-        this.redo({ ...tx, actor, ...(how.authors ? {} : { author: this.asNow(c.who) ?? PUBLIC }) }, c.op, c.input, c.id);
-        if (fresh) {
-          c.asks = tx.asks.slice(asks);
-          if (!c.asks.length) delete c.asks;
-        }
-        // A confirmation meant for the one who prepared it does not go away because someone else releases it.
-        if (!how.authors && !tx.approver && c.asks && c.who.id !== tx.actor.id && !this.isOwner(tx.actor) && (c.asks.some((n) => n.by !== undefined) || !this.approves(tx.actor, [collection ?? c.op.slice(4)]))) tx.asks.push(...c.asks);
-      } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
-        throw new BantoError(e.code, `${what}: ${e.message}`, e.hint, e.details, e.say);
-      }
-    });
-  }
-
-  /** What would happen if they were released now, or at a time. */
-  private trial(actor: Actor, changes: Planned[], how: { authors?: boolean; clashes?: string[]; fresh?: Map<Planned, Set<string>> }, at?: Date): { tx: Tx; problem: string | null } {
-    return this.peek(() => {
-      const tx = this.begin(actor, "release");
-      tx.due = true;
-      this.carry(tx, changes, how);
-      try {
-        this.settle(tx);
-        return { tx, problem: null };
-      } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
-        return { tx, problem: e.message };
-      }
-    }, at);
-  }
-
-  private readPrepared(r: SqlRow): Prepared {
-    return {
-      id: String(r.id), name: r.name as string | null, at: String(r.at), updatedAt: String(r.updated_at), actor: String(r.actor), role: String(r.role), via: r.via as string | null,
-      changes: JSON.parse(String(r.changes)) as Planned[], releaseAt: r.release_at as string | null,
-      releaser: r.releaser ? (JSON.parse(String(r.releaser)) as Prepared["releaser"]) : null, error: r.error as string | null,
-    };
-  }
-
-  /** Those who run the workspace, whoever prepared it, and their role, unless that role sees only some of the records. */
-  private sharesPrepared(actor: Actor, p: Prepared): boolean {
-    if (actor.kind === "public") return false;
-    if (this.runsWorkspace(actor) || p.actor === actor.id) return true;
-    return p.role === actor.role && p.changes.every((c) => {
-      const collection = c.op.startsWith("run.") ? this.blueprint.actions?.[c.op.slice(4)]?.on : String(c.input.collection);
-      return !collection || !this.grant(actor, collection, "read")?.where;
-    });
-  }
-
-  private preparedOf(actor: Actor | null, id: string): Prepared {
-    const row = this.db.all("SELECT * FROM prepared WHERE id = ? AND done_at IS NULL", id)[0];
-    const p = row && this.readPrepared(row);
-    return p && (!actor || this.sharesPrepared(actor, p)) ? p : fail("not_found", `There are no prepared changes "${id}"`, "prepared lists them. Released ones are gone from it, and undo of the release brings them back.");
-  }
-
-  /** What is prepared and waits to be released. */
-  prepared(actor: Actor, input: Data = {}): Data {
-    if (input.id === undefined) {
-      const sets = this.db.all("SELECT * FROM prepared WHERE done_at IS NULL ORDER BY id DESC LIMIT 100").map((r) => this.readPrepared(r)).filter((p) => this.sharesPrepared(actor, p));
-      return { prepared: sets.map((p) => ({ ...this.aboutPrepared(p), changes: p.changes.length })) };
-    }
-    const p = this.preparedOf(actor, String(input.id));
-    const clashes: string[] = [];
-    let problem: string | null;
-    let asks: Need[] = [];
-    try {
-      const { tx, problem: found } = this.trial(actor, p.changes, { authors: true, clashes }, this.releaseTime(p));
-      [problem, asks] = [found, tx.asks];
-    } catch (e) {
-      if (!(e instanceof BantoError)) throw e;
-      problem = e.message;
-    }
-    const seen = this.glimpse(actor, p.changes.map((c) => ({ collection: c.input.collection, record: c.id ?? c.input.id, before: c.was ?? null, after: c.input.data ?? null })));
-    return {
-      ...this.aboutPrepared(p),
-      changes: p.changes.map((c, i) => {
-        const part = seen[i];
-        const { input: given, ...rest } = c.op.startsWith("run.") ? { ...c.input, ...(c.input.input as Data) } as Data : c.input;
-        const mine = c.who.id === actor.id;
-        // Whoever wrote it knows what they wrote, but not what was there. Others of the role see neither where they may not read.
-        return {
-          n: i + 1, op: c.op.replace("run.", ""), ...rest, ...(c.input.data && !mine ? { data: part?.after ?? {} } : {}), ...(c.id ? { id: c.id } : {}),
-          ...(c.was && part?.before ? { before: part.before } : {}), by: c.who.id,
-        };
-      }),
-      ...(asks.length ? { needsApproval: reasons(asks) } : {}),
-      ...(clashes.length ? { conflicts: clashes } : {}),
-      ...(problem ? { problem } : {}),
-    };
-  }
-
-  private aboutPrepared(p: Prepared): Data {
-    return { id: p.id, ...(p.name ? { name: p.name } : {}), at: p.at, by: p.actor, ...(p.via ? { via: p.via } : {}), ...(p.updatedAt === p.at ? {} : { updatedAt: p.updatedAt }), ...(p.releaseAt ? { releaseAt: p.releaseAt } : {}), ...(p.error ? { failed: p.error } : {}) };
-  }
-
-  private releaseTime(p: Prepared): Date | undefined {
-    return p.releaseAt && Date.parse(p.releaseAt) > this.clock().getTime() ? new Date(p.releaseAt) : undefined;
-  }
-
-  private holdFiles(id: string, changes: Planned[], at: string) {
-    // Only what one of those who wrote them could open.
-    this.shelf.usePrepared(id, changes, (file) => changes.some((c) => mentions(c).includes(file) && this.shelf.canOpen(this.asNow(c.who) ?? PUBLIC, file)), at);
-  }
-
-  /** Puts changes aside, to be looked at and released together. They are tried at once, so mistakes show now and not at the release. */
-  prepare(actor: Actor, input: Data, options: WriteOptions): Data {
-    const { id, name, changes = [], drop, discard } = input as { id?: string; name?: string; changes?: { op: string; input: Data }[]; drop?: number[]; discard?: boolean };
-    const known = id === undefined ? null : this.preparedOf(actor, id);
-    if (!known && !changes.length) return fail("invalid", "Send changes, such as [{ \"op\": \"update\", \"collection\": \"…\", \"id\": \"…\", \"data\": {…} }]");
-    if (name !== undefined && (!name.trim() || name.length > 80)) fail("invalid", "name needs 1 to 80 characters");
-    if (discard)
-      return this.write(actor, "prepare", input, options, (tx) => {
-        this.db.all("DELETE FROM prepared WHERE id = ?", known!.id);
-        this.holdFiles(known!.id, [], tx.now.toISOString());
-        return { discarded: known!.id };
-      });
-    for (const n of drop ?? []) if (!known || !Number.isInteger(n) || n < 1 || n > known.changes.length) fail("invalid", `There is no change ${n}`);
-    let list = (known?.changes ?? []).filter((_, i) => !drop?.includes(i + 1));
-    const fresh = new Map<Planned, Set<string>>();
-    const { id: by, name: called, role, kind, app } = actor;
-    const who: Actor = { id: by, name: called, role, kind, ...(app ? { app } : {}) };
-    const add = (c: Planned, fields: string[] = []) => {
-      list.push(c);
-      fresh.set(c, new Set(fields));
-    };
-    for (const { op, input: { version, ...given } } of changes) {
-      if (op === "create") {
-        const collection = String(given.collection);
-        if (!given.data === !given.records) fail("invalid", "Send either data or records");
-        for (const data of (given.records as Data[] | undefined) ?? [given.data as Data])
-          add({ op, input: { collection, data }, id: newId(collection.slice(0, 4).replace(/_/g, ""), this.clock().getTime()), who });
-        continue;
-      }
-      if (op.startsWith("run.")) {
-        add({ op, input: { ...given, ...(version === undefined ? {} : { version }) }, who });
-        continue;
-      }
-      const touches = (c: Planned) => c.id === given.id || (c.input.id === given.id && (c.op.startsWith("run.") || c.input.collection === given.collection));
-      const last = list.findLast(touches);
-      if (version !== undefined && !last) {
-        const row = this.raw(String(given.collection), given.id);
-        if (row && row.version !== version) fail("conflict", `It changed after you read it (version is now ${row.version}${this.lastBy(String(given.collection), row.id)})`, "Read it again with get.");
-      }
-      if (op === "delete") {
-        // Something that only exists here needs no deleting.
-        if (list.some((c) => c.id === given.id)) list = list.filter((c) => !touches(c));
-        else add({ op, input: given, version: 0, who });
-        continue;
-      }
-      const data = given.data as Data;
-      if (last?.op === "create" || (last?.op === "update" && last.who.id === actor.id)) {
-        last.input = { ...last.input, data: { ...(last.input.data as Data), ...data } };
-        fresh.set(last, new Set([...(fresh.get(last) ?? []), ...Object.keys(data)]));
-      } else add({ op, input: given, was: {}, who }, Object.keys(data));
-    }
-    if (!list.length) return fail("invalid", "Nothing is left", "To throw the prepared changes away, pass discard: true.");
-    if (list.length > PREPARED_MAX) return fail("too_large", `At most ${PREPARED_MAX} changes fit together`);
-    const clashes: string[] = [];
-    let tx: Tx | null = null;
-    let problem: string | null;
-    try {
-      ({ tx, problem } = this.trial(actor, list, { authors: true, clashes, fresh }));
-    } catch (e) {
-      // Dropping one must work even while another cannot run.
-      if (!(e instanceof BantoError) || changes.length) throw e;
-      problem = e.message;
-    }
-    return this.write(actor, "prepare", input, options, (own) => {
-      const at = own.now.toISOString();
-      const key = known?.id ?? newId("prep", own.now.getTime());
-      if (tx) own.shown.push(...this.net(tx));
-      this.db.all(
-        `INSERT INTO prepared(id,name,at,updated_at,actor,role,via,changes) VALUES(?1,?2,?3,?3,?4,?5,?6,?7)
-         ON CONFLICT(id) DO UPDATE SET name = coalesce(?2, name), updated_at = ?3, changes = ?7, release_at = NULL, releaser = NULL, error = NULL`,
-        key, name?.trim() ?? null, at, actor.id, actor.role, actor.kind === "agent" ? (actor.app ?? null) : null, JSON.stringify(list));
-      this.holdFiles(key, list, at);
-      const entries = tx ? changesOf(tx) : [];
-      const seen = this.glimpse(actor, entries as unknown as Data[]);
-      const titles = new Map(entries.map((e, i) => [e.record, seen[i]?.title]));
-      return {
-        prepared: key,
-        changes: list.map((c, i) => {
-          const record = c.id ?? c.input.id;
-          return { n: i + 1, op: c.op.replace("run.", ""), ...(c.input.collection ? { collection: c.input.collection } : {}), ...(record ? { id: record } : {}), ...(titles.get(String(record)) ? { title: titles.get(String(record)) } : {}) };
-        }),
-        ...(tx?.asks.length ? { needsApproval: reasons(tx.asks) } : {}),
-        ...(clashes.length ? { conflicts: clashes } : {}),
-        ...(problem ? { problem, note: "It is kept, but it cannot be released like this." } : {}),
-        ...(known?.releaseAt ? { unscheduled: "It was planned to be released at a time. Since it changed, plan that again." } : {}),
-      };
-    });
-  }
-
-  /** One change for each record, from what it was to what it becomes. */
-  private net = (tx: Tx): Data[] => this.previewOf({ ...tx, notes: [], shown: [] });
-
-  /** Does all prepared changes in one transaction, now or at a time. */
-  release(actor: Actor, input: Data, options: WriteOptions): Data {
-    const p = this.preparedOf(actor, String(input.id));
-    if (input.cancel)
-      return this.write(actor, "release", input, options, (tx) => {
-        if (!p.releaseAt) return fail("refused", "It is not planned for a time");
-        this.db.all("UPDATE prepared SET release_at = NULL, releaser = NULL WHERE id = ?", p.id);
-        tx.notes.push({ canceled: p.id, ...(p.name ? { name: p.name } : {}) });
-        return { canceled: p.id };
-      });
-    return this.write(actor, "release", input, options, (tx) => (input.at === undefined ? this.carryOut(tx, p.id) : this.schedule(tx, input)));
-  }
-
-  private carryOut(tx: Tx, id: string): Data {
-    const p = this.preparedOf(null, id);
-    this.carry(tx, p.changes);
-    this.db.all("UPDATE prepared SET done_at = ?, tx = ?, release_at = NULL, releaser = NULL, error = NULL WHERE id = ?", tx.now.toISOString(), tx.id, id);
-    this.holdFiles(id, [], tx.now.toISOString());
-    return { released: id, records: tx.entries.size };
-  }
-
-  private schedule(tx: Tx, input: Data, seen?: Data[]): Data {
-    const p = this.preparedOf(null, String(input.id));
-    const at = normalizeDateTime(String(input.at), this.zone);
-    if (!at) return fail("invalid", "at is a time such as 2027-04-01T00:00");
-    if (Date.parse(at) <= tx.now.getTime()) return fail("invalid", "at has already passed", "Leave it out to release now.");
-    const { tx: then, problem } = this.trial(tx.actor, p.changes, {}, new Date(at));
-    if (problem) return fail("refused", problem);
-    // Only what was approved may happen, so the approval is for this content.
-    const mark = sha256(canonical([p.changes, at]));
-    if (seen && !seen.some((p) => (p.scheduled as Data | undefined)?.mark === mark)) return fail("conflict", "The prepared changes are not the same as when this was asked");
-    if (!tx.approver) tx.asks.push(...distinct(then.asks));
-    for (const subject of then.subjects) tx.subjects.add(subject);
-    tx.notes.push({ scheduled: { id: p.id, ...(p.name ? { name: p.name } : {}), at, mark } });
-    const rows = this.net(then);
-    if (seen) this.assertAsApproved({ now: at, rows: seen.filter((p) => p.collection) }, then);
-    tx.shown.push(...rows);
-    const { id, name, role, kind, app } = tx.actor;
-    this.db.all("UPDATE prepared SET release_at = ?, releaser = ?, error = NULL WHERE id = ?", at, JSON.stringify({ who: { id, name, role, kind, ...(app ? { app } : {}) }, approver: tx.approver, reason: tx.reason, ...(seen ? { approved: { now: at, rows } } : {}) }), p.id);
-    return { scheduled: p.id, at };
-  }
-
-  /** Releases what was planned for now. If it cannot, it stays prepared and a note tells the next one who works here. */
-  private releaseDue(r: SqlRow, now: Date) {
-    const p = this.readPrepared(r);
-    let error = "";
-    try {
-      const who = this.asNow(p.releaser!.who) ?? fail("refused", "Whoever planned it is no longer a member");
-      const result = this.write(who, "release", { id: p.id }, p.releaser!.reason ? { reason: p.releaser!.reason } : {}, (tx) => {
-        tx.due = true;
-        const done = this.carryOut(tx, p.id);
-        this.settle(tx);
-        if (p.releaser!.approved) this.assertAsApproved(p.releaser!.approved, tx);
-        return done;
-      }, p.releaser!.approver);
-      if (!result.asked) return;
-      error = "A person must approve it first.";
-    } catch (e) {
-      if (!(e instanceof BantoError)) throw e;
-      error = e.message;
-    }
-    this.db.all("UPDATE prepared SET release_at = NULL, releaser = NULL, error = ? WHERE id = ?", error, p.id);
-    this.db.all("INSERT INTO notes(id,at,actor,role,text) VALUES(?,?,?,?,?)", newId("note", now.getTime()), now.toISOString(), "system", p.role, `The prepared changes ${p.name ?? ""} (${p.id}) were planned for ${p.releaseAt}, but could not be released: ${error}`.slice(0, NOTE_MAX));
-  }
-
-  // ---- Looking before the release ----
-
-  /** Someone who does not run the workspace could see what is planned for later by choosing a time. Only for those who may read it anyway. */
-  private seesAhead(actor: Actor): boolean {
-    return this.runsWorkspace(actor) || Object.keys(this.blueprint.collections).every((c) => {
-      if (!this.grant(PUBLIC, c, "read")?.where) return true;
-      const own = this.grant(actor, c, "read");
-      return !!own && !own.where;
-    });
-  }
-
-  /** A link that shows the workspace to anyone who has it, as a visitor would see it then. */
-  lookLink(actor: Actor, input: Data): { look: Look; until: string } {
-    const p = input.id === undefined ? null : this.preparedOf(actor, String(input.id));
-    if (!p && input.at === undefined) return fail("invalid", "Send id for prepared changes, at for a time, or both");
-    const days = Number(input.days ?? LOOK_DAYS);
-    if (days < 1 || days > LOOK_DAYS_MAX) return fail("invalid", `days goes from 1 to ${LOOK_DAYS_MAX}`);
-    const at = input.at === undefined ? null : (normalizeDateTime(String(input.at), this.zone) ?? fail("invalid", "at is a time such as 2027-04-01T00:00"));
-    if (at && !this.seesAhead(actor)) return fail("forbidden", "You may not look at another time", "Your role does not read everything that visitors will see then.");
-    if (input.changes && !p) return fail("invalid", "changes goes with id");
-    const until = this.clock().getTime() + days * DAY;
-    const body = [`${input.changes ? "pc" : "pv"}_${p?.id ?? "-"}`, actor.id, until.toString(36), at ? Date.parse(at).toString(36) : "0"].join(".");
-    return { look: this.look(`${body}.${this.lookSign(body)}`), until: new Date(until).toISOString() };
-  }
-
-  private lookSign = (body: string) => this.sign(`look:${body}`).slice(0, 32);
-
-  /** Reads a preview link. It ends with its time, with the release, and when whoever made it leaves. */
-  look(token: string): Look {
-    const [, body = "", kind, set, member = "", until = "", at = ""] = /^(p([vc])_(-|prep_\w+)\.([\w-]+)\.([0-9a-z]+)\.([0-9a-z]+))\./.exec(token) ?? [];
-    const actor = body && same(this.lookSign(body), token.slice(body.length + 1)) && Number.parseInt(until, 36) > this.clock().getTime() ? this.people.member(member) : null;
-    const row = set?.startsWith("prep_") ? this.db.all("SELECT * FROM prepared WHERE id = ? AND done_at IS NULL", set)[0] : null;
-    if (!actor || (set !== "-" && !row)) return failTo("previewEnded", "not_found", "This preview has ended");
-    const planned = row && this.seesAhead(actor) ? this.releaseTime(this.readPrepared(row)) : undefined;
-    return { token, set: row ? String(row.id) : null, actor, at: at !== "0" ? new Date(Number.parseInt(at, 36)) : (planned ?? this.clock()), list: kind === "c" };
-  }
-
-  /** Runs fn in the workspace as the link shows it. Whatever fn writes is gone afterwards, so a form can be tried. */
-  inside<T>(look: Look, fn: (records: { collection: string; id: string }[]) => T): T {
-    return this.peek(() => {
-      const tx = this.begin(look.actor, "release", null, look.actor.id);
-      if (look.set) this.carry(tx, this.preparedOf(null, look.set).changes, { authors: true, clashes: [] });
-      return fn(changesOf(tx).filter((e) => e.after).map((e) => ({ collection: e.collection, id: e.record })));
-    }, look.at);
-  }
-
-  /** What a set changes, for a page that shows it to a person. */
-  comparison(look: Look) {
-    const p = this.preparedOf(null, look.set!);
-    return this.peek(() => {
-      const tx = this.begin(look.actor, "release", null, look.actor.id);
-      this.carry(tx, p.changes, { authors: true, clashes: [] });
-      const changes = this.runsWorkspace(look.actor) ? this.net(tx) : this.previewFor(look.actor, this.net(tx));
-      return { name: p.name, releaseAt: p.releaseAt, op: "release", why: [] as string[], now: tx.now.toISOString(), workspace: { name: this.blueprint.name, timezone: this.zone }, changes, names: this.namesIn(changes, look.actor), words: this.wordsFor(changes) };
-    }, look.at);
-  }
-
-  /** Removes one file for good, wherever it is used and from every earlier version. The journal keeps only that it happened. */
-  deleteFile(actor: Actor, input: Data, options: WriteOptions) {
-    return this.write(actor, "delete_file", input, options, (tx) => {
-      const id = String(input.id);
-      const row = this.db.all("SELECT by, used FROM files WHERE id = ? AND gone = 0", id)[0];
-      const slip = row?.by === sender(actor) && !row.used;
-      if (!row || (!slip && !this.runsWorkspace(actor))) return fail("not_found", `There is no file "${id}"`);
-      // Something sent by mistake and never used can go without asking.
-      if (!slip && !this.isOwner(actor)) tx.asks.push({ why: "deleting for good" });
-      return this.dropFile(tx, id);
-    });
-  }
-
-  private dropFile(tx: Tx, id: string): Data {
-    this.shelf.info(id);
-    const links = this.db.all("SELECT DISTINCT collection, record FROM links WHERE file = ? AND collection != ''", id);
-    let removed = 0;
-    for (const { collection: c, record } of links) {
-      const collection = String(c);
-      const row = this.raw(collection, record);
-      const fields = Object.entries(this.blueprint.collections[collection]?.fields ?? {});
-      const data = row && { ...row.data };
-      for (const [name, def] of fields) {
-        if (!data || def.type !== "file" || ![data[name] ?? []].flat().includes(id)) continue;
-        const rest = ([data[name]].flat() as string[]).filter((f) => f !== id);
-        if (def.required && !rest.length) fail("refused", `${collection}/${String(record)} needs this file`, "Put another file in its place first.");
-        if (rest.length) data[name] = rest;
-        else delete data[name];
-      }
-      if (row && !alike(data, row.data)) {
-        this.put(tx, collection, row.id, row, data);
-        removed++;
-      }
-    }
-    // Texts and pages may still name it. They show nothing in its place.
-    const named = this.db.all("SELECT 1 FROM links WHERE file = ?", id).length;
-    this.db.all("UPDATE files SET gone = 1, name = '' WHERE id = ?", id);
-    tx.subjects.add("files");
-    this.db.scrub?.();
-    tx.notes.push({ deletedFile: id, ...(named ? { stillNamed: named } : {}) });
-    return { deleted: id, ...(removed ? { removedFrom: removed } : {}), ...(named ? { stillNamed: named } : {}) };
-  }
-
-  /** For when the content must go from the journal too, such as erasing personal data. Cannot be undone. */
-  purge(actor: Actor, input: Data, options: WriteOptions) {
-    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not purge");
-    return this.write(actor, "purge", input, options, (tx) => {
-      if (!this.isOwner(actor)) tx.asks.push({ why: "deleting for good" });
-      return this.eraseAll(tx, input);
-    });
-  }
-
-  private eraseAll(tx: Tx, input: Data): Data {
-    const all = (input.records ?? [input]) as Data[];
-    if (input.records !== undefined && (input.id !== undefined || input.collection !== undefined)) return fail("invalid", "Send either collection and id, or records");
-    if (!all.length || all.length > PURGE_MAX) return fail("invalid", `records takes 1 to ${PURGE_MAX}`);
-    if (all.some((r) => typeof r?.collection !== "string" || typeof r.id !== "string")) return fail("invalid", "purge needs collection and id, or records with both for each");
-    const sources = new Set<string>();
-    const purged = all.map((r) => this.erase(tx, r.collection as string, r.id as string, sources));
-    this.db.scrub?.();
-    return {
-      purged: input.records ? purged : purged[0],
-      ...(sources.size ? { stillInFiles: [...sources], note: "The files they were imported from still have them, along with others. delete_file removes such a file." } : {}),
-    };
-  }
-
-  /** Called once after the whole database went back to an earlier moment, before anything else happens. See rewind.ts. */
-  returned(kept: Kept) {
-    this.db.tx(() => {
-      const last = this.db.all("SELECT at FROM journal ORDER BY seq DESC LIMIT 1")[0]?.at ?? null;
-      putBack(this.db, kept);
-      // As a change of its own, so that no number of a revision stands for two blueprints.
-      const at = this.clock().toISOString();
-      if (this.rev && kept.rev > this.rev) this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) SELECT ?,?,'system',?,body FROM blueprints WHERE rev = ?", kept.rev + 1, at, `As it was at ${kept.to}`, this.rev);
-      this.forget();
-      for (const file of kept.files) this.shelf.weigh(String(file.id), at);
-      if (this.rev) this.jobs.plan(this.blueprint, this.clock());
-      const tx = this.begin(SYSTEM_ACTOR, "rewind", `The workspace went back to ${kept.to}`);
-      tx.silent = true;
-      tx.notes.push({ rewound: kept.to });
-      const sources = new Set<string>();
-      for (const what of kept.erased) {
-        const [collection, id] = what.split("/") as [string, string];
-        if (this.db.all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", `c_${collection}`).length) this.erase(tx, collection, id, sources, true);
-      }
-      this.db.scrub?.();
-      this.commit(tx);
-      remember(this.db, "rewound", JSON.stringify({ token: kept.token, at: kept.at, to: kept.to, undo: kept.undo, last }));
-    });
-    this.forget();
-  }
-
-  /** again: it was erased before, and an older copy of the database brought it back, perhaps from when it was in use. */
-  private erase(tx: Tx, collection: string, id: string, sources: Set<string>, again = false): string {
-    if (!again) this.collection(collection);
-    const row = this.raw(collection, id);
-    if (!row && !again) return fail("not_found", `There is no "${id}" in ${collection}`);
-    if (row && !row.deletedAt && !again) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
-    // Earlier versions of the record may have used other files. They go too.
-    this.db.all("DELETE FROM file_uses WHERE collection = ? AND record >= ? AND record < ?", `~${collection}`, `${id}/`, `${id}0`);
-    const files = this.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ? RETURNING file", collection, id);
-    if (again) this.db.all("DELETE FROM links WHERE collection = ? AND record = ?", collection, id);
-    this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
-    // What a person approved ran again, with ids of its own. Such a request is known by the transaction it became, or the file it brought in.
-    const made = JSON.stringify(this.db.all("SELECT DISTINCT tx FROM journal WHERE collection = ? AND record = ?", collection, id).map((r) => r.tx));
-    const asked: SqlRow[] = [];
-    // The request that is running this purge stays, because its result is written to it.
-    const drop = "DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND";
-    // One for each table that schema.ts says holds words of records. A test looks into all tables for what is left.
-    const clear: Record<(typeof COPIES)[number], () => void> = {
-      journal: () => this.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id),
-      asks: () => {
-        asked.push(...this.db.all(`${drop} (instr(basis, ?1) > 0 OR instr(input, ?1) > 0) RETURNING at`, id));
-        asked.push(...this.db.all(`${drop} EXISTS (SELECT 1 FROM json_each(?) j WHERE instr(result, j.value) > 0) RETURNING at`, made));
-        asked.push(...this.db.all("DELETE FROM asks WHERE id IN (SELECT ask FROM imports WHERE tx IN (SELECT value FROM json_each(?))) RETURNING at", made));
-      },
-      imports: () => {
-        for (const { file } of this.db.all(`UPDATE imports SET problems = '[]', input = json_remove(input, '$.data', '$.unsure') WHERE tx IN (SELECT value FROM json_each(?))
-          RETURNING (SELECT f.id FROM files f WHERE f.id = json_extract(input,'$.file') AND f.gone = 0) AS file`, made)) if (file) sources.add(String(file));
-      },
-      requests: () => this.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id),
-      notes: () => this.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id),
-      outbox: () => {
-        // What was sent by versions before 0.8.3 still has its words.
-        this.db.all("UPDATE outbox SET body = '' WHERE state = 'sent' AND hook != '' AND body != ''");
-        // A message may hold its words without its id. Then it is known by the record or the moment it was about. One still waiting is not sent any more.
-        this.db.all("DELETE FROM outbox WHERE record = ?1 OR instr(body, ?1) > 0 OR (hook != '' AND state != 'sent' AND at IN (SELECT at FROM journal WHERE collection = ?2 AND record = ?1 UNION ALL SELECT value FROM json_each(?3)))", id, collection, JSON.stringify(asked.map((r) => r.at)));
-      },
-      notices: () => this.db.all("UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE title IS NOT NULL AND instr(records, ?) > 0", id),
-      inbox: () => this.db.all("DELETE FROM inbox WHERE body IS NOT NULL AND instr(body, ?) > 0", id),
-      prepared: () => {
-        for (const r of this.db.all("SELECT * FROM prepared WHERE instr(changes, ?1) > 0 OR instr(releaser, ?1) > 0", id)) {
-          const rest = this.readPrepared(r).changes.filter((c) => !JSON.stringify(c).includes(id));
-          if (rest.length && !r.done_at) this.db.all("UPDATE prepared SET changes = ?, release_at = NULL, releaser = NULL WHERE id = ?", JSON.stringify(rest), r.id!);
-          else this.db.all("DELETE FROM prepared WHERE id = ?", r.id!);
-          if (!r.done_at) this.holdFiles(String(r.id), rest, tx.now.toISOString());
-        }
-      },
-      files: () => {
-        for (const { file } of files)
-          // What something else uses, now or in an earlier version, stays with the usual time.
-          this.db.all(`UPDATE files SET gone = 1, name = '' WHERE id = ?1 AND NOT EXISTS(SELECT 1 FROM links WHERE file = ?1)
-            AND NOT EXISTS(SELECT 1 FROM file_uses WHERE file = ?1)`, file!);
-      },
-    };
-    for (const name of COPIES) clear[name]();
-    tx.subjects.add(collection);
-    tx.notes.push({ purged: `${collection}/${id}` });
-    return id;
   }
 
   // ---- Changing the blueprint ----
@@ -3373,11 +2856,7 @@ export class Workspace {
     const at = now.toISOString();
     let first: { at: number; run: () => number } | null = null;
     const offer = (when: number, run: () => number) => { if (!first || when < first.at) first = { at: when, run }; };
-    const release = this.db.all("SELECT * FROM prepared WHERE done_at IS NULL AND release_at <= ? ORDER BY release_at, at, id LIMIT 1", at)[0];
-    if (release) offer(Date.parse(String(release.release_at)), () => (this.releaseDue(release, now), 1));
-    for (const { when, run } of this.jobs.due(now)) offer(when, run);
-    const again = this.post.again(at);
-    if (again) offer(again.when, again.run);
+    for (const due of [this.drafts.due(now), ...this.jobs.due(now), this.post.again(at)]) if (due) offer(due.when, due.run);
     return (first as { run: () => number } | null)?.run ?? null;
   }
 
