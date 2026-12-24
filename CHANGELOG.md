@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.18.1
+
+2026-12-25
+
+- Repaired: when a record made by `"make": true` was changed so that it no longer fits, such as a bill that got another customer, the records linked to it stayed. They now go to the one that fits, which is made if there is none.
+- Repaired: `ask` on `create` was passed by when an action wrote into a record that a link had just made. What the link itself fills still asks nobody.
+- Repaired: `undo` could bring back a reference to a record that was deleted since. It now says so, and works after the deletion is undone.
+
 ## 0.18.0
 
 2026-12-25
