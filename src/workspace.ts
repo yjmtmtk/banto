@@ -14,6 +14,7 @@ import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
 import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
 import { alike, canonical } from "./json.ts";
+import { Links, type Ties, writtenIn } from "./links.ts";
 import { toHtml } from "./markdown.ts";
 import { type Messages, voice } from "./messages.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
@@ -28,7 +29,7 @@ import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from 
 import { type Keeper, Shelf, showSize } from "./shelf.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { lengthOf, openHours, timeOf } from "./spans.ts";
-import { type Db, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
+import { type Db, packed, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Room, Team } from "./team.ts";
 import { DAY, clockChanges, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
@@ -39,6 +40,7 @@ import {
   type Field,
   type Grant,
   isComputed,
+  isFound,
   type Role,
   type Row,
   type Step,
@@ -206,6 +208,7 @@ export class Workspace {
     get phones() { return on.phones; },
     get shelf() { return on.shelf; },
     get jobs() { return on.jobs; },
+    get links() { return on.links; },
     get drafts() { return on.drafts; },
     get imports() { return on.imports; },
     get post() { return on.post; },
@@ -250,7 +253,6 @@ export class Workspace {
     titlesOf: (...given) => on.titlesOf(...given),
     glimpse: (...given) => on.glimpse(...given),
     changesIn: (...given) => on.past.changesIn(...given),
-    restorable: (...given) => on.past.restorable(...given),
     file: (...given) => on.shelf.get(...given),
     shows: (file) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file)),
 
@@ -261,6 +263,9 @@ export class Workspace {
     cleaned: (...given) => on.cleaned(...given),
     createOne: (...given) => on.createOne(...given),
     put: (...given) => on.put(...given),
+    make: (...given) => on.make(...given),
+    repoint: (...given) => on.repoint(...given),
+    putBack: (...given) => on.past.putBack(...given),
     enforce: (...given) => on.enforce(...given),
     store: (...given) => on.store(...given),
     target: (...given) => on.target(...given),
@@ -300,8 +305,9 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis)(this);
+  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties)(this);
 
+  readonly links = new Links(this.own);
   readonly people = new People(this.own);
   readonly shelf = new Shelf(this.own);
   readonly shortcuts = new Shortcuts(this.own);
@@ -1027,7 +1033,7 @@ export class Workspace {
 
   private begin(actor: Actor, op: string, reason: string | null = null, approver: string | null = null): Tx {
     const now = this.clock();
-    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), was: new Map(), fresh: new Set(), ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
+    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), was: new Map(), fresh: new Set(), loose: [], linked: new Map(), made: new Set(), ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
   }
 
   private countWrite(actor: Actor, op = "", count = 1) {
@@ -1243,8 +1249,42 @@ export class Workspace {
     indexRecord(this.db, this.blueprint.collections[collection], collection, id, live, after);
     tx.entries.set(key, { collection, record: id, version, before: known ? known.before : live, after });
     tx.fresh.add(key);
+    tx.loose.push({ key, before: live });
     use();
     return version;
+  }
+
+  /** Points records of a collection to others, as put() would, but all in one statement: a price entered late concerns hundreds. */
+  private repoint(tx: Tx, collection: string, field: string, moves: { id: string; to: string | null }[]) {
+    const at = tx.now.toISOString();
+    const missing = moves.filter(({ id }) => !tx.entries.has(`${collection}/${id}`)).map(({ id }) => id);
+    const rows = new Map(!missing.length ? [] : this.db.all(`SELECT ${needsOf([])} FROM ${table(collection)} r WHERE r.id IN (SELECT value FROM json_each(?))`, JSON.stringify(missing)).map((r) => [String(r.id), rowOf(r)]));
+    tx.subjects.add(collection);
+    const written = moves.map(({ id, to }) => {
+      const key = `${collection}/${id}`;
+      const known = tx.entries.get(key);
+      const row = rows.get(id);
+      const live = known ? known.after! : row!.data;
+      const { [field]: _, ...rest } = live;
+      const after: Data = to === null ? rest : { ...rest, [field]: to };
+      const version = known?.version ?? row!.version + 1;
+      if (row && !tx.was.has(key)) tx.was.set(key, row);
+      tx.entries.set(key, { collection, record: id, version, before: known ? known.before : live, after });
+      tx.fresh.add(key);
+      tx.loose.push({ key, before: live });
+      return [id, version, to];
+    });
+    for (let i = 0; i < written.length; i += PAGE_MAX)
+      this.db.all(
+        `UPDATE ${table(collection)} SET version = j.value->>1, updated_at = ?1, updated_by = ?2, data = iif(j.value->>2 IS NULL, json_remove(data,'$.${field}'), json_set(data,'$.${field}',j.value->>2)) FROM json_each(?3) j WHERE ${table(collection)}.id = j.value->>0`,
+        at, tx.actor.id, JSON.stringify(written.slice(i, i + PAGE_MAX)));
+  }
+
+  /** Makes a record with the rights of the blueprint, for a step or a link. */
+  private make(tx: Tx, collection: string, data: Data): string {
+    const id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime());
+    this.put(tx, collection, id, null, this.filled(tx, this.collection(collection).fields, data, { collection }, this.lookup(null), "notCreated"));
+    return id;
   }
 
   private lookup(actor: Actor | null): Lookup {
@@ -1337,10 +1377,13 @@ export class Workspace {
     // Joined from parts that are all empty, a time is empty too.
     const made = (field: Field, value: SqlValue | undefined) => (["date", "datetime"].includes(field.type) && typeof value === "string" && !value.trim() ? null : fromSql(field, value));
     const words = (source: string) => new Set(source.replace(/'[^']*'|"[^"]*"/g, "").match(/[A-Za-z_]\w*/g));
+    // Where a default reads something through a link, that is found first, though the record is not stored yet.
+    const linked = own.filter((name) => isFound(fields[name]) && later.some(([, , e]) => words(e).has(name)));
     const [plain, needy] = [later.filter(([, , e]) => !own.some((f) => words(e).has(f))), later.filter(([, , e]) => own.some((f) => words(e).has(f)))];
     const record = on?.id ? { collection: on.collection, id: on.id } : undefined;
     this.evaluate(plain.map(([, , e]) => e), make, record).forEach((value, i) => (out[plain[i]![0]] = made(plain[i]![1], value)));
     // One after another, and first the ones that others use, wherever they stand in the blueprint.
+    needy.push(...linked.map((name): (typeof needy)[number] => [name, fields[name]!, (fields[name] as { match: string }).match]));
     const line: typeof needy = [];
     const met = new Set<string>();
     const visit = (one: (typeof needy)[number]) => {
@@ -1353,6 +1396,10 @@ export class Workspace {
     needy.forEach(visit);
     if (line.length) Object.keys(out).forEach(settle);
     for (const [name, field, source] of line) {
+      if (isFound(field)) {
+        seen[name] = this.links.preset(tx, on!.collection, name, { data: seen, at: tx.now.toISOString(), by: tx.actor.id });
+        continue;
+      }
       out[name] = made(field, this.evaluate([source], make, { data: seen, at: tx.now.toISOString(), by: tx.actor.id })[0]);
       settle(name);
     }
@@ -1380,6 +1427,7 @@ export class Workspace {
   /** Applies row conditions and confirmations to the record as it will be. */
   private enforce(tx: Tx, collection: string, id: string, verb: Verb, grant: Grant) {
     const make = this.over(collection, tx.now, { actor: actorVar(tx.actor) });
+    if (grant.where) this.links.follow(tx);
     if (grant.where && !this.holds(grant.where, make, { collection, id })) {
       if (verb === "create") fail("forbidden", `You may not create this in ${collection}`);
       fail("not_found", `There is no "${id}" in ${collection}`);
@@ -1574,6 +1622,7 @@ export class Workspace {
   private perform(tx: Tx, name: string, grant: Grant, id: string | undefined, version: unknown, given: Data): () => Data {
     const action = this.action(name);
     tx.subjects.add(name);
+    this.links.follow(tx);
     const fields = action.input ?? {};
     const input = this.filled(tx, fields, given, action.on && id ? { collection: action.on, id } : null, { ...this.lookup(tx.actor), record: this.lookup(null).record! }, "badInput");
     const vars: Record<string, Var> = {
@@ -1629,7 +1678,11 @@ export class Workspace {
     steps.forEach((step, i) => {
       // A notice at the end tells how things ended up. One before another change tells how they were.
       if (step.tell && steps.slice(i).every((s) => s.tell)) tx.last.push(() => work(step, i));
-      else work(step, i);
+      else {
+        work(step, i);
+        // The next one sees the links as they are after this one.
+        this.links.follow(tx);
+      }
     });
     tx.events.push({ event: `run.${name}`, ...(record ? { collection: record.collection, record: record.id } : {}) });
     return () => {
@@ -1693,10 +1746,7 @@ export class Workspace {
         const there = this.query(`SELECT r.id FROM ${table(step.create)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${this.orderBy(step.create, s)} LIMIT 1`, params)[0];
         if (there) return void (step.as && name(step.as, step.create, String(there.id)));
       }
-      const fields = this.collection(step.create).fields;
-      const data = this.filled(tx, fields, values(step.create, set), { collection: step.create }, look, "notCreated");
-      const id = newId(step.create.slice(0, 4).replace(/_/g, ""), tx.now.getTime());
-      this.put(tx, step.create, id, null, data);
+      const id = this.make(tx, step.create, values(step.create, set));
       if (step.as) name(step.as, step.create, id);
       return;
     }
@@ -1760,7 +1810,7 @@ export class Workspace {
     const all = Object.entries(this.blueprint.when ?? {});
     if (!all.length || tx.quiet || tx.op === "undo" || tx.op === "restore") return;
     const { ran } = tx;
-    for (let round = 0; tx.fresh.size; round++) {
+    for (let round = 0; tx.fresh.size; this.links.follow(tx), round++) {
       // Only new records can go on without end.
       if (round === ROUNDS_MAX) fail("refused", `${[...ran.names].join(", ")} set each other off more than ${ROUNDS_MAX} times in a row`, "Each makes a new record that sets off the next. If that should end, a condition in if ends it sooner. For a longer row, use one action with each. Nothing was saved.");
       const keys = [...tx.fresh];
@@ -1805,6 +1855,7 @@ export class Workspace {
    * Also checks the parents that sum up a record, such as the session of a booking, so capacity and stock are protected the same way.
    */
   private settle(tx: Tx): { collection: string; id: string }[] {
+    this.links.follow(tx);
     this.setOff(tx);
     for (const act of tx.last.splice(0)) act();
     this.team.assertFree(tx);
@@ -1971,7 +2022,7 @@ export class Workspace {
   private askForRows(tx: Tx) {
     if (tx.approver) return;
     const asked = new Set<string>();
-    for (const { collection, record, before, after } of changesOf(tx)) {
+    for (const { collection, record, before, after } of writtenIn(this.blueprint, tx)) {
       const def = this.blueprint.collections[collection];
       if (!def?.ask) continue;
       const verb = !before ? "create" : !after ? "delete" : "update";
@@ -1986,20 +2037,10 @@ export class Workspace {
   private commit(tx: Tx) {
     // Whoever commits has to have asked first. What only shows halfway through long work is not done without an answer.
     if (tx.asks.length && !tx.approver) fail("refused", `A person has to approve this first: ${reasons(tx.asks).join(", ")}`);
-    const at = tx.now.toISOString();
-    let marked = !this.mark;
-    const log = (e: Partial<Entry> & { after?: unknown }) => {
-      const [row] = this.db.all(
-        "INSERT INTO journal(tx,at,actor,approver,op,collection,record,version,before,after,reason,agent,proof,via,work) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING seq",
-        tx.id, at, tx.actor.id, tx.approver, tx.op, e.collection ?? null, e.record ?? null, e.version ?? null,
-        e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null, tx.actor.kind === "agent" ? (tx.actor.app ?? null) : null, workOf(tx.actor),
-      );
-      if (!marked) this.db.all("INSERT INTO marks(seq,at,mark) VALUES(?,?,?)", row!.seq!, at, this.mark);
-      [marked, this.mark] = [true, null];
-    };
-    for (const note of tx.notes) log({ after: note });
     const entries = changesOf(tx);
-    for (const entry of entries) log(entry);
+    // What a link made comes first, so that whoever takes the change back meets it last, when nothing refers to it any more.
+    const [made, others] = [true, false].map((first) => entries.filter((e) => tx.made.has(`${e.collection}/${e.record}`) === first)) as [Entry[], Entry[]];
+    this.log(tx, [...tx.notes.map((after) => ({ after })), ...made, ...others]);
     // What came and went within one change was never there.
     for (const { collection, record, before, after } of tx.entries.values())
       if (!before && !after) {
@@ -2007,6 +2048,22 @@ export class Workspace {
         this.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ?", collection, record);
       }
     this.post.queue({ ...tx, events: tx.silent ? [] : [...entries.map(({ collection, record, before, after }) => ({ event: `${collection}.${!before ? "create" : !after ? "delete" : "update"}`, collection, record })), ...tx.events] });
+  }
+
+  /** Writes the journal, many lines at a time. */
+  private log(tx: Tx, list: (Partial<Entry> & { after: Data | null })[]) {
+    const at = tx.now.toISOString();
+    const rows = list.map((e) => [e.collection ?? null, e.record ?? null, e.version ?? null, e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null]);
+    const common = [tx.id, at, tx.actor.id, tx.approver, tx.op, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null, tx.actor.kind === "agent" ? (tx.actor.app ?? null) : null, workOf(tx.actor)];
+    for (const part of packed(rows, (r) => r.reduce<number>((n, v) => n + String(v ?? "").length, 0))) {
+      // One that is large takes more room inside a list than by itself.
+      const [own, from] = part.length === 1 ? ["?11,?12,?13,?14,?15", ""] : ["j.value->>0,j.value->>1,j.value->>2,j.value->>3,j.value->>4", " FROM json_each(?11) j ORDER BY j.key"];
+      const written = this.db.all(
+        `INSERT INTO journal(tx,at,actor,approver,op,reason,agent,proof,via,work,collection,record,version,before,after) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,${own}${from} RETURNING seq`,
+        ...common, ...(part.length === 1 ? part[0]! : [JSON.stringify(part)]));
+      if (this.mark) this.db.all("INSERT INTO marks(seq,at,mark) VALUES(?,?,?)", Math.min(...written.map((r) => Number(r.seq))), at, this.mark);
+      this.mark = null;
+    }
   }
 
   /**

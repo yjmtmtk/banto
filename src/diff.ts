@@ -4,7 +4,7 @@ import type { AnyPlugin, PluginChange } from "./plugin.ts";
 import { guarded, newlyReached, usesOf } from "./reach.ts";
 import { looser, narrower, runOf, tighter } from "./rights.ts";
 import { duration } from "./time.ts";
-import { type Action, type Blueprint, type Collection, type Data, type Field, isComputed, type Role, type Trigger } from "./types.ts";
+import { type Action, type Blueprint, type Collection, type Data, type Field, isComputed, isFound, type Role, type Trigger } from "./types.ts";
 
 export type Change = PluginChange;
 
@@ -93,7 +93,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
       exposes(collection, field, old as Field | undefined, now as Field | undefined) ||
       kind !== "add" && !alike(plain(old), plain(now)) && guard.asks.has(`${collection}.${field}`) ||
       // A choice more in a stored field shows nothing by itself. A new formula does, and so does what a record without a value gets.
-      kind !== "add" && !alike(plain(old), plain(now)) && guard.shows.has(`${collection}.${field}`) && (isComputed(old as Field) || !now || (old as Field).type !== (now as Field).type || !alike((old as Field).default ?? null, (now as Field).default ?? null)) ||
+      kind !== "add" && !alike(plain(old), plain(now)) && guard.shows.has(`${collection}.${field}`) && (isComputed(old as Field) || !now || (old as Field).type !== (now as Field).type || !alike((old as Field).default ?? null, (now as Field).default ?? null) || isFound(old as Field) || isFound(now as Field)) ||
       kind !== "add" && guard.fields.has(`${collection}.${field}`) && !!(old as Field).locked && !(now as Field | undefined)?.locked);
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))

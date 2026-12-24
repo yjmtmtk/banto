@@ -4,7 +4,7 @@ import { alike } from "../../json.ts";
 import { CORE_PATH, type PluginChange } from "../../plugin.ts";
 import { grantOf, runOf } from "../../rights.ts";
 import { Params } from "../../sql.ts";
-import { type Blueprint, type Field, isComputed, isSystemField } from "../../types.ts";
+import { type Blueprint, type Field, isComputed, isOpen, isSystemField } from "../../types.ts";
 import { attr, type Element, expands, holes, lists, type Node, parseHtml, QUOTED, STYLES, template, walk as elements } from "./template.ts";
 
 /** One page of the site, drawn only from what a visitor without a key can see. */
@@ -175,8 +175,8 @@ function visitors(bp: Blueprint, found: Set<string>) {
     });
     for (const name of names) {
       const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
-      if (!field) found.add(`${route}: ${what} takes no "${name}", so the form is refused (it takes ${Object.keys(fields).filter((n) => !isComputed(fields[n]!) && !fields[n]!.locked).join(", ")})`);
-      else if (isComputed(field) || field.locked || (allowed && !allowed.includes(name))) found.add(`${route}: visitors may not fill in ${what}.${name}, so the form is refused`);
+      if (!field) found.add(`${route}: ${what} takes no "${name}", so the form is refused (it takes ${Object.keys(fields).filter((n) => isOpen(fields[n]!)).join(", ")})`);
+      else if (!isOpen(field) || (allowed && !allowed.includes(name))) found.add(`${route}: visitors may not fill in ${what}.${name}, so the form is refused`);
       else if (field.type === "file" && !role?.upload) found.add(`${route}: visitors (public) may not send files, which ${name} needs`);
     }
     for (const [name, field] of Object.entries(fields))

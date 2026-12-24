@@ -3,7 +3,7 @@ import { distinct, type Need } from "./change.ts";
 import { cellText, cellValue, csvLine, type CsvRow, delimiterOf, DELIMITERS, encode, type Encoding, encodingOf, headingsOf, pieces, plain, type Reading, rowsOf, Unread } from "./csv.ts";
 import { BantoError, fail } from "./errors.ts";
 import { sha256 } from "./ids.ts";
-import type { Actor, Collection, Data, Field } from "./types.ts";
+import { type Actor, type Collection, type Data, type Field, isComputed, isFound } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
 /**
@@ -146,7 +146,7 @@ function suggest(workspace: Workspace, actor: Actor, collection: string, heading
   const names = new Map<string, string>();
   const { fields } = workspace.blueprint.collections[collection]!;
   for (const [name, field] of [...Object.entries(fields)].reverse()) {
-    if (field.type === "formula" || field.type === "rollup" || !!field.locked !== locked) continue;
+    if (isComputed(field) || isFound(field) || !!field.locked !== locked) continue;
     const through = field.type === "ref" ? workspace.imports.handle(actor, field.to) : null;
     for (const label of [field.label, name]) if (label) names.set(alike(label), through ? `${name}.${through}` : name);
   }

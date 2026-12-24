@@ -62,3 +62,18 @@ export const remember = (db: Db, key: string, value: string) => void db.all("INS
 
 /** A value as it stands in a column. */
 export const sqlScalar = (value: unknown) => (typeof value === "boolean" ? Number(value) : typeof value === "object" ? JSON.stringify(value) : value);
+
+/** How much text goes into one parameter. A Durable Object takes 2 MB, and three bytes are one letter in Japanese. */
+const PACK = 400_000;
+/** Splits a list into parts that fit into one parameter each. What is larger by itself is alone in its part. */
+export function packed<T>(list: T[], size: (item: T) => number): T[][] {
+  const parts: T[][] = [];
+  let room = 0;
+  for (const item of list) {
+    const need = size(item);
+    if (!parts.length || need > room) parts.push([]), (room = PACK);
+    parts.at(-1)!.push(item);
+    room -= need;
+  }
+  return parts;
+}

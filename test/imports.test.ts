@@ -305,6 +305,32 @@ test("an export has what the caller may read, and comes back in without a change
   refuses("not_found", () => s.workspace.exported(token));
 });
 
+test("what comes in from a file finds its links, and taking it back takes along what was made for it", async () => {
+  const s = setup();
+  await s.go(owner, "apply", { patch: { collections: {
+    months: { fields: { customer: { type: "ref", to: "customers" }, month: { type: "text" }, total: { type: "rollup", from: "sales", via: "month", op: "sum", field: "amount" } } },
+    sales: { fields: { month: { type: "ref", to: "months", label: "月", match: "customer == this.customer and month == month(this.on)", make: true } } },
+  } } });
+  for (const code of ["a", "b"]) s.do(owner, "create", { collection: "customers", data: { code, name: code } });
+  const rows = Array.from({ length: 1200 }, (_, i) => `${i % 2 ? "a" : "b"},${i},2027-0${1 + (i % 3)}-05,x`);
+  const file = s.file(["顧客,金額,日付,月", ...rows].join("\n"));
+  const look = await s.go(banto, "read_csv", { file, collection: "sales" });
+  assert.ok(look.notMatched.includes("月"));
+  const columns = { 顧客: "customer.code", 金額: "amount", 日付: "on" };
+  await assert.rejects(s.go(banto, "import_csv", { file, collection: "sales", columns: { ...columns, 月: "month" } }).then((r) => { if (r.state === "failed") throw new Error(JSON.stringify(r)); }), /by itself/);
+  const { import: id } = await s.go(banto, "import_csv", { file, collection: "sales", columns });
+  await runImports(s.workspace);
+  assert.deepEqual([s.count("sales"), s.count("months")], [1200, 6]);
+  const months = s.do(owner, "find", { collection: "months" }).records as Data[];
+  assert.equal(months.reduce((n, m) => n + Number(m.total), 0), (1199 * 1200) / 2);
+  // One more by hand. Its month stays when the rest goes.
+  s.do(owner, "create", { collection: "sales", data: { customer: months[0]!.customer, amount: 7, on: `${months[0]!.month}-20` } });
+  const tx = s.db.all("SELECT tx FROM imports WHERE id = ?", id)[0]!.tx;
+  await s.go(owner, "undo", { tx });
+  await runImports(s.workspace);
+  assert.deepEqual([s.count("sales"), s.count("months")], [1, 1]);
+});
+
 test("numbers the workspace gives go on over a whole file", async () => {
   const s = setup({ collections: {
     series: { fields: { last: { type: "rollup", from: "invoices", via: "series", op: "max", field: "no" } } },

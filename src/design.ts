@@ -6,6 +6,7 @@ import { table } from "./expr.ts";
 import { type Problem, record as checkRecord } from "./fields.ts";
 import type { Jobs } from "./jobs.ts";
 import { alike, mergePatch } from "./json.ts";
+import type { Links } from "./links.ts";
 import type { Phones } from "./phones.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import type { Post } from "./post.ts";
@@ -14,7 +15,7 @@ import { createCollections } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
 import type { Shortcuts } from "./shortcuts.ts";
 import type { Db } from "./sql.ts";
-import { type Actor, type Blueprint, type Data, isComputed } from "./types.ts";
+import { type Actor, type Blueprint, type Data, isComputed, isFound } from "./types.ts";
 
 /** How many records of a collection a new blueprint is held against. */
 const SURVEY_MAX = 5000;
@@ -29,6 +30,7 @@ export interface Basis {
   readonly plugins: readonly AnyPlugin[];
   readonly shelf: Shelf;
   readonly jobs: Jobs;
+  readonly links: Links;
   readonly post: Post;
   readonly phones: Phones;
   readonly shortcuts: Shortcuts;
@@ -107,7 +109,7 @@ export class Design {
   private misfits(tx: Tx, old: Blueprint): Data[] {
     return Object.entries(this.home.blueprint.collections).flatMap(([collection, c]) => {
       if (!old.collections[collection] || alike(old.collections[collection], c)) return [];
-      const stored = Object.fromEntries(Object.entries(c.fields).filter(([, f]) => !isComputed(f)));
+      const stored = Object.fromEntries(Object.entries(c.fields).filter(([, f]) => !isComputed(f) && !isFound(f)));
       const found = new Map<string, { count: number; example: string }>();
       const note = (problem: string, example: string) => found.set(problem, { example, ...found.get(problem), count: (found.get(problem)?.count ?? 0) + 1 });
       // The newest are the ones people still work with.
@@ -211,12 +213,13 @@ export class Design {
     this.home.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
     this.home.jobs.plan(next, tx.now);
     this.home.forget();
+    const links = this.home.links.renew(tx, old);
     this.home.shelf.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles"))) this.home.shelf.weighFree(tx.now.toISOString());
     const misfits = this.misfits(tx, old);
     notes.push(...this.home.shortcuts.broken((id) => this.home.member(id)));
-    tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
-    return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
+    tx.notes.push({ blueprint: rev, changes, ...(links.length ? { links } : {}), ...(misfits.length ? { misfits } : {}) });
+    return { revision: rev, changes, ...(links.length ? { links } : {}), misfits, ...(notes.length ? { notes } : {}) };
   }
 
   read(actor: Actor, input: Data) {

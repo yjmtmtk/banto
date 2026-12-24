@@ -24,7 +24,7 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
         fields: {
           title: { type: "text" }, secret: { type: "text" }, note: { type: "text" }, cost: { type: "number" }, code: { type: "text", unique: true }, mine: { type: "member" },
           lines: { type: "list", fields: { what: { type: "text" } } }, person: { type: "ref", to: "people" }, doc: { type: "file" }, picture: { type: "file" },
-          both: { type: "formula", expr: "note & secret" }, last: { type: "rollup", from: "vault", via: "job", op: "max", field: "name" },
+          both: { type: "formula", expr: "note & secret" }, last: { type: "rollup", from: "vault", via: "job", op: "max", field: "name" }, twin: { type: "ref", to: "twins", match: "word == this.secret", make: true },
         },
         rules: [{ check: "note != 'bad'", message: "No" }],
       },
@@ -33,6 +33,7 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
         noOverlap: [{ by: ["state"], from: "from", to: "to", message: "Taken" }],
       },
       vault: { fields: { name: { type: "text" }, job: { type: "ref", to: "jobs" } } },
+      twins: { fields: { word: { type: "text", unique: true, pattern: "^((?!hushOdd).)*$" }, jobs: { type: "rollup", from: "jobs", via: "twin", op: "count" } } },
     },
     actions: {
       touch: { on: "jobs", input: { words: { type: "text" } }, steps: [{ set: { note: "=input.words", title: "=title & '!'" } }, { create: "vault", set: { name: "=target.secret", job: "=target.id" }, as: "kept" }] },

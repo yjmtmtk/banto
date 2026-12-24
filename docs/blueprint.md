@@ -41,7 +41,7 @@ Use `description` for what the values cannot tell: what the sign of a number mea
 | `date` | `2026-12-23` | |
 | `datetime` | ISO 8601, stored in UTC | |
 | `select` | One of the options | `options` `labels` (display names, like `{"draft": "Draft"}`) `multiple` |
-| `ref` | Id of another record | `to` `multiple` |
+| `ref` | Id of another record | `to` `multiple`, and `match` `sort` `make` when it finds its record by itself |
 | `member` | Id of a member | |
 | `file` | Id of a file | `accept` (a list: `["image/*", ".pdf"]`) `multiple` |
 | `list` | A few small rows, such as the lines of an order. Expressions cannot add them up or find the lowest; for that, make them a collection of their own and use `rollup` | `fields` |
@@ -74,6 +74,23 @@ A confirmation names a record by its first `text` field that has a value, so put
 - `search` in `find` looks for a piece of text in every text field the reader may see. Collections with a `markdown` field have an index for it, which works for short Japanese words too. `"search": true` adds it to a collection with very many short records, and `false` leaves it out.
 - **Markdown** is stored as written and comes out as HTML when reading with `html: true`, or on a page with `data-html`. It follows CommonMark, with tables (`:--`, `:-:`, `--:` align a column), `~~strikethrough~~` and check lists (`- [ ]` and `- [x]`, which only show). A line break stays a line break. Bold works next to Japanese brackets, as in `**「A」**です`. A bare URL becomes a link that ends before Japanese text; for a URL with Japanese in it, write `<https://…>` or `[label](https://…)`. Raw HTML comes out as text, and only links to http, https, mailto, tel or a place on the same site work, so text from a public form is safe to show. There are no footnotes and no embedded videos: put a link.
 - Every record has `id` `version` `createdAt` `createdBy` `updatedAt` `updatedBy`.
+
+### A reference that finds its record by itself: match
+
+Give a `ref` a `match` when what it points to follows from the other fields, such as the price that holds on that day, or the bill of a customer for a month. Nobody writes such a field, and no `when` has to keep it right. It is found again whenever something it hangs on changes, on either side: also when a price is entered late, or a customer is corrected.
+
+```json
+"rate":  { "type": "ref", "to": "rates", "match": "room == this.room and since <= this.day", "sort": "-since" },
+"price": { "type": "formula", "expr": "rate.price" },
+"bill":  { "type": "ref", "to": "bills", "match": "customer == this.customer and month == month(this.day)", "make": true }
+```
+
+- `match` is a condition on the records of `to`. Their fields go by name, those of this record by `this.` At least one part says with `==` what a stored field of `to` has to be. Both sides may use functions and follow references, and other parts may use computed fields. It cannot look at the clock.
+- `sort` says which one to take when several match: `"-since"` takes the newest. After that comes the usual order of `to`, then the oldest record.
+- `"make": true` makes the record when none matches, once for all who need it. The match may then only say `field == expression`, joined by `and`, and these become its fields. Whoever writes needs no right to make it. It goes when what it was made for is undone, unless others use it.
+- Without a match the field is empty, and an empty part fits nothing. Add a rule if that should be refused: `"check": "rate != null"`.
+- Links are found after each step of an action, and with `each` when all of its rounds are done, so the next step, `rules` and `when` see them. A link that moves shows in the preview and the journal. It asks nobody, since it only follows. To be asked, put `ask` on what it follows from.
+- For something a person may choose otherwise, such as the usual teacher of a course, use a `default` (`"=course.teacher"`), not `match`. For a price that must stay as it was, whatever is entered later, use a `default` with `locked`.
 
 ## actions: what people do
 
@@ -297,7 +314,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
 ## Changing it
 
 1. Give `plan` a `patch` with only what changes. `null` removes.
-2. `misfits` counts existing records that do not fit. That does not stop the change. A value of another kind, or in another form, such as a day in a field that now takes a moment, stays as it is, and conditions and sums miss it, until someone writes it again. A record that breaks a new rule or `unique` is refused the next time it is written, until it fits; one that breaks a new `noOverlap`, when its time changes. In a collection of more than 5,000 records, the newest are looked at.
+2. `links` says how many references with a new or changed `match` find a record. `misfits` counts existing records that do not fit. That does not stop the change. A value of another kind, or in another form, such as a day in a field that now takes a moment, stays as it is, and conditions and sums miss it, until someone writes it again. A record that breaks a new rule or `unique` is refused the next time it is written, until it fits; one that breaks a new `noOverlap`, when its time changes. In a collection of more than 5,000 records, the newest are looked at.
 3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
    - giving a role more, or opening `public`. Adding any other new role goes through
    - a formula, sum, answer or notice that shows someone a stored field they may not read. Computed fields are worked out with the rights of the blueprint, so this shows as much as the right to read it. Other numbers in a condition that is there already go through

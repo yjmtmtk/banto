@@ -171,6 +171,17 @@ Everyday operations ask the database a fixed number of times, however many recor
 
 Searching for words uses an index of character pairs, because Japanese has no spaces and many of its words have two characters. The index only narrows down the candidates. The query itself still checks the words in the fields the reader may see, so an index that is behind can never show what it should not. When one is added to a workspace with many records, it is filled in small batches in the background, and search works without it until then.
 
+### References that find their record
+
+The price of the day and the bill of the month follow from other fields. Before there was `match`, about half of all `when` in the companies we made up only kept such a reference right, and a case is easily forgotten: a price entered late, a corrected customer, a record taken back. The blueprint now says what fits, and Banto keeps it so.
+
+- **The id is stored,** like that of any reference, so indexes, totals and rights work on it as on others. Working it out at every reading would cost that again and again, and no total could be kept over it.
+- **What a change concerns is known, not guessed.** Compiling a `match` says which fields it reads, on both sides and behind references. From the changed records Banto goes back along those ways, set by set, to the records whose link may move, and looks for all of them in one question. So a late price for 300 orders asks the database as often as one for three.
+- **A link that moves is no act of somebody.** It asks nobody, needs no right, and stops at no record that someone holds. It is in the journal, since the record says something else now, but undoing it is not a question: once the cause is taken back, it moves back by itself.
+- **What it cannot do is refused when the blueprint is checked:** look at the clock, or hang on itself.
+
+A test makes up workspaces and works out by itself, without the engine, where every link has to point after each write, undo and change of the blueprint.
+
 ### CSV
 
 Every business has a file from Excel, so reading one is part of the core. The AI decides what goes where, and never carries the rows: it would be slow, cost its context, and drop some.
@@ -198,7 +209,7 @@ HTTP    MCP    CLI
           │     shelf.ts    files on record                  shortcuts.ts cards of the dashboard
           │     jobs.ts     scheduled work                   post.ts      messages and the inbox
           │     batches.ts  imports, batch by batch          phones.ts    notices on the phone
-          │     overlap.ts  taking the same time
+          │     overlap.ts  taking the same time             links.ts     references that find their record
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
    expr.ts → SQL      expressions · schema.ts, tables.ts, totals.ts → tables, indexes and the totals kept beside them
           │

@@ -1,6 +1,6 @@
 import { type Messages, type Voice, voice } from "./messages.ts";
 import { isDate, normalizeDateTime } from "./time.ts";
-import type { Data, Field } from "./types.ts";
+import { type Data, type Field, isFound } from "./types.ts";
 
 export interface Problem {
   field: string;
@@ -134,6 +134,7 @@ export function record(
         field: prefix + name,
         message: t("noField", { fields: Object.keys(fields).join(", ") || t("none") }),
       });
+    else if (isFound(field)) out.push({ field: prefix + name, message: t("isFound") });
     else clean[name] = fieldValue(field, value, lookFor(name), prefix + name, out);
   }
   for (const [name, field] of Object.entries(fields)) {

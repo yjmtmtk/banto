@@ -5,6 +5,7 @@ import { fail } from "./errors.ts";
 import { newId } from "./ids.ts";
 import { type Db, PAGE_MAX, type SqlRow } from "./sql.ts";
 import { DAY, duration, HOUR } from "./time.ts";
+import { writtenIn } from "./links.ts";
 import type { Actor, Blueprint, Data, Grant, Role, Row, Verb } from "./types.ts";
 
 /** How far back the first look of a connection goes. */
@@ -217,7 +218,7 @@ export class Team {
     if (tx.actor.kind !== "agent" || tx.approver || tx.due || !tx.entries.size) return;
     const taken = this.db.all("SELECT * FROM notes WHERE done_at IS NULL AND held_until > ? AND holder IS NOT ?", this.home.time().toISOString(), workOf(tx.actor) ?? tx.actor.id);
     if (!taken.length) return;
-    for (const { collection, record } of tx.entries.values()) {
+    for (const { collection, record } of writtenIn(this.home.blueprint, tx)) {
       const held = taken.find((n) => n.collection === collection && n.record === record);
       if (held)
         fail("conflict", `"${record}" in ${collection} is taken by ${String(held.holder_name)} until ${String(held.held_until)}`, "Do something else, or ask the person. If they tell you to go on, call note with take and over: true.");

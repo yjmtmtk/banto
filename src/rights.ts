@@ -1,7 +1,7 @@
 import { type Node, parse } from "./expr.ts";
 import { alike } from "./json.ts";
 import { DAY, HOUR } from "./time.ts";
-import { type Blueprint, type Grant, isComputed, type Permission, type Role, type Verb } from "./types.ts";
+import { type Blueprint, type Grant, isOpen, type Permission, type Role, type Verb } from "./types.ts";
 
 export const VERBS: Verb[] = ["read", "create", "update", "delete"];
 
@@ -42,7 +42,7 @@ export function readable(role: Role, collection: string, field: string): "all" |
 export function writes(bp: Blueprint, role: Role, collection: string, name: string): boolean {
   const field = bp.collections[collection]?.fields[name];
   const grants = (["create", "update"] as const).map((verb) => grantOf(role, collection, verb));
-  return !!field && !field.locked && !isComputed(field) && grants.some((g) => g && (!g.fields || g.fields.includes(name)));
+  return !!field && isOpen(field) && grants.some((g) => g && (!g.fields || g.fields.includes(name)));
 }
 
 /** Whether and how a role runs an action. The one place that reads it from the blueprint. */

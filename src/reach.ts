@@ -1,7 +1,7 @@
 import { expressions, isExpression } from "./blueprint.ts";
 import type { Change } from "./diff.ts";
 import { asksFree, grantOf, readable, runOf, writes } from "./rights.ts";
-import { type Action, type Blueprint, isComputed, type Role } from "./types.ts";
+import { type Action, type Blueprint, isComputed, isFound, type Role } from "./types.ts";
 
 /** What an expression at a place depends on. How is told in Scope.reads. */
 interface Use { at: string; collection: string; field: string; how: "own" | "other" | "used"; asked: boolean }
@@ -41,18 +41,27 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
     if (use.how === "used" || !bp.collections[use.collection]?.fields[use.field]) continue;
     at.set(use.at, [...(at.get(use.at) ?? []), use]);
   }
+  /** What an expression depends on. Where a link leads tells of everything it was found by, so that counts as well. */
+  const usedAt = (place: string, way: string[] = []): Use[] => way.includes(place) ? [] : (at.get(place) ?? []).flatMap((use) => {
+    const linked = isFound(bp.collections[use.collection]!.fields[use.field]);
+    return [use, ...(linked ? usedAt(`collections.${use.collection}.fields.${use.field}`, [...way, place]).map((u) => ({ ...u, asked: true })) : [])];
+  });
   const found = new Map<string, Map<string, Reach>>();
   const comes = (to: string, place: string, people: readonly Role[]) => {
     if (!found.has(to)) found.set(to, new Map());
     // The first of two rules is not the same one once another stands before it.
     const name = place.replace(/\[\d+\]/g, "");
     const reach: Reach = found.get(to)!.get(name) ?? { hidden: new Set(), between: [] };
-    for (const { collection, field, how, asked } of at.get(place) ?? []) {
+    for (const { collection, field, how, asked } of usedAt(place)) {
       const own = `${collection}.${field}`;
       if (isComputed(bp.collections[collection]!.fields[field]!)) {
         const inner = `collections.${collection}.fields.${field}`;
-        reach.between.push({ place: inner, fields: new Set(at.get(inner)?.map((u) => `${u.collection}.${u.field}`)) });
+        reach.between.push({ place: inner, fields: new Set(usedAt(inner).map((u) => `${u.collection}.${u.field}`)) });
         continue;
+      }
+      if (isFound(bp.collections[collection]!.fields[field])) {
+        const inner = `collections.${collection}.fields.${field}`;
+        if (inner !== place) reach.between.push({ place: inner, fields: new Set(usedAt(inner).map((u) => `${u.collection}.${u.field}`)) });
       }
       const may = people.map((role) => readable(role, collection, field));
       const others = may.length > 0 && !may.includes(null);
@@ -73,12 +82,12 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
     });
   /** Whether they choose what is compared there: what they hand in, or a field they write, themselves or through an action. */
   const chooses = (place: string, role: Role) => uses.given.has(place)
-    || !!at.get(place)?.some((u) => writes(bp, role, u.collection, u.field) || filled.get(`${u.collection}.${u.field}`)?.some((a) => runOf(role, a)));
+    || usedAt(place).some((u) => writes(bp, role, u.collection, u.field) || filled.get(`${u.collection}.${u.field}`)?.some((a) => runOf(role, a)));
   for (const [name, role] of Object.entries(roles)) {
     const to = `role ${name}`;
     found.set(to, new Map());
     for (const [c, { fields }] of Object.entries(bp.collections))
-      for (const f of Object.keys(fields)) if (isComputed(fields[f]!) && readable(role, c, f)) comes(to, `collections.${c}.fields.${f}`, [role]);
+      for (const f of Object.keys(fields)) if ((isComputed(fields[f]!) || isFound(fields[f])) && readable(role, c, f)) comes(to, `collections.${c}.fields.${f}`, [role]);
     for (const [a, action] of actions) {
       if (!runOf(role, a)) continue;
       for (const key of Object.keys(action.answer ?? {})) comes(to, `actions.${a}.answer.${key}`, [role]);

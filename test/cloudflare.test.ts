@@ -43,6 +43,16 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     const file = await mf.dispatchFetch(`${url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: "png" });
     const id = ((await file.json()) as any).file.id;
     assert.equal(await (await mf.dispatchFetch(`${url}/files/${id}`, { headers: { Authorization: `Bearer ${keys.owner}` } })).text(), "png");
+    // Links find their record, and a month that is missing is made.
+    await post("apply", { patch: { collections: {
+      prices: { fields: { kind: { type: "text" }, since: { type: "date" }, price: { type: "number" } } },
+      months: { fields: { month: { type: "text" }, total: { type: "rollup", from: "sales", via: "month", op: "sum", field: "amount" } } },
+      sales: { fields: { kind: { type: "text" }, day: { type: "date" }, price: { type: "ref", to: "prices", match: "kind == this.kind and since <= this.day", sort: "-since" }, amount: { type: "formula", expr: "price.price" }, month: { type: "ref", to: "months", match: "month == month(this.day)", make: true } } },
+    } } }, keys.owner);
+    const sale = (await post("create", { collection: "sales", records: Array.from({ length: 60 }, (_, i) => ({ kind: "a", day: `2027-0${1 + (i % 2)}-10` })) }, keys.banto)).body.ids[0];
+    await post("create", { collection: "prices", records: [{ kind: "a", since: "2026-01-01", price: 1 }, { kind: "a", since: "2027-02-01", price: 2 }] }, keys.banto);
+    assert.deepEqual((await post("find", { collection: "months", sort: "month" }, keys.banto)).body.records.map((r: any) => r.total), [30, 60]);
+    assert.equal((await post("get", { collection: "sales", id: sale }, keys.banto)).body.record.version, 2);
     // The index for search is made of the SQLite that comes with workerd.
     await post("apply", { patch: { collections: { articles: { fields: { title: { type: "text" }, body: { type: "markdown" } } } } } }, keys.owner);
     await post("create", { collection: "articles", records: [{ title: "a", body: "冬の温泉まつり" }, { title: "b", body: "花火" }] }, keys.banto);

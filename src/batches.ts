@@ -9,7 +9,7 @@ import { assertShape, BATCH, type Counts, type ImportRow, type Memory, type Prob
 import { alike, canonical } from "./json.ts";
 import { rowOf } from "./schema.ts";
 import { type Db, PAGE_MAX, type Params, type SqlRow, type SqlValue } from "./sql.ts";
-import { type Actor, type Blueprint, type Collection, type Data, type Field, type Grant, isComputed, type Row, type Verb } from "./types.ts";
+import { type Actor, type Blueprint, type Collection, type Data, type Field, type Grant, isComputed, isFound, type Row, type Verb } from "./types.ts";
 
 /** One CSV import, or one undo of it, and how far it is. */
 export interface Importing {
@@ -82,8 +82,6 @@ export interface Books {
   over(collection: string, now: Date, vars?: Record<string, Var>, alias?: string): (params: Params) => Scope;
   holds(condition: string, make: (params: Params) => Scope, record: { collection: string; id: string }): boolean;
   changesIn(tx: string, below: number | undefined, limit: number): SqlRow[];
-  /** What a record was, as it can be again now. */
-  restorable(collection: string, data: Data, lost: Data[]): Data;
 
   // Writing.
   write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data, approver?: string | null): Data;
@@ -95,6 +93,8 @@ export interface Books {
   createOne(tx: Tx, collection: string, data: Data, look: Lookup): string;
   put(tx: Tx, collection: string, id: string, before: Row | null, after: Data | null): number;
   enforce(tx: Tx, collection: string, id: string, verb: Verb, grant: Grant): void;
+  /** Puts a record back to what it was before one change in the journal. */
+  putBack(tx: Tx, r: SqlRow, lost: Data[]): "done" | "changed" | "stays";
   settle(tx: Tx): unknown;
   commit(tx: Tx): void;
   previewOf(tx: Tx): Data[];
@@ -198,7 +198,7 @@ export class Imports {
     if (targets.some((t) => t.name === "id") && key !== "id") fail("invalid", "Records get their id here. A column of ids only works with key: id, to change records that exist", "Leave it out of columns.");
     if (key && !targets.some((t) => t.name === key)) fail("invalid", `No column goes to the key ${key}`);
     const fields = this.home.collection(collection).fields;
-    for (const name of given) if (Object.hasOwn(fields, name) && isComputed(fields[name]!)) fail("invalid", `${name} is computed and cannot be imported`, "Leave it out of columns.");
+    for (const name of given) if (Object.hasOwn(fields, name) && (isComputed(fields[name]!) || isFound(fields[name]))) fail("invalid", `${name} ${isComputed(fields[name]!) ? "is computed" : "finds its record by itself"} and cannot be imported`, "Leave it out of columns.");
     // Records from before Banto come with their states and settled amounts. After that, only actions change those.
     const fills = this.home.runsWorkspace(actor) ? given.filter((n) => Object.hasOwn(fields, n) && fields[n]!.locked) : [];
     if (fills.length && key) fail("forbidden", `${fills.join(", ")} can only be filled in new records`, "Only actions change it later. Leave it out of columns, or leave out key when every row is a new record.");
@@ -320,8 +320,8 @@ export class Imports {
       const met: [string, number][] = [];
       const unsure: Misfit[] = [];
       const fresh = (part: Tx, line: number) => {
-        for (const { after } of part.entries.values())
-          for (const names of after ? uniques : []) {
+        for (const { collection: at, after } of part.entries.values())
+          for (const names of after && at === collection ? uniques : []) {
             const values = names.map((n) => after![n] ?? null);
             if (values.some((v) => v === null || v === "")) continue;
             const mark = JSON.stringify([names, values]);
@@ -399,7 +399,7 @@ export class Imports {
   }
 
   /** One line of many, which can be taken back without the others. */
-  private partOf = (tx: Tx): Tx => ({ ...tx, entries: new Map(), fresh: new Set(), events: [], last: [] });
+  private partOf = (tx: Tx): Tx => ({ ...tx, entries: new Map(), fresh: new Set(), loose: [], linked: new Map(), events: [], last: [] });
 
   private join(tx: Tx, part: Tx) {
     for (const [key, e] of part.entries) {
@@ -407,6 +407,7 @@ export class Imports {
       tx.entries.set(key, known ? { ...e, before: known.before } : e);
       if (part.fresh.has(key)) tx.fresh.add(key);
     }
+    tx.loose.push(...part.loose);
     tx.events.push(...part.events);
     tx.last.push(...part.last);
   }
@@ -554,10 +555,7 @@ export class Imports {
   private takeBack(tx: Tx, rows: SqlRow[], slow: boolean, answered: boolean): Misfit[] {
     const left: Misfit[] = [];
     const back = (part: Tx, r: SqlRow) => {
-      const collection = String(r.collection);
-      const row = this.home.raw(collection, r.record!);
-      if (!row || row.version !== r.version) return fail("conflict", "It has changed since");
-      this.home.put(part, collection, row.id, row, r.before ? this.home.restorable(collection, JSON.parse(String(r.before)) as Data, []) : null);
+      if (this.home.putBack(part, r, []) === "changed") fail("conflict", "It has changed since");
     };
     if (!slow) {
       for (const r of rows) back(tx, r);

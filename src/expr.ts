@@ -273,7 +273,7 @@ export function parse(source: string): Node {
 
 /** The names an expression can see. row is the record at hand, vars are values with a prefix such as actor. or input. */
 export type Var =
-  | { kind: "row"; collection: string; id: string | null }
+  | { kind: "row"; collection: string; id: string | null; /** Where it is a row of the query instead: what it is called there. */ alias?: string }
   | { kind: "value"; value: Data; fields?: Record<string, Field> }
   /** What another service sent. Nobody here knows its fields, so what is not there is empty. */
   | { kind: "sent"; at: string };
@@ -304,6 +304,10 @@ export interface Scope {
    * what comes out: "own" in the record itself, "other" in another one, "used" when it only leads there. asked is set where it is only compared.
    */
   reads?: (collection: string, field: string, how: "own" | "other" | "used", asked: boolean) => void;
+  /** Hears of every field with the way there, so that whoever keeps an outcome knows what to look at again when a record changes. */
+  trail?: Trail;
+  /** Hears when it looks at the clock. */
+  clock?: () => void;
   /** We are inside a condition. */
   asked?: boolean;
   /** Whoever hears the outcome chooses what is compared, so what this expression compares itself is as good as told. */
@@ -332,6 +336,21 @@ export interface Scope {
   /** Hears when the outcome can change though the record does not: it looks at another record, or at the clock. */
   strays?: () => void;
 }
+
+/** From one record to another: along a reference, or to the records that a total is made of. */
+export type Hop = { from: string; ref: string } | { of: string; via: string };
+/** How an expression gets to a record: the row of the query it began at, and the hops from there. */
+export interface Way { base: string; hops: Hop[] }
+export interface Trail {
+  /** The way to each row, by its alias. One that is not here is where a way begins. */
+  ways: Map<string, Way>;
+  hear: (way: Way, collection: string, field: string) => void;
+}
+const wayTo = ({ ways }: Trail, alias: string): Way => ways.get(alias) ?? { base: alias, hops: [] };
+const step = (trail: Trail | undefined, from: string, hop: Hop, to: string) => {
+  const way = trail && wayTo(trail, from);
+  if (way) trail.ways.set(to, { base: way.base, hops: [...way.hops, hop] });
+};
 
 export function scope(
   base: Pick<Scope, "blueprint" | "params" | "now"> & Partial<Scope>,
@@ -471,8 +490,8 @@ const shift = (s: Scope, value: string, back = false) => {
 /** An expression that chooses records: a yes/no field alone is written so that SQLite finds its index. */
 export const condition = (source: string, s: Scope) => compile(source, s, false, true);
 
-export function compile(source: string, s: Scope, within = false, chooses = false): string {
-  const node = parse(source);
+export function compile(given: string | Node, s: Scope, within = false, chooses = false): string {
+  const [node, source] = typeof given === "string" ? [parse(given), given] : [given, "a part of it"];
   const unknown = (what: string, names: string[]) =>
     broken(source, what, names.length ? `Names you can use: ${names.join(", ")}` : undefined);
 
@@ -522,10 +541,12 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
     if (field.type === "formula") sql = `(${compile(field.expr, { ...inner({ collection, alias }), ...(frame ? { frame } : {}) }, within)})`;
     else if (field.type === "rollup") {
       s.reads?.(field.from, field.via, "used", asked);
+      step(s.trail, alias, { of: field.from, via: field.via }, `t${depth + 1}`);
+      s.trail?.hear(wayTo(s.trail, `t${depth + 1}`), field.from, field.via);
       s.state.lookups++;
       const kept = (s.totals ?? keptAt(s.blueprint))(collection, name, alias);
       // Counting afresh tells what it reads, and while a blueprint is checked, what is wrong with it.
-      if (!kept || s.reads || (s.strict && !s.inside)) sql = afresh(field, alias, inner);
+      if (!kept || s.reads || s.trail || (s.strict && !s.inside)) sql = afresh(field, alias, inner);
       else sql = "";
       const at = dbName(s.blueprint, collection, name);
       if (kept) sql = field.op === "min" || field.op === "max" ? `(SELECT "${at}" FROM ${kept})` : `coalesce((SELECT ${field.op === "count" ? `"${at}"` : keptSum(at)} FROM ${kept}),0)`;
@@ -561,17 +582,19 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
       return unknown(`${collection} has no field ${name}`, Object.keys(fields));
     s.guard?.(collection, name);
     s.reads?.(collection, name, rest.length ? "used" : /^t\d/.test(alias) ? "other" : "own", asked);
+    s.trail?.hear(wayTo(s.trail, alias), collection, name);
     const value = field && isComputed(field) ? computed(collection, alias, name, field, within) : alias === s.bare && !isSystemField(name) ? inData(alias, name) : column(s.blueprint, collection, alias, name);
     if (!rest.length) return value;
     if (field?.type !== "ref" || field.multiple)
       return broken(source, `${name} does not refer to one record, so ${rest.join(".")} cannot be followed`);
-    return follow(field.to, value, rest, within);
+    return follow(field.to, value, rest, within, () => step(s.trail, alias, { from: collection, ref: name }, `t${depth}`));
   }
 
-  function follow(collection: string, id: string, rest: string[], within: boolean): string {
+  function follow(collection: string, id: string, rest: string[], within: boolean, along?: () => void): string {
     s.strays?.();
     s.state.lookups++;
     const alias = `t${++depth}`;
+    along?.();
     const policy = s.policy?.(collection, alias);
     const value = apart(() => fromRow(collection, alias, rest, within));
     depth--;
@@ -583,6 +606,7 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
     const variable = Object.hasOwn(s.vars, head) ? s.vars[head] : undefined;
     if (variable && rest.length) {
       if (head === "input" || head === "item") s.given?.();
+      if (variable.kind === "row" && variable.alias) return fromRow(variable.collection, variable.alias, rest, within);
       if (variable.kind === "row") return follow(variable.collection, s.params.add(variable.id), rest, within);
       if (variable.kind === "sent") return inside(variable.at, rest);
       const [name, ...deeper] = rest as [string, ...string[]];
@@ -621,14 +645,14 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
     const value = emit(item);
     const rows = rowsOf(list);
     const name = list.t === "path" && list.path.length === 1 ? list.path[0]! : "";
-    const known = item.t === "lit" ? item.v : item.t === "path" ? given(item.path) : undefined;
+    const known = item.t === "lit" ? item.v : item.t === "path" ? atHand(item.path) : undefined;
     if (s.few && s.row && (typeof known === "string" || typeof known === "number") && holdsSeveral(s.blueprint.collections[s.row.collection]?.fields[name]) && s.few(s.row.collection, name, known))
       return `(${s.row.alias}.id IN (SELECT id FROM ${valuesOf(s.blueprint, s.row.collection, name)} WHERE value = ${value}))`;
     return `EXISTS(SELECT 1 FROM ${rows} j WHERE j.value IS ${value})`;
   }
 
   /** A value known before the query runs, such as actor.id or input.tag. */
-  function given([head, name, ...deeper]: string[]): unknown {
+  function atHand([head, name, ...deeper]: string[]): unknown {
     const variable = Object.hasOwn(s.vars, head!) ? s.vars[head!] : undefined;
     return variable?.kind === "value" && name && !deeper.length && Object.hasOwn(variable.value, name) ? variable.value[name] : undefined;
   }
@@ -723,6 +747,7 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
     const shifted = () => {
       arity(0, 1);
       s.strays?.();
+      s.clock?.();
       if (!args.length) return s.now;
       const node = args[0]!;
       const ms = node.t === "lit" && typeof node.v === "string" ? duration(node.v) : null;
@@ -1125,10 +1150,10 @@ export function listed(source: string, s: Scope): string | null {
 }
 
 /** The names an expression reads, as paths. */
-export function pathsOf(source: string): string[][] {
+export function pathsOf(source: string | Node): string[][] {
   const walk = (n: Node): string[][] =>
     n.t === "path" ? [n.path] : n.t === "call" ? n.args.flatMap(walk) : n.t === "list" ? n.items.flatMap(walk) : n.t === "unary" ? walk(n.arg) : n.t === "binary" ? [...walk(n.left), ...walk(n.right)] : [];
-  return walk(parse(source));
+  return walk(typeof source === "string" ? parse(source) : source);
 }
 
 /** The two dates of "days(a, b)", as they are written, for a step that repeats over the days between them. null when it is anything else. */

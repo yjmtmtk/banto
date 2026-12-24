@@ -1,4 +1,5 @@
 import { closedUntil, column, compile, holdsSeveral, inData, keptOf, scope, table, totalsOf, valuesOf } from "./expr.ts";
+import { indexesFor } from "./links.ts";
 import { prepareSearch } from "./search.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
 import { createTables } from "./tables.ts";
@@ -238,32 +239,33 @@ export function createCollections(db: Db, bp: Blueprint, names: { collection: st
     }
     wanted.set(own.toLowerCase(), { name: own, sql: `CREATE INDEX "${own}"${what}` });
   };
+  /** Columns in the order find sorts by. It puts the id last, so that every order is certain. */
+  const ordered = (name: string, keys: string[]) => {
+    const names = keys.map((k) => k.replace(/^-/, ""));
+    return [...keys, ...(names.includes("id") ? [] : [`${keys.at(-1)?.startsWith("-") ? "-" : ""}id`])].map((k) => column(bp, name, "", k.replace(/^-/, "")) + (k.startsWith("-") ? " DESC" : "")).join(", ");
+  };
   for (const [name, collection] of Object.entries(bp.collections)) {
     const target = table(name);
     index(`i_${name}__recent`, target, "created_at DESC, id DESC");
     const at = (field: string) => column(bp, name, "", field);
     const stored = (key: string) => !["rollup", "formula"].includes(collection.fields[key]?.type ?? (isSystemField(key) ? "text" : "formula"));
-    /** Columns in the order find sorts by. It puts the id last, so that every order is certain. */
-    const ordered = (keys: string[]) => {
-      const names = keys.map((k) => k.replace(/^-/, ""));
-      return [...keys, ...(names.includes("id") ? [] : [`${keys.at(-1)?.startsWith("-") ? "-" : ""}id`])].map((k) => at(k.replace(/^-/, "")) + (k.startsWith("-") ? " DESC" : "")).join(", ");
-    };
     // The usual order of a list, so that the first page does not read everything.
     const keys = (collection.sort ?? "-createdAt").split(",").map((k) => k.trim()).filter(Boolean);
-    const usual = keys.length && keys.every((k) => stored(k.replace(/^-/, ""))) ? ordered(keys) : "";
+    const usual = keys.length && keys.every((k) => stored(k.replace(/^-/, ""))) ? ordered(name, keys) : "";
     if (usual && collection.sort) index(`i_${name}__sort`, target, usual);
     for (const [field, def] of Object.entries(collection.fields))
       if (def.unique) index(`i_${name}_${field}`, target, at(field));
       // Many records share one of these. In the usual order behind it, a page of them is found without sorting them all.
       else if ((def.type === "ref" || def.type === "select") && !def.multiple || def.type === "member")
         index(`i_${name}_${field}__by_${keys.join("_").replace(/\W/g, "d")}`, target, [at(field), usual].filter(Boolean).join(", "));
-    collection.index?.forEach((set) => index(`i_${name}_x_${set.join("_").replace(/\W/g, "d")}`, target, ordered(set)));
+    collection.index?.forEach((set) => index(`i_${name}_x_${set.join("_").replace(/\W/g, "d")}`, target, ordered(name, set)));
     collection.noOverlap?.forEach(({ by = [], from, to, max, amount }) => max === undefined
       ? index(`i_${name}_o_${[...by, from].join("_")}`, target, [...by, from].map(at).join(","))
       // Any number of them may have begun long ago, but few end after a day to come.
       : index(`i_${name}_m_${[...by, to, from, ...(amount ? [amount] : [])].join("_")}`, target, [...by, to, from, ...(amount ? [amount] : [])].map(at).join(",")));
     collection.unique?.map((u) => (Array.isArray(u) ? u : u.fields)).forEach((set) => index(`i_${name}_u_${set.join("_")}`, target, set.map(at).join(",")));
   }
+  for (const { collection, keys } of indexesFor(bp)) index(`i_${collection}_x_${keys.join("_").replace(/\W/g, "d")}`, table(collection), ordered(collection, keys));
   // By now every table is there.
   for (const { closed } of Object.values(bp.collections).flatMap((c) => c.noOverlap ?? []))
     if (closed) index(`i_${closed.in}__until_${closed.to ?? closed.from}`, table(closed.in), closedUntil(bp, closed));

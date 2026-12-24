@@ -7,7 +7,8 @@ import { BUILTIN_ROLES, fileSize, parseLimit } from "./rights.ts";
 import { scheduleProblems } from "./schedule.ts";
 import { Params } from "./sql.ts";
 import { DAY, duration, offsetMinutes } from "./time.ts";
-import { type Action, type Blueprint, type Collection, type Data, type Field, type Grant, type Inbox, isComputed, isSystemField, type Job, type Role, type Signature, type Step, type Trigger, type When } from "./types.ts";
+import { checkLinks, linkScope } from "./links.ts";
+import { type Action, type Blueprint, type Collection, type Data, type Field, type Grant, type Inbox, isComputed, isFound, isSystemField, type Job, type Role, type Signature, type Step, type Trigger, type When } from "./types.ts";
 
 export const EMPTY: Blueprint = { name: "New workspace", collections: {} };
 
@@ -32,7 +33,7 @@ const FIELD_SHAPES: Record<Field["type"], Shape> = {
   number: { integer: "boolean", min: "number", max: "number" },
   boolean: {}, date: {}, datetime: {}, member: {}, json: {},
   select: { options: "array", labels: "object", multiple: "boolean" },
-  ref: { to: "string", multiple: "boolean" },
+  ref: { to: "string", multiple: "boolean", match: "string", sort: "string", make: "boolean" },
   file: { accept: "array", multiple: "boolean" },
   list: { fields: "object" },
   formula: { expr: "string" },
@@ -133,6 +134,12 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       if ((field.type === "ref" && !bp.collections[field.to]) || (field.type === "rollup" && !bp.collections[field.from]))
         bad(path, `there is no collection "${field.type === "ref" ? field.to : field.from}"`);
       if (field.type === "formula" && !field.expr) bad(`${path}.expr`, "is required");
+      if (field.type === "ref" && field.match === undefined) for (const key of ["sort", "make"] as const) if (field[key] !== undefined) bad(`${path}.${key}`, "goes with match");
+      if (isFound(field)) {
+        if (where !== "collection") bad(`${path}.match`, "only works in the fields of a collection");
+        if (!field.match.trim()) bad(`${path}.match`, "is empty. Say which record of to it is, such as \"customer == this.customer\"");
+        for (const key of ["multiple", "default", "required"] as const) if (field[key] !== undefined) bad(`${path}.${key}`, key === "required" ? `does not go with match, which finds nothing when nothing fits. Refuse that with a rule: { "check": "${name} != null", "message": "…" }` : `does not go with match, because nobody writes this field${key === "default" ? ". For a first value that people may change, use default without match" : ""}`);
+      }
       if (field.type === "list") {
         if (where === "list") bad(path, "a list cannot contain a list");
         else fieldsShape(`${path}.fields`, field.fields ?? null, "list");
@@ -451,6 +458,7 @@ export function expressions(bp: Blueprint, bad: (field: string, message: string)
       const field = fields[name];
       if (!field) bad(`${at}.${name}`, `there is no such field (fields: ${Object.keys(fields).join(", ")})`);
       else if (isComputed(field)) bad(`${at}.${name}`, "a computed field cannot be written");
+      else if (isFound(field)) bad(`${at}.${name}`, "it finds its record by itself with match, so nothing can write it");
       else if (isExpression(value)) attempt(`${at}.${name}`, value.slice(1), make);
       else {
         const found: Problem[] = [];
@@ -472,6 +480,12 @@ export function expressions(bp: Blueprint, bad: (field: string, message: string)
         if (!["count", "sum", "min", "max"].includes(field.op)) bad(`${at}.fields.${f}.op`, "must be count, sum, min or max");
         else if ((field.op !== "count") !== (field.field !== undefined))
           bad(`${at}.fields.${f}.field`, "is required for sum, min and max, and not allowed for count");
+      }
+      if (isFound(field)) {
+        const place = `${at}.fields.${f}`;
+        const make = linkScope({ collection: name, def: field });
+        if (trying(`${place}.match`, () => compile(field.match, scope({ blueprint: bp, params: new Params(), now, strict: true, ...hears?.(place), ...make }))))
+          for (const key of sorted(field.sort)) attempt(hears ? place : `${place}.sort`, key.replace(/^-/, ""), make);
       }
       if (isComputed(field) && attempt(`${at}.fields.${f}`, f, row(name))) computed.push(f);
     }
@@ -495,6 +509,7 @@ export function expressions(bp: Blueprint, bad: (field: string, message: string)
       if (typeof ask === "string") attempt(`${at}.ask.${verb}`, ask, { vars: { actor: someone, before: beforeVar(c, null) }, ...row(name) });
     if (isExpression(c.approver)) person(`${at}.approver`, c.approver, { actor: someone, before: beforeVar(c, null) }, name);
   }
+  if (!hears) checkLinks(bp, bad);
   for (const [name, a] of Object.entries(bp.actions ?? {})) {
     const at = `actions.${name}`;
     const input: Var = { kind: "value", value: {}, fields: a.input ?? {} };

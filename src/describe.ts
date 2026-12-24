@@ -60,7 +60,7 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
     ...(only ? {} : {
       notes: [
         "Times come back as ISO 8601 in UTC. A time sent without an offset is read in the workspace's time zone.",
-        "Only actions can change locked fields. formula and rollup are computed.",
+        "Only actions can change locked fields. formula and rollup are computed, and a ref with match finds its record by itself.",
         "Anything with ask becomes a request, and does not run until a person approves it.",
       ],
       expressions: `Compare with == != < <= > >=, combine with and or not, in ['a','b'], arithmetic, & joins text. Follow references like session.title. Functions: ${FUNCTIONS.join(" / ")}`,

@@ -17,7 +17,17 @@ export type Field = FieldBase &
     | { type: "number"; integer?: boolean; min?: number; max?: number }
     | { type: "boolean" | "date" | "datetime" | "member" | "json" }
     | { type: "select"; options: string[]; labels?: Record<string, string>; multiple?: boolean }
-    | { type: "ref"; to: string; multiple?: boolean }
+    | {
+        type: "ref";
+        to: string;
+        multiple?: boolean;
+        /** It is found by itself: the record of "to" this holds for. Nobody writes it. */
+        match?: string;
+        /** Which one to take where several match. */
+        sort?: string;
+        /** What does not exist yet is made, with the fields that match compares. */
+        make?: boolean;
+      }
     | { type: "file"; accept?: string[]; multiple?: boolean }
     | { type: "list"; fields: Record<string, Field> }
     | { type: "formula"; expr: string }
@@ -265,3 +275,7 @@ type SystemField = keyof typeof SYSTEM_FIELDS;
 export const isSystemField = (name: string): name is SystemField =>
   Object.hasOwn(SYSTEM_FIELDS, name);
 export const isComputed = (field: Field) => field.type === "formula" || field.type === "rollup";
+/** A reference that finds its record by itself. It is stored like any other, but nobody writes it. */
+export const isFound = (field: Field | undefined): field is Field & { type: "ref"; match: string } => field?.type === "ref" && field.match !== undefined;
+/** Whether someone may write it at all, as far as the field itself goes. */
+export const isOpen = (field: Field) => !isComputed(field) && !isFound(field) && !field.locked;

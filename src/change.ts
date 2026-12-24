@@ -39,6 +39,12 @@ export interface Tx {
   events: { event: string; collection?: string; record?: string }[];
   /** Records written since the blueprint last looked at what a change sets off. */
   fresh: Set<string>;
+  /** What was written, in order, with what each record was before that. Links are looked for again by it. */
+  loose: { key: string; before: Data | null; /** Whose link made it. */ by?: string }[];
+  /** How far in loose each link has come. */
+  linked: Map<string, number>;
+  /** The records that a link made, because there was none. */
+  made: Set<string>;
   /** What else a preview should say. */
   more?: Data;
   /** Whom it tells what, for a preview. */

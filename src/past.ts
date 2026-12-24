@@ -7,8 +7,9 @@ import type { Lookup } from "./fields.ts";
 import { alike } from "./json.ts";
 import { lines } from "./lines.ts";
 import type { Subject } from "./overlap.ts";
+import { apart, type Links, onlyMoved } from "./links.ts";
 import { type Db, PAGE_MAX, type Params, type SqlRow, type SqlValue } from "./sql.ts";
-import { type Actor, type Blueprint, type Collection, type Data, type Grant, isComputed, type Role, type Row, type Verb } from "./types.ts";
+import { type Actor, type Blueprint, type Collection, type Data, type Grant, isComputed, isFound, type Role, type Row, type Verb } from "./types.ts";
 
 const PAGE = 50;
 
@@ -18,6 +19,7 @@ export interface Archive {
   readonly blueprint: Blueprint;
   readonly drafts: Drafts;
   readonly imports: Imports;
+  readonly links: Links;
   time(): Date;
 
   // What they may do.
@@ -136,17 +138,31 @@ export class Past {
     // What was released can be corrected and released again.
     const prepared = this.home.drafts.takenBack(tx, id);
     const lost: Data[] = [];
-    for (const { collection: name, record, version, before, after } of changes) {
-      const collection = String(name);
+    let records = 0;
+    for (const r of changes) {
+      const collection = String(r.collection);
       if (!this.home.blueprint.collections[collection]) return fail("refused", `The blueprint no longer has the collection "${collection}"`);
-      const row = this.home.raw(collection, record);
-      // What changed and was taken back since is as it was.
-      const still = row && alike(row.deletedAt ? null : row.data, after ? JSON.parse(String(after)) : null);
-      if (!row || (row.version !== version && !still))
-        return fail("conflict", `"${record}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
-      this.home.put(tx, collection, row.id, row, before ? this.restorable(collection, JSON.parse(String(before)) as Data, lost) : null);
+      const back = this.putBack(tx, r, lost);
+      if (back === "changed") return fail("conflict", `"${String(r.record)}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
+      if (back === "done") records++;
     }
-    return { undone: id, records: changes.length, ...(prepared ? { prepared } : {}), ...(lost.length ? { lost } : {}) };
+    if (changes.length && !records) return fail("refused", "Other records use what this made, or would have it made again", "Change or delete those first.");
+    return { undone: id, records, ...(prepared ? { prepared } : {}), ...(lost.length ? { lost } : {}) };
+  }
+
+  /** Puts a record back to what it was before one change in the journal, or says why not. Whoever takes anything back does it here. */
+  putBack(tx: Tx, r: SqlRow, lost: Data[]): "done" | "changed" | "stays" {
+    const { blueprint: bp } = this.home;
+    const [collection, id] = [String(r.collection), String(r.record)];
+    const [before, after] = [r.before, r.after].map((d) => (d ? (JSON.parse(String(d)) as Data) : null)) as [Data | null, Data | null];
+    // A link that only followed follows again by itself, and what a link made stays as long as others use it.
+    if (onlyMoved(bp, { collection, before, after }) || (!before && this.home.links.holds(collection, id))) return "stays";
+    const row = this.home.raw(collection, id);
+    const own = (data: Data | null) => data && apart(bp, collection, data).own;
+    // What changed and was taken back since is as it was.
+    if (!row || (row.version !== r.version && !alike(own(row.deletedAt ? null : row.data), own(after)))) return "changed";
+    this.home.put(tx, collection, id, row, before && { ...this.restorable(collection, own(before)!, lost), ...apart(bp, collection, row.data).links });
+    return "done";
   }
 
   /** What a transaction did to each record, from first to last, the newest first. An import writes in batches, so what one of them wrote another can go on with. */
@@ -157,7 +173,7 @@ export class Past {
   }
 
   /** Earlier content, without files whose content is gone. Everything else comes back, and the answer says what did not. */
-  restorable(collection: string, data: Data, lost: Data[]): Data {
+  private restorable(collection: string, data: Data, lost: Data[]): Data {
     const result = { ...data };
     for (const [field, def] of Object.entries(this.home.blueprint.collections[collection]!.fields)) {
       if (def.type !== "file" || !result[field]) continue;
@@ -266,7 +282,7 @@ export class Past {
     const kept: string[] = [];
     const changes: Data = {};
     for (const [name, def] of Object.entries(this.home.collection(collection).fields)) {
-      if (isComputed(def) || alike(data[name], row.data[name])) continue;
+      if (isComputed(def) || isFound(def) || alike(data[name], row.data[name])) continue;
       let value = data[name] ?? null;
       if (def.type === "file" && value !== null) {
         const there = this.standing(name, value, lost);

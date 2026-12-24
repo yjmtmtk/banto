@@ -2,7 +2,7 @@ import { STATUS } from "./errors.ts";
 import { isCondition } from "./expr.ts";
 import { jsonSchema } from "./fields.ts";
 import type { Op } from "./ops.ts";
-import { type Actor, type Blueprint, type Data, type Field, isComputed } from "./types.ts";
+import { type Actor, type Blueprint, type Data, type Field, isComputed, isOpen } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
 type Schema = Record<string, unknown>;
@@ -50,7 +50,7 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
     for (const verb of ["create", "update"] as const) {
       const grant = workspace.grant(actor, name, verb);
       if (!grant) continue;
-      const open = fields.filter(([n, f]) => !isComputed(f) && !f.locked && (!grant.fields || grant.fields.includes(n)));
+      const open = fields.filter(([n, f]) => isOpen(f) && (!grant.fields || grant.fields.includes(n)));
       const needed = verb === "create" ? open.filter(([, f]) => f.required && f.default === undefined).map(([n]) => n) : [];
       schemas[`${name}_${verb}`] = { ...object(Object.fromEntries(open.map(([n, f]) => [n, f.required ? jsonSchema(f) : empty(jsonSchema(f))])), needed), additionalProperties: false };
     }
