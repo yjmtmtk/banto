@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.17.0
+
+2026-12-25
+
+- Writing many records at once takes less than half the time: 500 records in one `create` went from 106 ms to 43 ms, 500 changes from 51 ms to 33 ms. Rules, unique fields and what refers to a deleted record are checked for all of them in one question. Which record is refused, and with which words, stays the same.
+- Repaired: two fields of one collection whose names differ only in case, such as `state` and `State`, are kept apart everywhere. In 0.15.0 and 0.16.0 a blueprint with such totals or fields was refused with an error of the database, and a workspace that had them did not open. Renaming a field with several values to the same name in another case failed before that too.
+
 ## 0.16.0
 
 2026-12-25
