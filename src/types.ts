@@ -147,12 +147,13 @@ export interface Grant {
   fields?: string[];
   ask?: true | string;
 }
-export type Permission = boolean | "ask" | Grant;
+/** As it is written. "*" stands for every field, also those that come later. Without fields, true stands for those there are now. See writtenOut(). */
+export type Permission = boolean | "ask" | "*" | (Omit<Grant, "fields"> & { fields?: string[] | "*" });
 export type Verb = "read" | "create" | "update" | "delete";
 export interface Role {
   label?: string;
   description?: string;
-  can?: Record<string, boolean | "read" | (Partial<Record<Verb, Permission>> & { free?: boolean })>;
+  can?: Record<string, boolean | "read" | "*" | (Partial<Record<Verb, Permission>> & { free?: boolean })>;
   run?: Record<string, Permission>;
   approve?: boolean | string[];
   journal?: boolean;

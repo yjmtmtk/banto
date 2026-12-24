@@ -107,6 +107,7 @@ export interface Vault {
   readonly blueprint: Blueprint;
   query(sql: string, params: Params): SqlRow[];
   visible(actor: Actor, collection: string, id: string): Data | null;
+  quotes(actor: Actor, place: string): boolean;
   repoint(tx: Tx, collection: string, field: string, moves: { id: string; to: string | null }[]): void;
 }
 
@@ -249,7 +250,7 @@ export class Locks {
     const values = { what: label ?? collection };
     const visible = this.home.visible(actor, collection, id);
     const seen = visible ? `"${id}" in ${collection}` : `The record of ${collection} it belongs to`;
-    const how = !lock || !visible ? "" : ` where ${lock.when}${lock.except?.length ? `. Of it, only ${lock.except.join(", ")} can change` : ""}. To open it, change ${[...whenReads(bp, collection)].join(" or ")} so that this is no longer so, in a change of its own`;
+    const how = !lock || !visible || !this.home.quotes(actor, `collections.${collection}.lock.when`) ? "" : ` where ${lock.when}${lock.except?.length ? `. Of it, only ${lock.except.join(", ")} can change` : ""}. To open it, change ${[...whenReads(bp, collection)].join(" or ")} so that this is no longer so, in a change of its own`;
     return fail("refused", lock?.message ?? speak.t("closed", values), `${seen} is closed${how}. Nothing was saved.`, undefined, lock?.message ? { words: lock.message } : { entry: "closed", values });
   }
 

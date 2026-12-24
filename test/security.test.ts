@@ -365,17 +365,19 @@ test("whatever comes out to someone and however a field gets into it, one they m
   // Agreeing to one field is not agreeing to a second one beside it. Many together would give the value.
   const wide = made({ name: "x", collections: { teams: { fields: { name: { type: "text" }, rich: { type: "rollup", from: "staff", via: "team", op: "count", where: "pay > 5000" } } }, staff: { fields: { team: { type: "ref", to: "teams" }, pay: { type: "number" } } } },
     roles: { staff: { can: { teams: "read" } } } });
-  const second = (name: string, where: string) => wide.do(banto, "plan", { patch: { collections: { teams: { fields: { [name]: { type: "rollup", from: "staff", via: "team", op: "count", where } } } } } }).needsApproval;
+  wide.do(owner, "apply", { patch: { roles: { staff: { can: { teams: { read: { fields: ["name", "rich"] } } } } } } });
+  const second = (name: string, where: string) => wide.do(banto, "plan", { ...(name === "rich" ? {} : { show: { [`teams.${name}`]: ["staff"] } }), patch: { collections: { teams: { fields: { [name]: { type: "rollup", from: "staff", via: "team", op: "count", where } } } } } }).needsApproval;
   assert.equal(second("poor", "pay < 1000"), true);
   assert.ok(!second("rich", "pay > 6000"));
 
   // Someone who reads only their own records does not get those of others.
   const own = made({ name: "x", collections: { teams: { fields: { name: { type: "text" } } }, staff: { fields: { team: { type: "ref", to: "teams" }, pay: { type: "number" }, twice: formula("pay") } } },
     roles: { staff: { can: { teams: "read", staff: { read: { where: "id == actor.id" } } } } } });
-  const asks = (patch: Data) => !!own.do(banto, "plan", { patch }).needsApproval;
+  const asks = (patch: Data, show?: Data) => !!own.do(banto, "plan", { patch, ...(show ? { show } : {}) }).needsApproval;
   assert.ok(!asks({ collections: { staff: { fields: { twice: { expr: "pay * 2" } } } } }));
-  assert.ok(!asks({ collections: { teams: { fields: { people: { type: "rollup", from: "staff", via: "team", op: "count" } } } } }));
-  assert.ok(asks({ collections: { teams: { fields: { most: { type: "rollup", from: "staff", via: "team", op: "max", field: "twice" } } } } }));
+  assert.ok(!asks({ collections: { teams: { fields: { people: { type: "rollup", from: "staff", via: "team", op: "count" } } } } }, { "teams.people": ["staff"] }));
+  const most = { collections: { teams: { fields: { most: { type: "rollup", from: "staff", via: "team", op: "max", field: "twice" } } } } };
+  assert.deepEqual([asks(most), asks(most, { "teams.most": ["staff"] })], [false, true]);
   assert.ok(!asks({ collections: { teams: { fields: { code: { type: "text" } } } } }));
 
   // What is created without the field gets the default, and with it who sees it.

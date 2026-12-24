@@ -79,6 +79,14 @@ An AI that gave someone a link can wait for the answer with `wait` on `changes`,
 
 The same goes for talking. An AI connected to Banto does what was asked and stops. It brings something up unasked only when staying silent would do real harm: lost data, wrong money, a broken promise, or private things seen by others. New versions, tidying up and better ways to work wait until someone asks.
 
+### A new field is hidden until somebody shows it
+
+A workspace grows by fields, and the AI that adds one thinks of the person asking, not of everybody else who reads the collection. If `true` in a role meant "whatever is there", the cost price added in spring would be on the website in summer, and nobody would have decided it. So `true` stands for the fields there are when it is written, and is stored as that list. `show` gives a new field to roles in the same call, and the answer names the roles that do not see it, so it is not forgotten either. Whoever is to see everything gets `"*"`.
+
+- Fields may still tell each other. A margin tells the cost, so `true` leaves out what is computed from something hidden, and a refusal does not quote a condition that goes by it.
+- We did not put secrecy on the field itself ("only for managers"). Then two places would decide who sees what, and they could disagree. The role decides.
+- Blueprints written before 0.23 are read as if their list had been written out then. Nobody sees less or more than before, and only fields added from now on wait to be shown.
+
 ### Keys carry no permissions
 
 If every key had its own permissions and limits, reading the blueprint would no longer tell you who can do what. A key in Banto has a holder, an expiry and an off switch. What it may do, and how often, belongs to the role. For an AI with other permissions, add a role and a member.

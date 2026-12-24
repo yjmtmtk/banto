@@ -307,12 +307,12 @@ export const STANDARD: Op[] = [
 
   op("plan", "Try a change to the blueprint", "Returns what would change, what it does to existing records, and whether a person must approve. Changes nothing.", "read", {
     blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
-    rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
+    rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), show: object('Fields that roles are to see, such as {"orders.note": ["staff"]}. A new field shows only to roles named here or in their list'), revision: number("The revision to go back to"),
   }, [], keeper, (workspace, actor, input) => workspace.design.plan(actor, input)),
 
   op("apply", "Change the blueprint", "Changes the blueprint. Usually send only what changes, in patch. Values of a removed field are kept and come back with it.", "write", {
     blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
-    rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
+    rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), show: object('Fields that roles are to see, such as {"orders.note": ["staff"]}. A new field shows only to roles named here or in their list'), revision: number("The revision to go back to"),
     baseRevision: number("The revision you read. If it has changed since, you get conflict"),
   }, [], keeper, (workspace, actor, input, options) => workspace.design.apply(actor, input, options)),
 

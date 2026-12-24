@@ -27,7 +27,8 @@ import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import { Post, type Sender } from "./post.ts";
-import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf } from "./rights.ts";
+import { restsOnHidden, usesOf } from "./reach.ts";
+import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf, writtenOut } from "./rights.ts";
 import { createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Counter, Requests, ROLE } from "./requests.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
@@ -47,7 +48,7 @@ import {
   type Field,
   type Grant,
   isComputed,
-  isFound,
+  isFound, isOpen,
   type Role,
   type Row,
   type Step,
@@ -243,6 +244,7 @@ export class Workspace {
     summarize: (...given) => on.summarize(...given),
     select: (...given) => on.select(...given),
     visible: (actor, collection, id) => on.visible(actor, collection, id),
+    quotes: (...given) => on.quotes(...given),
     raw: (...given) => on.raw(...given),
     rowsFor: (...given) => on.rowsFor(...given),
     titlesOf: (...given) => on.titlesOf(...given),
@@ -349,7 +351,7 @@ export class Workspace {
     const rev = this.rev;
     if (this.loaded?.rev !== rev) {
       const row = this.db.all("SELECT body FROM blueprints WHERE rev = ?", rev)[0];
-      this.loaded = { rev, blueprint: row ? (JSON.parse(String(row.body)) as Blueprint) : EMPTY };
+      this.loaded = { rev, blueprint: row ? writtenOut(JSON.parse(String(row.body)) as Blueprint) : EMPTY };
     }
     return this.loaded.blueprint;
   }
@@ -410,6 +412,18 @@ export class Workspace {
     const all = [...Object.keys(this.collection(collection).fields), ...Object.keys(SYSTEM_FIELDS)];
     return new Set(grant.fields ? ["id", "version", ...grant.fields] : all);
   }
+
+  /**
+   * Whether a refusal may quote what the blueprint says at this place, and name the collection it is about. Not to somebody who may not read all it goes by:
+   * they hear the message of the rule and no more.
+   */
+  quotes(actor: Actor, place: string, about?: string): boolean {
+    if (this.runsWorkspace(actor)) return true;
+    const bp = this.blueprint;
+    if (this.uses?.of !== bp) this.uses = { of: bp, uses: usesOf(bp) };
+    return (!about || !!this.grant(actor, about, "read")) && !restsOnHidden(this.uses.uses, bp, this.role(actor), place);
+  }
+  private uses: { of: Blueprint; uses: ReturnType<typeof usesOf> } | null = null;
 
   /** The scope for expressions a caller wrote. Fields they cannot read do not work, and permissions apply to references too. */
   private userScope(actor: Actor, collection: string, alias: string, params: Params, now: Date): Scope {
@@ -838,7 +852,7 @@ export class Workspace {
   /** Whether they may ask when something is free: whoever sees all its records, and roles that say so. */
   private mayAskFree(actor: Actor, collection: string): boolean {
     if (!this.blueprint.collections[collection]?.noOverlap?.length) return false;
-    return this.runsWorkspace(actor) || asksFree(this.role(actor), collection);
+    return this.runsWorkspace(actor) || asksFree(this.blueprint, this.role(actor), collection);
   }
   /** Collections with times to ask for. */
   bookable = (actor: Actor): string[] => Object.keys(this.blueprint.collections).filter((c) => this.mayAskFree(actor, c));
@@ -1460,12 +1474,10 @@ export class Workspace {
   /** Whether the caller may write these fields directly. */
   private writable(actor: Actor, collection: string, grant: Grant, data: Data) {
     const fields = this.collection(collection).fields;
-    const readable = this.readable(actor, collection);
     for (const name of Object.keys(data)) {
       const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
-      const hidden = grant.fields ? !grant.fields.includes(name) : !this.runsWorkspace(actor) && field && readable.size > 0 && !readable.has(name);
-      if (hidden)
-        fail("forbidden", `You may not write ${name}`, grant.fields ? `You can write: ${grant.fields.join(", ")}` : undefined);
+      if (grant.fields && !grant.fields.includes(name))
+        fail("forbidden", `You may not write ${name}`, `You can write: ${grant.fields.filter((f) => Object.hasOwn(fields, f) && isOpen(fields[f]!)).join(", ")}`);
       if (field?.locked) {
         const actions = Object.entries(this.blueprint.actions ?? {})
           .filter(([a, def]) => this.runGrant(actor, a) && def.steps.some((s) => s.set && name in s.set && (s.create === collection || (def.on === collection && !s.create && !s.update))))
@@ -1702,8 +1714,8 @@ export class Workspace {
     if (grant.where && !this.holds(grant.where, make(), record))
       return this.outOfReach(tx.actor, on!, id!, grant.where);
     if (record && version !== undefined) this.target(tx, record.collection, record.id, version, {});
-    for (const rule of action.require ?? [])
-      if (!this.holds(rule.check, make(), record)) refuse(rule.message, `Condition: ${rule.check}`);
+    for (const [i, rule] of (action.require ?? []).entries())
+      if (!this.holds(rule.check, make(), record)) refuse(rule.message, this.quotes(tx.actor, `actions.${name}.require[${i}].check`) ? `Condition: ${rule.check}` : undefined);
     this.maybeAsk(tx, { ...grant, approver: action.approver }, action.label ?? name, make(), record);
     // A confirmation on the action itself applies to banto too. Someone who may approve it is not asked again.
     if (action.ask && !this.requests.exempt(tx.actor, name, action.approver))
@@ -1723,7 +1735,7 @@ export class Workspace {
           this.notify(tx, name, step, make, extra, record);
           continue;
         }
-        this.step(tx, step, i, record, make, extra, (as, collection, created) => {
+        this.step(tx, step, i, `actions.${name}.steps[${i}]`, record, make, extra, (as, collection, created) => {
           vars[as] = { kind: "row", collection, id: created };
           if (step.find || created === null) return;
           // Whether it was there before is not for everyone to hear.
@@ -1778,7 +1790,7 @@ export class Workspace {
   }
 
   private step(
-    tx: Tx, step: Step, index: number, target: { collection: string; id: string } | undefined,
+    tx: Tx, step: Step, index: number, place: string, target: { collection: string; id: string } | undefined,
     make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope,
     extra: Record<string, Var>, name: (as: string, collection: string, id: string | null) => void,
   ) {
@@ -1812,7 +1824,7 @@ export class Workspace {
       const where = condition(step.where!, { ...s, few: this.few });
       const order = this.orderBy(step.find, s, step.sort);
       const there = this.query(`SELECT r.id FROM ${table(step.find)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${order} LIMIT 1`, params)[0];
-      if (!there && step.message) refuse(step.message, `No record in ${step.find} where ${step.where}`);
+      if (!there && step.message) refuse(step.message, this.quotes(tx.actor, `${place}.where`) && this.grant(tx.actor, step.find, "read") ? `No record in ${step.find} where ${step.where}` : undefined);
       return name(step.as!, step.find, there ? String(there.id) : null);
     }
     const other = step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
@@ -2043,7 +2055,7 @@ export class Workspace {
     answers.forEach((answer, n) => {
       if (answer === 1) return;
       const { check, message } = rules[n]!;
-      const error = new BantoError("refused", message, `Rule of ${collection}: ${check}. Nothing was saved.`, undefined, { words: message });
+      const error = new BantoError("refused", message, this.quotes(tx.actor, `collections.${collection}.rules[${n}].check`, collection) ? `Rule of ${collection}: ${check}. Nothing was saved.` : "Nothing was saved.", undefined, { words: message });
       error.tables = compile(check, { ...this.over(collection, tx.now)(new Params()), totals: () => null });
       const { ask, bearable } = measure(check);
       this.breaks(tx, { collection, id, rule: String(n), ask: () => this.evaluate(ask, this.over(collection, tx.now), { collection, id }), bearable, message, error });
@@ -2056,7 +2068,7 @@ export class Workspace {
       const values = { what, fields: set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma")) };
       const error = !set.length
         ? new BantoError("refused", speak.t("single", { what }), `${collection} is single: change the one there is with update, without id.`, undefined, { entry: "single", values: { what } })
-        : new BantoError("refused", message ?? speak.t("taken", values), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`, undefined, message ? { words: message } : { entry: "taken", values });
+        : new BantoError("refused", message ?? speak.t("taken", values), `In ${collection}, ${set.join(" + ")} must be unique${only && this.quotes(tx.actor, `collections.${collection}.unique[${def.unique!.findIndex((u) => u === unique)}].where`) ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`, undefined, message ? { words: message } : { entry: "taken", values });
       // Two that were the same before may both be changed in everything else.
       const reads = [...set.map((name) => [name]), ...(only ? pathsOf(only) : [])].map((path): Node => ({ t: "path", path }));
       const ask = () => [Number(this.taken(tx.now, collection, id, this.raw(collection, id)?.data ?? {}, unique)), ...this.evaluate(reads, this.over(collection, tx.now), { collection, id })];
@@ -2079,7 +2091,7 @@ export class Workspace {
   /** Whether it stays apart from others in time. written tells whether this change wrote it: one nobody wrote still moves when its length is summed up from others. */
   private apartOf(tx: Tx, collection: string, id: string, data: Data, written: boolean) {
     const def = this.blueprint.collections[collection]!;
-    for (const rule of def.noOverlap ?? []) if (written || rule.where || isComputed(def.fields[rule.to]!)) this.overlaps.assertApart({ now: tx.now, undo: tx.op === "undo", before: tx.entries.get(`${collection}/${id}`)?.before ?? null, inTheWay: (other) => this.inTheWay(tx.actor, collection, other) }, collection, id, data, rule);
+    for (const rule of def.noOverlap ?? []) if (written || rule.where || isComputed(def.fields[rule.to]!)) this.overlaps.assertApart({ now: tx.now, undo: tx.op === "undo", before: tx.entries.get(`${collection}/${id}`)?.before ?? null, inTheWay: (other, where = collection) => this.inTheWay(tx.actor, where, other), quotes: (place) => this.quotes(tx.actor, place) }, collection, id, data, rule);
   }
 
   /** The record in the way, for those who may read it. */

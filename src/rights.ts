@@ -1,7 +1,7 @@
-import { type Node, parse } from "./expr.ts";
+import { type Node, parse, pathsOf } from "./expr.ts";
 import { alike } from "./json.ts";
 import { DAY, HOUR } from "./time.ts";
-import { type Blueprint, type Grant, isOpen, type Permission, type Role, type Verb } from "./types.ts";
+import { type Blueprint, type Collection, type Grant, isOpen, type Permission, type Role, type Verb } from "./types.ts";
 
 export const VERBS: Verb[] = ["read", "create", "update", "delete"];
 
@@ -11,9 +11,10 @@ export const BUILTIN_ROLES = ["owner", "banto", "system"];
 /** Turns the short forms into one shape. null means not allowed. */
 function normalizePermission(p: Permission | undefined): Grant | null {
   if (!p) return null;
-  if (p === true) return {};
+  if (p === true || p === "*") return {};
   if (p === "ask") return { ask: true };
-  return p;
+  const { fields, ...rest } = p;
+  return fields === undefined || fields === "*" ? rest : { ...rest, fields };
 }
 
 /** What a role says about one thing, or about everything. */
@@ -22,14 +23,90 @@ const said = <T>(map: Record<string, T> | undefined, name: string): T | undefine
 /** What a role may do with a collection. The one place that reads it from the blueprint. */
 export function grantOf(role: Role | null | undefined, collection: string, verb: Verb): Grant | null {
   const can = said(role?.can, collection);
+  if (can === "*") return {};
   if (can === "read") return verb === "read" ? {} : null;
-  return normalizePermission(typeof can === "object" ? can[verb] : can);
+  if (typeof can !== "object") return normalizePermission(can);
+  const grant = normalizePermission(can[verb]);
+  // Whoever writes without a list of their own writes what they see.
+  const seen = grant && !grant.fields && (verb === "create" || verb === "update") && !everything(can[verb]) ? normalizePermission(can.read)?.fields : undefined;
+  return seen ? { ...grant, fields: seen } : grant;
 }
 
-/** Whether a role may ask when something is free. Whoever sees every booking could work it out anyway. */
-export function asksFree(role: Role | null | undefined, collection: string): boolean {
+const everything = (p: Permission | undefined) => p === "*" || (typeof p === "object" && p.fields === "*");
+
+/** What a role that reads all fields of a collection reads, besides the id and the version, which everybody does. */
+export const STAMPS = ["createdAt", "createdBy", "updatedAt", "updatedBy"];
+const allOf = (c: Collection) => [...Object.keys(c.fields), ...STAMPS];
+
+/**
+ * A blueprint in which each role says which fields it reads. true means the fields there are, so one that is added later is seen by nobody it was not given
+ * to. This is how a blueprint is stored, and one stored before is read like this. hides leaves out a field where true was written.
+ */
+export function writtenOut(bp: Blueprint, hides: (role: string, collection: string, field: string) => boolean = () => false): Blueprint {
+  let changed = false;
+  const roles = Object.fromEntries(Object.entries(bp.roles ?? {}).map(([name, role]) => [name, {
+    ...role,
+    ...(role.can ? { can: Object.fromEntries(Object.entries(role.can).map(([c, can]) => {
+      const def = bp.collections[c];
+      if (c === "*" && can === "*") {
+        changed = true;
+        return [c, true];
+      }
+      if (c === "*" || !can || !def) return [c, can];
+      const whole = can === "*" ? { read: "*" as const, create: true, update: true, delete: true } : can === true ? { read: true, create: true, update: true, delete: true } : can === "read" ? { read: true } : can;
+      const listed = (p: Permission | undefined, fields: () => string[]): Permission | undefined =>
+        !p || p === "*" || (typeof p === "object" && p.fields) ? p : { ...(p === true ? {} : p === "ask" ? { ask: true as const } : p), fields: fields() };
+      const read = listed(whole.read, () => allOf(def).filter((f) => !hides(name, c, f)));
+      const out = { ...whole, ...(read ? { read } : {}) };
+      // A form for visitors shows nothing, and takes the fields there are now.
+      if (!read) for (const verb of ["create", "update"] as const) {
+        const p = listed(whole[verb], () => Object.keys(def.fields).filter((f) => isOpen(def.fields[f]!)));
+        if (p) out[verb] = p;
+      }
+      if (alike(out, can)) return [c, can];
+      changed = true;
+      return [c, out];
+    })) } : {}),
+  }]));
+  return changed ? { ...bp, roles } : bp;
+}
+
+/** The roles that work with a collection without seeing a field of it: those that read it, or fill in a form for it. */
+export const blindTo = (bp: Blueprint, collection: string, field: string): string[] => Object.entries(bp.roles ?? {}).flatMap(([name, role]) => {
+  const grants = grantOf(role, collection, "read") ?? (isOpen(bp.collections[collection]!.fields[field]!) ? (grantOf(role, collection, "create") ?? grantOf(role, collection, "update")) : null);
+  return grants?.fields && !grants.fields.includes(field) ? [name] : [];
+});
+
+/** Adds a field to what a role reads or, where it reads nothing, to what it fills in. Answers whether it works with the collection at all. */
+export function showTo(role: Role, collection: string, def: Collection, field: string): boolean {
+  const can = role.can?.[collection];
+  if (typeof can !== "object") return !!said(role.can, collection);
+  const order = allOf(def);
+  let there = false;
+  for (const verb of can.read ? (["read"] as const) : (["create", "update"] as const)) {
+    const p = can[verb];
+    there ||= !!p;
+    if (typeof p === "object" && Array.isArray(p.fields) && !p.fields.includes(field))
+      can[verb] = { ...p, fields: [...p.fields, field].sort((a, b) => order.indexOf(a) - order.indexOf(b)) };
+  }
+  return there;
+}
+
+/** Collections in which a role may create and yet cannot, because a field that is required is not one it fills in. */
+export const cannotCreate = (bp: Blueprint): string[] => Object.entries(bp.roles ?? {}).flatMap(([name, role]) => Object.entries(bp.collections).flatMap(([c, { fields }]) => {
+  const may = grantOf(role, c, "create")?.fields;
+  const lacks = may ? Object.keys(fields).filter((f) => isOpen(fields[f]!) && fields[f]!.required && fields[f]!.default === undefined && !may.includes(f)) : [];
+  return lacks.length ? [`${role.label ?? name} cannot create in ${c}, because ${lacks.join(" and ")} is required and the role does not see it.`] : [];
+}));
+
+/** Whether a role may ask when something is free. Whoever sees of every booking what the rule goes by could work it out anyway. */
+export function asksFree(bp: Blueprint, role: Role | null | undefined, collection: string): boolean {
   const [can, read] = [said(role?.can, collection), grantOf(role, collection, "read")];
-  return (!!read && !read.where && !read.fields) || (typeof can === "object" && can.free === true);
+  if (typeof can === "object" && can.free === true) return true;
+  if (!read || read.where) return false;
+  const { fields: known = {}, noOverlap = [] } = bp.collections[collection] ?? {};
+  return !read.fields || noOverlap.every((r) => [r.from, r.to, r.amount, ...(r.by ?? []), ...[r.where, r.max].flatMap((e) => (typeof e === "string" ? pathsOf(e).map(([first]) => first) : []))]
+    .every((f) => f === undefined || !Object.hasOwn(known, f) || read.fields!.includes(f)));
 }
 
 /** What a role may read of a field: in every record, in some only, or not at all. */
@@ -114,12 +191,12 @@ function narrowerGrant(before: Grant | null, after: Grant | null): boolean {
   return fields && (!before.where || (!!after.where && follows(after.where, before.where))) && tighter(before.ask, after.ask);
 }
 
-/** Whether a role can only do less. */
-export function narrower(before: Role, after: Role): boolean {
+/** Whether a role can only do less. Each comes with the blueprint it is in. */
+export function narrower([was, before]: [Blueprint, Role], [is, after]: [Blueprint, Role]): boolean {
   const keys = (a: object = {}, b: object = {}) => new Set(["*", ...Object.keys(a), ...Object.keys(b)]);
   const within = (a: boolean | string[] | undefined, b: boolean | string[] | undefined) => !b || a === true || (Array.isArray(a) && Array.isArray(b) && b.every((x) => a.includes(x)));
   return within(before.approve, after.approve) && within(before.shortcuts, after.shortcuts)
-    && [...keys(before.can, after.can)].every((k) => !asksFree(after, k) || asksFree(before, k))
+    && [...keys(before.can, after.can)].every((k) => !asksFree(is, after, k) || asksFree(was, before, k))
     && (["journal", "undo"] as const).every((k) => !after[k] || before[k])
     && uploads(after) <= uploads(before)
     && (before.limit === after.limit || (!!before.limit && !!after.limit && !looser(before.limit, after.limit)))

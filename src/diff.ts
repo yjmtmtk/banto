@@ -2,7 +2,7 @@ import { keepMs, SESSION, SESSION_MAX } from "./blueprint.ts";
 import { alike, canonical } from "./json.ts";
 import type { AnyPlugin, PluginChange } from "./plugin.ts";
 import { guarded, newlyReached, usesOf } from "./reach.ts";
-import { looser, narrower, runOf, tighter } from "./rights.ts";
+import { grantOf, looser, narrower, runOf, tighter } from "./rights.ts";
 import { duration } from "./time.ts";
 import { type Action, type Blueprint, type Collection, type Data, type Field, isComputed, isFound, type Role, type Trigger } from "./types.ts";
 
@@ -15,9 +15,9 @@ export const loosensProof = (changes: Change[]) => changes.some((c) => c.careful
 /**
  * careful marks changes that need a person. Changes that can be undone go through; only two kinds stop:
  * what cannot be taken back once outside (what is public, where messages go), and an AI loosening its own limits (roles, confirmations).
- * held are the roles that members have. Adding one of these back gives them something at once.
+ * held are the roles that members have. Adding one of these back gives them something at once. known are fields there were before and that this role did not see then: they can hold something.
  */
-export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyPlugin[] = [], held: ReadonlySet<string> = new Set()): Change[] {
+export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyPlugin[] = [], held: ReadonlySet<string> = new Set(), known: (collection: string, field: string, role: string) => boolean = () => false): Change[] {
   const changes: Change[] = [];
   const uses = usesOf(before);
   const guard = guarded(before, uses);
@@ -81,7 +81,9 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   for (const [key, careful] of Object.entries(single) as [keyof typeof single, () => boolean][])
     if (before[key] !== after[key]) changes.push({ path: key, kind: kindOf(before[key], after[key]), careful: careful() });
 
-  const reached = newlyReached(before, uses, after);
+  // Showing a field that is new holds nothing back: there is nothing in it yet. What comes out through a computed one is judged as such.
+  const shown = Object.fromEntries(Object.entries(before.roles ?? {}).map(([name, role]) => [name, withNew(role, after.roles?.[name], before, after, (c, f) => known(c, f, name))]));
+  const reached = newlyReached(before, uses, after, shown);
   /** A field that shows someone what they may not read, or that now leads to other records which do. */
   const exposes = (collection: string, name: string, old: Field | undefined, now: Field | undefined) =>
     !!now && !alike(plain(old), plain(now)) && (reached.through(collection, name) || (reached.any && now.type === "ref" && old?.type === "ref" && old.to !== now.to));
@@ -114,7 +116,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     others(old as Action | undefined, now as Action | undefined) ||
     tells(name, old as Action | undefined, now as Action | undefined) || (!!now && reached.under(`actions.${name}`)) ||
     guard.actions.has(name) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
-  section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower(old as Role, now as Role)) || (kind === "add" && (name === "public" || (held.has(name) && !narrower({}, now as Role)))));
+  section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower([before, shown[name]!], [after, now as Role])) || (kind === "add" && (name === "public" || (held.has(name) && !narrower([before, {}], [after, now as Role])))));
   // A confirmation of the action or of a collection holds whatever sets it off. One that only a role has would be gone around.
   const unasked = (now: unknown) => !!now && guard.actions.has((now as Trigger).run) && !after.actions?.[(now as Trigger).run]?.ask;
   section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");
@@ -133,6 +135,20 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     ...changes.map((c) => (c.careful ? { ...c, before: at(before, c.path) ?? null, after: at(after, c.path) ?? null } : c)),
     ...parts,
   ];
+}
+
+/** A role as it was, with the fields that are new and that it gets. */
+function withNew(role: Role, now: Role | undefined, before: Blueprint, after: Blueprint, known: (collection: string, field: string) => boolean): Role {
+  if (!role.can || !now) return role;
+  return { ...role, can: Object.fromEntries(Object.entries(role.can).map(([c, can]) => {
+    if (typeof can !== "object" || !before.collections[c] || !after.collections[c]) return [c, can];
+    const fresh = Object.keys(after.collections[c].fields).filter((f) => !before.collections[c]!.fields[f] && !known(c, f));
+    return [c, { ...can, ...Object.fromEntries((["read", "create", "update"] as const).flatMap((verb) => {
+      const p = can[verb];
+      const more = fresh.filter((f) => grantOf(now, c, verb)?.fields?.includes(f));
+      return typeof p === "object" && Array.isArray(p.fields) && more.length ? [[verb, { ...p, fields: [...p.fields, ...more] }]] : [];
+    })) }];
+  })) };
 }
 
 /**

@@ -2,7 +2,8 @@ import { fail } from "./errors.ts";
 import { FUNCTIONS } from "./expr.ts";
 import { active } from "./plugin.ts";
 import { askNotes } from "./reach.ts";
-import type { Actor, Data, Field, Grant } from "./types.ts";
+import { STAMPS } from "./rights.ts";
+import { type Actor, type Data, type Field, type Grant, isOpen } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
 /** The workspace as this member sees it. Collections, fields and actions out of sight are not even named. */
@@ -20,16 +21,16 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
     const writes = verbs.some(([v]) => v === "create" || v === "update");
     const fields = Object.fromEntries(
       Object.entries(c.fields)
-        .filter(([f]) => readable.has(f) || by.includes(f) || verbs.some(([v, g]) => v !== "read" && (g!.fields ? g!.fields.includes(f) : !readable.size)))
+        .filter(([f, def]) => readable.has(f) || by.includes(f) || verbs.some(([v, g]) => (v === "create" || v === "update") && isOpen(def) && (!g!.fields || g!.fields.includes(f))))
         .map(([f, def]) => [f, short(def)]),
     );
     collections[name] = {
       ...(c.label ? { label: c.label } : {}),
       ...(c.description ? { description: c.description } : {}),
       ...(c.single ? { single: true } : {}),
-      ...(writes && c.lock ? { lock: c.lock } : {}),
+      ...(writes && c.lock ? { lock: workspace.quotes(actor, `collections.${name}.lock.when`) ? c.lock : { ...c.lock, when: undefined } } : {}),
       fields,
-      can: { ...Object.fromEntries(verbs.map(([v, g]) => [v, allowance(g!)])), ...(free ? { free: true } : {}) },
+      can: { ...Object.fromEntries(verbs.map(([v, g]) => [v, allowance(g!, v === "read" ? [...Object.keys(fields), ...STAMPS] : v === "delete" ? [] : Object.keys(fields).filter((f) => isOpen(c.fields[f]!)))])), ...(free ? { free: true } : {}) },
       ...(c.ask ? { ask: c.ask } : {}),
       ...(writes && (c.rules?.length || c.noOverlap?.length || c.unique?.length) ? { rules: [...[...(c.rules ?? []), ...(c.noOverlap ?? [])].map((r) => r.message), ...(c.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)).map((u) => u.message ?? `${u.fields.join(" + ")} must be unique${u.where ? ` where ${u.where}` : ""}`)] } : {}),
     };
@@ -80,10 +81,11 @@ function plugins(workspace: Workspace): Data {
   };
 }
 
-function allowance(grant: Grant): true | Data {
+/** all are the fields that this is about. Whoever may do so with each of them needs no list, and others only those of them. */
+function allowance(grant: Grant, all: string[]): true | Data {
   const out: Data = {};
   if (grant.where) out.where = grant.where;
-  if (grant.fields) out.fields = grant.fields;
+  if (grant.fields && !all.every((f) => grant.fields!.includes(f))) out.fields = grant.fields.filter((f) => all.includes(f));
   if (grant.ask) out.ask = grant.ask;
   return Object.keys(out).length ? out : true;
 }

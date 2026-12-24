@@ -196,11 +196,15 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 | `"ask"` | Asks. Does not run until a person approves |
 | `{ "ask": expression }` | Asks only when this is true |
 | `{ "where": expression }` | Only records that match, before and after the change |
-| `{ "fields": [...] }` | Only these fields. `createdBy` `createdAt` and the like have to be listed too, for example when someone asks what they entered today |
+| `{ "fields": [...] }` | Only these fields. `createdBy` `createdAt` and the like have to be listed too, for example when someone asks what they entered today. `"*"` instead of the array is every field |
+| `"*"` | For `read` `create` `update`: every field, also those added later |
 
-- A collection also takes `true` (everything) or `"read"`. `"*"` stands for everything not named.
+- A collection also takes `true` (everything), `"read"`, or `"*"` (everything, with the fields added later). As a name, `"*": true` stands for every collection not named, new ones and new fields included.
+- **`true` means the fields there are now.** It is stored as a list, and `blueprint` shows it so. A field added later is seen by nobody but the owner, banto and roles with `"*"`, until it is given to a role with `show` (see "Changing it"). So write `true` or a list for staff, visitors and partners, and `"*"` for those who are to see everything, such as a manager or an auditor. Whoever may write without a list of `fields` writes what they read. A role that reads nothing, such as visitors with a form, fills in what is there now.
+- What `true` leaves out, and `notes` says so: a computed field or a link that rests on something the role may not read, such as a margin that tells the cost. Name it in `fields` if they are to see it all the same.
+- A refusal quotes the condition only to those who may read all it goes by. The others hear the `message`, so write there what they need to know.
 - `approve`: may approve requests (`true`, or an array of collection and action names). The array must name everything a request touches: for an action, its own name and every collection it changes. Only works for people. People, keys and changes to the blueprint are for the owner alone, whatever is written here.
-- `"free": true` in a collection with `noOverlap` lets a role ask `free_time` without reading the bookings: `"can": { "stays": { "free": true } }` for visitors who book. Only times and numbers come back.
+- `"free": true` in a collection with `noOverlap` lets a role ask `free_time` without reading the bookings: `"can": { "stays": { "free": true } }` for visitors who book. Only times and numbers come back. Whoever reads the fields the rule goes by, of every record, may ask anyway.
 - To check what a role shows, the owner and banto can pass `"as": "<member id>"`, or `"as": "public"` for visitors, to `describe` `find` `get` `summarize` `free_time` `history` and `changes`. The answer is what they would get. With `create` `update` `delete` `restore` and the actions it only tries, and never saves: whether that member may, what would change, and the words a refusal has for them. Do this for each role after giving people access.
 - `journal`: may read the journal, of the collections, records and fields they may read anyway. The reason given for a change shows only when no hidden field changed with it. `undo`: may undo their own changes. `upload`: may send files, or the largest one, like `"50mb"`.
 - `shortcuts`: may put shortcuts on the dashboards of others without asking: an array of the roles that get them, such as `["staff"]`, or `true` for every role but the owner. They also decide when somebody else wants to share one with these roles. `approve` does not include this. See the guide [shortcuts](guides/shortcuts.md).
@@ -341,5 +345,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
    - changes that a plugin wants confirmed
    - changing an action that has `ask`, or the `locked` fields only it writes, so that nothing slips past. Adding an `ask` or making one stricter (`> 50` to `> 30`, or `old condition or new condition`) goes through
 
-- To rename, use `rename`: `{ "rename": { "customers.tel": "phone" } }`. The values and the journal follow. Fix the old name in expressions in the same `patch`.
-- Values of a removed field or collection are kept. Put it back and they are there. `{ "revision": 3 }` goes back to an earlier blueprint.
+- **Who sees a new field?** Say it in the same call: `{ "patch": { "collections": { "orders": { "fields": { "note": { "type": "text" } } } } }, "show": { "orders.note": ["staff", "public"] } }`. For a role that only fills in a form, `show` adds it to the form. Without `show`, `notShown` in the answer names the roles that work with the collection and do not see it. If you do not know whether they should, ask the person. Showing a field in the change that adds it asks nobody. Later it does, as giving a role more.
+- A role sent again with `true` gets the fields of now, those added since included.
+- To rename, use `rename`: `{ "rename": { "customers.tel": "phone" } }`. The values, the journal and what roles read follow. Fix the old name in expressions in the same `patch`.
+- A removed field goes out of what the roles read by itself. Values of a removed field or collection are kept. Put it back and they are there. `{ "revision": 3 }` goes back to an earlier blueprint.

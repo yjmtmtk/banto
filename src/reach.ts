@@ -1,6 +1,5 @@
 import { expressions, isExpression } from "./blueprint.ts";
-import type { Change } from "./diff.ts";
-import { asksFree, grantOf, readable, runOf, writes } from "./rights.ts";
+import { asksFree, readable, runOf, writes, writtenOut } from "./rights.ts";
 import { type Action, type Blueprint, isComputed, isFound, type Role } from "./types.ts";
 
 /** What an expression at a place depends on. How is told in Scope.reads. */
@@ -98,7 +97,7 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
     for (const [c, { rules, noOverlap, lock }] of Object.entries(bp.collections)) {
       rules?.forEach((_, i) => { if (chooses(`collections.${c}.rules[${i}].check`, role)) comes(to, `collections.${c}.rules[${i}].check`, [role]); });
       if (lock && chooses(`collections.${c}.lock.when`, role)) comes(to, `collections.${c}.lock.when`, [role]);
-      if (asksFree(role, c)) noOverlap?.forEach((_, i) => { for (const key of ["from", "to", "where", "max"]) comes(to, `collections.${c}.noOverlap[${i}].${key}`, [role]); });
+      if (asksFree(bp, role, c)) noOverlap?.forEach((_, i) => { for (const key of ["from", "to", "where", "max"]) comes(to, `collections.${c}.noOverlap[${i}].${key}`, [role]); });
     }
   }
   for (const [a, action] of actions)
@@ -113,10 +112,9 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
 
 /**
  * Which stored fields newly come out somewhere, and through which computed ones. New is a field that did not come out at this place, or only stood in
- * a condition there. Other numbers in a condition are not: prices and points change every day.
+ * a condition there. Other numbers in a condition are not: prices and points change every day. roles are those of before, with what is new and shown to them.
  */
-export function newlyReached(before: Blueprint, was: Uses, after: Blueprint) {
-  const roles = before.roles ?? {};
+export function newlyReached(before: Blueprint, was: Uses, after: Blueprint, roles: Record<string, Role>) {
   // With the same roles on both sides, because more rights for a role ask by themselves. So do a new hook and a new notice.
   const old = reaches(before, was, roles);
   const fields = new Set<string>();
@@ -216,15 +214,30 @@ export function askNotes(bp: Blueprint): string[] {
   return notes;
 }
 
-/** Who sees new fields because their role does not say which fields it reads. Someone who may read only some of the records rarely should. */
-export function newlySeen(changes: Change[], bp: Blueprint): string[] {
-  return changes.flatMap(({ kind, path }) => {
-    const [, collection, field] = /^collections\.(\w+)\.fields\.(\w+)$/.exec(path) ?? [];
-    if (kind !== "add" || !field) return [];
-    const who = Object.entries(bp.roles ?? {}).filter(([name, role]) => {
-      const read = grantOf(role, collection!, "read");
-      return read && !read.fields && (read.where || name === "public");
-    });
-    return who.length ? [`${who.map(([name, role]) => role.label ?? name).join(", ")} will see the new field ${collection}.${field}, because can.${collection}.read names no fields. To keep it from them, list there the fields they may see.`] : [];
+/**
+ * Writes out what true stands for in a blueprint somebody sends. A computed field or a link that rests on something the role does not read is left out:
+ * it would tell of that. The notes say so. Where a role names it, it was meant.
+ */
+export function spelledOut(bp: Blueprint): { bp: Blueprint; notes: string[] } {
+  const whole = writtenOut(bp);
+  if (whole === bp) return { bp, notes: [] };
+  const found = reaches(whole, usesOf(whole), whole.roles!);
+  const rests = new Map<string, { role: string; collection: string; fields: string[]; on: Set<string> }>();
+  const out = writtenOut(bp, (role, collection, field) => {
+    const hidden = found.get(`role ${role}`)?.get(`collections.${collection}.fields.${field}`)?.hidden;
+    if (!hidden) return false;
+    const key = `${role} ${collection}`;
+    const one = rests.get(key) ?? { role, collection, fields: [], on: new Set() };
+    rests.set(key, one);
+    one.fields.push(field);
+    for (const f of hidden) one.on.add(f.replace(" in a condition", ""));
+    return true;
   });
+  return { bp: out, notes: [...rests.values()].map(({ role, collection, fields, on }) =>
+    `${role} does not see ${fields.join(", ")} of ${collection}, because ${fields.length > 1 ? "they rest" : "it rests"} on ${[...on].join(", ")}, which this role may not read. To show ${fields.length > 1 ? "them" : "it"} all the same: show ${JSON.stringify(Object.fromEntries(fields.map((f) => [`${collection}.${f}`, [role]])))}`) };
+}
+
+/** Whether a condition of the blueprint goes by something this role may not read, so that quoting it would tell what there is. */
+export function restsOnHidden(uses: Uses, bp: Blueprint, role: Role | null, place: string): boolean {
+  return uses.fields.some((u) => u.at === place && bp.collections[u.collection]?.fields[u.field] && (!role || !readable(role, u.collection, u.field)));
 }

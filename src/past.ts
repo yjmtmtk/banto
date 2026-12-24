@@ -346,7 +346,7 @@ export class Past {
       return fail("forbidden", `You may read "${id}", but not its history`, "The history is for whoever may change the record, or read the journal.");
     const readable = all ? null : this.home.readable(actor, collection);
     const pick = (data: Data) => Object.fromEntries(Object.entries(data).filter(([name]) => (readable?.has(name) ?? true) && Object.hasOwn(this.home.collection(collection).fields, name)));
-    const who = (r: SqlRow, reason = this.home.glimpse(actor, [change(r)], true)[0]?.reason) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(reason ? { reason } : {}), tx: r.tx });
+    const who = (r: SqlRow, reason = this.home.glimpse(actor, [change(r)], true)[0]?.reason) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(reason ? { reason } : {}), change: r.tx });
 
     if (version === undefined) {
       if (compare !== undefined) return fail("invalid", "compare goes with version");

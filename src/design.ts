@@ -11,12 +11,13 @@ import type { Locks } from "./locks.ts";
 import type { Phones } from "./phones.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import type { Post } from "./post.ts";
-import { askNotes, holdsBack, newlySeen, silentTells } from "./reach.ts";
+import { askNotes, holdsBack, silentTells, spelledOut } from "./reach.ts";
+import { blindTo, cannotCreate, grantOf, readable, showTo, writtenOut } from "./rights.ts";
 import { createCollections } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
 import type { Shortcuts } from "./shortcuts.ts";
 import type { Db } from "./sql.ts";
-import { type Actor, type Blueprint, type Data, isComputed, isFound } from "./types.ts";
+import { type Actor, type Blueprint, type Data, isComputed, isFound, isSystemField } from "./types.ts";
 
 /** How many records of a collection a new blueprint is held against. */
 const SURVEY_MAX = 5000;
@@ -72,18 +73,43 @@ export class Design {
     return [...askNotes(bp), ...unset, ...lost, ...silentTells(bp), ...new Set(silent), ...active(this.home.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
   }
 
-  /** The blueprint that is sent: all of it, a patch, or an earlier revision. */
-  next(input: Data): Blueprint {
-    if (input.revision !== undefined) {
-      const row = this.home.db.all("SELECT body FROM blueprints WHERE rev = ?", Number(input.revision))[0];
-      if (!row) return fail("not_found", `There is no revision ${String(input.revision)} of the blueprint`);
-      return validate(JSON.parse(String(row.body)), this.home.plugins);
+  /** The blueprint that is sent: all of it, a patch, or an earlier revision. As it will be stored, with what the roles read written out. */
+  next = (input: Data): Blueprint => this.sent(input).next;
+
+  private sent(input: Data): { next: Blueprint; notes: string[] } {
+    const { bp, notes } = input.revision === undefined ? spelledOut(this.written(input)) : { bp: validate(this.revision(Number(input.revision)), this.home.plugins), notes: [] };
+    const next = input.show ? structuredClone(bp) : bp;
+    for (const [path, roles] of Object.entries((input.show ?? {}) as Record<string, unknown>)) {
+      const [collection = "", field = ""] = path.split(".");
+      const def = Object.hasOwn(next.collections, collection) ? next.collections[collection]! : null;
+      if (!def || !Object.hasOwn(def.fields, field)) return fail("invalid", `show: there is no field "${path}"`, 'Write a field and the roles that are to see it, like {"orders.note": ["staff"]}.');
+      for (const name of Array.isArray(roles) ? roles.map(String) : [String(roles)]) {
+        if (["owner", "banto"].includes(name)) continue;
+        const role = Object.hasOwn(next.roles ?? {}, name) ? next.roles![name]! : fail("invalid", `show: there is no role "${name}"`, `The roles are: ${Object.keys(next.roles ?? {}).join(", ")}`);
+        if (!showTo(role, collection, def, field)) return fail("invalid", `show: the role "${name}" does not read ${collection}`, `Give it can.${collection} first.`);
+      }
     }
+    return { next, notes };
+  }
+
+  private written(input: Data): Blueprint {
     if (!input.blueprint === !input.patch) return fail("invalid", "Send either blueprint (all of it) or patch (what changes)");
     if (this.home.rev && typeof input.blueprint === "object" && !("name" in input.blueprint!))
       return fail("invalid", "blueprint is all of it, and this has no name, so it looks like a part", "Send what changes in patch. On the command line: --patch @file.json");
-    const base = this.renamed(this.home.blueprint, (input.rename as Record<string, string> | undefined) ?? {});
-    return validate(input.blueprint ?? mergePatch(base, input.patch), this.home.plugins);
+    const rename = (input.rename as Record<string, string> | undefined) ?? {};
+    const base = this.renamed(this.home.blueprint, rename);
+    return validate(this.withoutGone((input.blueprint ?? mergePatch(base, input.patch)) as Blueprint, rename), this.home.plugins);
+  }
+
+  /** What was removed goes out of what the roles read, too. What was never there is a mistake, and stays for validate() to name. */
+  private withoutGone(bp: Blueprint, rename: Record<string, string> = {}): Blueprint {
+    const old = this.home.blueprint.collections;
+    return listsIn(bp, (collection, name) => {
+      const fields = bp.collections?.[collection]?.fields;
+      if (!fields || Object.hasOwn(fields, name) || !Object.hasOwn(old[collection]?.fields ?? {}, name)) return name;
+      const to = rename[`${collection}.${name}`];
+      return to && Object.hasOwn(fields, to) ? to : null;
+    });
   }
 
   /** Renames fields in the current blueprint first, so that patch can use the new names. */
@@ -97,14 +123,49 @@ export class Design {
       out.collections[collection]!.fields = Object.fromEntries(
         Object.entries(fields).map(([n, f]) => [n === field ? to : n, f]));
     }
-    return out;
+    return listsIn(out, (collection, name) => rename[`${collection}.${name}`] ?? name);
   }
+
+  /** Whether a field of this name was in the blueprint before, and this role did not see it. Records and the journal can still hold what was in it. */
+  private wasHidden = (collection: string, field: string, role: string) => {
+    const row = this.home.db.all("SELECT body FROM blueprints WHERE json_type(body, ?) IS NOT NULL ORDER BY rev DESC LIMIT 1", `$.collections."${collection}".fields."${field}"`)[0];
+    const then = row && writtenOut(JSON.parse(String(row.body)) as Blueprint);
+    return !!then && !(then.roles?.[role] && readable(then.roles[role], collection, field));
+  };
 
   private changesTo(next: Blueprint, rename: Record<string, string>): Change[] {
     return [
       ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: holdsBack(this.home.blueprint, from) })),
-      ...diff(this.renamed(this.home.blueprint, rename), next, this.home.plugins, new Set(this.home.db.all("SELECT DISTINCT role FROM members").map((r) => String(r.role)))),
+      ...diff(this.before(next, rename), next, this.home.plugins, new Set(this.home.db.all("SELECT DISTINCT role FROM members").map((r) => String(r.role))), this.wasHidden),
     ];
+  }
+
+  /** The blueprint of now as next is compared with it: with the names next has, and without what it removes in what the roles read. */
+  private before(next: Blueprint, rename: Record<string, string>): Blueprint {
+    return listsIn(this.renamed(this.home.blueprint, rename), (collection, name) => {
+      const fields = next.collections[collection]?.fields;
+      return !fields || Object.hasOwn(fields, name) || isSystemField(name) ? name : null;
+    });
+  }
+
+  /** Who does not see what is new, for whoever has to decide it. true written again shows it, which is worth a word too. */
+  private newFields(changes: Change[], old: Blueprint, next: Blueprint, input: Data): Data {
+    const added = changes.flatMap(({ kind, path }) => {
+      const [, collection, field] = /^collections\.(\w+)\.fields\.(\w+)$/.exec(path) ?? [];
+      return kind === "add" && field ? [{ collection: collection!, field }] : [];
+    });
+    const known = (names: string[]) => names.filter((name) => Object.hasOwn(old.roles ?? {}, name));
+    const hidden = added.map(({ collection, field }) => [`${collection}.${field}`, known(blindTo(next, collection, field))] as const).filter(([, roles]) => roles.length);
+    const sent = input.blueprint as Blueprint | undefined;
+    const seen = !sent ? [] : added.flatMap(({ collection, field }) => {
+      const who = known(Object.keys(next.roles ?? {})).filter((name) => grantOf(old.roles![name], collection, "read") && grantOf(sent.roles?.[name], collection, "read")?.fields === undefined
+        && !(input.show as Record<string, string[]> | undefined)?.[`${collection}.${field}`]?.includes(name) && grantOf(next.roles![name], collection, "read")?.fields?.includes(field));
+      return who.length ? [`${who.join(", ")} will see the new field ${collection}.${field}, because the blueprint you sent says true there. To keep it from them, list there the fields they may see.`] : [];
+    });
+    return {
+      ...(hidden.length ? { notShown: Object.fromEntries(hidden), aboutNotShown: "These roles work with the collection and do not see the new field. If they should, send show with the same content." } : {}),
+      ...(seen.length ? { notes: seen } : {}),
+    };
   }
 
   /** How many records do not fit the blueprint that was just installed: values of another kind, and rules that refuse their next change. Neither stops the new blueprint. */
@@ -188,11 +249,13 @@ export class Design {
   }
 
   install(tx: Tx, input: Data): Data {
-    const next = this.next(input);
+    const { next, notes: left } = this.sent(input);
     const rename = (input.rename as Record<string, string> | undefined) ?? {};
     const changes = this.changesTo(next, rename);
-    const notes = [...newlySeen(changes, next), ...this.unfilled(changes, next), ...this.notesOn(next)];
-    if (!changes.length) return { revision: this.home.rev, changes, misfits: [], ...(notes.length ? { notes } : {}) };
+    const { notes: seen = [], ...shown } = this.newFields(changes, this.home.blueprint, next, input) as { notes?: string[] };
+    const stuck = new Set(this.home.rev ? cannotCreate(this.home.blueprint) : []);
+    const notes = [...seen, ...left, ...cannotCreate(next).filter((n) => !stuck.has(n)), ...this.unfilled(changes, next), ...this.notesOn(next)];
+    if (!changes.length) return { revision: this.home.rev, changes, misfits: [], ...shown, ...(notes.length ? { notes } : {}) };
     const old = this.renamed(this.home.blueprint, rename);
     if (!this.home.isOwner(tx.actor) && !tx.approver && this.needsOwner(changes))
       tx.asks.push(...changes.filter((c) => c.careful).map((c) => ({ why: `blueprint: ${c.kind} ${c.path}` })));
@@ -227,7 +290,7 @@ export class Design {
     const misfits = this.misfits(tx, old);
     notes.push(...this.home.shortcuts.broken((id) => this.home.member(id)));
     tx.notes.push({ blueprint: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), ...(misfits.length ? { misfits } : {}) });
-    return { revision: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), misfits, ...(notes.length ? { notes } : {}) };
+    return { revision: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), misfits, ...shown, ...(notes.length ? { notes } : {}) };
   }
 
   read(actor: Actor, input: Data) {
@@ -255,6 +318,15 @@ export class Design {
   revision(rev: number): Blueprint {
     const row = this.home.db.all("SELECT body FROM blueprints WHERE rev = ?", rev)[0];
     if (!row) return fail("not_found", `There is no revision ${rev} of the blueprint`);
-    return JSON.parse(String(row.body)) as Blueprint;
+    return writtenOut(JSON.parse(String(row.body)) as Blueprint);
   }
+}
+
+/** Goes through the fields that the roles of a blueprint list, and puts another name or nothing in their place. It may not have been checked yet. */
+function listsIn(bp: Blueprint, name: (collection: string, field: string) => string | null): Blueprint {
+  const each = <T>(value: T, fn: (key: string, inner: any) => unknown): T =>
+    value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fn(k, v)])) as T : value;
+  if (!bp || typeof bp !== "object" || !bp.roles) return bp;
+  return { ...bp, roles: each(bp.roles, (_, role) => role && typeof role === "object" && role.can ? { ...role, can: each(role.can, (collection, can) => each(can, (_, p) =>
+    p && typeof p === "object" && Array.isArray(p.fields) ? { ...p, fields: p.fields.flatMap((f: unknown) => (typeof f === "string" ? name(collection, f) ?? [] : [f])) } : p)) } : role) };
 }

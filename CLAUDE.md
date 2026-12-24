@@ -22,6 +22,8 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - What a record is called: `titlesOf()`.
   - What a reader sees of a change: `glimpse()`.
   - What a role may do with a collection, and whether it runs an action: `grantOf()` and `runOf()` in src/rights.ts. Never read `can` or `run` of a role elsewhere.
+  - What `true` of a role stands for: `writtenOut()` in src/rights.ts when a blueprint is read, `spelledOut()` in src/reach.ts when one is saved.
+  - Whether a refusal may quote its condition: `quotes()` in src/workspace.ts. Whatever new refuses by an expression asks it.
   - Whether two values say the same: `alike()` in src/json.ts.
   - Which fields reach someone who may not read them: `reaches()` in src/reach.ts. Whatever new comes out to people, or leaves the workspace, is added there.
   - What an expression depends on, the fields and the time zone: compiling says so (`Scope.reads`, `Scope.zoned`). Never look for words in its text.
@@ -42,7 +44,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - What SQLite computes once and what stays below the limits of a Durable Object: `Frame` in src/expr.ts. A value needed twice, or too high, becomes a column of a row below; `computeAll()` shares them between several values of a record. Names go by how deep they stand, so what computes the same reads the same. Never write a long piece of SQL out twice yourself. test/helpers.ts holds every statement of every test to those limits, and asks each again without indexes: the answer has to be the same.
 - src/workspace.ts holds what cannot be taken apart: permissions, reading, the transaction, requests. Everything else is a part in a file of its own (the list is under "Shape" in docs/design.md). A part says in an interface what it needs of the workspace, and gets it from `own` in src/workspace.ts. Do the same with what is new.
 - What people type on the command line: src/args.ts. How it reaches a workspace: src/connect.ts. A new command is one function and one entry in a table of src/cli.ts.
-- These tests look for faults nobody thought of. Run them longer after a change to what they cover: `RANDOM=2000 node --test test/random.test.ts` (made-up workspaces), `REACH=100000 … test/reach.test.ts` (hidden fields through every operation), `ZONES=all … test/zones.test.ts` (clocks); `DEEP=2000 … test/deep.test.ts` (computed fields on computed fields); `TOTALS=500 … test/totals.test.ts` (kept totals); `LINKS=500 … test/links.test.ts` (references with `match`); `LOCKS=300 … test/lock.test.ts` (closed records); `STATES=2000 … test/states.test.ts` (approving, planning and taking back in any order); test/forget.test.ts looks for what a purge leaves behind.
+- These tests look for faults nobody thought of. Run them longer after a change to what they cover: `RANDOM=2000 node --test test/random.test.ts` (made-up workspaces), `REACH=100000 … test/reach.test.ts` (hidden fields through every operation), `ZONES=all … test/zones.test.ts` (clocks); `DEEP=2000 … test/deep.test.ts` (computed fields on computed fields); `TOTALS=500 … test/totals.test.ts` (kept totals); `LINKS=500 … test/links.test.ts` (references with `match`); `LOCKS=300 … test/lock.test.ts` (closed records); `SHOWN=2000 … test/shown.test.ts` (who sees what as fields come and go); `STATES=2000 … test/states.test.ts` (approving, planning and taking back in any order); test/forget.test.ts looks for what a purge leaves behind.
 - Check with `npm run check` and `npm test`.
 
 ## Releases

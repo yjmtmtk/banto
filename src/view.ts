@@ -1,3 +1,4 @@
+import { STAMPS } from "./rights.ts";
 import { alike } from "./json.ts";
 import type { Messages, Voice } from "./messages.ts";
 import type { Offer } from "./shortcuts.ts";
@@ -101,15 +102,25 @@ function blueprint(changes: { path: string; kind: string; careful: boolean; befo
   };
   const raw = (path: string[], v: unknown) => {
     if (v === null || v === undefined) return t("none");
+    if (v === "*") return t("everyField");
     if (typeof v !== "boolean") return v === "ask" ? t("askPerson") : safe(typeof v === "string" ? v : JSON.stringify(v));
     if (path[0] !== "roles" && path.includes("ask")) return t(v ? "always" : "none");
     return path.at(-1) === "ask" ? t(v ? "always" : "none") : path.at(-1) === "faceId" ? t(v ? "yes" : "no") : t(v ? "allow" : "deny");
+  };
+  /** What a role sees, by the names of the fields. Two long lists side by side hide the one that is new, so then only what differs is said. */
+  const listed = (path: string[], a: unknown, b: unknown): { before: string | null; after: string } | null => {
+    if (path[0] !== "roles" || path.at(-1) !== "fields") return null;
+    const label = (f: unknown) => { const own = (next ?? old)?.collections[path[3]!]?.fields[String(f)]?.label ?? old?.collections[path[3]!]?.fields[String(f)]?.label; return safe(own ? `${own} (${String(f)})` : f); };
+    const say = (v: unknown) => (Array.isArray(v) ? [...(STAMPS.every((f) => v.includes(f)) ? [...v.filter((f) => !STAMPS.includes(String(f))).map(label), t("allStamps")] : v.map(label))].join(t("comma")) : v === "*" ? t("everyField") : t("none"));
+    if (!Array.isArray(a) || !Array.isArray(b)) return { before: say(a), after: say(b) };
+    const [more, less] = [b.filter((f) => !a.includes(f)), a.filter((f) => !b.includes(f))];
+    return { before: null, after: [more.length ? t("listMore", { v: say(more) }) : "", less.length ? t("listLess", { v: say(less) }) : ""].filter(Boolean).join(" / ") || say(b) };
   };
   const line = (at: string[], path: string, a: unknown, b: unknown): Row => {
     const full = [...at, ...(path ? path.split(".") : [])];
     const last = full.at(-1)!;
     const label = word(speak, "term", path) ?? (at.at(-1) === "ask" ? word(speak, "op", path) : undefined) ?? (path && word(speak, "term", last) ? t("part", { kind: word(speak, "term", last)!, label: "", name: safe(path) }) : path ? safe(path) : (word(speak, "term", last) ?? t("whole")));
-    const plain = { label, before: raw(full, a), after: raw(full, b) };
+    const plain = { label, ...(listed(full, a, b) ?? { before: raw(full, a), after: raw(full, b) }) };
     const [x, y] = [a, b].map((v) => (typeof v === "string" ? words(full, v) : null));
     // Both sides in words, or neither: a sentence next to an expression is harder to compare than two expressions.
     if ((typeof a === "string" && !x) || (typeof b === "string" && !y) || (!x && !y) || x === y) return plain;

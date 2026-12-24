@@ -98,7 +98,7 @@
     },
     "manager": {
       "label": "店長",
-      "can": { "sessions": true, "bookings": true },
+      "can": { "*": true },
       "run": { "*": true },
       "approve": true,
       "journal": true,

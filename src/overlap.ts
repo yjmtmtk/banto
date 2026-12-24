@@ -23,7 +23,9 @@ interface Moving {
   undo: boolean;
   before: Data | null;
   /** The record in the way, for those who may read it. */
-  inTheWay: (id: string) => string;
+  inTheWay: (id: string, collection?: string) => string;
+  /** Whether they may hear what stands at this place of the blueprint. */
+  quotes: (place: string) => boolean;
 }
 
 /** Keeps to noOverlap: refuses what takes the same time, and finds where something is still free, by the same rule. */
@@ -57,10 +59,10 @@ export class Overlaps {
     if (rule.closed && !held && !change.undo) {
       const until = end === null ? Infinity : timeOf(end);
       const shut = this.closures(collection, rule, timeOf(start), until).find((c) => c.holds(data));
-      if (shut) refuse(rule.closed.message ?? message, `Closed${shut.to === Infinity ? "" : ` until ${this.clockOf(String(start).length === 10 ? new Date(shut.to).toISOString().slice(0, 10) : new Date(shut.to).toISOString())}`} by "${shut.id}" in ${rule.closed.in}. Nothing was saved.`);
+      if (shut) refuse(rule.closed.message ?? message, `Closed${shut.to === Infinity ? "" : ` until ${this.clockOf(String(start).length === 10 ? new Date(shut.to).toISOString().slice(0, 10) : new Date(shut.to).toISOString())}`}${change.inTheWay(String(shut.id), rule.closed.in)}. Nothing was saved.`);
     }
     if (held && this.byItself(collection, rule)) return;
-    if (rule.max !== undefined) return this.assertRoom(change.now, collection, id, data, rule);
+    if (rule.max !== undefined) return this.assertRoom(change, collection, id, data, rule);
     const params = new Params();
     const conditions = [
       "r.deleted_at IS NULL",
@@ -156,13 +158,13 @@ export class Overlaps {
   }
 
   /** Up to max at the same time, each taking amount. What counts is the busiest moment, not how many records touch this one. */
-  private assertRoom(now: Date, collection: string, id: string, data: Data, rule: NoOverlap) {
+  private assertRoom({ now, quotes }: Moving, collection: string, id: string, data: Data, rule: NoOverlap) {
     const { by = [], from, to, message, amount } = rule;
     const [start, end] = [data[from], data[to] ?? null] as [string, string | null];
     const [most] = this.mostOf(collection, rule, now, [Object.fromEntries(by.map((name) => [name, data[name] ?? null]))]);
     const mine = amount ? Number(data[amount] ?? 1) : 1;
     if (!(mine > 0)) refuse(message, `${amount} must be more than 0. Nothing was saved.`);
-    if (most === null || most === undefined) return refuse(message, `${rule.max} is empty, so nothing fits. Nothing was saved.`);
+    if (most === null || most === undefined) return refuse(message, `${quotes(`collections.${collection}.noOverlap[${this.on.blueprint.collections[collection]!.noOverlap!.indexOf(rule)}].max`) ? rule.max : "How many fit"} is empty, so nothing fits. Nothing was saved.`);
     const rows = this.taken(collection, rule, now, (add) => by.map((name) => `${column(this.on.blueprint, collection, "r", name)} IS ${add(sqlScalar(data[name]))}`), start, end, id);
     const { used, at } = busiest(rows.map((r) => ({ from: timeOf(r.start), to: timeOf(r.until), amount: Number(r.amount) })), timeOf(start), timeOf(end));
     if (used + mine <= most) return;

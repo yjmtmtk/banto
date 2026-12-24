@@ -136,8 +136,15 @@ test("another order of names is a change, and plan says who sees a new field", (
   other.actions.form!.input = { b: input.b, a: input.a };
   s.do(owner, "apply", { blueprint: other });
   assert.deepEqual(Object.keys(s.do(owner, "blueprint").blueprint.actions.form.input), ["b", "a"]);
-  const { notes } = s.do(owner, "plan", { patch: { collections: { notes: { fields: { secret: { type: "text" } } }, log: { fields: { more: { type: "text" } } } } } });
-  assert.equal((notes as string[]).filter((n) => /will see/.test(n)).join(), "Staff will see the new field notes.secret, because can.notes.read names no fields. To keep it from them, list there the fields they may see.");
+  const more = { collections: { notes: { fields: { secret: { type: "text" } } }, log: { fields: { more: { type: "text" } } } } };
+  const plan = s.do(owner, "plan", { patch: more });
+  assert.deepEqual(plan.notShown, { "notes.secret": ["staff", "boss"], "log.more": ["staff"] });
+  assert.ok(!plan.notes?.some((n: string) => /will see/.test(n)));
+  // Whoever sends all of it with true shows what is new.
+  const whole = structuredClone(s.do(owner, "blueprint").blueprint);
+  whole.collections.notes.fields.secret = { type: "text" };
+  whole.roles.boss.can.notes = "read";
+  assert.ok(s.do(owner, "plan", { blueprint: whole }).notes.some((n: string) => n.startsWith("boss will see the new field notes.secret")));
 });
 
 test("records written together stay in the order they were written", () => {

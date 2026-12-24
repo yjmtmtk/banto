@@ -20,6 +20,7 @@
   - 何が変わったか: `tx.entries`。変化と数えるか: src/change.ts の `isChange()`。
   - 呼び出し 1 回で終わらない変更が、いまどの状態か: src/changes.ts。状態を変えるのは `move()` だけ。
   - 役割が台帳や操作をどこまで使えるか: src/rights.ts の `grantOf()` と `runOf()`。
+  - 役割の `true` が何を指すか: src/rights.ts の `writtenOut()`（読むとき）と src/reach.ts の `spelledOut()`（保存するとき）。
   - 読めないはずの項目が、誰に出ていくか: src/reach.ts の `reaches()`。
   - 2 つの値が同じか: src/json.ts の `alike()`。
   - 記録の言葉の写しがどこにあるか: src/schema.ts の `COPIES`。

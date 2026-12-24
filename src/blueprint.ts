@@ -296,11 +296,13 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     });
   }
   const permission = (at: string, value: unknown, collection: Collection | null) => {
-    if (typeof value === "boolean" || value === "ask") return;
-    if (!shape(at, value, { where: "string", fields: "array", ask: "any" })) return;
+    if (typeof value === "boolean" || value === "ask" || (value === "*" && /\.(read|create|update)$/.test(at) && collection)) return;
+    if (!shape(at, value, { where: "string", fields: "any", ask: "any" })) return;
     const g = value as Grant;
     if (g.ask !== undefined && g.ask !== true && typeof g.ask !== "string") bad(`${at}.ask`, "must be true or an expression");
-    for (const f of g.fields ?? [])
+    if (g.fields === undefined || (g.fields as unknown) === "*") return;
+    if (!Array.isArray(g.fields)) return bad(`${at}.fields`, 'must be an array of field names, or "*" for all, also those that come later');
+    for (const f of g.fields)
       if (collection && !collection.fields[f] && !isSystemField(f)) bad(`${at}.fields`, `there is no field ${f}`);
   };
   for (const [name, value] of entries("roles", bp.roles, NAME)) {
@@ -314,7 +316,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     for (const [c, grants] of Object.entries(role.can ?? {})) {
       const collection = bp.collections[c];
       if (c !== "*" && !collection) bad(`${at}.can.${c}`, "there is no such collection");
-      if (typeof grants === "boolean" || grants === "read") continue;
+      if (typeof grants === "boolean" || grants === "read" || grants === "*") continue;
       if (!shape(`${at}.can.${c}`, grants, { read: "any", create: "any", update: "any", delete: "any", free: "boolean" })) continue;
       if (grants.free && c !== "*" && !collection?.noOverlap?.length) bad(`${at}.can.${c}.free`, "works on a collection with noOverlap");
       for (const [verb, p] of Object.entries(grants)) {
