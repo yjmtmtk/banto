@@ -69,6 +69,9 @@ const sameNeed = (n: Need) => canonical([n.why, n.by]);
 /** Each only once. */
 export const distinct = (asks: Need[]) => [...new Map(asks.map((n) => [sameNeed(n), n])).values()];
 
+/** How long requestIds, decided requests and sent messages are remembered. */
+export const KEEP_REQUESTS_MS = 30 * 86_400_000;
+
 export interface WriteOptions {
   reason?: string;
   requestId?: string;

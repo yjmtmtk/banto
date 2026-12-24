@@ -106,7 +106,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["the next wake", 7, () => s.workspace.nextWake()],
   ];
   // Once a minute, a read also looks whether a job is late.
-  assert.ok((await s.watch("late jobs", () => s.workspace.overdue())) <= 2);
+  assert.ok((await s.watch("late jobs", () => s.workspace.jobs.overdue())) <= 2);
   for (const [what, most, run] of limits) {
     const count = await s.watch(what, run);
     assert.ok(count <= most, `${what} took ${count} statements, more than ${most}`);
@@ -140,7 +140,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   } } });
   const tags = s.do(owner, "create", { collection: "tags", records: Array.from({ length: 40 }, (_, i) => ({ name: `t${i}` })) }).ids as string[];
   s.do(owner, "create", { collection: "posts", records: Array.from({ length: 300 }, (_, i) => ({ tags: [tags[i % 39], tags[(i + 7) % 39]], views: i })) });
-  s.workspace.overdue();
+  s.workspace.jobs.overdue();
   assert.ok(await s.watch("find by one of several values", () => s.do(ai, "find", { collection: "posts", where: `has(tags, '${tags[3]}')` })) <= 3);
   assert.ok(await s.watch("counting by one of several values", () => s.do(ai, "summarize", { collection: "posts", where: `has(tags, '${tags[3]}')` })) <= 3);
   assert.ok(await s.watch("sums over several values", () => s.do(ai, "find", { collection: "tags" })) <= 2);

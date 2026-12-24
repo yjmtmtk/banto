@@ -379,7 +379,7 @@ test("inbox: opening one takes a person, and mistakes in it are found before it 
   const { inbox, ...rest } = pay;
   const t = open(rest);
   inUse(t.workspace);
-  t.workspace.hasSecret = () => false;
+  t.workspace.post.hasSecret = () => false;
   const set = (inbox: Data) => t.do(banto, "apply", { patch: { inbox: { x: inbox } } });
   const { asked } = set(inbox.stripe);
   assert.ok(asked);

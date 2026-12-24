@@ -259,7 +259,7 @@ export async function serve(
     server.once("error", reject);
     server.listen(options.port ?? 0, host, resolve);
   });
-  local.workspace.hasSecret = (name) => !!process.env[name];
+  local.workspace.post.hasSecret = (name) => !!process.env[name];
   let working: Promise<void> | null = null;
   let stopped = false;
   const round = async () => {
@@ -272,7 +272,7 @@ export async function serve(
   // Jobs that were due while nothing ran come first, so that the first answers already count them. A very long list goes on behind.
   const until = Date.now() + 10_000;
   try {
-    if (local.workspace.overdue().length) do local.workspace.tick(); while (local.workspace.busy && Date.now() < until);
+    if (local.workspace.jobs.overdue().length) do local.workspace.tick(); while (local.workspace.busy && Date.now() < until);
   } catch (e) {
     console.error(e);
   }

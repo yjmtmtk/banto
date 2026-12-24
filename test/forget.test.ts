@@ -64,8 +64,8 @@ test("a purge leaves the words of a record nowhere", async () => {
   s.do(banto, "update", { collection: "people", id: first, data: { name: `${WORD} Two` }, requestId: "r2" });
   // A message that went out, one that did not get through, and one that waits.
   const [sent, failed] = s.db.all("SELECT id FROM outbox WHERE hook = 'news' ORDER BY id");
-  s.workspace.settleMessage(String(sent!.id), 1, null);
-  s.workspace.settleMessage(String(failed!.id), 9, `400 ${WORD} is not welcome`);
+  s.workspace.post.settle(String(sent!.id), 1, null);
+  s.workspace.post.settle(String(failed!.id), 9, `400 ${WORD} is not welcome`);
   // Approved, declined, withdrawn, and still waiting. An approved new record has another id than in the request.
   approve(s.do(banto, "careful", { id: first, words: `${WORD} approved` }).asked);
   s.do(owner, "decide", { id: s.do(banto, "careful", { id: first, words: `${WORD} declined` }).asked.id, approve: false, note: `Not ${WORD}` });
@@ -86,8 +86,8 @@ test("a purge leaves the words of a record nowhere", async () => {
   await new Promise((r) => setTimeout(r, 50));
   await go("read_csv", { file: "file_c" });
   // From another service: done, and one that cannot be dealt with.
-  s.workspace.receive("made", { n: 1, who: `${WORD} sent` }, { id: null, proof: null });
-  s.workspace.receive("late", { n: 2, who: `${WORD} sent`, person: first }, { id: null, proof: null });
+  s.workspace.post.receive("made", { n: 1, who: `${WORD} sent` }, { id: null, proof: null });
+  s.workspace.post.receive("late", { n: 2, who: `${WORD} sent`, person: first }, { id: null, proof: null });
   s.advance(2 * 3_600_000);
   s.workspace.tick();
   s.do(as("banto", "banto", "agent"), "catch_up");

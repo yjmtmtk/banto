@@ -527,13 +527,13 @@ test("limits, and messages to the outside", () => {
   const send = (message: string, who = visitor) => t.do(who, "create", { collection: "inquiries", data: { name: "客", email: "a@b.jp", message } });
   send("至急お願いします");
   send("普通");
-  const [m, ...rest] = t.workspace.dueMessages();
+  const [m, ...rest] = t.workspace.post.due();
   assert.equal(rest.length, 0);
   assert.deepEqual([m!.url, JSON.parse(m!.body)], ["$SLACK", { text: "問い合わせ: 客", tags: ["a"] }]);
-  assert.equal(t.workspace.dueMessages().length, 0, "one being sent is not taken twice");
-  t.workspace.settleMessage(m!.id, m!.attempts, "HTTP 500");
+  assert.equal(t.workspace.post.due().length, 0, "one being sent is not taken twice");
+  t.workspace.post.settle(m!.id, m!.attempts, "HTTP 500");
   t.advance(40_000);
-  assert.equal(t.workspace.dueMessages()[0]!.attempts, 2);
+  assert.equal(t.workspace.post.due()[0]!.attempts, 2);
   for (let i = 0; i < 8; i++) send("a");
   refuses("too_many", () => send("a"));
   send("別の人", { ...visitor, origin: "2.2.2.2" });
@@ -543,7 +543,7 @@ test("limits, and messages to the outside", () => {
   const writer = t.member("w", "writer", "agent");
   const id = t.do(writer, "create", { collection: "news", data: { title: "t", body: "b" } }).record.id;
   t.do(writer, "publish", { id });
-  const told = t.workspace.dueMessages().find((x) => x.url === "https://example.com/a")!;
+  const told = t.workspace.post.due().find((x) => x.url === "https://example.com/a")!;
   assert.match(told.body, /公開する https:\/\/workspace\.example\/ask\/ask_/, "the link to approve can go where people already look");
 });
 

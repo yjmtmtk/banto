@@ -65,7 +65,7 @@ test("after going back, records are as they were, and what may not come alive ag
     s.db.all("INSERT INTO sessions VALUES('c','owner',?1,?1)", start.toISOString());
     const later = s.do(owner, "prepare", { changes: [{ op: "update", collection: "guests", id: cleo, data: { name: "Chloe" } }] }).prepared;
     s.do(owner, "release", { id: later, at: new Date(start.getTime() + 600_000).toISOString() });
-    assert.equal(s.workspace.dueMessages().length, 3);
+    assert.equal(s.workspace.post.due().length, 3);
     s.advance(60_000);
     t.stay();
 
@@ -103,7 +103,7 @@ test("after going back, records are as they were, and what may not come alive ag
     assert.equal(now.workspace.people.authenticate(fresh).actor.id, "omar");
     assert.equal(now.db.all("SELECT count(*) n FROM sessions")[0]!.n, 0);
     // Nothing goes out again, and what was due since then does not happen by itself.
-    assert.equal(now.workspace.dueMessages().length, 0);
+    assert.equal(now.workspace.post.due().length, 0);
     assert.deepEqual(now.db.all("SELECT state, record FROM outbox").map((r) => ({ ...r })), [{ state: "failed", record: cleo }]);
     now.workspace.tick();
     assert.equal(now.do("find", { collection: "visits" }).records.length, 1);

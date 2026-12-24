@@ -1,6 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import {
-  ASK,
   canonical,
   DAY_FIELDS,
   type Change,
@@ -27,10 +26,10 @@ import {
   grantOf,
 } from "./blueprint.ts";
 import { PUBLIC, SYSTEM_ACTOR, sender, voiceOf, workOf } from "./actors.ts";
-import { type Entry, change, changesOf, differing, distinct, isChange, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { type Entry, change, changesOf, differing, distinct, isChange, KEEP_REQUESTS_MS, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
-import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
+import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
@@ -48,8 +47,8 @@ import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from 
 import { COPIES, createCollections, createSystem, formerly, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { DAY, lengthOf, openHours, timeOf } from "./spans.ts";
-import { nextRun, noticed, passed } from "./schedule.ts";
-import { type Mark, wayOf } from "./inbox.ts";
+import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
+import { Post, type Sender } from "./post.ts";
 import { clockChanges, duration, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
   type Action,
@@ -59,7 +58,6 @@ import {
   type Field,
   type Grant,
   isComputed,
-  type Job,
   type Role,
   type Row,
   type Step,
@@ -72,12 +70,6 @@ import { FORMAT } from "./version.ts";
 
 /** What nobody can take back once it is done, and what hands out a way in, which an AI would see in the conversation. An answer alone is not enough for these. */
 const FOR_GOOD = ["purge", "delete_file", "issue_key", "invite"];
-interface Tally {
-  tries: number;
-  done: number;
-  failed: number;
-  broken: boolean;
-}
 export type Record_ = { id: string } & Data;
 /** One write that waits in a prepared set. */
 export interface Planned {
@@ -238,23 +230,14 @@ const DAYS_MAX = 400;
 const FREE_DAYS = 400;
 /** How many rooms, people or machines one question about free time looks at. */
 const FREE_CHOICES = 100;
-const KEEP_REQUESTS_MS = 30 * 86_400_000;
-/** Records a job works on in one round. */
-const JOB_BATCH = 200;
 /** How often changes can set off further changes, one after the other. */
 const ROUNDS_MAX = 10;
-/** After about 25 days of every six hours a job gives up, before what it already did for that time is forgotten. */
-const TRIES_MAX = 100;
-/** When a notice that was refused is tried again: seven hours in all. */
-const RETRY_MS = [60_000, 600_000, 3_600_000, 6 * 3_600_000];
 const PUBLIC_LIMIT = "30/minute";
 /** How far back the first look of a connection goes. */
 const FIRST_LOOK_MS = 3 * 86_400_000;
 /** Lines and notes in one catch-up. It has to stay short, because it uses up the AI's context. */
 const NEWS_MAX = 15;
 const NOTE_MAX = 600;
-/** Messages sent at the same time. */
-const MESSAGE_BATCH = 20;
 const TIDY_MS = 10 * 60_000;
 const HOLD_MAX_MS = 8 * 3_600_000;
 /** What a write answers. Where records are shown, it is worked out once the change is complete. */
@@ -564,6 +547,38 @@ export class Workspace {
     countWrite: (actor) => on.countWrite(actor),
     sign: (text) => on.sign(text),
   }) satisfies Keeper)(this));
+  readonly post = new Post(((on: Workspace) => ({
+    get db() { return on.db; },
+    get blueprint() { return on.blueprint; },
+    get base() { return on.base; },
+    get phones() { return on.phones; },
+    time: () => on.time(),
+    runsWorkspace: (actor) => on.runsWorkspace(actor),
+    sign: (text) => on.sign(text),
+    evaluate: (...given) => on.evaluate(...given),
+    holds: (...given) => on.holds(...given),
+    handed: (...given) => on.handed(...given),
+    run: (...given) => on.run(...given),
+    rowsFor: (...given) => on.rowsFor(...given),
+    titlesOf: (...given) => on.titlesOf(...given),
+    tell: (about, text) => on.tell(about, text),
+    settled: (about) => on.settled(about),
+    retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
+    more: () => { on.busy = true; },
+  }) satisfies Sender)(this));
+  readonly jobs = new Jobs(((on: Workspace) => ({
+    get db() { return on.db; },
+    get blueprint() { return on.blueprint; },
+    get zone() { return on.zone; },
+    time: () => on.time(),
+    few: (...given) => on.few(...given),
+    action: (name) => on.action(name),
+    query: (sql, params) => on.query(sql, params),
+    handed: (...given) => on.handed(...given),
+    run: (...given) => on.run(...given),
+    tell: (about, text) => on.tell(about, text),
+    settled: (about) => on.settled(about),
+  }) satisfies Works)(this));
   readonly phones = new Phones(((on: Workspace) => ({
     get db() { return on.db; },
     get name() { return on.blueprint.name; },
@@ -573,9 +588,9 @@ export class Workspace {
     speaks: (member) => on.people.speaks(member),
     mayDecide: (person, ask) => on.mayDecide(person, ask),
     opName: (op) => on.opName(op),
-    tell: (about, text) => void on.tell(about, text),
-    settled: (about) => void on.settled(about),
-    settleMessage: (id, attempts, error) => void on.settleMessage(id, attempts, error),
+    tell: (about, text) => on.tell(about, text),
+    settled: (about) => on.settled(about),
+    settleMessage: (id, attempts, error) => on.post.settle(id, attempts, error),
   }) satisfies Home)(this));
 
   readonly shortcuts = new Shortcuts(((on: Workspace) => ({
@@ -955,7 +970,7 @@ export class Workspace {
           id, tx.now.toISOString(), JSON.stringify(who), op, JSON.stringify([...tx.subjects]), JSON.stringify(input),
           tx.reason, JSON.stringify(reasons(tx.asks)), JSON.stringify(changes), JSON.stringify(basis), named ? JSON.stringify(named) : null,
         );
-        this.enqueue({ ...tx, events: [{ event: "ask.create" }] }, { id, url: `${this.base}/ask/${id}`, title: this.opName(op), reason: tx.reason });
+        this.post.queue({ ...tx, events: [{ event: "ask.create" }] }, { id, url: `${this.base}/ask/${id}`, title: this.opName(op), reason: tx.reason });
         this.phones.ringFor({ actor, op, subject: [...tx.subjects], named }, tx.now);
         const response = {
           // A visitor can ask with the id how it stands. The condition is the business of the workspace.
@@ -2011,7 +2026,7 @@ export class Workspace {
         this.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, record);
         this.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ?", collection, record);
       }
-    this.enqueue({ ...tx, events: tx.silent ? [] : [...entries.map(({ collection, record, before, after }) => ({ event: `${collection}.${!before ? "create" : !after ? "delete" : "update"}`, collection, record })), ...tx.events] });
+    this.post.queue({ ...tx, events: tx.silent ? [] : [...entries.map(({ collection, record, before, after }) => ({ event: `${collection}.${!before ? "create" : !after ? "delete" : "update"}`, collection, record })), ...tx.events] });
   }
 
   // ---- Requests ----
@@ -2657,6 +2672,16 @@ export class Workspace {
     });
   }
 
+  /** Leaves word for the next one who works here. One matter is one note, however often it comes up. */
+  private tell(about: string, text: string) {
+    const now = this.clock().toISOString();
+    this.db.all("INSERT INTO notes(id,at,actor,role,text) VALUES(?1,?2,'system','system',?3) ON CONFLICT(id) DO UPDATE SET at = ?2, text = ?3, done_at = NULL", `note_${about}`, now, text.slice(0, NOTE_MAX));
+  }
+
+  private settled(about: string) {
+    this.db.all("UPDATE notes SET done_at = ? WHERE id = ? AND done_at IS NULL", this.clock().toISOString(), `note_${about}`);
+  }
+
   // ---- Versions of a record ----
 
   /** Every version is in the journal. Whoever may change a record reads its history, in the fields they may read. */
@@ -3212,7 +3237,7 @@ export class Workspace {
       if (this.rev && kept.rev > this.rev) this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) SELECT ?,?,'system',?,body FROM blueprints WHERE rev = ?", kept.rev + 1, at, `As it was at ${kept.to}`, this.rev);
       this.forget();
       for (const file of kept.files) this.shelf.weigh(String(file.id), at);
-      if (this.rev) this.planJobs(this.blueprint, this.clock());
+      if (this.rev) this.jobs.plan(this.blueprint, this.clock());
       const tx = this.begin(SYSTEM_ACTOR, "rewind", `The workspace went back to ${kept.to}`);
       tx.silent = true;
       tx.notes.push({ rewound: kept.to });
@@ -3290,7 +3315,7 @@ export class Workspace {
   // ---- Changing the blueprint ----
 
   private notesOn(bp: Blueprint) {
-    const unset = Object.entries(bp.inbox ?? {}).filter(([, i]) => this.hasSecret?.(i.secret.slice(1)) === false)
+    const unset = Object.entries(bp.inbox ?? {}).filter(([, i]) => this.post.hasSecret?.(i.secret.slice(1)) === false)
       .map(([name, i]) => `The inbox ${name} refuses everything until the environment variable ${i.secret.slice(1)} is set on the server. The sender's address for it is ${this.base}/inbox/${name}`);
     const told = [...new Set(Object.values(bp.actions ?? {}).flatMap((a) => a.steps.flatMap((s) => (s.tell && !isExpression(s.tell) ? [s.tell] : []))))];
     const silent = told.flatMap((to) => {
@@ -3441,7 +3466,7 @@ export class Workspace {
     this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", rev, tx.now.toISOString(), tx.actor.id, tx.reason, body);
     createCollections(this.db, next, this.names(next));
     this.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
-    this.planJobs(next, tx.now);
+    this.jobs.plan(next, tx.now);
     this.forget();
     this.shelf.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles"))) this.shelf.weighFree(tx.now.toISOString());
@@ -3574,44 +3599,6 @@ export class Workspace {
     if (url !== this.base) remember(this.db, "base", url);
   }
 
-  // ---- Messages and jobs ----
-
-  /** Messages are queued in the same transaction as the change. There is never one without the other. */
-  private enqueue(tx: Pick<Tx, "events" | "now" | "actor" | "id">, ask?: Data) {
-    const hooks = Object.entries(this.blueprint.hooks ?? {});
-    if (!hooks.length) return;
-    for (const { event, collection, record } of tx.events)
-      for (const [name, hook] of hooks) {
-        if (![hook.on].flat().includes(event)) continue;
-        const target = collection && record ? { collection, id: record } : undefined;
-        const make = (params: Params) =>
-          scope({
-            blueprint: this.blueprint, params, now: tx.now, vars: { actor: actorVar(tx.actor), ...(ask ? { ask: { ...ASK, value: ask } as Var } : {}) },
-            ...(target ? { row: { collection: target.collection, alias: "r" } } : {}),
-          });
-        if (hook.when && !this.holds(hook.when, make, target)) continue;
-        const fill = (value: unknown): unknown => {
-          if (isExpression(value)) return this.evaluate([value.slice(1)], make, target)[0];
-          if (Array.isArray(value)) return value.map(fill);
-          if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fill(v)]));
-          return value;
-        };
-        const at = tx.now.toISOString();
-        const body = hook.body === undefined
-          ? { event, at, by: tx.actor.id, ...(target ? { collection, id: record } : {}), ...(ask ? { ask } : {}) }
-          : fill(hook.body);
-        this.db.all(
-          "INSERT INTO outbox(id,at,hook,url,body,next_at,state,record) VALUES(?,?,?,?,?,?,'waiting',?)",
-          newId("msg", tx.now.getTime()), at, name, hook.url, JSON.stringify(body), at, record ?? null,
-        );
-      }
-  }
-
-  /** What the receiver of one hook checks signatures with. Knowing it says nothing about the others, or about what the workspace signs for itself. */
-  secretOf(hook: string): string {
-    return `whs_${this.sign(`hook:${hook}`)}`;
-  }
-
   /** Signs everything of this workspace: links, confirmations, uploads. Never leaves it. */
   private get hookSecret(): string {
     const known = recall(this.db, "hook_secret");
@@ -3623,279 +3610,7 @@ export class Workspace {
 
   sign = (text: string) => signed(this.hookSecret, text);
 
-  dueMessages() {
-    // The next attempt is set when a message is taken, so delivery goes on after 2 minutes even if we stop halfway.
-    const now = this.clock();
-    const due = this.db.tx(() =>
-      this.db.all(
-        `UPDATE outbox SET attempts = attempts + 1, next_at = ? WHERE id IN
-          (SELECT id FROM outbox WHERE state = 'waiting' AND next_at <= ? ORDER BY next_at LIMIT ${MESSAGE_BATCH}) RETURNING id, hook, url, body, attempts`,
-        new Date(now.getTime() + 120_000).toISOString(), now.toISOString(),
-      ),
-    );
-    // More may be due already, and a notice to a person could stand behind a long import.
-    if (due.length === MESSAGE_BATCH) this.busy = true;
-    return due.map((r) => ({ id: String(r.id), hook: String(r.hook), url: String(r.url), body: String(r.body), attempts: Number(r.attempts) }));
-  }
-
-  settleMessage(id: string, attempts: number, error: string | null) {
-    const wait = Math.min(30_000 * 4 ** (attempts - 1), 6 * 3_600_000);
-    // Once it has arrived, nobody needs its words here. It could name anyone.
-    if (error === null) this.db.all("UPDATE outbox SET state = 'sent', error = NULL, body = CASE WHEN hook = '' THEN body ELSE '' END WHERE id = ?", id);
-    else if (attempts >= 8) this.db.all("UPDATE outbox SET state = 'failed', error = ? WHERE id = ?", error, id);
-    else this.db.all("UPDATE outbox SET next_at = ?, error = ? WHERE id = ?", new Date(this.clock().getTime() + wait).toISOString(), error, id);
-  }
-
-  messages(actor: Actor) {
-    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not see the messages");
-    const { jobs = {}, inbox = {} } = this.blueprint;
-    const bare = (row: Data) => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null));
-    return {
-      messages: this.named(this.db.all("SELECT id, at, hook, record, state, attempts, next_at AS nextAt, error FROM outbox WHERE hook != '' ORDER BY id DESC LIMIT 100")),
-      notices: this.db.all("SELECT id, at, member, title, text, state FROM notices WHERE title IS NOT NULL ORDER BY at DESC LIMIT 50"),
-      phones: { turnOn: `${this.base}/notify`, on: this.db.all("SELECT member, label, at FROM devices ORDER BY at LIMIT 100") },
-      ...(Object.keys(jobs).length ? { jobs: this.db.all("SELECT name, coalesce(own_at, next_at) AS nextAt, last_at AS lastAt, error FROM jobs ORDER BY name").map(bare) } : {}),
-      ...(Object.keys(inbox).length ? {
-        inbox: Object.entries(inbox).map(([name, { secret }]) => ({ name, url: `${this.base}/inbox/${name}`, ...(this.turnedAway.has(name) ? { lastRefused: this.turnedAway.get(name) } : {}), ...(this.hasSecret?.(secret.slice(1)) === false ? { missing: `The environment variable ${secret.slice(1)} is not set, so everything is refused` } : {}) })),
-        received: this.db.all("SELECT id, name, at, state, attempts, next_at AS nextAt, error FROM inbox ORDER BY at DESC LIMIT 50").map(bare),
-      } : {}),
-    };
-  }
-
-  /** Messages with what the record they are about is called. */
-  private named(rows: Data[]): Data[] {
-    const open = new Set(rows.map((r) => r.record as string).filter(Boolean));
-    const found: { collection: string; id: string; data: Data }[] = [];
-    // The hook says only the id. One look by id into each collection, until all are found.
-    for (const collection of Object.keys(this.blueprint.collections)) {
-      if (!open.size) break;
-      for (const row of this.rowsFor(null, collection, [...open])) if (open.delete(row.id)) found.push({ collection, ...row });
-    }
-    const titles = this.titlesOf(null, found);
-    const known = new Map(found.map((r, i) => [r.id as unknown, { collection: r.collection, ...(titles[i] ? { title: titles[i] } : {}) }]));
-    return rows.map(({ record, ...row }) => ({ ...row, ...(record ? { ...known.get(record), record } : {}) }));
-  }
-
-  /** The last notice each inbox refused, so that a wrong secret can be told from silence. Only in memory: anyone can send, and nothing of theirs is stored. */
-  readonly turnedAway = new Map<string, { at: string; because: string }>();
-
-  /** Says whether an environment variable is set. Its value is for the one who sends or checks. */
-  hasSecret: ((name: string) => boolean) | null = null;
-
-  /** Tries again at once what failed for good or waits for its next try. */
-  retry(actor: Actor, id: string): Data {
-    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not see the messages");
-    const now = this.clock().toISOString();
-    if (this.db.all("UPDATE outbox SET state = 'waiting', attempts = 0, next_at = ? WHERE id = ? AND state != 'sent' RETURNING id", now, id).length) return { id, message: "It goes out again now." };
-    const told = this.db.all("SELECT member FROM notices WHERE id = ? AND title IS NOT NULL AND state != 'sent'", id)[0];
-    if (told) {
-      const state = this.db.tx(() => {
-        this.db.all("DELETE FROM outbox WHERE state != 'sent' AND body = ?", JSON.stringify({ notice: id }));
-        return this.phones.dispatch(id, String(told.member));
-      });
-      return { id, state, message: state === "nobody" ? this.phones.noPhone(String(told.member)) : "It goes out again now." };
-    }
-    const notice = this.db.all("UPDATE inbox SET state = 'waiting', attempts = 0, next_at = ? WHERE id = ? AND body IS NOT NULL RETURNING id", now, id)[0];
-    const job = notice ? undefined : this.blueprint.jobs?.[id];
-    if (job && this.db.all("SELECT 1 FROM jobs WHERE name = ? AND due IS NOT NULL", id).length) {
-      this.wait(id, job, this.clock());
-      this.wake?.();
-      return { id, message: "It runs again within seconds. messages shows how it went." };
-    }
-    if (!notice) return fail("not_found", `Nothing that failed has the id "${id}"`, "messages lists what did.");
-    return { id, ...this.take(id) };
-  }
-
-  // ---- What other services send ----
-
-  /**
-   * Takes in a notice that was proven to be genuine. It is kept before its action runs, so whatever goes wrong with the action, nothing is lost,
-   * and the sender need not send it again. The same notice twice runs once.
-   */
-  receive(name: string, sent: Data, mark: Mark): Data {
-    const inbox = this.blueprint.inbox?.[name] ?? fail("not_found", "There is nothing here");
-    const way = wayOf(inbox);
-    const list = way.each ? way.each.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], sent) : [sent];
-    if (!Array.isArray(list)) return fail("invalid", `There is no list ${way.each} in what was sent`);
-    if (list.length > PAGE_MAX) return fail("too_large", `One notice can hold up to ${PAGE_MAX}`);
-    const now = this.clock();
-    const count: Record<string, number> = {};
-    const found = mark.id ?? sha256(canonical(sent));
-    if (mark.proof) {
-      const proof = `${name}:${mark.proof}`;
-      this.db.all("INSERT OR IGNORE INTO proofs(id,notice,at) VALUES(?,?,?)", proof, found, now.toISOString());
-      // Another Banto that did send the same twice in one second sends it again, and signs the new time. Whoever only has a copy cannot.
-      if (this.db.all("SELECT notice FROM proofs WHERE id = ?", proof)[0]!.notice !== found)
-        return fail("conflict", "Exactly this was already sent under another id", "If it is new, sign and send it again.");
-    }
-    list.forEach((item: unknown, i) => {
-      const make = this.sees(item, sent, now);
-      const [fits, own] = this.evaluate([inbox.if ?? "true", way.once ?? "null"], make);
-      let state = "ignored";
-      if (fits === 1) {
-        const key = own === null || own === undefined || own === "" ? `${found}${way.each ? `:${i}` : ""}` : String(own);
-        const id = `${name}:${key.length > 100 ? sha256(key) : key}`;
-        // Set for later in case we stop halfway.
-        const fresh = this.db.all("INSERT OR IGNORE INTO inbox(id,name,at,body,state,next_at) VALUES(?,?,?,?,'waiting',?) RETURNING id", id, name, now.toISOString(), JSON.stringify(way.each ? [item, sent] : [item]), new Date(now.getTime() + RETRY_MS[0]!).toISOString());
-        state = fresh.length ? String(this.take(id).state) : "again";
-      }
-      count[state] = (count[state] ?? 0) + 1;
-    });
-    return { received: list.length, ...count };
-  }
-
-  /** What was sent, by its own names, and as sent. when it is one of several. */
-  private sees = (item: unknown, sent: unknown, now: Date) => (params: Params) => {
-    const one = sentVar(item, params);
-    return scope({ blueprint: this.blueprint, params, now, sent: one, vars: { sent: item === sent ? one : sentVar(sent, params) } });
-  };
-
-  /** Runs the action for one notice. If it is refused, it tries again by itself for some hours, because what it is about may only come later. */
-  private take(id: string): Data {
-    const row = this.db.all("SELECT * FROM inbox WHERE id = ?", id)[0]!;
-    const inbox = this.blueprint.inbox?.[String(row.name)];
-    const now = this.clock();
-    try {
-      if (!inbox) return fail("not_found", `The blueprint no longer has the inbox ${String(row.name)}`);
-      const [item, sent = item] = JSON.parse(String(row.body)) as unknown[];
-      const { id: record, input } = this.handed(inbox, this.sees(item, sent, now));
-      const result = this.run(SYSTEM_ACTOR, { action: inbox.run, ...(record ? { id: record } : {}), input }, { reason: `Inbox ${String(row.name)}`, requestId: `inbox:${id}` });
-      // What was in it is in the records now. Only the mark stays, to know a copy by.
-      this.db.all("UPDATE inbox SET state = ?, body = NULL, error = NULL, next_at = NULL WHERE id = ?", result.asked ? "asked" : "done", id);
-      this.settled(`inbox_${id}`);
-      return { state: result.asked ? "asked" : "done" };
-    } catch (e) {
-      if (!(e instanceof BantoError)) throw e;
-      const attempts = Number(row.attempts) + 1;
-      const wait = RETRY_MS[attempts - 1];
-      const state = wait ? "waiting" : "failed";
-      this.db.all("UPDATE inbox SET state = ?, error = ?, attempts = ?, next_at = ? WHERE id = ?", state, e.message, attempts, wait ? new Date(now.getTime() + wait).toISOString() : null, id);
-      if (!wait) this.tell(`inbox_${id}`, `What came to the inbox ${String(row.name)} at ${String(row.at)} could not be dealt with: ${e.message} Its id is ${id}. Once the cause is gone, retry runs it again.`);
-      return { state, error: e.message };
-    }
-  }
-
-  /** Leaves word for the next one who works here. One matter is one note, however often it comes up. */
-  private tell(about: string, text: string) {
-    const now = this.clock().toISOString();
-    this.db.all("INSERT INTO notes(id,at,actor,role,text) VALUES(?1,?2,'system','system',?3) ON CONFLICT(id) DO UPDATE SET at = ?2, text = ?3, done_at = NULL", `note_${about}`, now, text.slice(0, NOTE_MAX));
-  }
-
-  private settled(about: string) {
-    this.db.all("UPDATE notes SET done_at = ? WHERE id = ? AND done_at IS NULL", this.clock().toISOString(), `note_${about}`);
-  }
-
-  // ---- Jobs ----
-
-  /** Gives each job its next time. A job whose schedule is the same keeps the one it has. */
-  private planJobs(bp: Blueprint, now: Date) {
-    this.onTime = 0;
-    const zone = bp.timezone ?? "UTC";
-    for (const [name, job] of Object.entries(bp.jobs ?? {})) {
-      const schedule = canonical([job.every ?? null, job.at ?? null, job.days ?? null, job.every ? null : zone, ...(job.input ? ["input"] : [])]);
-      const known = this.db.all("SELECT schedule FROM jobs WHERE name = ?", name)[0];
-      if (known && (known.schedule === schedule || known.schedule === null)) this.db.all("UPDATE jobs SET schedule = ? WHERE name = ?", schedule, name);
-      else {
-        this.db.all("INSERT OR REPLACE INTO jobs(name,next_at,schedule) VALUES(?,'',?)", name, schedule);
-        this.wait(name, job, nextRun(job, now, zone));
-      }
-    }
-  }
-
-  /**
-   * Sets when a job goes on. Versions before 0.7 know only every, run and where, and going back to one is possible. A job with more than that
-   * keeps its time in own_at, so that such a version leaves it alone instead of running it over and over.
-   */
-  private wait(name: string, job: Job, until: Date) {
-    const [at, own] = [until.toISOString(), !!(job.at || job.input)];
-    this.db.all("UPDATE jobs SET next_at = ?, own_at = ? WHERE name = ?", own ? "9999" : at, own ? at : null, name);
-  }
-
-  /** One round of a job: up to 200 records. Where it stopped is kept, so the next round goes on from there. */
-  private work(name: string, job: Job, row: SqlRow, now: Date): number {
-    const zone = this.zone;
-    let due = new Date(String(row.due ?? row.own_at ?? row.next_at));
-    // tries is how often this time was tried before. The rest adds up over the rounds of one try.
-    const tally = row.tally ? (JSON.parse(String(row.tally)) as Tally) : { tries: 0, done: 0, failed: 0, broken: false };
-    const late = job.missed && !["once", "each"].includes(job.missed) ? duration(job.missed)! : Infinity;
-    if (!row.due && job.missed === "each") {
-      const { last, before } = passed(job, due, now, zone);
-      // Said when it begins to catch up. What it ran since then came after this time was due.
-      if (before && noticed(job) && !(row.last_at && String(row.last_at) > due.toISOString()))
-        this.tell(`missed_${name}`, `The job ${name} should have run ${before + 1} times from ${localTime(due, zone)} to ${localTime(last, zone)}, while Banto was not running. It runs now, once for each, so what it makes is dated later than it should be.`);
-    } else if (!row.due) {
-      const { last, before } = passed(job, due, now, zone);
-      const runs = now.getTime() - last.getTime() <= late;
-      if ((before || !runs) && noticed(job))
-        this.tell(`missed_${name}`, [
-          `The job ${name} should have run ${before ? `${before + 1} times from ${localTime(due, zone)} to` : "at"} ${localTime(last, zone)}, while Banto was not running.`,
-          runs ? `It ran once, for ${localTime(last, zone)}.` : `It did not run, because missed allows no more than ${job.missed}.`,
-          late === Infinity ? 'If each time counts, such as a monthly fee, do what is missing by hand and set missed to "each".' : `If what was left out is still needed, run ${job.run} by hand. If this comes often, choose a time when Banto runs, or a longer missed.`,
-        ].join(" "));
-      if (!runs) {
-        this.wait(name, job, nextRun(job, last, zone));
-        return 1;
-      }
-      due = last;
-    }
-    const at = due.toISOString();
-    const vars: Record<string, Var> = { job: { kind: "value", value: { due: at }, fields: { due: { type: "datetime" } } } };
-    const on = this.action(job.run).on;
-    const make = (params: Params) => scope({ blueprint: this.blueprint, params, now, vars, ...(on ? { row: { collection: on, alias: "r" } } : {}) });
-    let found: SqlRow[] = [{ id: null }];
-    if (on) {
-      const params = new Params();
-      const where = condition(job.where!, { ...make(params), few: this.few });
-      // The + keeps SQLite from walking along the ids where an index on the condition finds the few it needs.
-      found = this.query(`SELECT r.id, r.updated_at FROM ${table(on)} r WHERE r.deleted_at IS NULL AND +r.id > ${params.add(row.after ?? "")} AND (${where}) ORDER BY +r.id LIMIT ${JOB_BATCH}`, params);
-    }
-    // A person who has not answered yet, or said no to a record that is still the same, is not asked again.
-    const held = this.db.all(
-      `SELECT json_extract(input,'$.id') id, json_extract(input,'$.input') input, state, decided_at FROM asks WHERE state = 'waiting' AND op = ?1 AND json_extract(actor,'$.kind') = 'system'
-        UNION ALL SELECT json_extract(input,'$.id'), json_extract(input,'$.input'), state, decided_at FROM asks WHERE decided_at > ?2 AND state = 'declined' AND op = ?1 AND json_extract(actor,'$.kind') = 'system'`,
-      `run.${job.run}`, new Date(now.getTime() - KEEP_REQUESTS_MS).toISOString());
-    const errors: string[] = (row.after && row.error ? [String(row.error)] : []);
-    for (const { id, updated_at } of found) {
-      try {
-        const { input } = this.handed(job, make, id === null ? undefined : { collection: on!, id: String(id) });
-        const same = held.length && held.some((h) => h.id === id && canonical(JSON.parse(String(h.input ?? "{}"))) === canonical(input) && (h.state === "waiting" || (id !== null && String(h.decided_at) > String(updated_at))));
-        if (same) continue;
-        const requestId = `job:${name}:${at}:${String(id ?? "")}`;
-        // Done in an earlier try.
-        if (!this.db.all("SELECT 1 FROM requests WHERE actor = ? AND id = ?", SYSTEM_ACTOR.id, requestId).length)
-          this.run(SYSTEM_ACTOR, { action: job.run, ...(id === null ? {} : { id }), input }, { reason: `Job ${name}`, requestId });
-        tally.done++;
-      } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
-        tally.failed++;
-        // A rule that says no to one record is everyday life. Anything else is not about the record.
-        tally.broken ||= e.code !== "refused";
-        if (errors.length < 5) errors.push(`${String(id ?? job.run)}: ${e.message}`);
-      }
-    }
-    const error = errors.join(" / ") || null;
-    if (on && found.length === JOB_BATCH) {
-      this.db.all("UPDATE jobs SET due = ?, after = ?, error = ?, tally = ? WHERE name = ?", at, found.at(-1)!.id!, error, JSON.stringify(tally), name);
-      this.wait(name, job, now);
-      return JOB_BATCH;
-    }
-    // When nothing worked or something is broken, this time is not given up. What did work is not done again.
-    if (noticed(job) && error && (tally.broken || !tally.done)) {
-      const wait = RETRY_MS[tally.tries] ?? (job.missed === "each" && tally.broken && tally.tries < TRIES_MAX ? RETRY_MS.at(-1) : undefined);
-      if (wait && now.getTime() + wait - due.getTime() <= late) {
-        this.db.all("UPDATE jobs SET due = ?, after = NULL, error = ?, tally = ? WHERE name = ?", at, error, JSON.stringify({ tries: tally.tries + 1, done: 0, failed: 0, broken: false }), name);
-        this.tell(`job_${name}`, `The job ${name} for ${localTime(due, zone)} did not work and is tried again at ${localTime(new Date(now.getTime() + wait), zone)}. Once the cause is gone, retry with the id ${name} runs it at once. ${error}`);
-        this.wait(name, job, new Date(now.getTime() + wait));
-        return found.length + 1;
-      }
-    }
-    const next = nextRun(job, due, zone);
-    this.db.all("UPDATE jobs SET last_at = ?, due = NULL, after = NULL, tally = NULL, error = ? WHERE name = ?", now.toISOString(), error, name);
-    this.wait(name, job, next);
-    if (error) this.tell(`job_${name}`, `The job ${name} for ${localTime(due, zone)} ran, but ${tally.failed} of ${tally.done + tally.failed} did not go through${noticed(job) && !tally.done ? ", and it is not tried again" : ""}: ${error}`);
-    else if (row.error || row.last_at === null) this.settled(`job_${name}`);
-    return found.length + 1;
-  }
+  // ---- What is due ----
 
   /**
    * What is due first, of planned releases, jobs and the inbox, and how to do it. After a computer was off, a price planned for midnight
@@ -3907,17 +3622,9 @@ export class Workspace {
     const offer = (when: number, run: () => number) => { if (!first || when < first.at) first = { at: when, run }; };
     const release = this.db.all("SELECT * FROM prepared WHERE done_at IS NULL AND release_at <= ? ORDER BY release_at, at, id LIMIT 1", at)[0];
     if (release) offer(Date.parse(String(release.release_at)), () => (this.releaseDue(release, now), 1));
-    const rows = new Map(this.db.all("SELECT * FROM jobs WHERE coalesce(own_at, next_at) <= ?", at).map((r) => [String(r.name), r]));
-    for (const [name, job] of rows.size ? Object.entries(this.blueprint.jobs ?? {}) : []) {
-      const row = rows.get(name);
-      if (!row) continue;
-      const due = new Date(String(row.own_at ?? row.next_at));
-      // One that stopped halfway goes on first. One run for several times stands at the last of them.
-      const when = row.after ? new Date(String(row.due)) : row.due || job.missed === "each" ? due : passed(job, due, now, this.zone).last;
-      offer(when.getTime(), () => this.work(name, job, row, now));
-    }
-    const inbox = this.db.all("SELECT id, next_at FROM inbox WHERE next_at <= ? ORDER BY next_at LIMIT 1", at)[0];
-    if (inbox) offer(Date.parse(String(inbox.next_at)), () => (this.take(String(inbox.id)), 1));
+    for (const { when, run } of this.jobs.due(now)) offer(when, run);
+    const again = this.post.again(at);
+    if (again) offer(again.when, again.run);
     return (first as { run: () => number } | null)?.run ?? null;
   }
 
@@ -3961,18 +3668,6 @@ export class Workspace {
   private tidied = 0;
   /** true while more is due than one round takes: an index, jobs, messages, an import. Call work again soon. */
   busy = false;
-
-  private onTime = 0;
-
-  /** Jobs whose time has passed and that have not run yet, as in the first moments after a stop. Sums may still change until they have. */
-  overdue(): string[] {
-    const now = this.clock().getTime();
-    if (!this.blueprint.jobs || now < this.onTime) return [];
-    const late = this.db.all("SELECT name FROM jobs WHERE coalesce(own_at, next_at) <= ? ORDER BY name", new Date(now - 60_000).toISOString()).map((r) => String(r.name));
-    // Reads ask this every time, so that all is well is remembered for a minute.
-    if (!late.length) this.onTime = now + 60_000;
-    return late;
-  }
 
   /** When a tick or a delivery is next needed. On Cloudflare the workspace wakes itself then. */
   nextWake(): number | null {
@@ -4595,7 +4290,7 @@ export class Workspace {
         records += rows.length;
       }
       rereadSearch(this.db);
-      this.planJobs(this.blueprint, this.clock());
+      this.jobs.plan(this.blueprint, this.clock());
       return { loaded: records };
     });
     this.upgrade();

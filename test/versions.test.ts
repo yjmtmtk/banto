@@ -297,7 +297,7 @@ test("several purged or invited with one approval, and no message keeps the word
   s.do(owner, "create", { collection: "pets", data: { name: "Tama" } });
   assert.match(JSON.stringify(s.db.all("SELECT * FROM outbox")), /Yamada.*Pochi.*Tama/);
   // One that has arrived keeps no words.
-  s.workspace.settleMessage(String(s.db.all("SELECT id FROM outbox WHERE body LIKE '%Yamada%'")[0]!.id), 1, null);
+  s.workspace.post.settle(String(s.db.all("SELECT id FROM outbox WHERE body LIKE '%Yamada%'")[0]!.id), 1, null);
   assert.equal(JSON.stringify(s.db.all("SELECT * FROM outbox")).includes("Yamada"), false);
   s.advance(5);
   s.do(owner, "delete", { collection: "pets", id: pet });

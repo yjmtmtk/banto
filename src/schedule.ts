@@ -84,3 +84,6 @@ export function passed(job: Job, due: Date, now: Date, zone: string): { last: Da
 
 /** Whether people would notice that one run is missing. Nobody misses one of every ten minutes. */
 export const noticed = (job: Job) => !job.every || duration(job.every)! >= DAY;
+
+/** When a job or a notice that was refused is tried again: seven hours in all. */
+export const RETRY_MS = [60_000, 600_000, 3_600_000, 6 * 3_600_000];

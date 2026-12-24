@@ -342,15 +342,15 @@ export const STANDARD: Op[] = [
     (workspace, actor) => workspace.people.list(actor)),
 
   op("messages", "See jobs and messages", "Returns when each job runs next and what went wrong with it, the messages waiting to be sent or that failed, and what other services sent in.", "read", {}, [], keeper,
-    (workspace, actor) => workspace.messages(actor)),
+    (workspace, actor) => workspace.post.list(actor)),
 
   op("retry", "Try again", "Tries at once what failed: a message to another service, or a notice from one.", "write", { id: text("id from messages, or the name of a job that did not work") }, ["id"], keeper,
-    (workspace, actor, input, options) => (options.preview ? { preview: true } : workspace.retry(actor, String(input.id))), { args: ["id"] }),
+    (workspace, actor, input, options) => (options.preview ? { preview: true } : workspace.post.retry(actor, String(input.id))), { args: ["id"] }),
 
   op("hook_secret", "Secret of a hook", "Returns the secret with which the receiver of a hook checks Banto-Signature.", "read", { hook: text("Name of the hook") }, ["hook"], owner,
     (workspace, _, input) => {
       if (!Object.hasOwn(workspace.blueprint.hooks ?? {}, String(input.hook))) fail("not_found", `There is no hook "${String(input.hook)}"`);
-      return { hook: input.hook, secret: workspace.secretOf(String(input.hook)) };
+      return { hook: input.hook, secret: workspace.post.secretOf(String(input.hook)) };
     }, { mcp: false, args: ["hook"] }),
 
   op("purge", "Purge", "Removes a deleted record for good, its content in the journal included. Cannot be undone. For erasing personal data.", "danger",
@@ -557,7 +557,7 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, sent: unknow
   }
   const { reason, requestId, preview, ...rest } = input as Data;
   if (found.effect === "read") {
-    const late = FIGURES.has(name) && actor.kind !== "public" ? workspace.overdue() : [];
+    const late = FIGURES.has(name) && actor.kind !== "public" ? workspace.jobs.overdue() : [];
     const result = found.run(workspace, actor, input as Data, {});
     return late.length ? { ...(result as Data), overdue: `Scheduled work that was due has not run yet${keeper(workspace, actor) ? ` (${late.join(", ")})` : ""}, so this may still change. Ask again in a moment.` } : result;
   }

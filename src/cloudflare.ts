@@ -115,7 +115,7 @@ export class BantoShop extends DurableObject<Env> {
       await this.beside().forget();
     }
     workspace.shelf.useStores(this.places);
-    workspace.hasSecret = (name) => !!(env as unknown as Record<string, unknown>)[name];
+    workspace.post.hasSecret = (name) => !!(env as unknown as Record<string, unknown>)[name];
     workspace.wake = () => void this.ctx.waitUntil(this.wake(workspace));
     // The settings may just have been corrected, so do not wait to try them again.
     if (workspace.shelf.unproven) workspace.shelf.rest(null);

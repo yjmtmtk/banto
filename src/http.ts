@@ -249,14 +249,14 @@ async function receive(request: Request, name: string, { workspace, secrets = {}
   const way = wayOf(inbox);
   const mark = genuine(way, secret, request.headers, body, workspace.time());
   if (!mark) {
-    workspace.turnedAway.set(name, { at: workspace.time().toISOString(), because: request.headers.has(way.header) ? "The signature was not right, or too old" : `The header ${way.header} was not there` });
+    workspace.post.turnedAway.set(name, { at: workspace.time().toISOString(), because: request.headers.has(way.header) ? "The signature was not right, or too old" : `The header ${way.header} was not there` });
     return json({ error: { code: "unauthorized", message: "The signature is not right, or too old" } }, 401);
   }
   const sent = contentOf(request.headers.get("Content-Type") ?? "", body);
   if (deeper(sent, DEEP)) return fail("invalid", `What was sent is nested more than ${DEEP} levels deep`);
   // Slack asks once whether the address is ours.
   if (inbox.verify === "slack" && sent.type === "url_verification") return json({ challenge: sent.challenge });
-  return json(workspace.receive(name, sent, mark));
+  return json(workspace.post.receive(name, sent, mark));
 }
 
 /** Why a message was not sent, in words of our own. */
@@ -268,7 +268,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
   workspace.tick();
   const twins = new Map<string, number>();
   await Promise.all(
-    workspace.dueMessages().map(async (message) => {
+    workspace.post.due().map(async (message) => {
       let error: string | null = null;
       let gone = false;
       const notice = message.url.startsWith("push:");
@@ -289,7 +289,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
         const at = Math.floor(Date.now() / 1000) - before;
         const response = await send(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Banto-Message": message.id, "Banto-Signature": `t=${at},v1=${await sign(workspace.secretOf(message.hook), `${at}.${message.body}`)}` },
+          headers: { "Content-Type": "application/json", "Banto-Message": message.id, "Banto-Signature": `t=${at},v1=${await sign(workspace.post.secretOf(message.hook), `${at}.${message.body}`)}` },
           body: message.body,
           redirect: "manual",
           signal: AbortSignal.timeout(10_000),
@@ -301,7 +301,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
         error = e instanceof Unsent ? e.message : e instanceof Error && e.name === "TimeoutError" ? "No answer within 10 seconds" : "Could not connect";
       }
       if (notice) workspace.phones.settleNotice(message, error, gone);
-      else workspace.settleMessage(message.id, message.attempts, error);
+      else workspace.post.settle(message.id, message.attempts, error);
     }),
   );
   await runImports(workspace);
