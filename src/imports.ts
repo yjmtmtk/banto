@@ -288,30 +288,29 @@ export function runImports(workspace: Workspace, budget = 10_000): Promise<void>
 /** The work going on, which has to end before the database closes. */
 export const underWay = (workspace: Workspace) => running.get(workspace);
 
-/** Waits for one import or undo that just began, as long as the caller has patience. Anything else goes straight through. */
+/** Waits for an import or an undo that just began, as long as the caller has patience. Anything else goes straight through. */
 export async function finished(workspace: Workspace, actor: Actor, result: unknown, seconds: number): Promise<unknown> {
-  const id = (result as Data | null)?.import;
-  if (typeof id !== "string" || (result as Data).preview) return result;
+  const { change: id, state } = (result ?? {}) as Data;
+  if (typeof id !== "string" || state !== "running") return result;
   const until = Date.now() + seconds * 1000;
   for (;;) {
     const status = workspace.imports.status(actor, id);
-    if (!status.unfinished || Date.now() >= until) {
-      const { unfinished, ...rest } = status;
-      return unfinished ? { ...rest, message: "Still running. It goes on by itself. Call import_status with this id to hear how it ends." } : rest;
-    }
+    if (status.state !== "running") return status;
+    if (Date.now() >= until) return { ...status, message: STILL };
     await Promise.race([runImports(workspace, until - Date.now()), new Promise((next) => setTimeout(next, 500))]);
     await breathe();
   }
 }
+export const STILL = "Still running. It goes on by itself. Call changes with change: its id and wait: 45 to hear how it ends.";
 
 async function step(workspace: Workspace, job: Importing, until: number) {
-  if (job.state === "returning") {
+  if (job.phase === "returning") {
     while (workspace.imports.goBack(job.id) && Date.now() < until) await breathe();
     return;
   }
   const mine = runners.get(workspace) ?? new Map<string, Runner>();
   runners.set(workspace, mine);
-  const phase = `${job.state}${job.approver ? "+" : ""}`;
+  const phase = `${job.phase}${job.approver ? "+" : ""}`;
   const runner = mine.get(job.id)?.state === phase ? mine.get(job.id)! : fresh(phase);
   mine.set(job.id, runner);
   const actor = workspace.imports.actorOf(job);
@@ -330,7 +329,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
       ...(input.columns ? {} : { locked: suggest(workspace, actor, job.collection, opened.headings, true) }),
     });
   }
-  const write = job.state === "running";
+  const write = job.phase === "writing";
   const how: Reading = { zone: workspace.blueprint.timezone ?? "UTC", ...(input.dates ? { dates: input.dates as "mdy" } : {}), ...(input.decimal ? { decimal: input.decimal as "," } : {}) };
   const start = write ? job.done : runner.position;
   // Lines before it are only read again for their keys, when another process did them.

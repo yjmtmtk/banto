@@ -1,5 +1,6 @@
 import { SYSTEM_ACTOR, sender } from "./actors.ts";
 import type { Tx, WriteOptions } from "./change.ts";
+import type { Changes } from "./changes.ts";
 import type { Drafts } from "./drafts.ts";
 import { fail } from "./errors.ts";
 import { table } from "./expr.ts";
@@ -9,7 +10,7 @@ import { alike } from "./json.ts";
 import { type Kept, putBack } from "./rewind.ts";
 import { COPIES } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
-import { type Db, remember, type SqlRow } from "./sql.ts";
+import { type Db, remember } from "./sql.ts";
 import type { Actor, Blueprint, Collection, Data, Row } from "./types.ts";
 
 /** How many records one purge erases. A person looks through them before approving. */
@@ -21,6 +22,7 @@ export interface Ground {
   readonly blueprint: Blueprint;
   readonly rev: number;
   readonly shelf: Shelf;
+  readonly changes: Changes;
   readonly drafts: Drafts;
   readonly jobs: Jobs;
   readonly locks: Locks;
@@ -148,21 +150,16 @@ export class Eraser {
     if (again) this.home.db.all("DELETE FROM links WHERE collection = ? AND record = ?", collection, id);
     this.home.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
     // What a person approved ran again, with ids of its own. Such a request is known by the transaction it became, or the file it brought in.
-    const made = JSON.stringify(this.home.db.all("SELECT DISTINCT tx FROM journal WHERE collection = ? AND record = ?", collection, id).map((r) => r.tx));
-    const asked: SqlRow[] = [];
-    // The request that is running this purge stays, because its result is written to it.
-    const drop = "DELETE FROM asks WHERE (state != 'waiting' OR op != 'purge') AND";
+    const made = this.home.db.all("SELECT DISTINCT tx FROM journal WHERE collection = ? AND record = ?", collection, id).map((r) => String(r.tx));
+    let asked: string[] = [];
     // One for each table that schema.ts says holds words of records. A test looks into all tables for what is left.
     const clear: Record<(typeof COPIES)[number], () => void> = {
       journal: () => this.home.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id),
-      asks: () => {
-        asked.push(...this.home.db.all(`${drop} (instr(basis, ?1) > 0 OR instr(input, ?1) > 0) RETURNING at`, id));
-        asked.push(...this.home.db.all(`${drop} EXISTS (SELECT 1 FROM json_each(?) j WHERE instr(result, j.value) > 0) RETURNING at`, made));
-        asked.push(...this.home.db.all("DELETE FROM asks WHERE id IN (SELECT ask FROM imports WHERE tx IN (SELECT value FROM json_each(?))) RETURNING at", made));
-      },
-      imports: () => {
-        for (const { file } of this.home.db.all(`UPDATE imports SET problems = '[]', input = json_remove(input, '$.data', '$.unsure') WHERE tx IN (SELECT value FROM json_each(?))
-          RETURNING (SELECT f.id FROM files f WHERE f.id = json_extract(input,'$.file') AND f.gone = 0) AS file`, made)) if (file) sources.add(String(file));
+      changes: () => {
+        const found = this.home.changes.without(id, made);
+        asked = found.asked;
+        for (const file of found.files) if (this.home.db.all("SELECT 1 FROM files WHERE id = ? AND gone = 0", file).length) sources.add(file);
+        this.home.drafts.lessened(found.sets, tx.now.toISOString());
       },
       opened: () => this.home.locks.without(collection, id),
       requests: () => this.home.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id),
@@ -171,11 +168,10 @@ export class Eraser {
         // What was sent by versions before 0.8.3 still has its words.
         this.home.db.all("UPDATE outbox SET body = '' WHERE state = 'sent' AND hook != '' AND body != ''");
         // A message may hold its words without its id. Then it is known by the record or the moment it was about. One still waiting is not sent any more.
-        this.home.db.all("DELETE FROM outbox WHERE record = ?1 OR instr(body, ?1) > 0 OR (hook != '' AND state != 'sent' AND at IN (SELECT at FROM journal WHERE collection = ?2 AND record = ?1 UNION ALL SELECT value FROM json_each(?3)))", id, collection, JSON.stringify(asked.map((r) => r.at)));
+        this.home.db.all("DELETE FROM outbox WHERE record = ?1 OR instr(body, ?1) > 0 OR (hook != '' AND state != 'sent' AND at IN (SELECT at FROM journal WHERE collection = ?2 AND record = ?1 UNION ALL SELECT value FROM json_each(?3)))", id, collection, JSON.stringify(asked));
       },
       notices: () => this.home.db.all("UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE title IS NOT NULL AND instr(records, ?) > 0", id),
       inbox: () => this.home.db.all("DELETE FROM inbox WHERE body IS NOT NULL AND instr(body, ?) > 0", id),
-      prepared: () => this.home.drafts.without(id, tx.now.toISOString()),
       files: () => {
         for (const { file } of files)
           // What something else uses, now or in an earlier version, stays with the usual time.

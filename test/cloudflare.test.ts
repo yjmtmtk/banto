@@ -30,13 +30,13 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     assert.equal((await post("find", { collection: "sessions", where: "left == 0" }, keys.banto)).body.records.length, 1);
     const booking = (await post("find", { collection: "bookings", sort: "name" }, keys.banto)).body.records[0].id;
     await post("delete", { collection: "bookings", id: booking }, keys.banto);
-    const asked = (await post("purge", { collection: "bookings", id: booking }, keys.banto)).body.asked.id;
+    const asked = (await post("purge", { collection: "bookings", id: booking }, keys.banto)).body.change;
     const at = async (path: string, body: unknown) => (await (await mf.dispatchFetch(url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()) as any;
     const phone = device(url);
     const invite = keys.join.split("#")[1];
     await at("/join", { key: invite, passkey: phone.create((await at("/join", { key: invite })).challenge) });
     const done = { body: await at(`/ask/${asked}`, { answer: "approve", passkey: phone.get((await at(`/ask/${asked}`, {})).challenges.approve) }) };
-    assert.equal(done.body.state, "approved");
+    assert.equal(done.body.state, "done");
     assert.match(keys.join, /^http:\/\/workspace\.example\/join#bnt_/);
     const renamed = await post("apply", { rename: { "bookings.note": "memo" }, patch: { actions: { book: { steps: [{ create: "bookings", as: "booking", set: { session: "=input.session", name: "=input.name", seats: "=input.seats" } }] } }, roles: { staff: { can: { bookings: { update: { fields: ["name"] } } } } } } }, keys.owner);
     assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
@@ -67,12 +67,12 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     // Trying prepared changes nests one transaction in another, which workerd must take back alone.
     const art = hit.records[0].id;
     assert.match((await post("get", { collection: "articles", id: art, html: true }, keys.banto)).body.record.body, /^<p>/);
-    const { prepared } = (await post("prepare", { changes: [{ op: "update", collection: "articles", id: art, data: { title: "later" } }] }, keys.banto)).body as any;
+    const { change: prepared } = (await post("prepare", { steps: [{ op: "update", collection: "articles", id: art, data: { title: "later" } }] }, keys.banto)).body as any;
     assert.equal((await post("get", { collection: "articles", id: art }, keys.banto)).body.record.title, "a");
-    assert.equal((await post("prepared", { id: prepared }, keys.banto)).body.changes[0].before.title, "a");
-    const link = (await post("preview_link", { id: prepared }, keys.banto)).body;
+    assert.equal((await post("changes", { change: prepared }, keys.banto)).body.steps[0].before.title, "a");
+    const link = (await post("preview_link", { change: prepared }, keys.banto)).body;
     assert.match(await (await mf.dispatchFetch(link.url)).text(), /later/);
-    await post("release", { id: prepared }, keys.banto);
+    await post("release", { change: prepared }, keys.banto);
     assert.equal((await post("get", { collection: "articles", id: art }, keys.banto)).body.record.title, "later");
     // A page made elsewhere, drawn by the plugin, with an index for a filter and its order.
     const made = await post("apply", { patch: { plugins: { site: {} }, collections: { goods: { index: [["kind", "-price"]], fields: { kind: { type: "text" }, price: { type: "number" }, sizes: { type: "list", fields: { size: { type: "text" } } } } } }, roles: { public: { can: { goods: "read" } } } } }, keys.owner);
@@ -211,10 +211,10 @@ test("what runs by itself runs on workerd too", async () => {
     const leaf = await make("tree", { n: 7.25, up: left });
     const seen = async () => { const r = (await post("get", { collection: "tree", id: root }, keys.banto)).record; return [r.below, r.under, r.most]; };
     assert.deepEqual(await seen(), [30.5, 7.25, 20.5]);
-    const { tx } = await post("update", { collection: "tree", id: right, data: { up: null } }, keys.owner);
+    const { change: tx } = await post("update", { collection: "tree", id: right, data: { up: null } }, keys.owner);
     assert.deepEqual(await seen(), [10, 7.25, 10]);
     assert.equal(await make("tree", { n: 95, up: root }), undefined, "too much");
-    await post("undo", { tx }, keys.owner);
+    await post("undo", { change: tx }, keys.owner);
     await post("delete", { collection: "tree", id: leaf }, keys.owner);
     assert.deepEqual(await seen(), [30.5, 0, 20.5]);
     const { told } = await post("ring", {}, keys.banto);
@@ -238,7 +238,7 @@ test("what runs by itself runs on workerd too", async () => {
     await post("save_member", { id: "zoe", role: "clerk" }, keys.owner);
     const { key: zoe } = await post("issue_key", { member: "zoe" }, keys.owner);
     pushed.length = 0;
-    assert.ok((await post("create", { collection: "news", data: { text: "q" } }, zoe)).asked);
+    assert.ok((await post("create", { collection: "news", data: { text: "q" } }, zoe)).state === "waiting");
     for (let i = 0; i < 200 && !pushed.length; i++) await new Promise((next) => setTimeout(next, 100));
     assert.equal(pushed.length, 1);
     assert.equal((await post("messages", {}, keys.banto)).notices[0].title, "Please decide: Create records");
@@ -268,7 +268,7 @@ test("a CSV file goes in and out on workerd, in Shift_JIS too", async () => {
       return ((await (await mf.dispatchFetch(`${url}/api/files?name=a.csv`, { method: "POST", headers: { "Content-Type": "text/csv", Authorization: `Bearer ${keys.banto}` }, body })).json()) as any).file.id;
     };
     const end = async (status: any) => {
-      while (status.message?.startsWith("Still running")) status = await post("import_status", { id: status.import }, keys.banto);
+      while (status.message?.startsWith("Still running")) status = await post("changes", { change: status.change }, keys.banto);
       return status;
     };
     const lines = Array.from({ length: rows }, (_, i) => `${String(i).padStart(6, "0")},髙橋 ${i},令和8年12月${1 + (i % 28)}日`);
@@ -285,7 +285,7 @@ test("a CSV file goes in and out on workerd, in Shift_JIS too", async () => {
     const text = iconv.decode(Buffer.from(await out.arrayBuffer()), "cp932").trimEnd().split("\r\n");
     assert.equal(text.length, rows + 1);
     assert.equal(text[1], "000000,髙橋 0,2026-12-01");
-    assert.equal((await end(await post("undo", { tx: done.tx }, keys.owner))).records, rows);
+    assert.equal((await end(await post("undo", { change: done.change }, keys.owner))).returned, rows);
     if (process.env.CSV_ROWS) console.log(`all ${Date.now() - begun} ms`);
   } finally {
     await mf.dispose();

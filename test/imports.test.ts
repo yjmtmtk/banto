@@ -67,7 +67,7 @@ test("an AI looks, tries, imports, and takes all of it back at once", async () =
   assert.deepEqual(look.notMatched, ["メモ"]);
 
   const trial = await s.go(banto, "import_csv", { file, collection: "customers", preview: true });
-  assert.deepEqual([trial.preview, trial.created, trial.tx], [true, 2, undefined]);
+  assert.deepEqual([trial.preview, trial.created, trial.state], [true, 2, "done"]);
   assert.equal(s.count("customers"), 0);
 
   const done = await s.go(banto, "import_csv", { file, collection: "customers", reason: "移行" });
@@ -75,16 +75,15 @@ test("an AI looks, tries, imports, and takes all of it back at once", async () =
   const [a, b] = s.do(owner, "find", { collection: "customers", sort: "code" }).records;
   assert.deepEqual([a.name, a.phone, a.since, a.state], ["佐藤, 花子", "0901234567", "2026-12-23", "off"]);
   assert.deepEqual([b.name, b.phone, b.state], ["髙橋", null, "on"]);
-  const journal = s.do(owner, "journal", { tx: done.tx }).entries;
-  assert.equal(journal.length, 2);
-  assert.ok(journal.every((e: Data) => e.op === "import_csv" && e.reason === "移行"));
+  const journal = s.do(owner, "changes", { change: done.change });
+  assert.deepEqual([journal.records.length, journal.op, journal.reason], [2, "import_csv", "移行"]);
 
-  const back = await s.go(banto, "undo", { tx: done.tx });
-  assert.deepEqual([back.state, back.records], ["done", 2]);
+  const back = await s.go(banto, "undo", { change: done.change });
+  assert.deepEqual([back.state, back.returned], ["done", 2]);
   assert.equal(s.count("customers"), 0);
-  await assert.rejects(s.go(banto, "undo", { tx: done.tx }), /undone already/);
+  await assert.rejects(s.go(banto, "undo", { change: done.change }), /undone already/);
   // The undo can be undone, like any other.
-  assert.equal((await s.go(banto, "undo", { tx: back.tx })).records, 2);
+  assert.equal((await s.go(banto, "undo", { change: back.change })).returned, 2);
   assert.equal(s.count("customers"), 2);
 });
 
@@ -111,7 +110,7 @@ test("what does not fit is listed by line, and nothing is saved unless the rest 
   const text = '売上一覧\n日付,顧客,金額\nR8.12.1,001,"1,200円"\n12/3,009,abc\n"2026/12/4",002,△500\n2026/12/5,001,1000000\n,,\n2026/12/6,001,1,200\n';
   const input = { file: s.file(text), collection: "sales", header: 2 };
   const bad = await s.go(banto, "import_csv", input);
-  assert.equal(bad.state, "misfits");
+  assert.equal(bad.state, "failed");
   assert.deepEqual(bad.problems.map((p: Data) => [p.line, p.column, p.problem]), [
     [4, "日付", "has no year"],
     [4, "金額", "is not a number"],
@@ -152,24 +151,24 @@ test("the same key or unique value twice is found however far apart", async () =
 test("an import goes on where it was after a stop, and is taken back when it cannot end", async () => {
   const s = setup();
   const file = s.file(`code,name\n${Array.from({ length: 1000 }, (_, i) => `${i},客${i}`).join("\n")}\n`);
-  const begin = () => (s.workspace.imports.start(banto, { file, collection: "customers", key: "code" }, {}) as { import: string }).import;
+  const begin = () => (s.workspace.imports.start(banto, { file, collection: "customers", key: "code" }, {}) as { change: string }).change;
   const id = begin();
   const states: string[] = [];
-  for (let i = 0; i < 40 && s.workspace.imports.status(owner, id).unfinished; i++) {
+  for (let i = 0; i < 40 && s.workspace.imports.status(owner, id).state === "running"; i++) {
     // No time at all: one batch, then stop. Another process takes over while it is written.
-    const running = s.workspace.imports.status(owner, id).state === "running";
+    const running = s.workspace.imports.status(owner, id).doing === "writing";
     const next = running ? s.attach(new Workspace(s.db, () => s.clock.now, s.workspace.plugins)) : s.workspace;
     await runImports(next, 0);
-    states.push(`${String(s.workspace.imports.status(owner, id).state)} ${s.count("customers")}`);
+    states.push(`${String(s.workspace.imports.status(owner, id).doing ?? "done")} ${s.count("customers")}`);
   }
-  assert.ok(states.includes("running 400") && states.at(-1) === "done 1000", states.join());
-  await s.go(banto, "undo", { tx: s.workspace.imports.status(owner, id).tx });
+  assert.ok(states.includes("writing 400") && states.at(-1) === "done 1000", states.join());
+  await s.go(banto, "undo", { change: s.workspace.imports.status(owner, id).change });
 
   const broken = begin();
   while (s.count("customers") < 400) await runImports(s.workspace, 0);
   s.do(owner, "create", { collection: "customers", data: { code: "999", name: "先に入った人" } });
   s.do(owner, "apply", { patch: { collections: { customers: { rules: [{ check: "code != '777'", message: "777 は使えません" }] } } } });
-  while (s.workspace.imports.status(owner, broken).unfinished) await runImports(s.workspace, 0);
+  while (s.workspace.imports.status(owner, broken).state === "running") await runImports(s.workspace, 0);
   const end = s.workspace.imports.status(owner, broken);
   assert.equal(end.state, "failed");
   assert.match(String(end.because), /Line 779 .*777 は使えません/);
@@ -178,13 +177,13 @@ test("an import goes on where it was after a stop, and is taken back when it can
 
 test("undo leaves what others changed or used since, when told to", async () => {
   const s = setup();
-  const { tx } = await s.go(banto, "import_csv", { file: s.file(`code,name\n${Array.from({ length: 300 }, (_, i) => `${i},客${i}`).join("\n")}`), collection: "customers" });
+  const { change: tx } = await s.go(banto, "import_csv", { file: s.file(`code,name\n${Array.from({ length: 300 }, (_, i) => `${i},客${i}`).join("\n")}`), collection: "customers" });
   const [a, b] = s.do(owner, "find", { collection: "customers", where: "code in ['5', '250']", sort: "code" }).records;
   s.do(owner, "update", { collection: "customers", id: a.id, data: { phone: "1" } });
-  await assert.rejects(s.go(banto, "undo", { tx }), /1 of 300 records have changed since/);
+  await assert.rejects(s.go(banto, "undo", { change: tx }), /1 of 300 records have changed since/);
   s.do(owner, "create", { collection: "sales", data: { customer: b.id, amount: 1 } });
-  const back = await s.go(banto, "undo", { tx, leaveChanged: true });
-  assert.deepEqual([back.records, back.left], [298, 2]);
+  const back = await s.go(banto, "undo", { change: tx, leaveChanged: true });
+  assert.deepEqual([back.returned, back.left], [298, 2]);
   assert.deepEqual(back.problems.map((p: Data) => p.problem).sort(), ["Cannot delete: 1 in sales refer to it", "It has changed since in what this wrote"]);
   assert.equal(s.count("customers"), 2);
 });
@@ -203,9 +202,9 @@ test("roles hold for every row, and for whose file it is", async () => {
     assert.equal(state, "failed");
     assert.match(because, /may not write|only by an action|is computed|no field/);
   }
-  const { import: id } = await s.go(clerk, "import_csv", { ...input, file: s.file("顧客番号,氏名\n1,x\n", clerk) });
-  await assert.rejects(s.go(reader, "import_status", { id }), /cannot use/);
-  await assert.rejects(s.go(s.member("d", "clerk"), "import_status", { id }), /no import/);
+  const { change: id } = await s.go(clerk, "import_csv", { ...input, file: s.file("顧客番号,氏名\n1,x\n", clerk) });
+  await assert.rejects(s.go(reader, "changes", { change: id }), /no change/);
+  await assert.rejects(s.go(s.member("d", "clerk"), "changes", { change: id }), /no change/);
 });
 
 test("when one row needs a person, one request covers the whole file", async () => {
@@ -215,43 +214,43 @@ test("when one row needs a person, one request covers the whole file", async () 
   const held = await s.go(banto, "import_csv", { file, collection: "customers", reason: "名簿" });
   assert.equal(held.state, "waiting");
   assert.equal(s.count("customers"), 0);
-  const shown = view(s.workspace.slip(held.asked.id, owner), voice("ja"));
+  const shown = view(s.workspace.requests.slip(held.change, owner), voice("ja"));
   assert.equal(shown.title, "CSV ファイルを取り込む");
   assert.deepEqual(shown.sections[0]!.rows.map((r) => [r.label, r.after]), [["ファイル", "a.csv"], ["入れる先", "顧客"], ["新しく作る記録", "2"]]);
-  s.do(owner, "decide", { id: held.asked.id, approve: true });
-  const done = await s.go(banto, "import_status", { id: held.import });
+  s.do(owner, "decide", { change: held.change, approve: true });
+  const done = await s.go(banto, "changes", { change: held.change, wait: 20 });
   assert.deepEqual([done.state, done.created], ["done", 2]);
-  assert.equal(s.do(owner, "journal", { tx: done.tx }).entries[0].approvedBy, "owner");
+  assert.equal(s.do(owner, "changes", { change: done.change }).approvedBy, "owner");
   // An AI does not take back on its own what a person approved.
-  const undo = await s.go(banto, "undo", { tx: done.tx });
-  assert.ok(undo.asked.id);
-  s.do(owner, "decide", { id: undo.asked.id, approve: true });
+  const undo = await s.go(banto, "undo", { change: done.change });
+  assert.ok(undo.change);
+  s.do(owner, "decide", { change: undo.change, approve: true });
   await runImports(s.workspace);
   assert.equal(s.count("customers"), 0);
 
   const again = await s.go(banto, "import_csv", { file, collection: "customers" });
-  s.do(owner, "decide", { id: again.asked.id, approve: false });
-  assert.equal((await s.go(banto, "import_status", { id: again.import })).state, "declined");
+  s.do(owner, "decide", { change: again.change, approve: false });
+  assert.equal((await s.go(banto, "changes", { change: again.change })).state, "declined");
   const changed = await s.go(banto, "import_csv", { file, collection: "customers", key: "code" });
   s.do(owner, "create", { collection: "customers", data: { code: "1", name: "x" } });
-  s.do(owner, "decide", { id: changed.asked.id, approve: true });
-  assert.match((await s.go(banto, "import_status", { id: changed.import })).because, /differ from what was approved/);
+  s.do(owner, "decide", { change: changed.change, approve: true });
+  assert.match((await s.go(banto, "changes", { change: changed.change, wait: 20 })).because, /differ from what was approved/);
 
   // The numbers of rows stay the same here, but not what is in them.
   const other = await s.go(banto, "import_csv", { file: s.file("code,name\n8,社長\n"), collection: "customers" });
   s.do(owner, "apply", { patch: { collections: { customers: { fields: { phone: { default: "090" } } } } } });
-  s.do(owner, "decide", { id: other.asked.id, approve: true });
-  assert.match((await s.go(banto, "import_status", { id: other.import })).because, /differ from what was approved/);
+  s.do(owner, "decide", { change: other.change, approve: true });
+  assert.match((await s.go(banto, "changes", { change: other.change, wait: 20 })).because, /differ from what was approved/);
   // Neither what is filled in by the time nor the day itself is a way to change it.
   const timed = await s.go(banto, "import_csv", { file: s.file("code,name\n7,社長\n"), collection: "customers" });
   s.do(owner, "apply", { patch: { collections: { customers: { fields: { phone: { default: "=if(now() > '2000-01-01', '1', '2')" } } } } } });
-  s.do(owner, "decide", { id: timed.asked.id, approve: true });
-  assert.match((await s.go(banto, "import_status", { id: timed.import })).because, /differ from what was approved/);
+  s.do(owner, "decide", { change: timed.change, approve: true });
+  assert.match((await s.go(banto, "changes", { change: timed.change, wait: 20 })).because, /differ from what was approved/);
   s.do(owner, "apply", { patch: { collections: { customers: { fields: { since: { default: "=today()" } } } } } });
   const day = await s.go(banto, "import_csv", { file: s.file("code,name\n9,社長\n"), collection: "customers" });
   s.advance(86_400_000);
-  s.do(owner, "decide", { id: day.asked.id, approve: true });
-  assert.equal((await s.go(banto, "import_status", { id: day.import })).state, "done", "the day it is filled in on may differ");
+  s.do(owner, "decide", { change: day.change, approve: true });
+  assert.equal((await s.go(banto, "changes", { change: day.change, wait: 20 })).state, "done", "the day it is filled in on may differ");
 });
 
 test("every 500 rows count as one write, sending a call again does not import twice, and others hear one line", async () => {
@@ -264,7 +263,7 @@ test("every 500 rows count as one write, sending a call again does not import tw
   const first = await s.go(banto, "import_csv", input);
   assert.equal(first.created, 1000);
   s.advance(3_600_000);
-  assert.equal((await s.go(banto, "import_csv", input)).import, first.import);
+  assert.equal((await s.go(banto, "import_csv", input)).change, first.change);
   assert.equal(s.count("customers"), 1000);
   const news = s.workspace.team.catchUp({ ...banto, connection: "other", work: "other" }) as { changes: Data[] };
   assert.deepEqual(news.changes.filter((c) => c.op === "import_csv").map((c) => c.count), [1000]);
@@ -318,15 +317,15 @@ test("what comes in from a file finds its links, and taking it back takes along 
   assert.ok(look.notMatched.includes("月"));
   const columns = { 顧客: "customer.code", 金額: "amount", 日付: "on" };
   await assert.rejects(s.go(banto, "import_csv", { file, collection: "sales", columns: { ...columns, 月: "month" } }).then((r) => { if (r.state === "failed") throw new Error(JSON.stringify(r)); }), /by itself/);
-  const { import: id } = await s.go(banto, "import_csv", { file, collection: "sales", columns });
+  const { change: id } = await s.go(banto, "import_csv", { file, collection: "sales", columns });
   await runImports(s.workspace);
   assert.deepEqual([s.count("sales"), s.count("months")], [1200, 6]);
   const months = s.do(owner, "find", { collection: "months" }).records as Data[];
   assert.equal(months.reduce((n, m) => n + Number(m.total), 0), (1199 * 1200) / 2);
   // One more by hand. Its month stays when the rest goes.
   s.do(owner, "create", { collection: "sales", data: { customer: months[0]!.customer, amount: 7, on: `${months[0]!.month}-20` } });
-  const tx = s.db.all("SELECT tx FROM imports WHERE id = ?", id)[0]!.tx;
-  await s.go(owner, "undo", { tx });
+  const tx = s.db.all("SELECT tx FROM changes WHERE id = ?", id)[0]!.tx;
+  await s.go(owner, "undo", { change: tx });
   await runImports(s.workspace);
   assert.deepEqual([s.count("sales"), s.count("months")], [1, 1]);
 });
@@ -354,9 +353,9 @@ test("older records come with their locked states, when a person agrees", async 
   assert.equal((await s.go(banto, "import_csv", { ...input, file: s.file(text), preview: true })).needsApproval, undefined);
   s.do(owner, "create", { collection: "orders", data: { no: "0" } });
   const asked = await s.go(banto, "import_csv", { ...input, file: s.file(text) });
-  assert.ok(asked.asked, JSON.stringify(asked));
-  assert.match(asked.asked.why.join(), /fills state/);
-  assert.deepEqual(s.do(owner, "asks").asks[0].changes[0].imported.locked, ["state"]);
+  assert.ok(asked.state === "waiting", JSON.stringify(asked));
+  assert.match(asked.why.join(), /fills state/);
+  assert.deepEqual(s.do(owner, "changes", { state: "waiting" }).changes[0].records[0].imported.locked, ["state"]);
   const done = await s.go(owner, "import_csv", { ...input, file: s.file(text) });
   assert.equal(done.state, "done", JSON.stringify(done));
   assert.deepEqual(s.do(owner, "find", { collection: "orders", sort: "no" }).records.map((r: any) => r.state), ["new", "paid", "new"]);
@@ -412,18 +411,19 @@ test("the preview of taking back an import says what the undo then does", async 
     }, roles: {},
   });
   const imported = async (rows: number, m = (i: number) => i) =>
-    (await s.go(banto, "import_csv", { file: s.file(["n,m", ...Array.from({ length: rows }, (_, i) => `${i},${m(i)}`)].join("\n")), collection: "a", key: "n" })).tx as string;
+    (await s.go(banto, "import_csv", { file: s.file(["n,m", ...Array.from({ length: rows }, (_, i) => `${i},${m(i)}`)].join("\n")), collection: "a", key: "n" })).change as string;
   const at = (i: number) => s.do(owner, "find", { collection: "a", where: `n == ${i}` }).records[0].id as string;
   const compare = async (tx: string, returned: number, left: number, gone = returned) => {
-    const trial = (await s.go(banto, "undo", { tx, preview: true, leaveChanged: true })).changes[0].imported;
+    const trial = (await s.go(banto, "undo", { change: tx, preview: true, leaveChanged: true })).changes[0].imported;
     assert.deepEqual([trial.returned, trial.left ?? 0], [returned, left]);
     const before = s.count("a");
-    const { asked } = await s.go(banto, "undo", { tx, leaveChanged: true });
-    if (asked) assert.deepEqual((s.workspace.slip(asked.id, owner).changes as Data[])[0]!.imported, trial, "a person is told the same");
-    const id = asked ? s.do(owner, "decide", { id: asked.id, approve: true }).import : s.db.all("SELECT id FROM imports ORDER BY id DESC LIMIT 1")[0]!.id as string;
-    while (s.workspace.imports.status(owner, id).unfinished) await runImports(s.workspace, 0);
+    const asked = await s.go(banto, "undo", { change: tx, leaveChanged: true });
+    if (asked.state === "waiting") assert.deepEqual((s.workspace.requests.slip(asked.change, owner).changes as Data[])[0]!.imported, trial, "a person is told the same");
+    const id = asked.change;
+    if (asked.state === "waiting") s.do(owner, "decide", { change: id, approve: true });
+    while (s.workspace.imports.status(owner, id).state === "running") await runImports(s.workspace, 0);
     const end = s.workspace.imports.status(owner, id);
-    assert.deepEqual([end.records, end.left ?? 0, end.problems], [returned, left, trial.problems]);
+    assert.deepEqual([end.returned, end.left ?? 0, end.problems], [returned, left, trial.problems]);
     assert.equal(before - s.count("a"), gone);
   };
   await compare(await imported(250), 250, 0);
@@ -443,19 +443,19 @@ test("the preview of taking back an import says what the undo then does", async 
 test("taking back an import asks what taking back each of its records would ask", async () => {
   const n = { n: { type: "number" }, closed: { type: "boolean", default: true } };
   const s = setup({ collections: { a: { fields: n, ask: { delete: "before.closed and before.n > 1" } } }, roles: {} });
-  const imported = async (...numbers: number[]) => (await s.go(banto, "import_csv", { file: s.file(["n", ...numbers].join("\n")), collection: "a" })).tx as string;
-  assert.equal((await s.go(banto, "undo", { tx: await imported(0, 1) })).asked, undefined, "the condition meets none of them");
+  const imported = async (...numbers: number[]) => (await s.go(banto, "import_csv", { file: s.file(["n", ...numbers].join("\n")), collection: "a" })).change as string;
+  assert.equal((await s.go(banto, "undo", { change: await imported(0, 1) })).state, "done", "the condition meets none of them");
   assert.equal(s.count("a"), 0);
   const tx = await imported(1, 2, 3);
-  assert.equal((await s.go(banto, "undo", { tx, preview: true })).needsApproval.length, 1);
-  const { asked } = await s.go(banto, "undo", { tx });
+  assert.equal((await s.go(banto, "undo", { change: tx, preview: true })).needsApproval.length, 1);
+  const asked = await s.go(banto, "undo", { change: tx });
   await runImports(s.workspace, 0);
   assert.equal(s.count("a"), 3, "nothing happens before the answer");
-  s.do(owner, "decide", { id: asked.id, approve: true });
+  s.do(owner, "decide", { change: asked.change, approve: true });
   while (s.count("a")) await runImports(s.workspace, 0);
   // Of a very long one not every record is tried first. It asks where a confirmation could apply.
   const long = await imported(...Array.from({ length: 5001 }, () => 0));
-  assert.ok((await s.go(banto, "undo", { tx: long })).asked);
-  assert.equal((await s.go(owner, "undo", { tx: long })).asked, undefined);
+  assert.ok((await s.go(banto, "undo", { change: long })).state === "waiting");
+  assert.equal((await s.go(owner, "undo", { change: long })).state, "done");
   assert.equal(s.count("a"), 0);
 });

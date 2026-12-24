@@ -87,20 +87,21 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["find with what it refers to", 3, () => s.do(ai, "find", { collection: "bookings", expand: ["session"] })],
     ["get", 2, () => s.do(ai, "get", { collection: "bookings", id })],
     ["book", 12, () => s.do(visitor, "book", { session: sessions[1], name: "山田", seats: 2 })],
-    ["update", 12, () => (tx = s.do(ai, "update", { collection: "bookings", id, data: { note: "窓側" } }).tx)],
-    ["undo", 15, () => s.do(ai, "undo", { tx })],
-    ["journal", 3, () => s.do(ai, "journal")],
-    ["journal of a collection", 3, () => s.do(ai, "journal", { collection: "sessions" })],
-    ["journal of a record", 3, () => s.do(ai, "journal", { collection: "bookings", id })],
+    ["update", 12, () => (tx = s.do(ai, "update", { collection: "bookings", id, data: { note: "窓側" } }).change)],
+    ["undo", 15, () => s.do(ai, "undo", { change: tx })],
+    ["changes", 8, () => s.do(ai, "changes")],
+    ["journal", 6, () => s.do(ai, "changes", { state: "done" })],
+    ["journal of a collection", 3, () => s.do(ai, "changes", { state: "done", collection: "sessions" })],
+    ["journal of a record", 3, () => s.do(ai, "changes", { state: "done", collection: "bookings", id })],
     ["history", 4, () => s.do(ai, "history", { collection: "bookings", id })],
     ["comparing versions", 4, () => s.do(ai, "history", { collection: "bookings", id, version: 1, compare: 0 })],
     ["restore", 14, () => s.do(ai, "restore", { collection: "bookings", id, version: 2 })],
-    ["prepare", 30, () => (set = s.do(ai, "prepare", { changes: [{ op: "update", collection: "bookings", id, data: { note: "通路側" } }] }).prepared)],
-    ["prepared", 16, () => s.do(ai, "prepared", { id: set })],
-    ["preview_link", 25, () => s.do(ai, "preview_link", { id: set })],
-    ["release", 25, () => s.do(ai, "release", { id: set })],
+    ["prepare", 30, () => (set = s.do(ai, "prepare", { steps: [{ op: "update", collection: "bookings", id, data: { note: "通路側" } }] }).change)],
+    ["prepared", 16, () => s.do(ai, "changes", { change: set })],
+    ["preview_link", 25, () => s.do(ai, "preview_link", { change: set })],
+    ["release", 25, () => s.do(ai, "release", { change: set })],
     ["catch_up after 300 changes", 11, () => s.do(ai, "catch_up")],
-    ["asks", 5, () => s.do(owner, "asks")],
+    ["asks", 5, () => s.do(owner, "changes", { state: "waiting" })],
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
     ["purge", 21, () => s.do(owner, "purge", { collection: "bookings", id })],
@@ -173,9 +174,9 @@ test("search: an index narrows down, and the outcome is the same as without it",
   const { id } = s.do(owner, "find", { collection: "news", search: "お知らせ 11" }).records[0];
   s.do(owner, "update", { collection: "news", id, data: { body: "陶芸教室" } });
   assert.deepEqual(titles("news", "陶芸"), ["お知らせ 11"]);
-  const { tx } = s.do(owner, "delete", { collection: "news", id });
+  const { change: tx } = s.do(owner, "delete", { collection: "news", id });
   assert.deepEqual(titles("news", "陶芸"), []);
-  s.do(owner, "undo", { tx });
+  s.do(owner, "undo", { change: tx });
   assert.deepEqual(titles("news", "陶芸"), ["お知らせ 11"]);
   // Turned on later, it reads in what is there little by little. Until then search works without it.
   s.do(owner, "apply", { patch: { collections: { plain: { search: true, fields: { more: { type: "text" } } } } } });
@@ -215,7 +216,7 @@ test("a CSV file goes in with a few questions for a batch, not for a row", async
   // One for each different customer in a batch.
   assert.ok(same <= 140, `${same} statements when nothing changes`);
   await s.watch("import_csv that updates", run("import_csv", file("f3", rows(400, 1))));
-  await s.watch("undo of an import", run("undo", { tx: last.tx }));
+  await s.watch("undo of an import", run("undo", { change: last.change }));
   await s.watch("catch_up after it", () => s.workspace.team.catchUp({ ...banto, connection: "z", work: "z" }));
   await s.watch("export", async () => {
     const { path } = s.do(banto, "export_csv", { collection: "sales" });

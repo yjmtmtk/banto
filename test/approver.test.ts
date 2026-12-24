@@ -36,45 +36,45 @@ test("a request goes to the one person it names, and nobody else but the owner",
   const person = (account: string, of: string) => run(owner, "create", { collection: "staff", data: { account, team: of } }).record.id as string;
   const staff: Record<string, string> = { ann: person("ann", a), ben: person("ben", b), sato: person("sato", a), kei: person("kei", none) };
   const claim = (by: string, n = 5) => run(owner, "file", { n, by: staff[by] }).made.it.id as string;
-  const waiting = (who: typeof ann) => run(who, "asks").asks.filter((x: Data) => x.youCanDecide).map((x: Data) => x.id);
+  const waiting = (who: typeof ann) => run(who, "changes", { state: "waiting" }).changes.filter((x: Data) => x.youCanDecide).map((x: Data) => x.id);
 
   // The head of the one who asks, not the other head, although their role may approve anything.
-  const one = run(ann, "settle", { id: claim("ann") }).asked;
+  const one = run(ann, "settle", { id: claim("ann") });
   assert.equal(one.approver, "sato");
   assert.deepEqual([ann, ben, sato, ito, kei, owner].map((who) => waiting(who).includes(one.id)), [false, false, true, false, false, true]);
-  refuses("not_found", () => run(ito, "decide", { id: one.id, approve: true }));
-  refuses("forbidden", () => run(ann, "decide", { id: one.id, approve: true }));
-  assert.equal(run(sato, "decide", { id: one.id, approve: true }).state, "approved");
+  refuses("not_found", () => run(ito, "decide", { change: one.change, approve: true }));
+  refuses("forbidden", () => run(ann, "decide", { change: one.change, approve: true }));
+  assert.equal(run(sato, "decide", { change: one.change, approve: true }).state, "done");
 
   // Nobody approves their own, neither at once nor later, nor through their AI. Then only the owner is left. So where nobody is named, or they left.
   for (const [who, id] of [[sato, claim("sato")], [{ ...sato, kind: "agent" as const }, claim("sato", 6)], [ben, claim("kei")]] as const) {
-    const { asked } = run(who, "settle", { id });
+    const asked = run(who, "settle", { id });
     assert.equal(asked.approver, "owner");
-    for (const other of [sato, ito, kei]) assert.throws(() => run(other, "decide", { id: asked.id, approve: true }), /You cannot decide|There is no request/);
-    assert.equal(run(owner, "decide", { id: asked.id, approve: true }).state, "approved");
+    for (const other of [sato, ito, kei]) assert.throws(() => run(other, "decide", { change: asked.change, approve: true }), /You cannot decide|There is no request/);
+    assert.equal(run(owner, "decide", { change: asked.change, approve: true }).state, "done");
   }
   run(owner, "save_member", { id: "ito", disabled: true });
-  assert.equal(run(ben, "settle", { id: claim("ben") }).asked.approver, "owner");
+  assert.equal(run(ben, "settle", { id: claim("ben") }).approver, "owner");
 
   // A role, with no right to approve of its own. A collection, whichever way the record goes.
-  const two = run(ann, "close", { id: claim("ann", 7) }).asked;
-  assert.equal(run(kei, "decide", { id: two.id, approve: false }).state, "declined");
+  const two = run(ann, "close", { id: claim("ann", 7) });
+  assert.equal(run(kei, "decide", { change: two.change, approve: false }).state, "declined");
   const mine = claim("ann", 8);
-  const three = run(ann, "delete", { collection: "claims", id: mine }).asked;
+  const three = run(ann, "delete", { collection: "claims", id: mine });
   assert.equal(three.approver, "sato");
-  assert.equal(run(sato, "decide", { id: three.id, approve: true }).state, "approved");
+  assert.equal(run(sato, "decide", { change: three.change, approve: true }).state, "done");
   // Several with different heads are for the owner alone.
-  assert.equal(run(ann, "delete", { collection: "claims", ids: [claim("ann", 9), claim("kei", 9)] }).asked.approver, "owner");
+  assert.equal(run(ann, "delete", { collection: "claims", ids: [claim("ann", 9), claim("kei", 9)] }).approver, "owner");
 
   // Another reason in the same request keeps its own way: here the role says who.
-  const big = run(ann, "settle", { id: claim("ann", 900) }).asked;
+  const big = run(ann, "settle", { id: claim("ann", 900) });
   assert.equal(big.why.length, 2);
-  assert.equal(run(sato, "decide", { id: big.id, approve: true }).state, "approved");
+  assert.equal(run(sato, "decide", { change: big.change, approve: true }).state, "done");
   run(owner, "apply", { patch: { roles: { head: { approve: null } } } });
-  const more = run(ann, "settle", { id: claim("ann", 901) }).asked;
-  refuses("not_found", () => run(sato, "decide", { id: more.id, approve: true }));
+  const more = run(ann, "settle", { id: claim("ann", 901) });
+  refuses("not_found", () => run(sato, "decide", { change: more.change, approve: true }));
   // The owner needs nobody.
-  assert.equal(run(owner, "settle", { id: claim("ann", 10) }).asked, undefined);
+  assert.equal(run(owner, "settle", { id: claim("ann", 10) }).state, undefined);
 });
 
 test("who may approve does not change without a person, and choosing one's own approver is pointed out", () => {
@@ -93,20 +93,20 @@ test("who may approve does not change without a person, and choosing one's own a
 });
 
 test("taking back what one person approved goes to the same person", () => {
-  const { do: run, member, workspace } = company();
+  const { do: run, member } = company();
   const [ann, sato, ito] = [member("ann", "staff"), member("sato", "head"), member("ito", "head")];
   const team = run(owner, "create", { collection: "teams", data: { head: "sato" } }).record.id;
   const by = run(owner, "create", { collection: "staff", data: { account: "ann", team } }).record.id;
   const paid = () => {
-    const ask = run(ann, "settle", { id: run(owner, "file", { n: 5, by }).made.it.id }).asked;
-    run(sato, "decide", { id: ask.id, approve: true });
-    return workspace.db.all("SELECT json_extract(result, '$.tx') AS tx FROM asks WHERE id = ?", ask.id)[0]!.tx as string;
+    const ask = run(ann, "settle", { id: run(owner, "file", { n: 5, by }).made.it.id });
+    run(sato, "decide", { change: ask.change, approve: true });
+    return ask.change as string;
   };
-  const back = run(banto, "undo", { tx: paid() }).asked;
+  const back = run(banto, "undo", { change: paid() });
   assert.equal(back.approver, "sato");
-  refuses("not_found", () => run(ito, "decide", { id: back.id, approve: true }));
-  assert.equal(run(sato, "decide", { id: back.id, approve: true }).state, "approved");
-  assert.equal(run(owner, "undo", { tx: paid() }).asked, undefined);
+  refuses("not_found", () => run(ito, "decide", { change: back.change, approve: true }));
+  assert.equal(run(sato, "decide", { change: back.change, approve: true }).state, "done");
+  assert.equal(run(owner, "undo", { change: paid() }).state, undefined);
 });
 
 test("a name is a role where there is one, and what an expression gives is a member", () => {
@@ -118,14 +118,14 @@ test("a name is a role where there is one, and what an expression gives is a mem
     return run(owner, "file", { n: 5, by: run(owner, "create", { collection: "staff", data: { account, team } }).record.id }).made.it.id;
   };
   const one = claim("ann", "books");
-  const close = run(ann, "close", { id: one }).asked;
+  const close = run(ann, "close", { id: one });
   assert.equal(close.approver, "books");
-  refuses("not_found", () => run(books, "decide", { id: close.id, approve: true }));
-  assert.equal(run(kei, "decide", { id: close.id, approve: true }).state, "approved");
-  const settle = run(ann, "settle", { id: one }).asked;
+  refuses("not_found", () => run(books, "decide", { change: close.change, approve: true }));
+  assert.equal(run(kei, "decide", { change: close.change, approve: true }).state, "done");
+  const settle = run(ann, "settle", { id: one });
   assert.equal(settle.approver, "books");
-  refuses("not_found", () => run(kei, "decide", { id: settle.id, approve: true }));
-  assert.equal(run(books, "decide", { id: settle.id, approve: true }).state, "approved");
+  refuses("not_found", () => run(kei, "decide", { change: settle.change, approve: true }));
+  assert.equal(run(books, "decide", { change: settle.change, approve: true }).state, "done");
   // The same for whom a notice goes to.
   run(owner, "apply", { patch: { actions: { ring: { input: { who: { type: "member" } }, steps: [{ tell: "=input.who", title: "one" }, { tell: "books", title: "all" }] } } } });
   run(owner, "ring", { who: "books" });
@@ -169,18 +169,18 @@ test("the AI of whoever decides knows what waits for its person", () => {
   const team = run(owner, "create", { collection: "teams", data: { head: "sato" } }).record.id;
   const by = run(owner, "create", { collection: "staff", data: { account: "ann", team } }).record.id;
   const ai = (who: typeof ann, connection = who.id) => ({ ...who, kind: "agent" as const, connection });
-  const { asked } = run(ai(ann), "settle", { id: run(owner, "file", { n: 5, by }).made.it.id });
-  const [seen] = run(ai(sato), "asks").asks;
-  assert.deepEqual([seen.id, seen.youCanDecide, seen.yourPersonCanDecide, seen.url], [asked.id, false, true, `https://w.example/ask/${asked.id}`]);
-  assert.deepEqual((workspace.team.catchUp(ai(sato)).waiting as Data[]).map((w: Data) => [w.id, w.by, w.url]), [[asked.id, "ann", seen.url]]);
-  assert.deepEqual(run(ai(ito), "asks").asks, [], "not the other head");
-  assert.equal(workspace.slip(asked.id, sato).session, undefined, "it is the conversation of somebody else");
-  assert.equal(workspace.slip(asked.id, null).session, undefined, "nor before anyone showed who they are");
+  const asked = run(ai(ann), "settle", { id: run(owner, "file", { n: 5, by }).made.it.id });
+  const [seen] = run(ai(sato), "changes", { state: "waiting" }).changes;
+  assert.deepEqual([seen.change, seen.youCanDecide, seen.yourPersonCanDecide, seen.url], [asked.change, false, true, `https://w.example/ask/${asked.change}`]);
+  assert.deepEqual((workspace.team.catchUp(ai(sato)).waiting as Data[]).map((w: Data) => [w.change, w.by, w.url]), [[asked.change, "ann", seen.url]]);
+  assert.deepEqual(run(ai(ito), "changes", { state: "waiting" }).changes, [], "not the other head");
+  assert.equal(workspace.requests.slip(asked.change, sato).session, undefined, "it is the conversation of somebody else");
+  assert.equal(workspace.requests.slip(asked.change, null).session, undefined, "nor before anyone showed who they are");
   assert.equal(workspace.team.catchUp(ai(ito)).waiting, undefined);
   assert.equal(workspace.team.catchUp(ai(ann)).waiting, undefined, "nor the one who asked");
   assert.equal((workspace.team.catchUp({ ...ai(owner), role: "banto" }).waiting as Data[]).length, 1);
-  refuses("forbidden", () => run(ai(sato), "decide", { id: asked.id, approve: true }));
-  run(sato, "decide", { id: asked.id, approve: true });
+  refuses("forbidden", () => run(ai(sato), "decide", { change: asked.change, approve: true }));
+  run(sato, "decide", { change: asked.change, approve: true });
   assert.equal(workspace.team.catchUp(ai(sato)).waiting, undefined);
 });
 
@@ -192,10 +192,10 @@ test("whoever asks hears who decides, and that their AI has nothing to wait for"
   const team = run(owner, "create", { collection: "teams", data: { head: "sato" } }).record.id;
   const by = run(owner, "create", { collection: "staff", data: { account: "ann", team } }).record.id;
   const file = () => run(owner, "file", { n: 5, by }).made.it.id;
-  const { asked } = run({ ...ann, kind: "agent" }, "settle", { id: file() });
+  const asked = run({ ...ann, kind: "agent" }, "settle", { id: file() });
   assert.deepEqual([asked.approver, asked.approverName, asked.yourPersonCanDecide], ["sato", "Ms. Sato", false]);
-  assert.equal(run(ann, "settle", { id: file() }).asked.yourPersonCanDecide, undefined);
-  refuses("invalid", () => run(ann, "asks", { state: "bogus" }), /bogus/);
+  assert.equal(run(ann, "settle", { id: file() }).yourPersonCanDecide, undefined);
+  refuses("invalid", () => run(ann, "changes", { state: "bogus" }), /bogus/);
 });
 
 test("a change does not choose who decides about it", () => {
@@ -211,7 +211,7 @@ test("a change does not choose who decides about it", () => {
   const [ann, ben] = [t.member("ann", "staff"), t.member("ben", "staff")];
   const van = t.do(owner, "create", { collection: "vans", data: { driver: "ben" } }).record.id;
   for (const [op, input] of [["take_over", { id: van }], ["update", { collection: "vans", id: van, data: { driver: "ann" } }], ["scrap", { id: van }], ["delete", { collection: "vans", id: van }]] as const)
-    assert.equal(t.do(ann, op, input).asked.approver, "ben", op);
-  assert.equal(t.do(ben, "decide", { id: t.do(ann, "take_over", { id: van }).asked.id, approve: true }).state, "approved");
+    assert.equal(t.do(ann, op, input).approver, "ben", op);
+  assert.equal(t.do(ben, "decide", { change: t.do(ann, "take_over", { id: van }).change, approve: true }).state, "done");
   assert.equal(t.do(owner, "get", { collection: "vans", id: van }).record.driver, "ann");
 });

@@ -4,7 +4,7 @@ import type { WriteOptions } from "./change.ts";
 import { describe } from "./describe.ts";
 import { BantoError, fail } from "./errors.ts";
 import { jsonSchema } from "./fields.ts";
-import { finished, readCsv } from "./imports.ts";
+import { finished, readCsv, runImports, STILL } from "./imports.ts";
 import { openapi } from "./openapi.ts";
 import { active } from "./plugin.ts";
 import type { Actor, Data } from "./types.ts";
@@ -55,7 +55,7 @@ const WRITE: Record<string, Schema> = {
   preview: flag("true returns what would change without changing it"),
 };
 /** What may also be asked with GET, because it changes nothing and shows no secret. */
-export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "asks", "journal", "blueprint", "members", "messages", "file_link", "files", "history", "prepared", "shortcuts"]);
+export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "changes", "blueprint", "members", "messages", "file_link", "files", "history", "shortcuts"]);
 const collection = text("Name of the collection");
 const id = text("id of the record");
 const itsId = text("id of the record. Leave it out where describe says single, since there is only one");
@@ -65,7 +65,7 @@ const WHERE = "A condition, such as state == 'open' and total >= 1000";
 const keeper = (workspace: Workspace, actor: Actor) => ["owner", "banto"].includes(actor.role);
 const checkers = (workspace: Workspace) => active(workspace.plugins, workspace.blueprint).filter(({ plugin }) => plugin.inspect);
 /** What the owner and banto can also do as another member would, to check a role: look, and try what writes. */
-const AS_OTHERS = new Set(["describe", "find", "get", "summarize", "free_time", "history", "journal", "create", "update", "delete", "restore"]);
+const AS_OTHERS = new Set(["describe", "find", "get", "summarize", "free_time", "history", "changes", "create", "update", "delete", "restore"]);
 const LOOK_AS = { as: text("For the owner and banto, to check a role: answers as this member would see it, or as a visitor with public") };
 const TRY_AS = { as: text("For the owner and banto, to check a role: only tries it, as this member, or as a visitor with public. Never saves") };
 
@@ -88,7 +88,7 @@ function op(
 }
 
 /** Undoing an import takes a while. Any other undo is done at once. */
-const finishedIfImport = (workspace: Workspace, actor: Actor, result: Data) => (result.import && !result.preview ? finished(workspace, actor, result, PATIENCE) : result);
+
 /** Whoever may send files and create or change records may bring them in as a file. */
 const imports = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && workspace.shelf.canUpload(actor) && verb("create", "update")(workspace, actor);
 /** Looking into a file comes first, before there is a collection for it. */
@@ -102,16 +102,16 @@ const FORMAT = {
 /** Whether they write at all, directly or through actions. */
 const writes = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && (verb("create", "update", "delete")(workspace, actor) || Object.keys(workspace.blueprint.actions ?? {}).some((a) => workspace.runGrant(actor, a)));
 
-/** Reads one change of prepare the way the operation itself would. */
+/** Reads one step of prepare the way the operation itself would. */
 function planned(workspace: Workspace, actor: Actor, change: Data, i: number): Data {
   const { op: name, ...sent } = change;
   const found = [...STANDARD.filter((o) => ["create", "update", "delete"].includes(o.name) && o.open(workspace, actor)), ...custom(workspace, actor)].find((o) => o.name === name);
-  if (!found) return fail("invalid", `Change ${i + 1}: op must be create, update, delete or an action you can run`);
+  if (!found) return fail("invalid", `Step ${i + 1}: op must be create, update, delete or an action you can run`);
   const input = named(workspace, actor, found, sent);
-  for (const key of Object.keys(WRITE)) if (key in input) fail("invalid", `Change ${i + 1}: ${key} goes with prepare, not with one change`);
+  for (const key of Object.keys(WRITE)) if (key in input) fail("invalid", `Step ${i + 1}: ${key} goes with prepare, not with one step`);
   assertInput(found, input);
-  if ((name === "update" || name === "delete") && typeof input.id !== "string") fail("invalid", `Change ${i + 1}: ${name} needs one id here`);
-  if (name === "update" && !input.data) fail("invalid", `Change ${i + 1}: data is required`);
+  if ((name === "update" || name === "delete") && typeof input.id !== "string") fail("invalid", `Step ${i + 1}: ${name} needs one id here`);
+  if (name === "update" && !input.data) fail("invalid", `Step ${i + 1}: data is required`);
   if (STANDARD.includes(found)) return { op: name, input };
   const { id, version, ...given } = input;
   return { op: `run.${name}`, input: { ...(id === undefined ? {} : { id }), ...(version === undefined ? {} : { version }), input: given } };
@@ -129,7 +129,7 @@ function previewLink(workspace: Workspace, actor: Actor, input: Data): Data {
     return at === undefined ? [] : [{ collection, id, at }];
   })));
   const path = (input.path as string | undefined) ?? found.find((f) => f.at)?.at;
-  if (!path && look.set && !pages.length) return previewLink(workspace, actor, { ...input, changes: true });
+  if (!path && look.set && !pages.length) return previewLink(workspace, actor, { ...input, compare: true });
   const hidden = found.filter((f) => f.at === null).map(({ collection, id }) => ({ collection, id }));
   return {
     path: `/preview/${look.token}${path ?? "/"}`, at: look.at.toISOString(), ...end,
@@ -197,18 +197,19 @@ export const STANDARD: Op[] = [
     { collection, id: itsId, version, ids: { type: "array", items: { type: "string" }, description: "Ids of several records" } }, ["collection"],
     verb("delete"), (workspace, actor, input, options) => workspace.delete(actor, input, options), { args: ["collection", "id"] }),
 
-  op("asks", "See requests", "Returns the requests waiting for a person, and how they ended. yourPersonCanDecide marks those the person you work for decides: give them the url. state is waiting, approved, declined, withdrawn, failed or all. With id and wait, waits for the person and returns as soon as they decide.", "read",
-    { id: text("id of the request"), state: text("State. waiting unless set"), wait: number(`Seconds to wait for the request in id. ${WAIT_MAX} at most`) }, [], () => true,
-    (workspace, actor, input) => workspace.asks(actor, input), { args: ["id"] }),
+  op("changes", "See changes", "Returns what is open and what was done, newest first: who, what, when and why. state is prepared, waiting (for a person), planned (for a time), running (a long import), done, declined, withdrawn or failed. yourPersonCanDecide marks those the person you work for decides: give them the url. With change, returns one of them whole; with wait too, as soon as it no longer waits or runs. How much you see goes by your role.", "read", {
+    change: text("id of one change, from the answer that made it"), state: text("Only these. Left out, what is open and then what was done"), collection, id, by: text("id of the member"),
+    before: number("next from the last answer"), limit: number("How many. 50 unless set", 1), wait: number(`With change: seconds to wait until it is decided and has run. ${WAIT_MAX} at most`),
+  }, [], () => true, (workspace, actor, input) => workspace.listing.list(actor, input), { args: ["change"] }),
 
-  op("withdraw", "Take a request back", "Takes back a request you made that still waits for a person, so that nobody can approve it any more. Use it when they no longer want it, or when you ask again in another way.", "write",
-    { id: text("id of the request"), note: text("Why") }, ["id"], (_, actor) => actor.kind !== "public",
-    (workspace, actor, input, options) => (options.preview ? { preview: true } : workspace.withdraw(actor, String(input.id), (input.note as string | undefined) ?? options.reason ?? null)), { args: ["id"] }),
+  op("withdraw", "Take a change back before it happens", "Ends what still waits for a person, so that nobody can approve it any more. What is planned is only prepared again, and what is prepared is thrown away. For what was done, use undo.", "write",
+    { change: text("id of the change"), note: text("Why") }, ["change"], (_, actor) => actor.kind !== "public",
+    (workspace, actor, input, options) => workspace.listing.withdraw(actor, String(input.change), (input.note as string | undefined) ?? options.reason ?? null, options), { args: ["change"] }),
 
-  op("decide", "Decide a request", "Approves or declines a request. Only a person can.", "read",
-    { id: text("id of the request"), approve: flag("true approves, false declines"), note: text("A note") }, ["id", "approve"],
+  op("decide", "Decide a request", "Approves or declines what waits. Only a person can.", "read",
+    { change: text("id of the change"), approve: flag("true approves, false declines"), note: text("A note"), round: number("From changes, when it was asked more than once: which of them was looked at", 1) }, ["change", "approve"],
     (workspace, actor) => actor.kind === "person" && (actor.role === "owner" || !!workspace.role(actor)?.approve || [...Object.values(workspace.blueprint.actions ?? {}), ...Object.values(workspace.blueprint.collections)].some((d) => d.approver)),
-    (workspace, actor, input) => workspace.decide(actor, input), { mcp: false, args: ["id"] }),
+    (workspace, actor, input) => workspace.requests.decide(actor, input), { mcp: false, args: ["change"] }),
 
   op("end_session", "Stop confirming in the conversation", "Ends the time in which confirmations can be answered in the conversation. The next one needs the person's device. Use it when they ask to lock or close it.", "write",
     {}, [], (_, actor) => actor.kind !== "public", (workspace, actor, _, options) => (options.preview ? { preview: true } : workspace.people.endSession(actor))),
@@ -229,7 +230,7 @@ export const STANDARD: Op[] = [
   op("read_csv", "Look into a CSV file", "Returns the headings, the first rows and the number of rows of a CSV file that was uploaded, and the choices in columns with few different values. With collection, also suggests which column goes to which field. The first step of an import. The rows stay out of the conversation.", "read",
     { file: text("id of the file"), collection: text("Where the rows should go"), ...FORMAT }, ["file"], looks, (workspace, actor, input) => readCsv(workspace, actor, input), { args: ["file", "collection"] }),
 
-  op("import_csv", "Import a CSV file", "Creates or updates records from the rows of a CSV file that was uploaded. Tries every row first. If one does not fit, saves nothing and lists what is wrong by line. All of it is one transaction, and one undo takes it back. Try it with preview: true first. A large file goes on by itself after the answer: see import_status.", "write", {
+  op("import_csv", "Import a CSV file", "Creates or updates records from the rows of a CSV file that was uploaded. Tries every row first. If one does not fit, saves nothing and lists what is wrong by line. All of it is one transaction, and one undo takes it back. Try it with preview: true first. A large file goes on by itself after the answer: state is running then, and changes says how it goes.", "write", {
     file: text("id of the file"), collection,
     columns: texts('Which column goes to which field: {"Heading": "field"}. A reference is found through one of its fields, such as {"Customer no.": "customer.code"}. Without it, headings that are the name or label of a field are used'),
     key: text("A field with unique: true, or id. Rows whose value exists already update that record, the others create one"),
@@ -243,19 +244,11 @@ export const STANDARD: Op[] = [
     ...FORMAT,
   }, ["file", "collection"], imports, (workspace, actor, input, options) => finished(workspace, actor, workspace.imports.start(actor, input, options), PATIENCE), { args: ["file", "collection"] }),
 
-  op("import_status", "See how an import goes", "Returns how far an import, or the undo of one, has come and how it ended. Waits up to 45 seconds for the end.", "read",
-    { id: text("import from the answer of import_csv or undo"), wait: number(`Seconds to wait. ${WAIT_MAX} at most, 20 unless set`) }, ["id"], imports,
-    (workspace, actor, input) => finished(workspace, actor, { import: input.id }, Math.min(Math.max(0, Number(input.wait ?? PATIENCE)), WAIT_MAX)), { args: ["id"] }),
-
   op("export_csv", "Export a CSV file", "Makes a link to a CSV file with all records that match, for a person to open in Excel. Good for 15 minutes. It has what you may read. Pass the link on instead of reading the records.", "read", {
     collection, where: text(WHERE), search: text("Words to look for in text fields"), sort: text("Order. - means descending, such as -createdAt,name"),
     columns: texts('Headings and fields, in order: {"Name": "name", "Customer": "customer.name"}. All fields unless set, with their labels, and the id so that the file can be imported again with key: id'),
     encoding: text("utf-8 (Excel opens it) or shift_jis for older programs. utf-8 unless set"),
   }, ["collection"], (workspace, actor) => actor.kind !== "public" && verb("read")(workspace, actor), (workspace, actor, input) => workspace.exportCsv(actor, input)),
-
-  op("journal", "Read the journal", "Returns who changed what, when and why, newest first.", "read", {
-    collection, id, tx: text("id of the transaction"), by: text("id of the member"), before: number("next from the last answer"), limit: number("How many. 50 unless set", 1),
-  }, [], has("journal"), (workspace, actor, input) => workspace.past.list(actor, input), { args: ["collection", "id"] }),
 
   op("history", "See the versions of a record", "Returns who changed one record, when and what, newest first. With version, returns the record as it was then. With version and compare, returns only what differs between the two.", "read", {
     collection, id: itsId, version: number("Return this version"), compare: number("Compare version with this one. 0 is the current one"), before: number("next from the last answer"), limit: number("How many. 20 unless set", 1),
@@ -264,23 +257,20 @@ export const STANDARD: Op[] = [
   op("restore", "Go back to an earlier version", "Puts one record back to an earlier version, even when it changed several times since. It becomes a new version, so nothing is lost and undo works. States and other locked fields stay as they are now.", "write",
     { collection, id: itsId, version: number("The version to go back to, from history") }, ["collection", "version"], verb("update"), (workspace, actor, input, options) => workspace.past.restore(actor, input, options), { args: ["collection", "id", "version"] }),
 
-  op("prepare", "Prepare changes for later", "Puts changes aside without doing them: the next version of a page, new prices, new terms. Everyone keeps seeing the current state until release does them all at once. The changes are tried right away, and problems come back.", "write", {
-    id: text("id of prepared changes, to add to them. Left out, starts new ones"), name: text("What they are for, such as Spring prices"),
-    changes: { type: "array", items: { type: "object" }, description: 'Each is an operation with its input: { "op": "update", "collection": "…", "id": "…", "data": {…} }. op is create, update, delete, or an action of this workspace. The id of a create comes back, and later changes can use it. Sending a field again replaces it' },
-    drop: { type: "array", items: { type: "integer" }, description: "Numbers (n) of changes to take out" }, discard: flag("true throws all of them away"),
-  }, [], writes, (workspace, actor, input, options) => workspace.drafts.prepare(actor, input.changes ? { ...input, changes: (input.changes as Data[]).map((c, i) => planned(workspace, actor, c, i)) } : input, options)),
+  op("prepare", "Prepare a change for later", "Puts steps aside without doing them: the next version of a page, new prices, new terms. Everyone keeps seeing the current state until release does them all at once. The steps are tried right away, and problems come back. withdraw throws it away.", "write", {
+    change: text("id of a prepared change, to add to it. Left out, starts a new one"), name: text("What it is for, such as Spring prices"),
+    steps: { type: "array", items: { type: "object" }, description: 'Each is an operation with its input: { "op": "update", "collection": "…", "id": "…", "data": {…} }. op is create, update, delete, or an action of this workspace. The id of a create comes back, and later steps can use it. Sending a field again replaces it' },
+    drop: { type: "array", items: { type: "integer" }, description: "Numbers (n) of steps to take out" },
+  }, [], writes, (workspace, actor, input, options) => workspace.drafts.prepare(actor, input.steps ? { ...input, steps: (input.steps as Data[]).map((c, i) => planned(workspace, actor, c, i)) } : input, options)),
 
-  op("prepared", "See prepared changes", "Returns the changes that wait for their release. With id, returns each change, whether a person must approve, and what stands in the way.", "read",
-    { id: text("id of the prepared changes") }, [], writes, (workspace, actor, input) => workspace.drafts.list(actor, input), { args: ["id"] }),
+  op("preview_link", "Show how it will look", "Makes a link where a person sees the workspace as a visitor will after prepared changes, at a time, or both. Only whoever has the link sees it. Forms work there, but nothing is kept. Without a page to show, or with compare: true, the link compares before and after.", "read", {
+    change: text("id of the prepared change"), at: text("The time to look at. Left out, the planned time, or now"), path: text("The page to open. Left out, the page of the first change"),
+    compare: flag("true shows a comparison of every change instead of the page"), days: number("How long the link works. 7 unless set, 30 at most", 1),
+  }, [], writes, previewLink, { args: ["change"] }),
 
-  op("preview_link", "Show how it will look", "Makes a link where a person sees the workspace as a visitor will after prepared changes, at a time, or both. Only whoever has the link sees it. Forms work there, but nothing is kept. Without a page to show, or with changes: true, the link compares before and after.", "read", {
-    id: text("id of the prepared changes"), at: text("The time to look at. Left out, the planned time, or now"), path: text("The page to open. Left out, the page of the first change"),
-    changes: flag("true shows a comparison of every change instead of the page"), days: number("How long the link works. 7 unless set, 30 at most", 1),
-  }, [], writes, previewLink, { args: ["id"] }),
-
-  op("release", "Release prepared changes", "Does all prepared changes in one go, now or at a time. The usual rules, permissions and approvals apply. If someone changed the same field meanwhile, you get conflict. undo takes the release back and the changes are prepared again.", "write", {
-    id: text("id of the prepared changes"), at: text("When, such as 2027-04-01T00:00. Left out, now"), cancel: flag("true takes back the planned time"),
-  }, ["id"], writes, (workspace, actor, input, options) => workspace.drafts.release(actor, input, options)),
+  op("release", "Release a prepared change", "Does all its steps in one go, now or at a time. The usual rules, permissions and approvals apply. If someone changed the same field meanwhile, you get conflict. undo takes the release back, and the steps are prepared again.", "write", {
+    change: text("id of the prepared change"), at: text("When, such as 2027-04-01T00:00. Left out, now"),
+  }, ["change"], writes, (workspace, actor, input, options) => workspace.drafts.release(actor, input, options), { args: ["change"] }),
 
   op("catch_up", "See what others did", "Returns what other AIs and people changed since this connection last looked, what was decided about its requests, open notes, and work that is taken. The workspace remembers the place. describe includes the same at the start.", "read",
     {}, [], (_, actor) => actor.kind !== "public", (workspace, actor) => workspace.team.catchUp(actor)),
@@ -307,9 +297,9 @@ export const STANDARD: Op[] = [
   op("remove_shortcut", "Remove a shortcut", "Takes a shortcut off the dashboard: one's own, or a shared one from everybody.", "write", { id: text("id of the shortcut") }, ["id"], signsIn,
     (workspace, actor, input, options) => workspace.removeShortcut(actor, input, options)),
 
-  op("undo", "Undo", "Reverses one whole transaction: the fields it wrote. What others changed beside them stays. If someone changed the same fields since, you get conflict, and details says who and to what. The newest change of the blueprint can be undone too.", "danger",
-    { tx: text("id of the transaction (tx_…)"), leaveChanged: flag("true takes back the records where nothing stands in the way, and leaves the others as they are") }, ["tx"], has("undo"),
-    (workspace, actor, input, options) => finishedIfImport(workspace, actor, workspace.past.undo(actor, input, options))),
+  op("undo", "Undo", "Takes back one whole change: the fields it wrote. What others changed beside them stays. If someone changed the same fields since, you get conflict, and details says who and to what. The newest change of the blueprint can be undone too.", "danger",
+    { change: text("id of the change"), leaveChanged: flag("true takes back the records where nothing stands in the way, and leaves the others as they are") }, ["change"], has("undo"),
+    (workspace, actor, input, options) => soon(workspace, actor, workspace.past.undo(actor, input, options))),
 
   op("blueprint", "Read the blueprint", "Returns the blueprint of the workspace. With guide: true, returns how to write one. Read that once before writing.", "read",
     { path: text("Only this part, such as roles, actions.book or plugins.site"), revision: number("An earlier revision"), guide: flag("Return the guide"), plugin: text("With guide, return the guide of this plugin") }, [], keeper,
@@ -430,8 +420,7 @@ const TYPES: Record<string, (v: unknown) => boolean> = {
 
 /** Turns paths in an answer into URLs a person can open. */
 export function linked(result: Data, base: string): Data {
-  const asked = result.asked as Data | undefined;
-  if (asked) return { ...result, asked: { ...asked, url: `${base}/ask/${String(asked.id)}` } };
+  if (typeof result.change === "string" && result.state === "waiting" && !("youCanDecide" in result)) return { ...result, url: `${base}/ask/${result.change}` };
   // Only a path of ours. blueprint answers with a path too, such as roles.
   if (typeof result.path === "string" && result.path.startsWith("/")) {
     const { path, ...rest } = result;
@@ -446,31 +435,41 @@ export function linked(result: Data, base: string): Data {
   return result;
 }
 
-/** Whether this call waits for a person. */
-export const waits = (name: unknown, input: unknown) => name === "asks" && Number((input as Data | null)?.wait) > 0;
+/** An answer that something waits for a person instead of being done. What changes tells of others is none. */
+export const isAsked = (name: unknown, result: unknown) => name !== "changes" && typeof (result as Data | null)?.change === "string" && (result as Data).state === "waiting";
+
+/** Whether this call waits until something is over. */
+export const waits = (name: unknown, input: unknown) => name === "changes" && typeof (input as Data | null)?.change === "string" && Number((input as Data).wait) > 0;
 
 /**
- * The same as call, except that asks with wait answers once it is decided.
+ * The same as call, except that changes with wait answers once the change is decided and has run.
  * It looks at one row inside the workspace, far lighter than an AI asking again and again.
  */
 export async function callAndWait(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp = false): Promise<unknown> {
   const until = Date.now() + Math.min(Number((input as Data | null)?.wait) || 0, WAIT_MAX) * 1000;
   let result = await call(workspace, actor, name, input, viaMcp);
-  const open = () => (input as Data).id !== undefined && (result as { asks: { state: string }[] }).asks[0]?.state === "waiting";
+  if (!waits(name, input)) return result;
+  const state = () => (result as Data).state;
+  const open = () => state() === "waiting" || state() === "running";
   const places = actor.kind === "public" ? waiting.visitors : waiting.known;
   const count = places.get(workspace) ?? 0;
-  if (!waits(name, input) || !open() || count >= (actor.kind === "public" ? VISITORS : WAITERS)) return result;
+  if (!open() || count >= (actor.kind === "public" ? VISITORS : WAITERS)) return result;
   places.set(workspace, count + 1);
   try {
     while (open() && Date.now() < until) {
-      await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(0, until - Date.now()))));
+      const left = Math.max(0, until - Date.now());
+      // An import may need this very process to go on.
+      await Promise.race([new Promise((r) => setTimeout(r, Math.min(state() === "running" ? 300 : 1000, left))), ...(state() === "running" ? [runImports(workspace, left)] : [])]);
       result = call(workspace, actor, name, input, viaMcp);
     }
-    return result;
+    return state() === "running" ? { ...(result as Data), message: STILL } : result;
   } finally {
     places.set(workspace, places.get(workspace)! - 1);
   }
 }
+
+/** Taking back an import takes a while. Everything else is over already. */
+const soon = (workspace: Workspace, actor: Actor, result: Data) => (result.state === "running" ? finished(workspace, actor, result, PATIENCE) : result);
 
 export const deeper = (value: unknown, levels: number): boolean =>
   value !== null && typeof value === "object" && (levels === 0 || Object.values(value).some((v) => deeper(v, levels - 1)));
@@ -530,6 +529,14 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
   }
 }
 
+/** What was called otherwise until 0.21.0, for whoever still knows the old name. */
+const GONE: Record<string, string> = {
+  asks: "changes with state: waiting lists what waits for a person. change: its id returns one, and wait: 45 waits for the answer.",
+  prepared: "changes with state: prepared lists them. change: its id returns one with its steps.",
+  import_status: "changes with change: the id, and wait: 45, says how it goes and how it ends.",
+  journal: "changes with state: done, and collection, id or by, lists what was done.",
+};
+
 function carryOut(workspace: Workspace, actor: Actor, name: string, sent: unknown, viaMcp: boolean, triedBy?: Actor): unknown {
   const all = available(workspace, actor).filter((o) => o.mcp || !viaMcp);
   const found = all.find((o) => o.name === name);
@@ -539,6 +546,7 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, sent: unknow
     if (STANDARD.some((o) => o.name === name) && keeper(workspace, actor) && !Object.keys(workspace.blueprint.collections).length)
       return fail("refused", `${name} needs a collection, and there is none yet`, "Make one with apply first. The guide start shows how.");
     if (STANDARD.some((o) => o.name === name)) return fail("forbidden", `Your role cannot use ${name} here`, `You can use: ${all.map((o) => o.name).join(", ")}`);
+    if (Object.hasOwn(GONE, name)) return fail("not_found", `${name} is now changes`, GONE[name]);
     return fail("not_found", `There is no operation "${name}"`, `You can use: ${all.map((o) => o.name).join(", ")}`);
   }
   if (!TYPES.object!(sent)) return fail("invalid", "The input must be an object");

@@ -20,7 +20,7 @@ const clean = (v: unknown) => String(v).replace(/[\p{C}\p{Z}\s]+/gu, " ").replac
 const heading = (v: string) => v.replace(/[\p{C}\p{Z}\s]+/gu, " ").trim();
 
 /** The question shown inside a conversation, or null when it is too long to read there or part of it is hidden. */
-export function question(slip: ReturnType<Workspace["slip"]>, speak: Voice): string | null {
+export function question(slip: ReturnType<Workspace["requests"]["slip"]>, speak: Voice): string | null {
   if (slip.hidden || !slip.changes) return null;
   const { t } = speak;
   const stop = speak.lang === "ja" ? "。" : ". ";
@@ -48,14 +48,15 @@ export type Mode = "form" | "url";
 const seal = (workspace: Workspace, parts: string[], call: unknown) =>
   workspace.sign(`confirm:${parts.join(":")}:${canonical(call)}`);
 
-export function issue(workspace: Workspace, ask: string, mode: Mode, connection: string, call: unknown): string {
-  const parts = [ask, mode, String(Date.now()), newSecret("n")];
+/** round tells which question it was, when a change is asked about more than once. */
+export function issue(workspace: Workspace, ask: string, round: number, mode: Mode, connection: string, call: unknown): string {
+  const parts = [ask, String(round), mode, String(Date.now()), newSecret("n")];
   return [...parts, seal(workspace, [...parts, connection], call)].join(".");
 }
 
-export function redeem(workspace: Workspace, state: unknown, connection: string, call: unknown): { ask: string; mode: Mode; fast: boolean; expired: boolean } | null {
-  const [ask = "", mode = "", at = "", nonce = "", sign = ""] = String(state).split(".");
-  if (!same(seal(workspace, [ask, mode, at, nonce, connection], call), sign)) return null;
+export function redeem(workspace: Workspace, state: unknown, connection: string, call: unknown): { ask: string; round: number; mode: Mode; fast: boolean; expired: boolean } | null {
+  const [ask = "", round = "", mode = "", at = "", nonce = "", sign = ""] = String(state).split(".");
+  if (!same(seal(workspace, [ask, round, mode, at, nonce, connection], call), sign)) return null;
   const age = Date.now() - Number(at);
-  return { ask, mode: mode as Mode, fast: age < TOO_FAST_MS, expired: age > LIVE_MS };
+  return { ask, round: Number(round), mode: mode as Mode, fast: age < TOO_FAST_MS, expired: age > LIVE_MS };
 }

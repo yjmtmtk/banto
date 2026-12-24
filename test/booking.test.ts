@@ -268,8 +268,8 @@ test("a booking that a later closure covers can still be changed", () => {
   refuses("refused", () => set({ to: "2027-03-06" }), /closed/);
   refuses("refused", () => set({ room: "2" }), /closed/);
   set({ to: "2027-03-04" });
-  const { tx } = s.do(owner, "delete", { collection: "stays", id });
+  const { change: tx } = s.do(owner, "delete", { collection: "stays", id });
   refuses("refused", () => s.do(owner, "create", { collection: "stays", data: { room: "1", from: "2027-03-02", to: "2027-03-03" } }), /closed/);
-  s.do(owner, "undo", { tx });
+  s.do(owner, "undo", { change: tx });
   assert.equal(s.do(owner, "get", { collection: "stays", id }).record.to, "2027-03-04");
 });

@@ -4,7 +4,7 @@ import { BantoError } from "./errors.ts";
 import { newSecret } from "./ids.ts";
 import { finished } from "./imports.ts";
 import { lasting, voice } from "./messages.ts";
-import { available, callAndWait, inputSchema, linked, WAIT_MAX } from "./ops.ts";
+import { available, callAndWait, inputSchema, isAsked, linked, WAIT_MAX } from "./ops.ts";
 import type { Pages } from "./pages.ts";
 import type { Actor, Data } from "./types.ts";
 import { VERSION } from "./version.ts";
@@ -53,11 +53,11 @@ const sessionId = (info: Data | undefined) =>
 
 /** Turns a call that became a request into a question to the person. null when the client cannot ask, which leaves the link. */
 function confirm(workspace: Workspace, person: Actor, id: string, elicitation: Data | undefined, base: string | undefined, call: Data, languages: Pages["languages"]): Data | null {
-  if (!elicitation || person.kind !== "person" || !person.connection || !workspace.mayAnswer(id, person)) return null;
+  if (!elicitation || person.kind !== "person" || !person.connection || !workspace.requests.mayAnswer(id, person)) return null;
   const can = (mode: Mode) => mode in elicitation || (mode === "form" && !Object.keys(elicitation).length);
-  const slip = workspace.slip(id, null);
+  const slip = workspace.requests.slip(id, null);
   const speak = voice(workspace.people.speaks(person.id), languages);
-  const message = workspace.chatty(id, person, person.connection) && can("form") ? question(slip, speak) : null;
+  const message = workspace.requests.chatty(id, person, person.connection) && can("form") ? question(slip, speak) : null;
   if (!message && !(can("url") && base)) return null;
   const params = message
     ? { mode: "form", message, requestedSchema: { type: "object", properties: {} } }
@@ -65,32 +65,33 @@ function confirm(workspace: Workspace, person: Actor, id: string, elicitation: D
   return {
     resultType: "input_required",
     inputRequests: { confirm: { method: "elicitation/create", params } },
-    requestState: issue(workspace, id, message ? "form" : "url", person.connection, call),
+    requestState: issue(workspace, id, slip.round, message ? "form" : "url", person.connection, call),
   };
 }
 
 /** The second call, after asking. It decides the request on record instead of running the operation again. */
 async function settled(workspace: Workspace, person: Actor, state: ReturnType<typeof redeem> & object, answer: Data | undefined): Promise<Data> {
-  const { ask: id, mode, fast, expired } = state;
+  const { ask: id, round, mode, fast, expired } = state;
   const agent = asAgent(person);
   const action = expired ? "cancel" : answer?.action;
-  const mine = mode === "form" && workspace.chatty(id, person, person.connection);
+  const mine = mode === "form" && workspace.requests.chatty(id, person, person.connection);
   if (mine && (action === "accept" || (action === "decline" && !fast))) workspace.people.answered(person.connection!);
   if (mine && action === "accept") {
-    const { result } = workspace.decide(person, { id, approve: true }, "chat");
-    return { ...((await finished(workspace, agent, result, WAIT_MAX)) as Data), confirmed: "The person approved it in the conversation, and it ran." };
+    const done = workspace.requests.decide(person, { change: id, round, approve: true }, "chat");
+    return outcome(done.state === "running" ? (await finished(workspace, agent, done, WAIT_MAX)) as Data : done, "The person approved it in the conversation.");
   }
-  if (mine && action === "decline" && !fast) {
-    workspace.decide(person, { id, approve: false }, "chat");
-    return { declined: id, message: "The person declined. Nothing changed." };
-  }
-  const { asks } = (await callAndWait(workspace, agent, "asks", { id, ...(mode === "url" && action === "accept" ? { wait: WAIT_MAX } : {}) }, true)) as { asks: Data[] };
-  const [ask] = asks;
-  if (ask!.state === "approved") return { ...((await finished(workspace, agent, ask!.result, WAIT_MAX / 2)) as Data), confirmed: "The person approved it, and it ran." };
-  if (ask!.state === "declined") return { declined: id, message: "The person declined. Nothing changed.", ...(ask!.note ? { note: ask!.note } : {}) };
-  if (ask!.state === "withdrawn") return { withdrawn: id, message: "The request was taken back. Nothing changed." };
-  if (ask!.state === "failed") return ask!.result as Data;
-  return { asked: { id }, message: "Nothing has changed yet. The person has not answered. Show them asked.url to decide." };
+  if (mine && action === "decline" && !fast) return outcome(workspace.requests.decide(person, { change: id, round, approve: false }, "chat"));
+  return outcome((await callAndWait(workspace, agent, "changes", { change: id, ...(mode === "url" && action === "accept" ? { wait: WAIT_MAX } : {}) }, true)) as Data);
+}
+
+/** How a question to the person ended, in the shape the operation itself would have answered. */
+function outcome({ change, state, last = state, result, note, message }: Data, how = "The person approved it."): Data {
+  const nothing = (text: string) => ({ change, state: last, message: `${text} Nothing changed.`, ...(note ? { note } : {}) });
+  if (last === "waiting") return { change, state, message: "Nothing has changed yet. The person has not answered. Show them url to decide." };
+  if (last === "declined") return nothing("The person declined.");
+  if (last === "withdrawn" || last === "prepared") return nothing("The request was taken back.");
+  if (last === "failed") return { ...nothing("The person approved it, but it could not run."), ...(result as Data | undefined) };
+  return { change, state, ...(result as Data | undefined), confirmed: how, ...(message ? { message } : {}) };
 }
 
 function instructions(workspace: Workspace, actor: Actor): string {
@@ -109,9 +110,9 @@ function instructions(workspace: Workspace, actor: Actor): string {
     "- This workspace has no admin screen. Whatever people want to see or change, you do with these tools and answer in the conversation.",
     "- Make changes that can be undone without asking first, and say briefly what you did. If it was wrong, undo it.",
     "- Do what was asked, and stop there. No closing offers, tips or suggestions for the workspace. Bring something up unasked only when staying silent would do real harm: lost data, wrong money, a broken promise, or private things seen by others.",
-    "- If an answer has asked, nothing has run yet. Show asked.url to the person, unchanged, as the link where they decide. Do not open it yourself, and do not repeat the call.",
-    "- Sometimes the app asks the person directly, and you only get the outcome: confirmed means it ran, declined means they said no. Never try another way around a no.",
-    "- After showing the link, do not wait to be told. Call asks right away with id and wait: 45. It returns as soon as they decide: say how it went and go on with the work. While it stays waiting, call it up to 2 more times. Then say it is still waiting and stop. The link keeps working. If they no longer want it, call withdraw. With yourPersonCanDecide: false somebody else decides: say who, and neither show the link nor wait.",
+    "- If an answer has state: waiting, nothing has run yet. Show its url to the person, unchanged, as the link where they decide. Do not open it yourself, and do not repeat the call.",
+    "- Sometimes the app asks the person directly, and you only get the outcome: confirmed means they said yes, state: declined means they said no. Never try another way around a no.",
+    "- After showing the link, do not wait to be told. Call changes right away with change and wait: 45. It returns as soon as they decide: say how it went and go on with the work. While it stays waiting, call it up to 2 more times. Then say it is still waiting and stop. The link keeps working. If they no longer want it, call withdraw. With yourPersonCanDecide: false somebody else decides: say who, and neither show the link nor wait.",
     "- When someone says “always check this with me” or “stop asking about that”, add or remove ask in the blueprint: on the action (such as a refund), or on the collection for creating, changing or deleting records as such. Do not use ask on a role, which does not apply to banto. After adding one, check with preview: true that it really stops there before you say it is done.",
     "- If describe returns attention, the workspace may not work the way its people think. If that bears on what they ask for, say so in one sentence before you go on. Otherwise keep it until they ask how the workspace is doing.",
     "- refused means a rule of the workspace says no. Do not change values to get past it. Tell the person why.",
@@ -241,8 +242,7 @@ export async function handleMcp(workspace: Workspace, who: Actor, message: unkno
           const { since, ...news } = workspace.team.catchUp(actor);
           if (Object.keys(news).length) result.news = { since, ...news };
         }
-        const asked = (result.asked as Data | undefined)?.id;
-        const request = asked ? confirm(workspace, who, String(asked), capable, extras.base, call, extras.languages) : null;
+        const request = isAsked(name, result) ? confirm(workspace, who, String(result.change), capable, extras.base, call, extras.languages) : null;
         if (request) return ok(request);
         const shown = extras.base === undefined ? result : linked(result, extras.base);
         return ok({ content: [{ type: "text", text: JSON.stringify(shown) }], structuredContent: shown });

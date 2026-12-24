@@ -1,5 +1,7 @@
+import { CHANGE_INDEXES } from "./changes.ts";
 import { closedUntil, column, compile, holdsSeveral, inData, keptOf, scope, table, totalsOf, valuesOf } from "./expr.ts";
 import { indexesFor } from "./links.ts";
+import { gather } from "./moved.ts";
 import { prepareSearch } from "./search.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
 import { createTables } from "./tables.ts";
@@ -25,7 +27,7 @@ CREATE TABLE IF NOT EXISTS passkeys (
 CREATE TABLE IF NOT EXISTS journal (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, tx TEXT NOT NULL, at TEXT NOT NULL, actor TEXT NOT NULL,
   approver TEXT, op TEXT NOT NULL, collection TEXT, record TEXT, version INTEGER,
-  before TEXT, after TEXT, reason TEXT, agent INTEGER, proof TEXT, via TEXT, work TEXT
+  before TEXT, after TEXT, reason TEXT, agent INTEGER, proof TEXT, via TEXT, work TEXT, undoes TEXT
 );
 CREATE TABLE IF NOT EXISTS opened (
   tx TEXT NOT NULL, collection TEXT NOT NULL, record TEXT NOT NULL, data TEXT NOT NULL, kept TEXT NOT NULL,
@@ -34,12 +36,13 @@ CREATE TABLE IF NOT EXISTS opened (
 CREATE TABLE IF NOT EXISTS marks (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, mark TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS journal_tx ON journal(tx);
 CREATE INDEX IF NOT EXISTS journal_record ON journal(collection, record, seq);
-CREATE TABLE IF NOT EXISTS asks (
-  id TEXT PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, op TEXT NOT NULL, subject TEXT NOT NULL,
-  input TEXT NOT NULL, reason TEXT, why TEXT NOT NULL, preview TEXT NOT NULL, basis TEXT NOT NULL,
-  state TEXT NOT NULL, decided_by TEXT, decided_at TEXT, note TEXT, result TEXT, proof TEXT
+CREATE TABLE IF NOT EXISTS changes (
+  n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, former TEXT, tx TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
+  at TEXT NOT NULL, updated_at TEXT NOT NULL, actor TEXT NOT NULL, name TEXT, steps TEXT NOT NULL,
+  round INTEGER NOT NULL DEFAULT 0, asker TEXT, asked_at TEXT, reason TEXT, subject TEXT, why TEXT, named TEXT, shown TEXT, basis TEXT,
+  decided_by TEXT, decided_at TEXT, proof TEXT, note TEXT, ended TEXT,
+  due TEXT, work TEXT, other TEXT, result TEXT, error TEXT, say TEXT, finished_at TEXT
 );
-CREATE INDEX IF NOT EXISTS asks_state ON asks(state, id);
 CREATE TABLE IF NOT EXISTS requests (
   actor TEXT NOT NULL, id TEXT NOT NULL, hash TEXT NOT NULL, response TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (actor, id)
@@ -101,18 +104,6 @@ CREATE TABLE IF NOT EXISTS notes (
 );
 CREATE INDEX IF NOT EXISTS notes_open ON notes(held_until) WHERE done_at IS NULL;
 CREATE INDEX IF NOT EXISTS notes_record ON notes(collection, record);
-CREATE TABLE IF NOT EXISTS prepared (
-  id TEXT PRIMARY KEY, name TEXT, at TEXT NOT NULL, updated_at TEXT NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, via TEXT,
-  changes TEXT NOT NULL, release_at TEXT, releaser TEXT, error TEXT, done_at TEXT, tx TEXT
-);
-CREATE TABLE IF NOT EXISTS imports (
-  id TEXT PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, actor TEXT NOT NULL, collection TEXT NOT NULL, input TEXT NOT NULL, reason TEXT,
-  state TEXT NOT NULL, total INTEGER, done INTEGER NOT NULL DEFAULT 0, counts TEXT NOT NULL, problems TEXT NOT NULL, tx TEXT NOT NULL, other TEXT,
-  cursor INTEGER, ask TEXT, approver TEXT, proof TEXT, error TEXT, tries INTEGER NOT NULL DEFAULT 0, next_at TEXT, finished_at TEXT
-);
-CREATE INDEX IF NOT EXISTS imports_due ON imports(next_at) WHERE next_at IS NOT NULL;
-CREATE INDEX IF NOT EXISTS imports_tx ON imports(tx);
-CREATE INDEX IF NOT EXISTS imports_finished ON imports(finished_at) WHERE finished_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS shortcuts (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, version INTEGER NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL,
   owner TEXT, roles TEXT, source TEXT, source_version INTEGER, gone INTEGER NOT NULL DEFAULT 0
@@ -124,7 +115,7 @@ CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body 
 `;
 
 /** The tables that keep words of records besides the records themselves. purge clears each of them, in this order. */
-export const COPIES = ["asks", "imports", "outbox", "journal", "opened", "requests", "notes", "notices", "inbox", "prepared", "files"] as const;
+export const COPIES = ["changes", "outbox", "journal", "opened", "requests", "notes", "notices", "inbox", "files"] as const;
 /** The others, and why nothing of a record gets there. A new table belongs in one of the two lists; a test asks for it. */
 export const NO_COPIES: Record<string, string> = {
   marks: "places in the history that Cloudflare keeps", meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
@@ -132,22 +123,24 @@ export const NO_COPIES: Record<string, string> = {
   shortcuts: "pages, which get their records when opened", shortcut_versions: "the same",
 };
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "opened", "asks", "files", "links", "file_uses", "notes", "prepared", "notices", "shortcuts", "shortcut_versions"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "opened", "changes", "files", "links", "file_uses", "notes", "notices", "shortcuts", "shortcut_versions"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
-    for (const [name, column, type] of [["files", "used", "INTEGER"], ["files", "store", "TEXT"], ["files", "free_at", "TEXT"], ["files", "due_at", "TEXT"], ["files", "gone_at", "TEXT"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["asks", "proof", "TEXT"], ["members", "lang", "TEXT"], ["jobs", "due", "TEXT"], ["jobs", "after", "TEXT"], ["jobs", "last_at", "TEXT"], ["jobs", "schedule", "TEXT"], ["jobs", "own_at", "TEXT"], ["jobs", "tally", "TEXT"], ["outbox", "record", "TEXT"], ["notices", "tx", "TEXT"], ["asks", "named", "TEXT"]] as const)
+    for (const [name, column, type] of [["files", "used", "INTEGER"], ["files", "store", "TEXT"], ["files", "free_at", "TEXT"], ["files", "due_at", "TEXT"], ["files", "gone_at", "TEXT"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["members", "lang", "TEXT"], ["jobs", "due", "TEXT"], ["jobs", "after", "TEXT"], ["jobs", "last_at", "TEXT"], ["jobs", "schedule", "TEXT"], ["jobs", "own_at", "TEXT"], ["jobs", "tally", "TEXT"], ["outbox", "record", "TEXT"], ["notices", "tx", "TEXT"], ["journal", "undoes", "TEXT"]] as const)
       if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} ${type}`);
     // After the columns they need. These serve what runs all the time: looking for work, and the journal of one collection.
     for (const index of [
-      "asks_tx ON asks(json_extract(result, '$.tx')) WHERE state = 'approved'",
+      ...CHANGE_INDEXES,
+      // Only the first row of an undo has it, so everyday changes write nothing here.
+      "journal_undoes ON journal(undoes) WHERE undoes IS NOT NULL",
       "notices_tx ON notices(tx) WHERE title IS NOT NULL",
       "journal_collection ON journal(collection)",
-      "asks_decided ON asks(decided_at) WHERE decided_at IS NOT NULL",
       "files_due ON files(due_at) WHERE gone = 0 AND due_at IS NOT NULL",
       "files_gone ON files(id) WHERE gone = 1",
     ]) db.all(`CREATE INDEX IF NOT EXISTS ${index}`);
+    gather(db);
     // Until 0.10.1 what the AI of the workspace made was its own, where nobody could open it.
     db.all("UPDATE shortcuts SET owner = (SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1) WHERE owner = 'banto'");
   });

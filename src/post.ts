@@ -231,9 +231,9 @@ export class Post {
       const { id: record, input } = this.home.handed(inbox, this.sees(item, sent, now));
       const result = this.home.run(SYSTEM_ACTOR, { action: inbox.run, ...(record ? { id: record } : {}), input }, { reason: `Inbox ${String(row.name)}`, requestId: `inbox:${id}` });
       // What was in it is in the records now. Only the mark stays, to know a copy by.
-      this.db.all("UPDATE inbox SET state = ?, body = NULL, error = NULL, next_at = NULL WHERE id = ?", result.asked ? "asked" : "done", id);
+      this.db.all("UPDATE inbox SET state = ?, body = NULL, error = NULL, next_at = NULL WHERE id = ?", result.state === "waiting" ? "asked" : "done", id);
       this.home.settled(`inbox_${id}`);
-      return { state: result.asked ? "asked" : "done" };
+      return { state: result.state === "waiting" ? "asked" : "done" };
     } catch (e) {
       if (!(e instanceof BantoError)) throw e;
       const attempts = Number(row.attempts) + 1;

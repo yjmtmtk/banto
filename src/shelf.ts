@@ -272,7 +272,7 @@ export class Shelf {
     if (own?.by === actor.id && (actor.kind !== "public" || !links.length)) return true;
     return links.some((l) => {
       const collection = String(l.collection);
-      if (!collection && String(l.record).startsWith("prep_")) {
+      if (!collection && l.record !== "blueprint") {
         return l.field === "changes" && this.home.sharesPrepared(actor, String(l.record));
       }
       return this.home.blueprint.collections[collection] !== undefined &&
@@ -317,7 +317,7 @@ export class Shelf {
   /** Clears what nothing has used for its whole time. A request still waiting for an answer keeps its files a little longer. */
   sweep(now: Date) {
     for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0 AND due_at <= ? LIMIT 50", now.toISOString()))
-      if (this.db.all("SELECT 1 FROM asks WHERE state = 'waiting' AND (instr(input, ?1) OR instr(basis, ?1)) LIMIT 1", id!).length)
+      if (this.db.all("SELECT 1 FROM changes WHERE finished_at IS NULL AND state = 'waiting' AND (instr(steps, ?1) OR instr(basis, ?1)) LIMIT 1", id!).length)
         this.db.all("UPDATE files SET due_at = ? WHERE id = ?", new Date(now.getTime() + DAY).toISOString(), id!);
       else this.db.all("UPDATE files SET gone = 1 WHERE id = ?", id!);
   }

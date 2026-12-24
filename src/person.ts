@@ -112,10 +112,12 @@ export const script = (body: string) =>
 
 /** What a page needs to show one request. docs/pages.md describes it; keep the two in step. */
 function shown(workspace: Workspace, url: URL, id: string, person: Actor | null, speak: Voice) {
-  const slip = workspace.slip(id, person);
+  const slip = workspace.requests.slip(id, person);
   const waiting = slip.state === "waiting";
   return {
     id: slip.id,
+    // Goes back with the answer: a change can be asked about again, with other contents.
+    round: slip.round,
     state: slip.state,
     lang: speak.lang,
     workspace: slip.workspace.name,
@@ -226,22 +228,25 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   async function decide(id: string) {
     const input = (await read()) as Data;
     const answer = input.answer;
+    const round = Number(input.round ?? 1);
     const here = signedIn(workspace, request, url);
     // The device showed them here lately, so a press is enough, as an answer in the conversation is.
-    const open = here && workspace.pressable(id, here.person, here.connection) ? here : null;
+    const open = here && workspace.requests.pressable(id, here.person, here.connection) ? here : null;
     if (answer === undefined && open) return { ...shown(workspace, url, id, open.person, speak), session: null, open: true, full: true };
-    if (answer === undefined)
-      return { ...shown(workspace, url, id, null, speak), site: url.hostname, challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(workspace, `${id}:${a}`)])) };
+    if (answer === undefined) {
+      const view = shown(workspace, url, id, null, speak);
+      return { ...view, site: url.hostname, challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(workspace, `${id}:${view.round}:${a}`)])) };
+    }
     if (answer !== "view" && answer !== "approve" && answer !== "decline") return fail("invalid", "answer must be view, approve or decline");
     const pressed = input.open === true ? (answer !== "view" && open) || failTo("expired", "unauthorized", "The device has to show the person again") : null;
-    const person = pressed ? pressed.person : proven(workspace, url, `${id}:${answer}`, input.passkey, origins);
+    const person = pressed ? pressed.person : proven(workspace, url, `${id}:${round}:${answer}`, input.passkey, origins);
     if (!pressed && here?.person.id === person.id) workspace.people.startSession(person, here.connection, person.id);
     workspace.people.speaks(person.id, accept);
     if (answer === "view") return { ...shown(workspace, url, id, person, speak), full: true };
     const note = typeof input.note === "string" && input.note ? { note: input.note.slice(0, 500) } : {};
-    const done = workspace.decide(person, { id, approve: answer === "approve", ...note }, pressed ? "page" : "faceId");
+    const done = workspace.requests.decide(person, { change: id, round, approve: answer === "approve", ...note }, pressed ? "page" : "faceId");
     if (pressed) workspace.people.answered(pressed.connection);
-    else if (answer === "approve") workspace.startAfter(id, person);
+    else if (answer === "approve") workspace.requests.startAfter(id, person);
     return { state: done.state, ...(done.result ? { result: linked(done.result as Data, url.origin) } : {}) };
   }
 }

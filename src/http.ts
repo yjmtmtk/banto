@@ -7,7 +7,7 @@ import { contentOf, genuine, wayOf } from "./inbox.ts";
 import { asAgent, type Extras, handleMcp } from "./mcp.ts";
 import { spoken, voice } from "./messages.ts";
 import { handleOauth } from "./oauth.ts";
-import { available, call, callAndWait, DEEP, deeper, linked, SAFE } from "./ops.ts";
+import { available, call, callAndWait, DEEP, deeper, isAsked, linked, SAFE } from "./ops.ts";
 import { PAGES, type Pages } from "./pages.ts";
 import { handlePerson } from "./person.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
@@ -209,7 +209,9 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const large = op === "load" && available(workspace, actor).some((o) => o.name === op);
   const input = request.method === "GET" ? fromQuery(workspace, actor, op, url.searchParams) : await readJson(request, large ? LOAD_MAX : JSON_MAX);
   const result = (await callAndWait(workspace, actor, op, input)) as Data;
-  return json(!known && result.asked ? result : linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
+  const asked = isAsked(op, result);
+  // A visitor has nobody to show a link to.
+  return json(!known && result.state === "waiting" ? result : linked(result, url.origin), asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
 }
 
 /** MCP: one message in, one answer out. */

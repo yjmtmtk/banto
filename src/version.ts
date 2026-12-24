@@ -5,7 +5,7 @@ export const VERSION = "0.20.0";
  * How the data is laid out. It goes up only when an earlier version could not work with the data any more.
  * Going back is possible between versions with the same format, so a new column that may be empty does not raise it.
  */
-export const FORMAT = 4;
+export const FORMAT = 5;
 
 /** Below 0 when a is the earlier one. Anything unknown counts as earlier than everything. */
 export function compareVersions(a: string | null, b: string | null): number {

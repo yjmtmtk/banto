@@ -120,14 +120,14 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
         () => (bill ? ["update", { collection: "bills", id: bill, data: { sentOn: was.bills!.get(bill)!.sentOn == null || d.chance(0.2) ? day() : null } }] : write()),
         () => ["create", { collection: c, records: Array.from({ length: 1 + d.upTo(4) }, () => make(was, c)) }],
         () => (id ? ["delete", { collection: c, id }] : write()),
-        () => (txs.length ? ["undo", { tx: d.one(txs.slice(-12)) }] : write()),
+        () => (txs.length ? ["undo", { change: d.one(txs.slice(-12)) }] : write()),
         // What was opened last, though something else may have come since.
-        () => { const last = [...opened].filter(([, m]) => m.size).at(-1); return last ? ["undo", { tx: last[0] }] : write(); },
+        () => { const last = [...opened].filter(([, m]) => m.size).at(-1); return last ? ["undo", { change: last[0] }] : write(); },
         () => (id ? ["restore", { collection: c, id, version: 1 }] : write()),
         () => { const p = some(was, "products"); return p ? ["correct", { id: p, price: d.upTo(12) }] : write(); },
         () => (bill ? ["send", { id: bill, on: d.chance(0.8) ? day() : null, ...(d.chance(0.3) ? { note: "sent" } : {}) }] : write()),
         () => { const o = some(was, "orders"); return o ? ["move", { id: o, to: some(was, "customers"), month: "2026-12" }] : write(); },
-        () => ["prepare", { changes: [write(), write()].map(([op, input]) => ({ op, ...input })) }],
+        () => ["prepare", { steps: [write(), write()].map(([op, input]) => ({ op, ...input })) }],
         () => { if (d.chance(0.6)) return write(); lock = lock && d.chance(0.5) ? null : { when: d.one(["sentOn != null", "sentOn != null and month != null"]), with: ["orders.bill", "lines.order"], except: d.one([["paidOn"], ["paidOn", "note"]]) }; return ["apply", { blueprint: shop(link, lock) }]; },
       ])();
       const what = `seed ${seed}, ${i} ${op} ${JSON.stringify(input).slice(0, 300)}`;
@@ -138,7 +138,7 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
       }
       let done = "";
       try {
-        const { tx } = op === "prepare" ? go("release", { id: go(op, input).prepared }) : go(op, input);
+        const { change: tx } = op === "prepare" ? go("release", { change: go(op, input).change }) : go(op, input);
         if (typeof tx === "string" && op !== "apply") txs.push(done = tx);
       } catch (e) {
         if (!(e instanceof BantoError) || e.code === "internal") throw e;
@@ -149,7 +149,7 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
       const overNow = over(now);
       const free = (r: Rec | undefined) => r && Object.fromEntries(Object.entries(r).filter(([k]) => !MOVES.includes(k) && !((lock?.except as string[] | undefined) ?? []).includes(k)));
       const model: Books = Object.fromEntries(Object.entries(now).map(([c, m]) => [c, new Map([...m].map(([id, r]) => [id, { ...r }]))]));
-      const before = done && op === "undo" ? opened.get(String(input.tx)) : undefined;
+      const before = done && op === "undo" ? opened.get(String(input.change)) : undefined;
       const kept = (c: string, r: Rec) => overNow(c, r) && (overWas(c, was[c]!.get(r.id)) || !!before?.has(`${c}/${r.id}`));
       // An opening taken back leaves everything as it was shown before it, whatever was corrected meanwhile.
       for (const [place, r] of before ?? []) { const [c, id] = place.split("/") as [string, string]; if (overNow(c, now[c]!.get(id))) assert.deepEqual(free(now[c]!.get(id)), free(r), `${what}: ${place} is not as it was`), back++; }
@@ -250,7 +250,7 @@ test("an action cannot open, change and close in one go, and what one change mak
   assert.equal(cash.total, 30);
   refuses("refused", () => add("orders", { customer: ann, month: "2027-05", product: tea, qty: 1 }), /closed/);
   // Taken back as it was made, though it was closed from its first moment on.
-  go("undo", { tx: sold.tx });
+  go("undo", { change: sold.change });
   assert.equal(go("find", { collection: "bills", where: "month == '2027-05'" }).records.length, 0);
 });
 
@@ -286,15 +286,15 @@ test("undo and restore do not get into what is closed, but the closing itself ca
   const other = add("orders", { customer: ann, month: "2026-12", product: tea, qty: 1 });
   const gone = go("delete", { collection: "orders", id: other });
   const sent = send();
-  refuses("conflict", () => go("undo", { tx: grown.tx }), /closed/);
-  refuses("conflict", () => go("undo", { tx: gone.tx }), /closed/);
+  refuses("conflict", () => go("undo", { change: grown.change }), /closed/);
+  refuses("conflict", () => go("undo", { change: gone.change }), /closed/);
   refuses("refused", () => go("restore", { collection: "orders", id: order, version: 1 }), /closed/);
-  const back = go("undo", { tx: sent.tx });
+  const back = go("undo", { change: sent.change });
   assert.equal(get("bills", bill).sentOn, null);
-  go("undo", { tx: back.tx });
-  refuses("conflict", () => go("undo", { tx: grown.tx }), /closed/);
-  go("undo", { tx: go("journal", {}).entries?.[0]?.tx ?? go("journal", {}).records[0].tx });
-  go("undo", { tx: grown.tx });
+  go("undo", { change: back.change });
+  refuses("conflict", () => go("undo", { change: grown.change }), /closed/);
+  go("undo", { change: go("changes", { state: "done" }).changes[0].change });
+  go("undo", { change: grown.change });
   assert.equal(get("bills", bill).total, 80);
 });
 
@@ -310,10 +310,10 @@ test("an opening that is taken back shows again what was sent, and not what is c
   const other = add("products", { name: "tea", price: 100 });
   const open = send(null);
   assert.deepEqual([get("bills", bill).total, get("orders", order).rate], [347, other]);
-  const again = go("undo", { tx: open.tx });
+  const again = go("undo", { change: open.change });
   assert.deepEqual(shows(), sent);
   // And that taken back opens it, and once more. A name of a field may change in between.
-  const third = go("undo", { tx: again.tx });
+  const third = go("undo", { change: again.change });
   assert.equal(get("bills", bill).total, 347);
   const bp = structuredClone(workspace.blueprint) as any;
   bp.collections.lines.fields.worth = bp.collections.lines.fields.cost;
@@ -321,17 +321,17 @@ test("an opening that is taken back shows again what was sent, and not what is c
   bp.collections.orders.fields.extra.field = "worth";
   go("apply", { blueprint: bp, rename: { "lines.cost": "worth" } });
   go("update", { collection: "products", id: rice, data: { price: 1 } });
-  go("undo", { tx: third.tx });
+  go("undo", { change: third.change });
   assert.deepEqual([shows()[0], shows()[1], get("lines", line).worth], [sent[0], sent[1], sent[2].cost]);
   // Something in it that changed or came since would not fit what was sent.
   const late = send(null);
   const change = go("update", { collection: "orders", id: order, data: { qty: 4 } });
-  refuses("conflict", () => go("undo", { tx: late.tx }), /changed since/);
-  go("undo", { tx: change.tx });
+  refuses("conflict", () => go("undo", { change: late.change }), /changed since/);
+  go("undo", { change: change.change });
   const more = add("orders", { customer: ann, month: "2026-12", product: tea, qty: 1 });
-  refuses("conflict", () => go("undo", { tx: late.tx }), /came later/);
+  refuses("conflict", () => go("undo", { change: late.change }), /came later/);
   go("delete", { collection: "orders", id: more });
-  go("undo", { tx: late.tx });
+  go("undo", { change: late.change });
   assert.deepEqual(shows()[0], sent[0]);
 });
 
@@ -341,7 +341,7 @@ test("what an opening noted forgets with a purge, also when the formula says som
   const sent = get("bills", bill);
   go("update", { collection: "customers", id: ann, data: { contact: add("contacts", { name: "Lee", fee: 7 }) } });
   const open = send(null);
-  go("undo", { tx: open.tx });
+  go("undo", { change: open.change });
   assert.equal(get("bills", bill).contact, "Kim");
   go("apply", { patch: { collections: { bills: { fields: { contact: { expr: "customer.name" } } } } } });
   go("delete", { collection: "contacts", id: contact });
@@ -395,15 +395,15 @@ test("a new blueprint closes what is settled already, opens what is not any more
 test("taking a lock off what is closed asks a person, and changing one that holds nothing asks nobody", () => {
   const { go, get, send, bill, tea } = ready();
   const change = (lock: Data | null, more: Data = {}) => go("apply", { patch: { collections: { bills: { lock, ...more } } } }, banto);
-  assert.equal(change({ except: ["paidOn", "note"] }).asked, undefined);
+  assert.equal(change({ except: ["paidOn", "note"] }).state, undefined);
   send();
   go("update", { collection: "products", id: tea, data: { price: 99 } });
-  assert.match(JSON.stringify(change(null).asked), /opens 1 closed records of bills/);
-  assert.match(JSON.stringify(change({ when: "sentOn != null and paidOn != null" }).asked), /opens 1 closed/);
-  assert.match(JSON.stringify(change({ with: ["orders.bill"] }).asked), /opens 1 closed records of lines/);
-  assert.match(JSON.stringify(change({}, { fields: { text: { expr: "who & today()" } } }).asked), /lets text move in 1 closed/);
+  assert.match(JSON.stringify(change(null)), /opens 1 closed records of bills/);
+  assert.match(JSON.stringify(change({ when: "sentOn != null and paidOn != null" })), /opens 1 closed/);
+  assert.match(JSON.stringify(change({ with: ["orders.bill"] })), /opens 1 closed records of lines/);
+  assert.match(JSON.stringify(change({}, { fields: { text: { expr: "who & today()" } } })), /lets text move in 1 closed/);
   assert.equal(get("bills", bill).total, 80);
-  assert.equal(change({ except: ["paidOn"] }).asked, undefined);
+  assert.equal(change({ except: ["paidOn"] }).state, undefined);
 });
 
 test("whoever may not read what stayed does not hear which records hang on it", () => {
@@ -465,9 +465,9 @@ test("an import of thousands is one change: it brings in what is closed with wha
   assert.equal(s.db.all("SELECT count(*) n FROM c_bills WHERE kept IS NOT NULL")[0]!.n, 600);
   const open = s.go("find", { collection: "bills", where: "month == '2027-08' and sentOn == null", limit: 1 }).records[0];
   s.add("orders", { bill: open.id, qty: 1 });
-  const back = await go("undo", { tx: bills.tx });
+  const back = await go("undo", { change: bills.change });
   // Its order came later, so that one stays. The closed ones went as they came.
-  assert.deepEqual([back.records, back.left], [1199, 1]);
+  assert.deepEqual([back.returned, back.left], [1199, 1]);
   assert.deepEqual(s.go("find", { collection: "bills", where: "month == '2027-08'" }).records.map((r: Data) => r.id), [open.id]);
 });
 

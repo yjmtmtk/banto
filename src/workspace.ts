@@ -1,33 +1,37 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { SYSTEM_ACTOR, voiceOf, workOf } from "./actors.ts";
+import { voiceOf, workOf } from "./actors.ts";
 import { type Books, Imports } from "./batches.ts";
 import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, wellNamed } from "./blueprint.ts";
-import { add, ANY_ROLE, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Need, netOf, type Places, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { add, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Places, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { Changes, opOf } from "./changes.ts";
 import { type Basis, Design } from "./design.ts";
-import { type Change, liftAsks, loosensProof } from "./diff.ts";
+import { liftAsks } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
 import { Eraser, type Ground } from "./eraser.ts";
-import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
+import { BantoError, fail, failTo, refuse } from "./errors.ts";
 import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, type Node, pathsOf, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
 import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
 import { alike, canonical } from "./json.ts";
+import { Listing, type Window } from "./listing.ts";
 import { Links, type Ties, writtenIn } from "./links.ts";
 import { closes, Locks, type Vault } from "./locks.ts";
 import { toHtml } from "./markdown.ts";
 import { type Messages, voice } from "./messages.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
+import { takeOver } from "./moved.ts";
 import { type Archive, Past } from "./past.ts";
 import { type House, People } from "./people.ts";
-import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
+import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import { Post, type Sender } from "./post.ts";
 import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf } from "./rights.ts";
 import { createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
+import { type Counter, Requests, ROLE } from "./requests.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
-import { type Keeper, Shelf, showSize } from "./shelf.ts";
+import { type Keeper, Shelf } from "./shelf.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { Since, type Witness } from "./since.ts";
 import { type Broke, Broken, measure, placeOf } from "./worse.ts";
@@ -55,31 +59,8 @@ import {
 import { FORMAT } from "./version.ts";
 
 /** What nobody can take back once it is done, and what hands out a way in, which an AI would see in the conversation. An answer alone is not enough for these. */
-const FOR_GOOD = ["purge", "delete_file", "issue_key", "invite"];
-type Record_ = { id: string } & Data;
-interface AskRow {
-  id: string;
-  at: string;
-  actor: Actor;
-  op: string;
-  subject: string[];
-  input: Data;
-  reason: string | null;
-  why: string[];
-  /** Who alone may approve, besides the owner: one for each reason. ANY_ROLE where the roles say it. null in all when they always do. */
-  named: (string | null)[] | null;
-  preview: Data[];
-  basis: { now: string; entries: Entry[]; rev: number; /** What it leaves broken. */ still?: Data[] };
-  state: string;
-  decidedBy: string | null;
-  decidedAt: string | null;
-  proof: string | null;
-  note: string | null;
-  result: unknown;
-  /** Of one that failed: how a person hears why. */
-  say: Say | undefined;
-}
 
+type Record_ = { id: string } & Data;
 class Rollback extends Error {
   readonly tx: Tx;
   constructor(tx: Tx) {
@@ -93,8 +74,6 @@ const MEASURE = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/;
 
 const PAGE = 50;
 
-/** Before the name of a role, where the id of a member could stand as well. */
-const ROLE = "role:";
 /** What a name in the blueprint stands for: a role where there is one of this name, else the id of a member. An expression gives an id. */
 const roleOrMember = (bp: Blueprint, name: string) => (Object.hasOwn(bp.roles ?? {}, name) || BUILTIN_ROLES.includes(name) ? `${ROLE}${name}` : name);
 
@@ -121,9 +100,9 @@ const VISITORS_S = 15;
 const PAGE_S = 3;
 /** What takes no longer is not turned away, however much visitors asked for. */
 const QUICK_S = 0.002;
-const ASK_STATES = ["waiting", "approved", "declined", "withdrawn", "failed", "all"];
+
 /** Only the owner decides these, whatever else a role may approve. */
-const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
+
 const STEP_MAX = 1000;
 const DAYS_MAX = 400;
 const FREE_DAYS = 400;
@@ -220,6 +199,12 @@ export class Workspace {
     get locks() { return on.locks; },
     get drafts() { return on.drafts; },
     get imports() { return on.imports; },
+    get changes() { return on.changes; },
+    get requests() { return on.requests; },
+    get past() { return on.past; },
+    get people() { return on.people; },
+    get eraser() { return on.eraser; },
+    get design() { return on.design; },
     get post() { return on.post; },
     get shortcuts() { return on.shortcuts; },
     get plugins() { return on.plugins; },
@@ -242,8 +227,9 @@ export class Workspace {
     need: (...given) => on.need(...given),
     readable: (...given) => on.readable(...given),
     writable: (...given) => on.writable(...given),
-    exempt: (...given) => on.exempt(...given),
-    mayDecide: (...given) => on.mayDecide(...given),
+    exempt: (...given) => on.requests.exempt(...given),
+    mayDecide: (...given) => on.requests.mayDecide(...given),
+    waitsFor: (c) => on.requests.waitsFor(c),
     countWrite: (...given) => on.countWrite(...given),
 
     query: (...given) => on.query(...given),
@@ -292,8 +278,11 @@ export class Workspace {
     peek: (...given) => on.peek(...given),
     redo: (...given) => on.redo(...given),
     net: (tx) => on.net(tx),
-    assertAsApproved: (...given) => on.assertAsApproved(...given),
-    approves: (...given) => on.approves(...given),
+    assertSame: (...given) => on.requests.assertSame(...given),
+    perform: (...given) => on.requests.perform(...given),
+    concluded: (...given) => on.concluded(...given),
+    place: (...given) => on.placeShortcut(...given),
+    approves: (...given) => on.requests.approves(...given),
     lastBy: (...given) => on.past.lastBy(...given),
     previewFor: (...given) => on.previewFor(...given),
     namesIn: (...given) => on.namesIn(...given),
@@ -302,23 +291,22 @@ export class Workspace {
     run: (...given) => on.run(...given),
 
     opName: (op) => on.opName(op),
-    askOf: (id) => {
-      const ask = on.readAsk(id);
-      return ask && { ...ask, who: { ...on.namedIn((ask.named ?? []).flatMap((by) => (by === ANY_ROLE ? [] : [{ why: "", by }]))), ...on.notYours(ask.actor, ask) } };
-    },
-    decidedSince: (...given) => on.decidedSince(...given),
-    waitingFor: (...given) => on.waitingFor(...given),
-    awaited: (shortcut) => on.db.all("SELECT preview FROM asks WHERE state = 'waiting' AND op = 'share_shortcut'")
-      .flatMap((r) => (JSON.parse(String(r.preview)) as { shortcut?: Offer }[]).flatMap(({ shortcut: s }) => (s?.source === shortcut ? [s.version] : []))),
-    prepared: (actor) => on.drafts.list(actor).prepared as Data[],
+    decidedSince: (...given) => on.requests.decidedSince(...given),
+    waitingFor: (...given) => on.requests.waitingFor(...given),
+    awaited: (shortcut) => on.changes.waiting().filter((c) => opOf(c) === "share_shortcut").flatMap((c) => (c.shown as { shortcut?: Offer }[]).flatMap(({ shortcut: s }) => (s?.source === shortcut ? [s.version] : []))),
+    prepared: (actor) => on.drafts.those(actor),
     sharesPrepared: (...given) => on.drafts.shared(...given),
     importsSince: (...given) => on.imports.since(...given),
+    leave: (role, text) => on.team.leave(role, text),
     tell: (...given) => on.team.tell(...given),
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Witness & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault)(this);
+  }) satisfies Reader & Witness & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window)(this);
 
+  readonly changes = new Changes(this.own);
+  readonly requests = new Requests(this.own);
+  readonly listing = new Listing(this.own);
   readonly links = new Links(this.own);
   readonly locks = new Locks(this.own);
   readonly people = new People(this.own);
@@ -953,7 +941,7 @@ export class Workspace {
         }
         if (options.preview || tx.asks.length) throw new Rollback(tx);
         const alsoRan = tx.ran.names.size && actor.kind !== "public" ? { alsoRan: [...tx.ran.names] } : {};
-        const response = changesOf(tx).length || tx.notes.length ? { ...result, ...alsoRan, tx: tx.id } : result;
+        const response = changesOf(tx).length || tx.notes.length ? { change: tx.id, ...result, ...alsoRan } : result;
         this.commit(tx);
         remember(response);
         return response;
@@ -967,7 +955,7 @@ export class Workspace {
       if (options.preview)
         return {
           preview: true,
-          ...(tx.asks.length ? { needsApproval: reasons(tx.asks), ...this.namedIn(tx.asks) } : {}),
+          ...(tx.asks.length ? { needsApproval: reasons(tx.asks), ...this.requests.namedIn(tx.asks) } : {}),
           changes: this.runsWorkspace(actor) ? changes : this.previewFor(actor, changes),
           ...this.moved(actor, tx),
           ...(tx.answer ? { answer: tx.answer } : {}),
@@ -978,20 +966,8 @@ export class Workspace {
           ...(tx.told.length && this.runsWorkspace(actor) ? { notices: tx.told.map(({ sent: _, ...n }) => n) } : {}),
         };
       return this.db.tx(() => {
-        const id = newId("ask", tx.now.getTime());
-        const basis = { now: tx.now.toISOString(), entries: changesOf(tx), rev: this.rev, still: [...tx.still.values()] };
-        const { origin: _, ...who } = actor;
-        const named = tx.asks.some((n) => n.by !== undefined) ? [...new Set(tx.asks.map((n) => (n.by === undefined ? ANY_ROLE : n.by)))] : null;
-        this.db.all(
-          "INSERT INTO asks(id,at,actor,op,subject,input,reason,why,preview,basis,named,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,'waiting')",
-          id, tx.now.toISOString(), JSON.stringify(who), op, JSON.stringify([...tx.subjects]), JSON.stringify(input),
-          tx.reason, JSON.stringify(reasons(tx.asks)), JSON.stringify(changes), JSON.stringify(basis), named ? JSON.stringify(named) : null,
-        );
-        this.post.queue({ ...tx, events: [{ event: "ask.create" }] }, { id, url: `${this.base}/ask/${id}`, title: this.opName(op), reason: tx.reason });
-        this.phones.ringFor({ actor, op, subject: [...tx.subjects], named }, tx.now);
         const response = {
-          // A visitor can ask with the id how it stands. The condition is the business of the workspace.
-          asked: actor.kind === "public" ? { id } : { id, why: reasons(tx.asks), ...this.namedIn(tx.asks), ...this.notYours(actor, { actor, op, subject: [...tx.subjects], named }) },
+          ...this.requests.wait(tx, op, input, changes),
           ...this.since.beside(tx),
           ...this.stillFor(tx),
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
@@ -1538,20 +1514,6 @@ export class Workspace {
       .map((r) => ({ id: String(r.id), phone: r.phone === 1 }));
   }
 
-  /** Whom an AI can say it waits for. */
-  private namedIn(asks: Need[]): Data {
-    const by = [...new Set(asks.flatMap((n) => (n.by === undefined ? [] : [n.by?.replace(ROLE, "") ?? "owner"])))];
-    if (!by.length) return {};
-    const approver = by.length === 1 ? by[0]! : "owner";
-    const name = this.blueprint.roles?.[approver]?.label ?? this.people.member(approver)?.name;
-    return { approver, ...(name && name !== approver ? { approverName: name } : {}) };
-  }
-
-  /** An AI whose person cannot decide has nobody to show a link to, and waits for nothing. */
-  private notYours(actor: Actor, ask: Waiting): Data {
-    return actor.kind !== "agent" || this.forPerson(actor, ask) ? {} : { yourPersonCanDecide: false, note: "Someone else decides this, not the person you work for. Tell them that it waits and for whom, and do not wait yourself. news in describe says later how it ended." };
-  }
-
   private createOne(tx: Tx, collection: string, data: Data, look = this.lookup(tx.actor), id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime())): string {
     const grant = this.need(tx.actor, collection, "create");
     this.writable(tx.actor, collection, grant, tx.fills?.length ? Object.fromEntries(Object.entries(data).filter(([n]) => !tx.fills!.includes(n))) : data);
@@ -1570,6 +1532,7 @@ export class Workspace {
   /** Ends a write, with all it set off. Only then is there an answer, so that it tells how things ended up. */
   private concluded(tx: Tx, reply: Reply) {
     const around = this.settle(tx);
+    if (tx.basis) this.requests.assertSame(tx.basis, tx);
     const sent = tx.told.filter((n) => n.sent).map(({ member, state }) => ({ member, state }));
     return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}), ...this.stayedFor(tx), ...this.since.beside(tx), ...this.stillFor(tx) } as Data, around };
   }
@@ -1742,7 +1705,7 @@ export class Workspace {
       if (!this.holds(rule.check, make(), record)) refuse(rule.message, `Condition: ${rule.check}`);
     this.maybeAsk(tx, { ...grant, approver: action.approver }, action.label ?? name, make(), record);
     // A confirmation on the action itself applies to banto too. Someone who may approve it is not asked again.
-    if (action.ask && !this.exempt(tx.actor, name, action.approver))
+    if (action.ask && !this.requests.exempt(tx.actor, name, action.approver))
       this.maybeAsk(tx, { ask: action.ask, approver: action.approver }, action.label ?? name, make(), record);
 
     const made: Record<string, Data> = {};
@@ -2149,7 +2112,7 @@ export class Workspace {
       if (!def?.ask) continue;
       const verb = !before ? "create" : !after ? "delete" : "update";
       const ask = def.ask[verb];
-      if (!ask || (!def.approver && asked.has(`${collection}.${verb}`)) || this.exempt(tx.actor, collection, def.approver)) continue;
+      if (!ask || (!def.approver && asked.has(`${collection}.${verb}`)) || this.requests.exempt(tx.actor, collection, def.approver)) continue;
       const count = tx.asks.length;
       this.maybeAsk(tx, { ask, approver: def.approver }, `${verb} in ${collection}`, this.over(collection, tx.now, { actor: actorVar(tx.actor), before: beforeVar(def, before) }), { collection, id: record, was: before });
       if (tx.asks.length > count) asked.add(`${collection}.${verb}`);
@@ -2177,14 +2140,18 @@ export class Workspace {
     const at = tx.now.toISOString();
     const rows = list.map((e) => [e.collection ?? null, e.record ?? null, e.version ?? null, e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null]);
     const common = [tx.id, at, tx.actor.id, tx.approver, tx.op, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null, tx.actor.kind === "agent" ? (tx.actor.app ?? null) : null, workOf(tx.actor)];
+    let first = tx.undoes ?? null;
     for (const part of packed(rows, (r) => r.reduce<number>((n, v) => n + String(v ?? "").length, 0))) {
       // One that is large takes more room inside a list than by itself.
-      const [own, from] = part.length === 1 ? ["?11,?12,?13,?14,?15", ""] : ["j.value->>0,j.value->>1,j.value->>2,j.value->>3,j.value->>4", " FROM json_each(?11) j ORDER BY j.key"];
+      const [own, from] = part.length === 1 ? ["?12,?13,?14,?15,?16", ""] : ["j.value->>0,j.value->>1,j.value->>2,j.value->>3,j.value->>4", " FROM json_each(?12) j ORDER BY j.key"];
+      // One row says for all of them what this takes back.
+      const undoes = part.length === 1 ? "?11" : "CASE WHEN j.key = 0 THEN ?11 END";
       const written = this.db.all(
-        `INSERT INTO journal(tx,at,actor,approver,op,reason,agent,proof,via,work,collection,record,version,before,after) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,${own}${from} RETURNING seq`,
-        ...common, ...(part.length === 1 ? part[0]! : [JSON.stringify(part)]));
+        `INSERT INTO journal(tx,at,actor,approver,op,reason,agent,proof,via,work,undoes,collection,record,version,before,after) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,${undoes},${own}${from} RETURNING seq`,
+        ...common, first, ...(part.length === 1 ? part[0]! : [JSON.stringify(part)]));
       if (this.mark) this.db.all("INSERT INTO marks(seq,at,mark) VALUES(?,?,?)", Math.min(...written.map((r) => Number(r.seq))), at, this.mark);
       this.mark = null;
+      first = null;
     }
   }
 
@@ -2212,53 +2179,6 @@ export class Workspace {
 
   // ---- Requests ----
 
-  private readAsk(id: string): AskRow | null {
-    const r = this.db.all("SELECT * FROM asks WHERE id = ?", id)[0];
-    if (!r) return null;
-    const json = (v: SqlValue | undefined) => (v == null ? null : JSON.parse(String(v)));
-    const { say, ...rest } = (json(r.result) ?? {}) as Data & { say?: Say };
-    const result = r.result == null ? null : rest;
-    return {
-      id: String(r.id), at: String(r.at), actor: json(r.actor), op: String(r.op), subject: json(r.subject),
-      input: json(r.input), reason: r.reason as string | null, why: json(r.why), named: json(r.named), preview: json(r.preview),
-      basis: json(r.basis), state: String(r.state), decidedBy: r.decided_by as string | null,
-      decidedAt: r.decided_at as string | null, proof: r.proof as string | null, note: r.note as string | null, result, say,
-    };
-  }
-
-  /**
-   * Whether this person may approve it. An AI never can, whatever its role.
-   * Nobody approves their own request, except one their own AI made for them.
-   */
-  private mayDecide(actor: Actor, ask: Pick<AskRow, "actor" | "op" | "subject" | "named">): boolean {
-    if (actor.role !== "owner" && ask.actor.id === actor.id && ask.actor.kind === "person") return false;
-    // Whoever decides these could give themselves or others any right.
-    if (OWNER_ONLY.has(ask.op)) return actor.role === "owner" && actor.kind === "person";
-    if (!ask.named || this.isOwner(actor)) return this.approves(actor, ask.subject);
-    // Each reason has its own approver, and one person answers them all.
-    return actor.kind === "person" && ask.actor.id !== actor.id
-      && ask.named.every((by) => (by === ANY_ROLE ? this.approves(actor, ask.subject) : by !== null && [actor.id, `${ROLE}${actor.role}`].includes(by)));
-  }
-
-  /** Whether this person, or the one an AI works for, may decide it. An AI has to know what waits for its person, or they never hear of it. */
-  private forPerson(actor: Actor, ask: Waiting): boolean {
-    return this.mayDecide(actor.kind === "agent" ? { ...actor, kind: "person", role: actor.role === "banto" ? "owner" : actor.role } : actor, ask);
-  }
-
-  /** Whoever could approve it is not asked. Where one person decides, everyone else is, whatever their role may approve. */
-  private exempt(actor: Actor, subject: string, approver: string | undefined): boolean {
-    return approver ? actor.kind === "person" && this.isOwner(actor) : this.approves(actor, [subject]);
-  }
-
-  private approves(actor: Actor, subject: string[]): boolean {
-    if (actor.kind !== "person") return false;
-    if (actor.role === "owner") return true;
-    const place = this.shortcuts.decides(actor, subject);
-    if (place !== null) return place;
-    const approve = this.role(actor)?.approve;
-    return approve === true || (Array.isArray(approve) && subject.length > 0 && subject.every((s) => approve.includes(s)));
-  }
-
   /** What people call the fields in these changes. */
   private wordsFor(changes: Data[]) {
     const words: Record<string, { label: string; fields: Record<string, { label: string; type: string; labels?: Record<string, string> }> }> = {};
@@ -2270,199 +2190,9 @@ export class Workspace {
     return words;
   }
 
-  /** One request for the confirmation page. Without person, only what the one who asked may see, and whether something was left out. */
-  slip(id: string, person: Actor | null) {
-    const ask = this.readAsk(id);
-    if (!ask) return failTo("noAsk", "not_found", "There is no such request");
-    const full = person !== null && this.mayDecide(person, ask);
-    if (person && !full) return failTo("notYours", "forbidden", "You cannot decide this request");
-    const by = ask.actor.kind === "public" ? ask.actor : (this.people.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
-    const preview = ask.state === "waiting" ? ask.preview.map((c) => this.withLost(c, full)) : ask.preview;
-    const seen = full || this.runsWorkspace({ ...by, role: ask.actor.role }) ? preview : this.previewFor(by, preview);
-    const bp = this.blueprint;
-    const words = this.wordsFor(preview);
-    const hidden = !full && (ask.op === "purge" || !alike(seen, preview));
-    return {
-      id: ask.id, state: ask.state, at: ask.at, reason: ask.reason,
-      ...(ask.op.startsWith("run.") ? { action: this.opName(ask.op) } : {}),
-      by: { name: ask.actor.name, kind: ask.actor.kind, ...(ask.actor.kind === "agent" && ask.actor.app ? { app: ask.actor.app } : {}) }, workspace: { name: bp.name, timezone: this.zone },
-      op: ask.op, why: ask.why, now: ask.basis.now, target: ask.input.id as string | undefined,
-      ...(ask.op.startsWith("run.") && !hidden ? { given: { input: (ask.input.input as Data | undefined) ?? {}, fields: bp.actions?.[ask.op.slice(4)]?.input ?? {} } } : {}),
-      ...(ask.state === "waiting" ? { changes: seen.map((c) => this.withFile(c)), names: this.namesIn(seen, full ? undefined : { ...by, role: ask.actor.role }), words } : {}),
-      ...(ask.state === "waiting" && ask.op === "apply" ? { designs: this.designs(ask.input) } : {}),
-      // Only who works with this AI goes on in its conversation, not another who decides. The page does not know yet who looks at it.
-      ...(ask.state === "waiting" && (person ? person.id === ask.actor.id : this.forPerson(ask.actor, ask)) && ask.actor.connection && this.people.sessionMs && !this.people.sessionOf(ask.actor.connection) && !this.people.keptInFile(ask.actor.connection) ? { session: this.people.sessionText } : {}),
-      hidden,
-      ...(ask.state === "failed" ? { problem: { code: ((ask.result as Data).error as Data).code as ErrorCode, say: ask.say } } : {}),
-    };
-  }
-
-  /** The name of a file to be deleted is looked up when shown, so that the request does not keep it. */
-  private withFile(change: Data): Data {
-    if (!change.deletedFile) return change;
-    const row = this.db.all("SELECT name, size FROM files WHERE id = ?", String(change.deletedFile))[0];
-    return { ...change, name: row?.name || change.deletedFile, size: showSize(Number(row?.size ?? 0)) };
-  }
-
-  /** What will be erased for good is looked up when shown too, so that the request does not keep it. Somebody wants it gone, so only the one who decides sees more than the title. */
-  private withLost(change: Data, full: boolean): Data {
-    const [collection = "", record = ""] = typeof change.purged === "string" ? change.purged.split("/") : [];
-    const row = this.blueprint.collections[collection] ? this.raw(collection, record) : null;
-    return row ? { ...change, collection, record, title: this.titlesOf(null, [{ collection, data: row.data }])[0], ...(full ? { before: row.data, after: null } : {}) } : change;
-  }
-
-  /** The blueprint now and after the change, so that conditions can be put into words with the labels of their fields. */
-  private designs(input: Data): Blueprint[] {
-    try {
-      return [this.blueprint, this.design.next(input)];
-    } catch {
-      return [this.blueprint]; // It can no longer be applied as it is. Approving will say why.
-    }
-  }
-
   opName(op: string): string {
     if (op.startsWith("run.")) return this.blueprint.actions?.[op.slice(4)]?.label ?? op.slice(4);
     return voice("en").all[`op_${op}` as keyof Messages] ?? op;
-  }
-
-  asks(actor: Actor, input: Data) {
-    if (actor.kind === "public") {
-      // All visitors are one member, so what one of them sent must not reach the next. Whoever has the id hears how it ended.
-      const ask = input.id === undefined ? null : this.readAsk(String(input.id));
-      if (input.id !== undefined && ask?.actor.kind !== "public") return fail("not_found", `There is no request "${String(input.id)}"`);
-      return { asks: ask ? [{ id: ask.id, state: ask.state, ...(ask.note ? { note: ask.note } : {}) }] : [] };
-    }
-    const state = (input.state as string | undefined) ?? (input.id ? undefined : "waiting");
-    if (state && !ASK_STATES.includes(state)) return fail("invalid", `There is no state "${state}"`, `You can use: ${ASK_STATES.join(", ")}`);
-    const rows = input.id
-      ? this.db.all("SELECT id FROM asks WHERE id = ?", String(input.id))
-      : state === "all"
-        ? this.db.all("SELECT id FROM asks ORDER BY id DESC LIMIT 200")
-        : this.db.all("SELECT id FROM asks WHERE state = ? ORDER BY id DESC LIMIT 200", state!);
-    const asks = rows.map((r) => this.readAsk(String(r.id))!).flatMap((ask): Data[] => {
-      const [decides, person] = [this.mayDecide(actor, ask), this.forPerson(actor, ask)];
-      const [all, own] = [decides || this.runsWorkspace(actor), ask.actor.id === actor.id];
-      if (!all && !own && !person) return [];
-      const { basis: _, actor: by, preview, proof, input, say: __, ...rest } = ask;
-      if (!all && !own) {
-        // The AI of whoever decides sees of it what they may read elsewhere. All of it is on the page, where they decide.
-        const { id, at, op, state } = rest;
-        const changes = this.previewFor(actor, preview);
-        return [{ id, at, op, state, by: { id: by.id, name: by.name, kind: by.kind }, changes, names: this.namesIn(changes, actor), youCanDecide: false, ...this.handOver(ask) }];
-      }
-      return [{
-        ...rest,
-        // The changes say it already, in fewer words than a whole blueprint.
-        ...(ask.op === "apply" ? {} : { input }),
-        ...(proof ? { proof } : {}),
-        by: { id: by.id, name: by.name, kind: by.kind, ...(by.kind === "agent" && by.app ? { via: by.app } : {}) },
-        ...(decides || this.runsWorkspace(actor) ? { changes: preview, names: this.namesIn(preview) } : {}),
-        youCanDecide: decides && ask.state === "waiting",
-        ...(!decides && person ? this.handOver(ask) : {}),
-      }];
-    });
-    if (input.id && !asks.length) fail("not_found", `There is no request "${String(input.id)}"`);
-    return { asks };
-  }
-
-  /** What was decided about the requests of a connection, but for what the person answered in its conversation. */
-  private decidedSince(from: string, connection: string): Data[] {
-    return this.db.all("SELECT id FROM asks WHERE decided_at > ? AND json_extract(actor,'$.connection') = ? AND proof IS NOT 'chat' ORDER BY id DESC LIMIT 5", from, connection)
-      .map((r) => this.readAsk(String(r.id))!)
-      .map((ask) => ({ id: ask.id, request: this.opName(ask.op), state: ask.state, ...(ask.note ? { note: ask.note } : {}) }));
-  }
-
-  /** What waits for the person this AI works for, but what it asked them itself. */
-  private waitingFor(actor: Actor, connection: string): Data[] {
-    if (actor.kind !== "agent") return [];
-    return this.db.all("SELECT id FROM asks WHERE state = 'waiting' ORDER BY id DESC LIMIT 200")
-      .map((r) => this.readAsk(String(r.id))!).filter((ask) => ask.actor.connection !== connection && this.forPerson(actor, ask))
-      .map((ask) => ({ id: ask.id, request: this.opName(ask.op), by: ask.actor.name, at: ask.at, ...this.handOver(ask) }));
-  }
-
-  /** What an AI needs to pass a request on to its person. */
-  private handOver = ({ id, state }: { id: string; state: string }) => (state === "waiting" ? { yourPersonCanDecide: true, url: `${this.base}/ask/${id}` } : {});
-
-  /** Approving on the page opens the connection that asked. */
-  startAfter(id: string, person: Actor) {
-    const by = this.readAsk(id)?.actor;
-    if (by?.connection) this.people.startSession(person, by.connection, by.id);
-  }
-
-  /** Whether this person may answer this request in the conversation of this connection. */
-  chatty(id: string, person: Actor, connection: string | undefined): boolean {
-    return !!connection && this.readAsk(id)?.actor.connection === connection && this.pressable(id, person, connection);
-  }
-
-  /** Whether an answer is enough, without the device: it showed the person here lately, and this is nothing that asks for it every time. */
-  pressable(id: string, person: Actor, connection: string): boolean {
-    const ask = this.readAsk(id);
-    if (!ask || ask.state !== "waiting" || !this.mayDecide(person, ask)) return false;
-    return this.people.sessionMs > 0 && this.people.sessionOf(connection)?.member === person.id && !FOR_GOOD.includes(ask.op) && !this.needsDevice(ask);
-  }
-
-  /** Whether only a device proves the person here, however lately they answered. */
-  private needsDevice(ask: AskRow): boolean {
-    const bp = this.blueprint;
-    return ask.subject.some((s) => bp.actions?.[s]?.faceId || bp.collections[s]?.faceId) || ask.preview.some((c) => Array.isArray(c.changes) && loosensProof(c.changes as Change[]));
-  }
-
-  mayAnswer(id: string, person: Actor): boolean {
-    const ask = this.readAsk(id);
-    return ask?.state === "waiting" && this.mayDecide(person, ask);
-  }
-
-  /** Whoever asked may take it back. It only stops something, so nobody has to confirm. */
-  withdraw(actor: Actor, id: string, note: string | null): Data {
-    return this.db.tx(() => {
-      const ask = this.readAsk(id);
-      if (!ask || (ask.actor.id !== actor.id && !this.runsWorkspace(actor))) return fail("not_found", `There is no request "${id}"`);
-      if (ask.actor.id !== actor.id) return fail("forbidden", `${ask.actor.name} asked for this`, "Only the one who asked can take it back. The person can decline it on its page.");
-      if (ask.state !== "waiting") return fail("conflict", `This request is already decided (${ask.state})`);
-      this.db.all("UPDATE asks SET state = 'withdrawn', decided_by = ?, decided_at = ?, note = ? WHERE id = ?", actor.id, this.clock().toISOString(), note, id);
-      return { ask: id, state: "withdrawn", message: "Nobody can approve it any more. Nothing changed." };
-    });
-  }
-
-  decide(actor: Actor, input: Data, proof: Proof = "key"): Data {
-    const { id, approve, note } = input as { id: string; approve: boolean; note?: string };
-    const ask = this.readAsk(id);
-    if (!ask || (!this.mayDecide(actor, ask) && ask.actor.id !== actor.id && !this.runsWorkspace(actor)))
-      return failTo("noAsk", "not_found", `There is no request "${id}"`);
-    if (!this.mayDecide(actor, ask))
-      return failTo("notYours", "forbidden", "You cannot decide this request", actor.kind === "person" ? undefined : "Only a person can decide. Ask the one in charge.");
-    if (ask.state !== "waiting") return failTo("decided", "conflict", `This request is already decided (${ask.state})`);
-    // A key can lie in a file. Where the device was asked for, it does not take the place of one.
-    if (approve && proof === "key" && this.needsDevice(ask) && this.db.all("SELECT 1 FROM passkeys WHERE member = ? LIMIT 1", actor.id).length)
-      fail("forbidden", "This needs the person's device", `Open the page of the request: /ask/${id}`);
-    const settle = (state: string, result: unknown = null) =>
-      this.db.all(
-        "UPDATE asks SET proof=?, state=?, decided_by=?, decided_at=?, note=?, result=? WHERE id=?",
-        proof, state, actor.id, this.clock().toISOString(), note ?? null, result === null ? null : JSON.stringify(result), id,
-      );
-    if (!approve) {
-      this.db.tx(() => settle("declined"));
-      return { ask: id, state: "declined" };
-    }
-    try {
-      return this.bearing((again) => this.db.tx(() => {
-        const as = ask.actor.kind === "system" ? SYSTEM_ACTOR : this.asNow(ask.actor) ?? fail("refused", "The one who asked is no longer a member of this workspace");
-        const tx: Tx = again({ ...this.begin(as, ask.op, ask.reason, actor.id), proof });
-        const { result } = this.concluded(tx, this.replay(tx, ask));
-        this.assertSame(ask, tx);
-        this.commit(tx);
-        // A new key is shown to the approver once, and never kept where the AI that asked could read it.
-        const kept = ({ key: _, ...rest }: Data): Data => rest;
-        settle("approved", { ...kept(result), ...(Array.isArray(result.people) ? { people: (result.people as Data[]).map(kept) } : {}), tx: tx.id });
-        return { ask: id, state: "approved", result: { ...result, tx: tx.id } };
-      }));
-    } catch (e) {
-      this.forget();
-      if (!(e instanceof BantoError) || e.code === "internal") throw e;
-      // It cannot run as approved. Close the request and leave the reason for the one who asked.
-      this.db.tx(() => settle("failed", { ...e.toJSON(), say: e.say }));
-      throw new BantoError(e.code, `It could not run: ${e.message}`, "Nothing changed. If it is still needed, ask again.", e.details, e.say);
-    }
   }
 
   /** Someone who wrote earlier, with the role they have now. null when they are no longer a member. */
@@ -2470,45 +2200,6 @@ export class Workspace {
     const now = who.kind === "public" ? who : this.people.member(who.id, who.kind);
     // The owner's AI asks as banto, and it runs as banto too.
     return now && { ...now, role: who.role === "banto" && now.role === "owner" ? "banto" : now.role, ...(who.app ? { app: who.app } : {}), ...(who.connection ? { connection: who.connection } : {}), ...(who.work ? { work: who.work } : {}) };
-  }
-
-  private replay(tx: Tx, ask: AskRow): Reply {
-    const { input } = ask;
-    // The person approved this role as it was then.
-    if ((ask.op === "invite" || ask.op === "save_member") && ask.basis.rev !== this.rev)
-      for (const { role } of (input.people as Data[] | undefined) ?? [input])
-        if (typeof role === "string" && !alike((ask.basis.rev ? this.design.revision(ask.basis.rev).roles?.[role] : null) ?? null, this.blueprint.roles?.[role]))
-          return fail("conflict", `What the role "${role}" may do changed after this was asked`);
-    if (ask.op.startsWith("run.") || ["create", "update", "delete"].includes(ask.op)) return this.redo(tx, ask.op, input);
-    switch (ask.op) {
-      case "share_shortcut":
-        return this.placeShortcut(tx, { had: [], losesNames: [], ...(ask.preview[0]!.shortcut as Omit<Offer, "had" | "losesNames">) });
-      case "restore":
-        return this.past.bringBack(tx, input);
-      case "release":
-        return input.at ? this.drafts.schedule(tx, input, ask.preview) : this.drafts.carryOut(tx, String(input.id));
-      case "undo":
-        return this.past.revert(tx, input.tx as string, input.leaveChanged === true);
-      case "import_csv":
-        return this.imports.approved(tx, String(input.import));
-      case "purge":
-        return this.eraser.all(tx, input);
-      case "delete_file":
-        return this.eraser.dropFile(tx, String(input.id));
-      case "save_member":
-        return this.people.save(tx, input);
-      case "invite":
-        return this.people.invite(tx, input);
-      case "issue_key":
-        return this.people.issue(tx, input);
-      case "revoke_key":
-        return this.people.revoke(tx, input);
-      case "apply":
-        if (ask.basis.rev !== this.rev) return fail("conflict", "The blueprint changed after this was asked");
-        return this.design.install(tx, input);
-      default:
-        return fail("internal", `This cannot be a request: ${ask.op}`);
-    }
   }
 
   /** One write to records, the way its operation does it. */
@@ -2529,40 +2220,6 @@ export class Workspace {
 
   /** One change for each record, from what it was to what it becomes. */
   private net = (tx: Tx): Data[] => this.previewOf({ ...tx, notes: [], shown: [] });
-
-  /** Whether what happens now is what the person saw. Only times and new ids may differ. */
-  private assertSame(ask: AskRow, tx: Tx) {
-    const ids = (entries: Entry[]) => entries.filter((e) => e.version === 1).map((e) => e.record);
-    // A request from before 0.8.7 can have several changes of one record.
-    const [before, after] = [netOf(ask.basis.entries), changesOf(tx)];
-    this.assertAlike([[before, ask.basis.still ?? []], new Date(ask.basis.now), ids(before)], [[after, [...tx.still.values()]], tx.now, ids(after)]);
-  }
-
-  /** The same for a release at a time, where only what changes counts and not what else happened to a record since. */
-  private assertAsApproved(approved: { now: string; rows: Data[] }, tx: Tx) {
-    const rows = this.net(tx);
-    const ids = (list: Data[]) => list.filter((r) => r.kind === "create").map((r) => String(r.record));
-    this.assertAlike([bare(approved.rows), new Date(approved.now), ids(approved.rows)], [bare(rows), tx.now, ids(rows)]);
-  }
-
-  private assertAlike([before, then, first]: [unknown, Date, string[]], [after, now, second]: [unknown, Date, string[]]) {
-    const [oldIds, newIds] = [[...new Set(first)], [...new Set(second)]];
-    const equal = (a: unknown, b: unknown): boolean => {
-      if (a === b) return true;
-      if (typeof a === "string" && typeof b === "string") {
-        const at = oldIds.indexOf(a);
-        if (at >= 0) return newIds[at] === b;
-        if (/^\d{4}-\d{2}-\d{2}T/.test(a) && /^\d{4}-\d{2}-\d{2}T/.test(b))
-          return Date.parse(a) - then.getTime() === Date.parse(b) - now.getTime();
-        return a === localDate(then, this.zone) && b === localDate(now, this.zone);
-      }
-      if (!a || !b || typeof a !== "object" || typeof b !== "object") return (a ?? null) === (b ?? null);
-      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-      return Array.isArray(a) === Array.isArray(b) && [...keys].every((k) => equal((a as Data)[k], (b as Data)[k]));
-    };
-    if (!equal(before, after))
-      failTo("changed", "conflict", "The data changed after this was asked, so the result would differ from what was approved");
-  }
 
   // ---- Members and keys ----
 
@@ -2617,13 +2274,6 @@ export class Workspace {
     for (const subject of this.shortcuts.subjects(this.shortcuts.concerned(offer))) tx.subjects.add(subject);
     tx.notes.push({ shortcut: offer });
     return this.shortcuts.place(tx.actor, offer);
-  }
-
-  /** What someone who decides about a shared one can try first: the card they were asked about. */
-  offered(person: Actor, ask: string): Offer {
-    const row = this.readAsk(ask);
-    if (row?.op !== "share_shortcut" || row.state !== "waiting" || !this.mayDecide(person, row)) return failTo("noAsk", "not_found", "There is no such request");
-    return row.preview[0]!.shortcut as Offer;
   }
 
   removeShortcut(actor: Actor, input: Data, options: WriteOptions) {
@@ -2712,10 +2362,7 @@ export class Workspace {
     this.db.all("DELETE FROM notices WHERE at < ? AND title IS NOT NULL AND (once IS NULL OR substr(once, 1, 1) = '+')", old);
     this.db.all("UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE at < ? AND title IS NOT NULL", old);
     this.db.all("DELETE FROM notes WHERE done_at < ?1 OR (text IS NULL AND held_until < ?1)", old);
-    this.db.all("DELETE FROM prepared WHERE done_at < ?", old);
-    // What did not fit was shown with its content, and nobody needs that for long.
-    this.db.all("UPDATE imports SET problems = '[]' WHERE finished_at < ? AND problems != '[]'", ago(7 * DAY));
-    this.db.all("DELETE FROM imports WHERE state != 'done' AND at < ?", old);
+    this.changes.tidy(old, ago(7 * DAY));
     // Long enough to know a copy that comes late. Stripe sends again for 30 days.
     for (const what of ["inbox WHERE next_at IS NULL AND", "proofs WHERE"]) this.db.all(`DELETE FROM ${what} at < ?`, ago(90 * DAY));
     this.db.all("DELETE FROM seen WHERE at < ?", ago(90 * DAY));
@@ -2732,9 +2379,10 @@ export class Workspace {
   /** When a tick or a delivery is next needed. On Cloudflare the workspace wakes itself then. */
   nextWake(): number | null {
     const row = this.db.all(
-      "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(release_at) FROM prepared WHERE done_at IS NULL UNION ALL SELECT min(next_at) FROM imports WHERE next_at IS NOT NULL UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL)",
+      "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL)",
     )[0];
-    const times = [...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake()];
+    const change = this.changes.nextDue();
+    const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake()];
     return times.length ? Math.min(...times) : null;
   }
 
@@ -2790,7 +2438,7 @@ export class Workspace {
     const offset = Math.max(0, Math.trunc(Number(input.offset ?? 0)));
     // The columns of fields are made from data, there as here.
     const columns = String(input.table).startsWith("c_") ? [...SYSTEM_COLUMNS, ...(closes(this.blueprint, String(input.table).slice(2)) ? ["kept"] : [])].join(", ") : "*";
-    const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}" ORDER BY rowid LIMIT ${PAGE_MAX} OFFSET ${offset}`);
+    const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}"${input.table === "changes" ? " WHERE kind != 'import'" : ""} ORDER BY rowid LIMIT ${PAGE_MAX} OFFSET ${offset}`);
     return { table: input.table, rows, next: rows.length === PAGE_MAX ? offset + PAGE_MAX : null };
   }
 
@@ -2813,6 +2461,7 @@ export class Workspace {
       // It was accepted where it comes from, perhaps before Banto grew stricter. As in an upgrade, only a change is judged again.
       for (const row of tables.blueprints ?? []) wellNamed(JSON.parse(String(row.body)));
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
+      takeOver(this.db, { asks: tables.asks ?? [], prepared: tables.prepared ?? [], imports: [] });
       this.db.all("UPDATE files SET store = ''");
       this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store') OR key LIKE 'search:%'");
       this.forget();
@@ -2832,9 +2481,6 @@ export class Workspace {
     return { ...done, revision: this.rev };
   }
 }
-
-/** Rows of a preview without their titles, which may change by themselves. */
-const bare = (rows: Data[]) => rows.map(({ title: _, ...row }) => (row.stillBroken ? { stillBroken: (row.stillBroken as Data[]).map(({ title: __, ...one }) => one) } : row));
 
 type Seal = { key: string; about: string } | null;
 const sealKey = (key: string) => createHash("sha256").update(`cursor:${key}`).digest();

@@ -35,7 +35,7 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
   const bp = workspace.blueprint;
   const schemas: Record<string, Schema> = {
     Error: object({ error: object({ code: { type: "string", enum: Object.keys(STATUS) }, message: string, hint: string, details: {} }, ["code", "message"]) }),
-    Asked: { ...object({ asked: object({ id: string, url: string }, ["id"]), message: string }, ["asked"]), description: "Nothing has changed yet. A person decides at url, and then it runs exactly as shown." },
+    Asked: { ...object({ change: string, state: { const: "waiting" }, url: string, message: string }, ["change", "state"]), description: "Nothing has changed yet. A person decides at url, and then it runs exactly as shown." },
   };
   const can = { read: [] as string[], create: [] as string[], update: [] as string[], delete: [] as string[] };
   for (const [name, c] of Object.entries(bp.collections)) {
@@ -60,15 +60,15 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
     const known = names.filter((n) => schemas[n]);
     return known.length > 1 ? { anyOf: known.map(ref) } : known.length ? ref(known[0]!) : { type: "object" };
   };
-  const tx: Schema = { type: "string", description: "The transaction, for undo" };
+  const change: Schema = { type: "string", description: "The id of this change, for undo" };
   const answers: Record<string, () => Schema> = {
     find: () => object({ records: list(any(can.read)), next: { type: ["string", "null"], description: "Pass it as cursor for the next page. null at the end" } }),
     get: () => object({ record: any(can.read) }),
     summarize: () => object({ rows: list({ type: "object" }) }),
-    create: () => ({ anyOf: [object({ record: any(can.create), tx }), object({ created: { type: "integer" }, ids: list(string), tx })] }),
-    update: () => ({ anyOf: [object({ record: any(can.update), tx }), object({ updated: { type: "integer" }, tx })] }),
+    create: () => ({ anyOf: [object({ record: any(can.create), change }), object({ created: { type: "integer" }, ids: list(string), change })] }),
+    update: () => ({ anyOf: [object({ record: any(can.update), change }), object({ updated: { type: "integer" }, change })] }),
     free_time: () => object({ free: list(object({ by: { type: "object" }, name: string, from: string, to: string, left: { type: "number" } }, ["from", "to"])), note: string }, ["free"]),
-    delete: () => object({ deleted: { type: ["string", "integer"] }, tx }),
+    delete: () => object({ deleted: { type: ["string", "integer"] }, change }),
   };
   /** The body, narrowed to the collections this member may use. */
   const body = (op: Op): Schema => {
@@ -90,7 +90,7 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
     const writes = op.effect !== "read";
     const about = { summary: op.title, description: op.description, tags: [bp.actions?.[op.name] ? "actions" : "standard"] };
     const responses = {
-      200: { description: "Done", ...content(answers[op.name]?.() ?? (writes ? { type: "object", properties: { tx } } : { type: "object" })) },
+      200: { description: "Done", ...content(answers[op.name]?.() ?? (writes ? { type: "object", properties: { change } } : { type: "object" })) },
       ...(writes ? { 202: { description: "Waiting for a person", ...content(ref("Asked")) } } : {}),
       ...failed,
     };

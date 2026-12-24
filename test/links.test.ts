@@ -124,7 +124,7 @@ test("random workspaces: every link is where a count without the engine puts it,
         () => (id ? ["update", { collection: c, id, data: part() }] : ["create", { collection: c, data: make[c]!() }]),
         () => (id ? ["update", { collection: c, id, data: part() }] : ["create", { collection: c, data: make[c]!() }]),
         () => (id ? ["delete", { collection: c, id }] : ["create", { collection: c, data: make[c]!() }]),
-        () => (txs.length ? ["undo", { tx: d.one(txs) }] : ["create", { collection: "trips", data: make.trips!() }]),
+        () => (txs.length ? ["undo", { change: d.one(txs) }] : ["create", { collection: "trips", data: make.trips!() }]),
         () => { if (d.chance(0.6)) return ["create", { collection: c, data: make[c]!() }]; rule = d.one(MATCHES); more = { ...more, sheets: more.sheets || d.chance(0.5) }; return ["apply", { blueprint: blueprint() }]; },
       ])();
       const before = JSON.stringify([...Object.entries(books())].map(([n, m]) => [n, [...m.values()]]));
@@ -132,11 +132,11 @@ test("random workspaces: every link is where a count without the engine puts it,
       try {
         if (op !== "apply") go(op, { ...input, preview: true });
         assert.equal(JSON.stringify([...Object.entries(books())].map(([n, m]) => [n, [...m.values()]])), before);
-        const { tx } = go(op, input);
+        const { change: tx } = go(op, input);
         if (typeof tx === "string" && op !== "apply") txs.push(tx);
         // Somebody who writes them can bring in what is there already.
         if (input.collection === "sheets") again = true;
-        if (op === "undo") again ||= undos.has(input.tx), undos.add(tx);
+        if (op === "undo") again ||= undos.has(input.change), undos.add(tx);
       } catch (e) {
         if (!(e instanceof BantoError) || e.code === "internal") throw e;
       }
@@ -219,14 +219,14 @@ test("a link that moves is seen in the preview, the journal and the versions, an
   assert.equal(go("history", { collection: "stays", id: one.record.id }).versions.length, 2);
   // Someone writes to the record since. The price can still be taken back, and so can the stay.
   go("update", { collection: "stays", id: one.record.id, data: { note: "late" } });
-  go("undo", { tx: late.tx });
+  go("undo", { change: late.change });
   assert.deepEqual([get("stays", one.record.id).price, get("stays", one.record.id).note], [100, "late"]);
   const two = go("create", { collection: "stays", data: { room: a, customer: ann, day: "2027-03-06" } });
   add("rates", { room: a, since: "2027-03-02", price: 60 });
-  go("undo", { tx: two.tx });
+  go("undo", { change: two.change });
   // The bill came with the first stay, and the third still needs it.
   const three = add("stays", { room: a, customer: ann, day: "2027-03-07" });
-  refuses("conflict", () => go("undo", { tx: one.tx }), /changed since/);
+  refuses("conflict", () => go("undo", { change: one.change }), /changed since/);
   go("restore", { collection: "stays", id: one.record.id, version: 1 });
   assert.equal(get("stays", one.record.id).price, 60);
   assert.equal(get("stays", three).bill, get("stays", one.record.id).bill);
@@ -236,12 +236,12 @@ test("undo of the record a bill was made for leaves the bill to the others, and 
   const { go, get, db, a, ann } = inn();
   const stay = () => go("create", { collection: "stays", data: { room: a, customer: ann, day: "2027-03-05" } });
   const [one, two] = [stay(), stay()];
-  go("undo", { tx: one.tx });
+  go("undo", { change: one.change });
   assert.equal(get("bills", two.record.bill).total, 100);
-  go("undo", { tx: two.tx });
+  go("undo", { change: two.change });
   assert.equal(db.all("SELECT count(*) n FROM c_bills WHERE deleted_at IS NULL")[0]!.n, 1);
   const only = go("create", { collection: "stays", data: { room: a, customer: ann, day: "2027-05-05" } });
-  go("undo", { tx: only.tx });
+  go("undo", { change: only.change });
   assert.equal(db.all("SELECT count(*) n FROM c_bills WHERE deleted_at IS NULL")[0]!.n, 1);
 });
 
@@ -275,13 +275,13 @@ test("what only follows asks nobody, needs no right, and stops at no record that
   const office = s.member("o", "office", "agent");
   const other = s.member("p", "office", "agent");
   s.db.all("INSERT INTO notes(id,at,actor,role,collection,record,holder,holder_name,held_until) VALUES('n','2026','x','x','stays',?,?,'P','2030')", stay, other.id);
-  assert.equal(s.go("create", { collection: "rates", data: { room: s.a, since: "2027-03-01", price: 10 } }, office).asked, undefined);
+  assert.equal(s.go("create", { collection: "rates", data: { room: s.a, since: "2027-03-01", price: 10 } }, office).state, undefined);
   assert.equal(s.get("stays", stay).price, 10);
   s.db.all("DELETE FROM notes");
   // Whoever changes what the link goes by changes the record, and is asked. The bill that is made for it asks nothing more.
-  const asked = s.go("update", { collection: "stays", id: stay, data: { day: "2027-06-01" } }, banto).asked;
+  const asked = s.go("update", { collection: "stays", id: stay, data: { day: "2027-06-01" } }, banto);
   assert.deepEqual(asked.why, ["update in stays"]);
-  s.go("decide", { id: asked.id, approve: true });
+  s.go("decide", { change: asked.change, approve: true });
   assert.equal(s.get("bills", s.get("stays", stay).bill).number, "Ann/2027-06");
 });
 
@@ -291,16 +291,16 @@ test("what somebody writes into a record that a link made asks like any other, a
   const input = { room: { type: "ref", to: "rooms" }, customer: { type: "ref", to: "customers" }, day: { type: "date" } };
   const s = inn({ collections: { bills }, actions: { plain: { input, steps }, cheap: { input, steps: [...steps, { update: "bills", where: "id == stay.bill", set: { discount: 50 } }] } } });
   const given = { room: s.a, customer: s.ann, day: "2027-03-05" };
-  assert.equal(s.go("plain", { ...given, day: "2027-02-05" }, banto).asked, undefined);
-  assert.deepEqual(s.go("cheap", given, banto).asked.why, ["create in bills"]);
+  assert.equal(s.go("plain", { ...given, day: "2027-02-05" }, banto).state, undefined);
+  assert.deepEqual(s.go("cheap", given, banto).why, ["create in bills"]);
 
   const { made } = s.go("plain", given);
   const { bill } = s.get("stays", made.stay.id);
-  const { tx } = s.go("update", { collection: "bills", id: bill, data: { customer: s.add("customers", { name: "Bob" }) } });
+  const { change: tx } = s.go("update", { collection: "bills", id: bill, data: { customer: s.add("customers", { name: "Bob" }) } });
   const next = s.get("stays", made.stay.id).bill;
   assert.notEqual(next, bill);
   assert.deepEqual([s.get("bills", next).customer, s.get("bills", next).month, s.get("bills", bill).total], [s.ann, "2027-03", 0]);
-  s.go("undo", { tx });
+  s.go("undo", { change: tx });
   assert.equal(s.get("bills", s.get("stays", made.stay.id).bill).total, 100);
 });
 

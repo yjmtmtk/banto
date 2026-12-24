@@ -211,7 +211,7 @@
         // Pressing again after a lost connection does not send twice. Once it has arrived, the next is a new one.
         request = crypto.randomUUID();
         // Where a person has to agree first, nothing has happened yet.
-        if (result.asked) say(el.dataset.asked || words[3], "asked");
+        if (result.change && result.state === "waiting") say(el.dataset.asked || words[3], "asked");
         else say(el.dataset.done || words[1], "done");
         el.reset();
         // What an action answers, such as the state of a repair.

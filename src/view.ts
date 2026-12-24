@@ -28,7 +28,7 @@ interface View {
   /** Fields that only record the current time. Not hidden, but kept out of the way. */
   stamps: Row[];
 }
-export type Slip = ReturnType<Workspace["slip"]>;
+export type Slip = ReturnType<Workspace["requests"]["slip"]>;
 type Def = { label?: string; type?: string; labels?: Record<string, string>; fields?: Record<string, Def> };
 
 /** Characters that change the reading direction could make one value look like another. */

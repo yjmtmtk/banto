@@ -11,7 +11,7 @@ import { deploy, rewind } from "./deploy.ts";
 import { BantoError, fail } from "./errors.ts";
 import { login, logout, WAIT, workspacesKnown, workspaceUrl } from "./login.ts";
 import { hasLocal, localKeys, openLocal, serve } from "./node.ts";
-import { STANDARD, WAIT_MAX } from "./ops.ts";
+import { isAsked, STANDARD, WAIT_MAX } from "./ops.ts";
 import { speak } from "./stdio.ts";
 import { exportTo, importFrom, sendFile } from "./transfer.ts";
 import type { Data, Field } from "./types.ts";
@@ -19,7 +19,6 @@ import { follow, upgrade } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
 
 /** The states of an import that has not ended. */
-const ON_THE_WAY = ["checking", "running", "taking back", "undoing"];
 const PRESETS = fileURLToPath(new URL("../blueprints/", import.meta.url));
 
 const HELP = `banto: a business backend that AI runs and people decide
@@ -42,7 +41,7 @@ Use
 
 When something waits for a person
   banto wait <id>                shows the page if the workspace is here, and returns as soon as they decide
-  banto asks                     what is waiting
+  banto changes --state waiting   what is waiting
 
 Decide as a person (with the owner's key)
   banto approve <id> --owner     approve
@@ -54,10 +53,10 @@ Change the workspace
   banto apply blueprint.json     change it (--patch '{…}' sends only what changes)
 
 History
-  banto journal [collection] [id]
-  banto undo <tx>
+  banto changes [id]             what is open and what was done (--collection, --id, --by, --state)
+  banto undo <id>                take one back
 
-Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|asks|decide|blueprint|plan|apply|journal|undo|load|dump)$/.test(n)).join(", ")}
+Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|changes|decide|blueprint|plan|apply|undo|load|dump)$/.test(n)).join(", ")}
 Move: banto export workspace.json --owner / banto import workspace.json --owner
 Website: banto draw /news/opening            what a visitor gets, as HTML (--out page.html writes it to a file)
       banto draw @page.html [news/slug/opening]    the same for a page of your own site, through /draw
@@ -252,25 +251,25 @@ async function firstKeys(_: Call, workspace: Connection) {
 }
 
 async function wait({ rest }: Call, workspace: Connection) {
-  const id = rest[0] ?? fail("invalid", "The id of the request is needed", "It is in asked.id of the answer, and in asks.");
+  const id = rest[0] ?? fail("invalid", "The id of the change is needed", "It is in change of the answer, and in banto changes.");
   // The page of a workspace on this computer has to be there while the person decides.
   const window = workspace.local ? await serve(workspace.local, { port: 8787 }).catch(() => null) : null;
   const until = Date.now() + WAIT;
-  let ask: Data;
+  let change: Data;
   try {
-    do ask = ((await api(workspace.request, "asks", { id, wait: Math.max(1, Math.min(WAIT_MAX, Math.ceil((until - Date.now()) / 1000))) })) as { asks: Data[] }).asks[0]!;
-    while (ask.state === "waiting" && Date.now() < until);
     // An import begins with the yes. What comes next counts on all of its rows.
-    const begun = (ask.result as Data | undefined)?.import;
-    if (ask.state === "approved" && begun)
-      do ask.result = await api(workspace.request, "import_status", { id: begun, wait: WAIT_MAX });
-      while (ON_THE_WAY.includes(String((ask.result as Data).state)) && Date.now() < until);
+    do change = await api(workspace.request, "changes", { change: id, wait: Math.max(1, Math.min(WAIT_MAX, Math.ceil((until - Date.now()) / 1000))) });
+    while (["waiting", "running"].includes(String(change.state)) && Date.now() < until);
   } finally {
     await window?.stop();
   }
-  process.exitCode = ask.state === "approved" ? 0 : ask.state === "waiting" ? 2 : 1;
-  return print({ id, state: ask.state, ...(ask.note ? { note: ask.note } : {}), ...(ask.result ? { result: ask.result } : {}),
-    message: ask.state === "approved" && ON_THE_WAY.includes(String((ask.result as Data | undefined)?.state)) ? "It is approved and still runs. Call import_status to hear how it ends." : ask.state === "approved" ? "It has run. Go on with the work." : ask.state === "waiting" ? "Nobody has decided yet. The link still works. Run it again." : "Nothing changed." });
+  // What somebody put together is there again after a no. How this went is in last then.
+  const state = String(change.last ?? change.state);
+  process.exitCode = state === "waiting" ? 2 : ["done", "planned", "running"].includes(state) ? 0 : 1;
+  // The page showed what it is about. Here counts how it went.
+  const { names: _, records: __, steps: ___, input: ____, ...told } = change;
+  return print({ ...told, change: id, state,
+    message: state === "done" ? "It has run. Go on with the work." : state === "planned" ? "It is approved and runs at its time." : state === "running" ? "It is approved and still runs. Run this again to hear how it ends." : state === "waiting" ? "Nobody has decided yet. The link still works. Run it again." : "Nothing changed." });
 }
 
 async function takeOut({ rest, flags }: Call, workspace: Connection) {
@@ -353,11 +352,11 @@ async function operate(call: Call, workspace: Connection) {
 
   let result = await api(workspace.request, name, input);
   // It goes on by itself where the workspace runs all the time. Here it needs this process.
-  while (typeof result.import === "string" && ON_THE_WAY.includes(String(result.state))) {
-    if (result.done && process.stderr.isTTY) process.stderr.write(`\r${String(result.state)} ${String(result.done)} / ${String(result.rows)}   `);
-    result = await api(workspace.request, "import_status", { id: result.import, wait: 5 });
+  while (name !== "changes" && typeof result.change === "string" && result.state === "running") {
+    if (result.done && process.stderr.isTTY) process.stderr.write(`\r${String(result.doing)} ${String(result.done)} / ${String(result.rows)}   `);
+    result = await api(workspace.request, "changes", { change: result.change, wait: 5 });
   }
-  if (["misfits", "failed", "declined", "withdrawn"].includes(String(result.state)) && result.import) process.exitCode = 1;
+  if (name !== "changes" && result.state === "failed") process.exitCode = 1;
   if (out && typeof result.url === "string") {
     const { pathname } = new URL(result.url);
     const response = await workspace.request(pathname);
@@ -365,25 +364,25 @@ async function operate(call: Call, workspace: Connection) {
     await pipeline(Readable.fromWeb(response.body as unknown as NodeStream), createWriteStream(out));
     return print({ saved: out, ...(result.rows === undefined ? {} : { rows: result.rows }), headings: result.headings });
   }
-  const unknown = workspace.local && result.asked && !workspace.local.workspace.people.hasPasskeys("localhost");
+  const asked = isAsked(name, result);
+  const unknown = workspace.local && asked && !workspace.local.workspace.people.hasPasskeys("localhost");
   if (unknown) {
     // Nobody could answer yet. One link does both: register this computer, then decide. It takes the place of the usual one.
     const { url } = await api(workspace.owner!, "invite", { member: "owner" }) as { url: string };
-    const asked = result.asked as Data;
     if (name === "invite" && input.member === "owner") {
       // The link that would register a device to approve the invitation is already the invitation.
-      await api(workspace.request, "withdraw", { id: asked.id });
+      await api(workspace.request, "withdraw", { change: result.change });
       return print({ url, member: "owner", message: "No device is registered yet. This link registers the first one. It works once, within 3 days." });
     }
-    asked.url = url.replace("/join#", `/join?next=/ask/${String(asked.id)}#`);
+    result.url = url.replace("/join#", `/join?next=/ask/${String(result.change)}#`);
   }
   print(typeof result.guide === "string" ? result.guide : result);
-  if (unknown) console.error("No device is registered yet. The link in asked.url registers this computer and goes on to the request.");
-  if (result.asked) {
+  if (unknown) console.error("No device is registered yet. The link in url registers this computer and goes on to the request.");
+  if (asked) {
     // Nothing happened yet, so whoever chains commands must not go on.
     process.exitCode = 2;
-    if ((result.asked as Data).yourPersonCanDecide === false) return void console.error("Someone else decides this. Tell the person for whom it waits. There is nothing to wait for here.");
-    console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${BANTO} wait ${(result.asked as Data).id}${workspace.local ? ` --dir ${folder}` : ` --workspace ${workspace.url}`}${workspace.local && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(String((result.asked as Data).url)) ? "\nThe link opens on this computer, while that command runs." : ""}`);
+    if (result.yourPersonCanDecide === false) return void console.error("Someone else decides this. Tell the person for whom it waits. There is nothing to wait for here.");
+    console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${BANTO} wait ${String(result.change)}${workspace.local ? ` --dir ${folder}` : ` --workspace ${workspace.url}`}${workspace.local && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(String(result.url)) ? "\nThe link opens on this computer, while that command runs." : ""}`);
   }
 }
 

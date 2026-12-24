@@ -24,7 +24,7 @@ function studio() {
 test("the journal tells apart two AIs of the same member, and the workspace keeps the place of each", () => {
   const s = studio();
   s.do(claude, "update", { collection: "sessions", id: s.session, data: { capacity: 8 }, reason: "広い部屋に変更" });
-  assert.equal(s.do(owner, "journal", { limit: 1 }).entries[0].via, "Claude Code #aaaa");
+  assert.equal(s.do(owner, "changes", { state: "done", limit: 1 }).changes[0].via, "Claude Code #aaaa");
   const news = s.do(codex, "catch_up");
   assert.equal(news.changes.length, 1);
   assert.deepEqual([news.changes[0].by, news.changes[0].via, news.changes[0].reason, news.changes[0].records], ["banto", "Claude Code #aaaa", "広い部屋に変更", [{ id: s.session, title: "藍染め", fields: ["capacity"] }]]);

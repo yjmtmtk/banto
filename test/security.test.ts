@@ -21,11 +21,11 @@ test("visitors see nothing of each other's requests", () => {
     actions: { wish: { ask: true, input: { name: { type: "text" }, phone: { type: "text" } }, steps: [{ create: "wishes", set: { name: "=input.name", phone: "=input.phone" } }] } },
     roles: { public: { run: { wish: true } } },
   });
-  const { id } = t.do(PUBLIC, "wish", { name: "山田", phone: "090" }).asked;
-  for (const input of [{}, { state: "all" }]) assert.deepEqual(t.do(PUBLIC, "asks", input).asks, []);
-  assert.deepEqual(t.do(PUBLIC, "asks", { id }).asks, [{ id, state: "waiting" }]);
-  const own = t.do(banto, "purge", { collection: "wishes", id: (t.do(owner, "decide", { id, approve: true }), del(t)) }).asked.id;
-  refuses("not_found", () => t.do(PUBLIC, "asks", { id: own }));
+  const { change: id } = t.do(PUBLIC, "wish", { name: "山田", phone: "090" });
+  for (const input of [{}, { state: "waiting" }]) assert.deepEqual(t.do(PUBLIC, "changes", input).changes, []);
+  assert.deepEqual(t.do(PUBLIC, "changes", { change: id }), { change: id, state: "waiting" });
+  const own = t.do(banto, "purge", { collection: "wishes", id: (t.do(owner, "decide", { change: id, approve: true }), del(t)) }).change;
+  refuses("not_found", () => t.do(PUBLIC, "changes", { change: own }));
 });
 const del = (t: ReturnType<typeof open>) => {
   const { id } = t.do(owner, "find", { collection: "wishes" }).records[0];
@@ -62,14 +62,14 @@ test("a role that members have does not come back wider without a person, and on
   t.member("sato", "staff");
   const lead = t.member("abe", "lead");
   t.do(banto, "apply", { patch: { roles: { staff: null } } });
-  assert.ok(t.do(banto, "apply", { patch: { roles: { staff: { can: { "*": true } } } } }).asked);
-  assert.ok(t.do(banto, "apply", { revision: 1 }).asked ?? t.do(banto, "apply", { revision: 2 }).asked, "nor by going back");
+  assert.ok(t.do(banto, "apply", { patch: { roles: { staff: { can: { "*": true } } } } }).state === "waiting");
+  assert.ok(t.do(banto, "apply", { revision: 1 }).state === "waiting" || t.do(banto, "apply", { revision: 2 }).state === "waiting", "nor by going back");
   assert.ok(t.do(banto, "apply", { patch: { roles: { fresh: { can: { a: "read" } } } } }).revision, "a role nobody has is free");
-  const id = t.do(banto, "invite", { member: "x", name: "x", role: "fresh" }).asked.id;
-  refuses("not_found", () => t.do(lead, "decide", { id, approve: true }));
+  const id = t.do(banto, "invite", { member: "x", name: "x", role: "fresh" }).change;
+  refuses("not_found", () => t.do(lead, "decide", { change: id, approve: true }));
   t.do(banto, "apply", { patch: { roles: { fresh: null } } });
   t.do(banto, "apply", { patch: { roles: { fresh: { can: { "*": true } } } } });
-  refuses("conflict", () => t.do(owner, "decide", { id, approve: true }), /changed after this was asked/);
+  refuses("conflict", () => t.do(owner, "decide", { change: id, approve: true }), /changed after this was asked/);
 });
 
 test("what a confirmation or a condition is computed from does not change without a person", () => {
@@ -83,7 +83,7 @@ test("what a confirmation or a condition is computed from does not change withou
     actions: { refund: { on: "orders", ask: "total >= 100 and not who.vip", steps: [{ set: { state: "paid" } }] } },
     roles: { public: { can: { posts: { read: { where: "live and kind == 'a'" } } } } },
   };
-  const asks = (collections: Data, more: Data = {}) => !!change(made(bp), collections, more).asked;
+  const asks = (collections: Data, more: Data = {}) => change(made(bp), collections, more).state === "waiting";
   assert.ok(asks({ orders: { fields: { base: { expr: "0" } } } }), "two formulas away");
   assert.ok(asks({ people: { fields: { vip: { expr: "true" } } } }), "through a reference");
   assert.ok(asks({ people: { fields: { spent: { where: "price < 0" } } } }), "through a rollup");
@@ -102,9 +102,9 @@ test("a release at a time does what was approved, or nothing", () => {
       actions: { payout: { on: "orders", ask: true, steps: [{ create: "payouts", set: { amount: "=target.price", at: "=now()" } }, { set: { at: "=now()" } }] } },
     });
     const order = t.do(banto, "create", { collection: "orders", data: { price: 100 } }).record.id;
-    const set = t.do(banto, "prepare", { changes: [{ op: "payout", id: order }] }).prepared;
+    const set = t.do(banto, "prepare", { steps: [{ op: "payout", id: order }] }).change;
     const at = "2026-12-23T01:00:00Z";
-    const { id } = t.do(banto, "release", { id: set, at }).asked;
+    const { change: id } = t.do(banto, "release", { change: set, at });
     const end = () => {
       t.advance(3_700_000);
       t.workspace.tick();
@@ -113,16 +113,16 @@ test("a release at a time does what was approved, or nothing", () => {
     return { t, order, id, end };
   };
   const calm = start();
-  calm.t.do(owner, "decide", { id: calm.id, approve: true });
+  calm.t.do(owner, "decide", { change: calm.id, approve: true });
   calm.t.do(banto, "update", { collection: "orders", id: calm.order, data: { note: "something else" } });
   assert.deepEqual(calm.end(), [100]);
   const late = start();
-  late.t.do(owner, "decide", { id: late.id, approve: true });
+  late.t.do(owner, "decide", { change: late.id, approve: true });
   late.t.do(banto, "update", { collection: "orders", id: late.order, data: { price: 999 } });
   assert.deepEqual(late.end(), []);
   const early = start();
   early.t.do(banto, "update", { collection: "orders", id: early.order, data: { price: 999 } });
-  refuses("conflict", () => early.t.do(owner, "decide", { id: early.id, approve: true }));
+  refuses("conflict", () => early.t.do(owner, "decide", { change: early.id, approve: true }));
 });
 
 test("messages tell nothing of the server's settings", async () => {
@@ -170,10 +170,10 @@ test("rows and names out of sight stay so in cursors, previews and requests", as
   refuses("not_found", () => t.do(staff, "own", { id: boss, version: 99, customer }));
 
   const mine = t.do(staff, "find", { collection: "tasks", limit: 1 }).records[0].id;
-  const { id } = t.do(staff, "own", { id: mine, customer }).asked;
+  const { change: id } = t.do(staff, "own", { id: mine, customer });
   const page = await (await handle(new Request(`https://x.example/ask/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }), { workspace: t.workspace, blobs: null } as never)).text();
   assert.doesNotMatch(page, /HIDDEN/);
-  assert.match(JSON.stringify(t.workspace.slip(id, owner)), /HIDDEN/, "the one who decides sees it");
+  assert.match(JSON.stringify(t.workspace.requests.slip(id, owner)), /HIDDEN/, "the one who decides sees it");
 });
 
 test("strangers cannot fill up the places where apps connect, nor move the links of the workspace", async () => {
@@ -212,15 +212,15 @@ test("a file somebody cannot open does not open through a record that others cha
   t.do(banto, "update", { collection: "posts", id, data: { title: "b" } });
   assert.equal(shown(), false, "after an edit of another field");
   const gone = t.do(banto, "delete", { collection: "posts", id });
-  t.do(banto, "undo", { tx: gone.tx });
+  t.do(banto, "undo", { change: gone.change });
   assert.equal(shown(), false, "after an undo");
   t.do(banto, "update", { collection: "posts", id, data: { body: "" } });
   t.do(banto, "restore", { collection: "posts", id, version: 1 });
   assert.equal(shown(), false, "after going back to an earlier version");
   t.do(banto, "update", { collection: "posts", id, data: { body: "" } });
-  const plan = t.do(writer, "prepare", { name: "p", changes: [{ op: "update", collection: "posts", id, data: { body: `/files/${file}` } }] });
+  const plan = t.do(writer, "prepare", { name: "p", steps: [{ op: "update", collection: "posts", id, data: { body: `/files/${file}` } }] });
   assert.equal(t.workspace.shelf.canOpen(writer, file), false, "naming it in prepared changes opens nothing either");
-  t.do(owner, "release", { id: plan.prepared });
+  t.do(owner, "release", { change: plan.change });
   assert.equal(shown(), false, "after somebody else released it");
   t.do(owner, "update", { collection: "posts", id, data: { body: "" } });
   t.do(owner, "update", { collection: "posts", id, data: { body: `/files/${file}` } });
@@ -231,14 +231,14 @@ test("names cannot be exchanged under a confirmation, and the time zone it count
   const t = made({
     name: "x", collections: { pay: { fields: { state: { type: "select", options: ["yes", "no"], labels: { yes: "OK", no: "NO" } }, fee: { type: "number", label: "Fee" }, total: { type: "number", label: "Total" }, on: { type: "date" }, memo: { type: "text" } }, ask: { update: "on < today()" } }, free: { fields: { s: { type: "select", options: ["a", "b"] } } } },
   });
-  assert.ok(change(t, { pay: { fields: { state: { labels: { yes: "NO", no: "OK" } } } } }).asked);
-  assert.ok(change(t, { pay: { fields: { fee: { label: "Total" }, total: { label: "Fee" } } } }).asked);
-  assert.ok(t.do(banto, "apply", { patch: { timezone: "Asia/Tokyo" } }).asked);
+  assert.ok(change(t, { pay: { fields: { state: { labels: { yes: "NO", no: "OK" } } } } }).state === "waiting");
+  assert.ok(change(t, { pay: { fields: { fee: { label: "Total" }, total: { label: "Fee" } } } }).state === "waiting");
+  assert.ok(t.do(banto, "apply", { patch: { timezone: "Asia/Tokyo" } }).state === "waiting");
   // One step at a time is no way around it.
-  assert.ok(change(t, { pay: { fields: { fee: { label: "tmp" } } } }).asked);
-  assert.ok(change(t, { pay: { fields: { extra: { type: "number", label: "Fee" } } } }).asked);
-  assert.ok(change(t, { pay: { fields: { state: { options: ["yes", "no", "maybe"], labels: { maybe: "OK" } } } } }).asked);
-  assert.ok(t.do(banto, "apply", { patch: {}, rename: { "pay.memo": "Fee" } }).asked);
+  assert.ok(change(t, { pay: { fields: { fee: { label: "tmp" } } } }).state === "waiting");
+  assert.ok(change(t, { pay: { fields: { extra: { type: "number", label: "Fee" } } } }).state === "waiting");
+  assert.ok(change(t, { pay: { fields: { state: { options: ["yes", "no", "maybe"], labels: { maybe: "OK" } } } } }).state === "waiting");
+  assert.ok(t.do(banto, "apply", { patch: {}, rename: { "pay.memo": "Fee" } }).state === "waiting");
   assert.ok(change(t, { pay: { fields: { state: { options: ["yes", "no", "later"], labels: { later: "Later" } }, note: { type: "text" }, fee: { description: "for us" } } }, free: { fields: { s: { label: "S", labels: { a: "b" } } } } }).revision);
 });
 
@@ -246,9 +246,9 @@ test("a device that is stopped closes what it opened, and a key does not take it
   const t = made({ name: "x", collections: { a: { faceId: true, ask: { create: true }, fields: { t: { type: "text" } } } } });
   const { id: connection } = t.workspace.people.newKey("owner", "Claude (MCP)", "mcp", 30);
   t.workspace.people.startSession(owner, connection, "owner");
-  const { id } = t.do(banto, "create", { collection: "a", data: { t: "x" } }).asked;
-  refuses("forbidden", () => t.do(owner, "decide", { id, approve: true }), /device/);
-  assert.equal(t.do(owner, "decide", { id, approve: false }).state, "declined");
+  const { change: id } = t.do(banto, "create", { collection: "a", data: { t: "x" } });
+  refuses("forbidden", () => t.do(owner, "decide", { change: id, approve: true }), /device/);
+  assert.equal(t.do(owner, "decide", { change: id, approve: false }).state, "declined");
   const done = t.do(owner, "revoke_key", { id: "k" });
   assert.deepEqual(done.connections.map((c: Data) => c.id), [connection]);
   assert.equal(t.workspace.people.sessionOf(connection), null);
@@ -276,7 +276,7 @@ test("one question cannot cost more than a few would, and the journal shows no m
   t.do(owner, "create", { collection: "salaries", data: { amount: 12345 } });
   t.do(owner, "create", { collection: "orders", data: { who: "boss-HIDDEN" } });
   t.do(owner, "create", { collection: "orders", data: { who: "sato" } });
-  const text = JSON.stringify(t.do(t.member("sato", "staff"), "journal"));
+  const text = JSON.stringify(t.do(t.member("sato", "staff"), "changes", { state: "done" }));
   assert.match(text, /SEEN/);
   assert.match(text, /"who":"sato"/);
   assert.doesNotMatch(text, /HIDDEN|12345/);

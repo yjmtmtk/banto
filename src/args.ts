@@ -21,7 +21,7 @@ export function parseArgs(argv: string[]): Parsed {
     if (long || arg === "-m" || arg === "-h") {
       const name = arg === "-m" ? "reason" : arg === "-h" ? "help" : long![1]!;
       if (long?.[2] !== undefined) out.flags[name] = long[2];
-      // asks takes a number of seconds here, login takes nothing.
+      // changes takes a number of seconds here, login takes nothing.
       // For save_shortcut, html is what it shows.
       else if ((SWITCHES.has(name) && STANDARD.find((o) => o.name === (out.words[0] ?? "").replace(/-/g, "_"))?.input[name]?.type !== "string") || (name === "wait" && !/^\d+$/.test(argv[i + 1] ?? ""))) {
         // --hooks true is how some write it. false is as if it were not there.

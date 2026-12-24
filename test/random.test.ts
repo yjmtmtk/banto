@@ -98,7 +98,7 @@ test("random workspaces: a preview tells what comes, an answer is what is there,
         assert.deepEqual(after, before, say("a refusal leaves nothing behind", [op, given]));
         continue;
       }
-      const { tx } = real.done;
+      const { change: tx } = real.done;
       if (!tx) continue;
 
       const said = (shown.done!.changes as Data[]).map((c) => `${c.collection}/${c.id ?? c.record}`);
@@ -121,10 +121,10 @@ test("random workspaces: a preview tells what comes, an answer is what is there,
       }
 
       if (!d.chance(0.4)) continue;
-      const back = s.do(owner, "undo", { tx });
+      const back = s.do(owner, "undo", { change: tx });
       assert.deepEqual(bare(all()), bare(before), say("undo leads back", [op, given]));
       if (d.chance(0.5)) continue;
-      s.do(owner, "undo", { tx: back.tx });
+      s.do(owner, "undo", { change: back.change });
       assert.deepEqual(bare(all()), bare(after), say("and undoing that leads forth", [op, given]));
     }
   }

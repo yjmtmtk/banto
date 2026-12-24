@@ -48,12 +48,12 @@ test(`${COUNT} made-up workspaces keep every total as counting gives it, to the 
       t.advance(60_000);
       const [op, input] = d.one<[string, Data]>([
         ["create", { collection: name, records: [data(name), data(name)] }], ["create", { collection: name, records: [data(name)] }], ["update", { collection: name, id, data: data(name) }], ["update", { collection: name, id, data: data(name) }],
-        ["delete", { collection: name, id }], ["restore", { collection: name, id }], ["undo", { tx: d.one([...done, ""]) }], ["purge", { collection: name, id }], ["update", { collection: name, id, data: data(name), preview: true }],
+        ["delete", { collection: name, id }], ["restore", { collection: name, id }], ["undo", { change: d.one([...done, ""]) }], ["purge", { collection: name, id }], ["update", { collection: name, id, data: data(name), preview: true }],
       ]);
       try {
         const got = t.do(owner, op, input);
         if (op === "create") ids[name]!.push(...((got.ids as string[]) ?? [got.record.id]));
-        if (got.tx) done.push(got.tx);
+        if (got.change) done.push(got.change);
       } catch (e) {
         // What is refused, such as deleting what others refer to, has to leave the totals alone too.
         if ((e as { code?: string }).code === undefined || (e as { code?: string }).code === "ERR_ASSERTION") throw new Error(`seed ${seed}, ${op}`, { cause: e });

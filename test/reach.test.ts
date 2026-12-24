@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { STATES } from "../src/changes.ts";
 import { csvStream } from "../src/imports.ts";
 import { available, call, callAndWait, type Op } from "../src/ops.ts";
 import type { Blobs } from "../src/store.ts";
@@ -89,16 +90,16 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
   s.do(banto, "note", { text: own ? "hushNote on another" : "fine", collection: "jobs", id: theirs });
   s.do(banto, "note", { text: "on mine", collection: "jobs", id: job });
   const prepared = [
-    s.do(banto, "prepare", { name: "hushPrepared", changes: [{ op: "update", collection: "jobs", id: job, data: { secret: "hushPlan" } }] }).prepared,
-    s.do(colleague, "prepare", { name: "ours", changes: [{ op: "update", collection: "people", id: person, data: { name: "from colleague" } }] }).prepared,
-    s.do(me, "prepare", { name: "my own", changes: [{ op: "update", collection: "jobs", id: job, data: { secret: "s", title: "t", cost: 5 } }, { op: "delete", collection: "jobs", id: job }] }).prepared,
+    s.do(banto, "prepare", { name: "hushPrepared", steps: [{ op: "update", collection: "jobs", id: job, data: { secret: "hushPlan" } }] }).change,
+    s.do(colleague, "prepare", { name: "ours", steps: [{ op: "update", collection: "people", id: person, data: { name: "from colleague" } }] }).change,
+    s.do(me, "prepare", { name: "my own", steps: [{ op: "update", collection: "jobs", id: job, data: { secret: "s", title: "t", cost: 5 } }, { op: "delete", collection: "jobs", id: job }] }).change,
   ];
   inUse(s.workspace);
   const asks = [banto, colleague, me].flatMap((who) => {
-    const got = (() => { try { return s.do(who, "costly", { id: job, reason: who === banto ? "hushReason ask" : "please" }).asked; } catch { return null; } })();
-    return got ? [got.id as string] : [];
+    const got = (() => { try { return s.do(who, "costly", { id: job, reason: who === banto ? "hushReason ask" : "please" }); } catch { return null; } })();
+    return got ? [got.change as string] : [];
   });
-  asks.push(s.do(banto, "purge", { collection: "jobs", id: gone }).asked.id);
+  asks.push(s.do(banto, "purge", { collection: "jobs", id: gone }).change);
   file("file_csv", "plain.csv", me, "code,note,person\na1,new note,\nzz,bad,nobody\n");
   file("file_csv2", "hushFile.csv", owner, `code,note\nhushRow,bad\nq,${own ? "hushRow2" : "row"}\n`);
   const imported = await go(owner, "import_csv", { file: "file_csv2", collection: "jobs", skip: true });
@@ -114,17 +115,17 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
   const files = ["file_doc", "file_pic", "file_doc2", "file_csv", "file_csv2"];
   /** What to try for each argument, by its name. */
   const values: Record<string, unknown[]> = {
-    collection: ["jobs", "people", "vault"], id: [...records, ...prepared, ...asks, ...files, ...shortcuts, ...[imported.import, own2.import].filter(Boolean), "nobody"], ids: [[job], [job, theirs]],
-    version: [1, 2, 3], compare: [1, 2], tx: txs, by: ["owner", "me", { state: "in" }], before: [2, 9], limit: [1, 50], cursor: ["x"], as: ["owner"], wait: [0],
+    collection: ["jobs", "people", "vault"], id: [...records, ...files, ...shortcuts, "nobody"], change: [...prepared, ...asks, ...txs, imported.change, own2.change, "nobody"], ids: [[job], [job, theirs]],
+    version: [1, 2, 3], compare: [1, 2, true], by: ["owner", "me", { state: "in" }], before: [2, 9], limit: [1, 50], cursor: ["x"], as: ["owner"], wait: [0],
     where: ["note != ''", "secret != ''", "mine.name != ''", "person.name != ''"], search: ["mine", "ushTitle", "ushSecret"], sort: ["note", "secret", "count"],
     fields: [["note"], ["secret"], ["both", "last"]], expand: [["person"], ["doc"]], html: [true, "<p>x</p>"], group: [["note"], ["title"], ["person"], ["person.name"]],
     measures: [{ n: "count()" }, { n: "max(title)" }, { n: { op: "max", field: "title" } }, { n: { op: "max", field: "note" } }],
     data: [{ note: "n" }, { secret: "x" }, { note: "bad" }, { code: own ? "hushcode" : "b" }, { code: "a1" }, { code: "shut" }, { person: "nobody" }, { person }, { doc: "file_doc2" }, { picture: "file_doc" }, { mine: "boss" }, { name: "n", state: "in", from: "2026-01-06", to: "2026-01-07" }, { cost: "many" }, { last: "x" }, { q: { collection: "jobs", where: "secret != ''" } }, { q: { collection: "jobs", fields: ["note"] } }],
     records: [[{ note: "n" }, { note: "bad" }], [{ id: job, data: { note: "bad" } }], [{ id: theirs, data: { note: "n" } }]],
-    state: ["all", "waiting", "in"], note: ["n", ...s.db.all("SELECT id FROM notes").map((r) => String(r.id))], text: ["words"], take: ["1h"], done: [true], over: [true],
+    state: [...STATES, "in"], note: ["n", ...s.db.all("SELECT id FROM notes").map((r) => String(r.id))], text: ["words"], take: ["1h"], done: [true], over: [true],
     approve: [true, false], action: ["touch"], words: ["w"], name: ["n"], from: ["2026-01-01"], to: ["2026-01-20"], length: ["2d"], amount: [1], hours: [{ open: "09:00", close: "10:00" }], rule: [1, 2],
-    changes: [[{ op: "update", collection: "jobs", id: job, data: { note: "x" } }], [{ op: "update", collection: "jobs", id: theirs, data: { secret: "x" } }], [{ op: "ring", id: job }], [{ op: "touch", id: shut, words: "x" }], [{ op: "delete", collection: "people", id: person }], [{ op: "update", collection: "people", id: person, data: { name: "x" } }], true, false],
-    drop: [[1]], discard: [true], at: ["2027-01-01T00:00"], cancel: [true], path: ["/", "roles"], days: [2], topic: ["start", "blueprint", "rest"], unused: [true], largest: [true],
+    steps: [[{ op: "update", collection: "jobs", id: job, data: { note: "x" } }], [{ op: "update", collection: "jobs", id: theirs, data: { secret: "x" } }], [{ op: "ring", id: job }], [{ op: "touch", id: shut, words: "x" }], [{ op: "delete", collection: "people", id: person }], [{ op: "update", collection: "people", id: person, data: { name: "x" } }]],
+    drop: [[1]], at: ["2027-01-01T00:00"], round: [1], path: ["/", "roles"], days: [2], topic: ["start", "blueprint", "rest"], unused: [true], largest: [true],
     file: files, header: [1], delimiter: [","], encoding: ["utf-8"], columns: [{ code: "code", note: "note" }, { t: "title" }, { note: "note", who: "person.name" }], key: ["code"], skip: [true], create: [false], clear: [true], dates: ["ymd"], decimal: [","], hooks: [true],
     guide: [false], title: ["n"], does: [["touch"], ["update people"]], wide: [true], for: [["staff"], ["owner"]],
     leaveChanged: [true], preview: [true], reason: ["r"], requestId: ["r1"], plugin: ["site"], person: [person],

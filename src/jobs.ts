@@ -1,5 +1,6 @@
 import { SYSTEM_ACTOR } from "./actors.ts";
 import { KEEP_REQUESTS_MS, type WriteOptions } from "./change.ts";
+import type { Changes } from "./changes.ts";
 import { BantoError } from "./errors.ts";
 import { condition, type Scope, scope, table, type Var } from "./expr.ts";
 import { alike, canonical } from "./json.ts";
@@ -25,6 +26,7 @@ export interface Works {
   readonly db: Db;
   readonly blueprint: Blueprint;
   readonly zone: string;
+  readonly changes: Changes;
   time(): Date;
   few: NonNullable<Scope["few"]>;
   action(name: string): Action;
@@ -111,15 +113,12 @@ export class Jobs {
       found = this.home.query(`SELECT r.id, r.updated_at FROM ${table(on)} r WHERE r.deleted_at IS NULL AND +r.id > ${params.add(row.after ?? "")} AND (${where}) ORDER BY +r.id LIMIT ${JOB_BATCH}`, params);
     }
     // A person who has not answered yet, or said no to a record that is still the same, is not asked again.
-    const held = this.db.all(
-      `SELECT json_extract(input,'$.id') id, json_extract(input,'$.input') input, state, decided_at FROM asks WHERE state = 'waiting' AND op = ?1 AND json_extract(actor,'$.kind') = 'system'
-        UNION ALL SELECT json_extract(input,'$.id'), json_extract(input,'$.input'), state, decided_at FROM asks WHERE decided_at > ?2 AND state = 'declined' AND op = ?1 AND json_extract(actor,'$.kind') = 'system'`,
-      `run.${job.run}`, new Date(now.getTime() - KEEP_REQUESTS_MS).toISOString());
+    const held = this.home.changes.byItself(`run.${job.run}`, new Date(now.getTime() - KEEP_REQUESTS_MS).toISOString()).map((c) => ({ ...c.steps[0]!.input, waits: c.state === "waiting", at: c.decidedAt }) as { id?: string; input?: Data; waits: boolean; at: string | null });
     const errors: string[] = (row.after && row.error ? [String(row.error)] : []);
     for (const { id, updated_at } of found) {
       try {
         const { input } = this.home.handed(job, make, id === null ? undefined : { collection: on!, id: String(id) });
-        const same = held.length && held.some((h) => h.id === id && alike(JSON.parse(String(h.input ?? "{}")), input) && (h.state === "waiting" || (id !== null && String(h.decided_at) > String(updated_at))));
+        const same = held.some((h) => (h.id ?? null) === id && alike(h.input ?? {}, input) && (h.waits || (id !== null && String(h.at) > String(updated_at))));
         if (same) continue;
         const requestId = `job:${name}:${at}:${String(id ?? "")}`;
         // Done in an earlier try.

@@ -2,7 +2,8 @@ import { CARD, DASHBOARD } from "./assets.gen.ts";
 import { fail } from "./errors.ts";
 import { asAgent } from "./mcp.ts";
 import { heard, type Messages, voice } from "./messages.ts";
-import { call } from "./ops.ts";
+import { opOf } from "./changes.ts";
+import { call, isAsked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
 import { challenge, cookie, deviceName, page, proven, script, signedIn } from "./person.ts";
 import { escape, json } from "./reply.ts";
@@ -67,7 +68,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
   /** The one card somebody is asked to agree to, or all of their own. */
   function cards(person: Actor, input: Data): { id: string; title: string; card: Card; shared: boolean }[] {
     if (typeof input.try === "string") {
-      const offer = workspace.offered(person, input.try);
+      const offer = workspace.requests.offered(person, input.try);
       return [{ id: offer.id, title: offer.title, card: workspace.shortcuts.card(offer.source, offer.version), shared: true }];
     }
     return workspace.shortcuts.of(person).map((s) => ({ id: s.id, title: s.title, card: workspace.shortcuts.card(s.id, s.version), shared: !s.owner }));
@@ -80,11 +81,10 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
 
   function board(person: Actor, input: Data): Data {
     const fresh = input.fresh === true;
-    const { asks } = call(workspace, person, "asks", {}) as { asks: Data[] };
     return {
       workspace: workspace.blueprint.name, name: person.name,
       // Shown only while there are some. Each opens the page of that one request.
-      waits: input.try ? [] : asks.filter((a) => a.youCanDecide).slice(0, 5).map((a) => ({ url: `/ask/${String(a.id)}?next=${PATH}`, what: speak.all[`op_${String(a.op)}` as keyof Messages] ?? workspace.opName(String(a.op)), from: (a.by as Data).name })),
+      waits: input.try ? [] : workspace.requests.forThem(person).slice(0, 5).map((c) => ({ url: `/ask/${c.id}?next=${PATH}`, what: speak.all[`op_${opOf(c)}` as keyof Messages] ?? workspace.opName(opOf(c)), from: c.asker!.name })),
       cards: cards(person, input).map(({ id, title, card, shared }) => ({
         id, ...answers(person, card),
         // Only what may have changed since.
@@ -109,9 +109,8 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     const write = Shortcuts.write(card, input.do, given);
     const worker = { ...asAgent(person), app: title };
     const result = call(workspace, worker, write.op, { ...write.input, ...(trying ? { preview: true } : {}) }) as Data;
-    if (!result.asked) return { result };
-    const { id } = result.asked as { id: string };
-    const [ask] = (call(workspace, person, "asks", { id }) as { asks: Data[] }).asks;
-    return { result: { asked: true }, asked: { url: `/ask/${id}?next=${PATH}`, yours: ask?.youCanDecide === true } };
+    if (!isAsked(write.op, result)) return { result };
+    const { change, state } = result as { change: string; state: string };
+    return { result: { change, state }, asked: { url: `/ask/${change}?next=${PATH}`, yours: workspace.requests.mayAnswer(change, person) } };
   }
 }

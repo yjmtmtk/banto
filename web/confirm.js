@@ -40,11 +40,12 @@ export async function open(url, { lang } = {}) {
   async function answer(how, { note } = {}) {
     try {
       const proof = request.view.open ? { open: true } : { passkey: await prove(request.view.challenges[how], request.view.site) };
-      return (request.view = { ...request.view, ...(await post(link, { answer: how, ...proof, ...(note ? { note } : {}) }, lang)) });
+      return (request.view = { ...request.view, ...(await post(link, { answer: how, round: request.view.round, ...proof, ...(note ? { note } : {}) }, lang)) });
     } catch (e) {
       // A challenge works once, and the request may have changed meanwhile. Read it again before the next try.
       const fresh = await post(link, {}, lang).catch(() => null);
-      if (fresh) request.view = request.view.full && !fresh.open && fresh.state === "waiting" ? { ...request.view, open: false, site: fresh.site, challenges: fresh.challenges } : fresh;
+      // What was shown in full stays, unless it is another question by now.
+      if (fresh) request.view = request.view.full && fresh.round === request.view.round && !fresh.open && fresh.state === "waiting" ? { ...request.view, open: false, site: fresh.site, challenges: fresh.challenges } : fresh;
       throw e;
     }
   }

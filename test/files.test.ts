@@ -173,7 +173,7 @@ test("sizes: no limit for members, what the role says for others, and a small on
   for (let i = 0; i < 100; i++) s.db.all("INSERT INTO files(id,name,type,size,by,at) VALUES(?,?,?,?,?,?)", `file_x${i}`, "x", "a/b", 20 * 1024 ** 2, "public", "2026-01-01");
   assert.equal((await s.start("a", 10, "")).status, 429);
   refuses("invalid", () => s.do(owner, "apply", { patch: { roles: { editor: { upload: "big" } } } }));
-  assert.ok(s.do(banto, "apply", { patch: { roles: { editor: { upload: true } } } }).asked, "an AI giving a role more asks");
+  assert.ok(s.do(banto, "apply", { patch: { roles: { editor: { upload: true } } } }).state === "waiting", "an AI giving a role more asks");
   assert.ok(s.do(banto, "apply", { patch: { roles: { editor: { upload: "10mb" } } } }).revision);
 });
 
@@ -185,9 +185,9 @@ test("a field keeps its address when its file is replaced, and undo brings the o
   const first = await s.http("GET", path, "");
   assert.equal(String(first.bytes), "one");
   assert.match(first.headers.get("Cache-Control")!, /no-cache/);
-  const { tx } = s.do(owner, "update", { collection: "cuts", id: record.id, data: { film: two } });
+  const { change: tx } = s.do(owner, "update", { collection: "cuts", id: record.id, data: { film: two } });
   assert.equal(String((await s.http("GET", path, "", undefined, { "If-None-Match": first.headers.get("ETag")! })).bytes), "two!");
-  s.do(owner, "undo", { tx });
+  s.do(owner, "undo", { change: tx });
   assert.equal(String((await s.http("GET", path, "")).bytes), "one");
   s.do(owner, "update", { collection: "cuts", id: record.id, data: { title: "closed" } });
   assert.equal((await s.http("GET", path, "")).status, 404);
@@ -215,10 +215,10 @@ test("a file stays while anything uses it, then for 90 days, and coming back int
   assert.deepEqual([await s.has(never), await s.has(plain), await s.has(page)], [false, true, true]);
   s.do(owner, "delete", { collection: "cuts", id: a });
   s.do(owner, "delete", { collection: "contracts", id: d });
-  const { tx } = s.do(owner, "delete", { collection: "cuts", id: b });
+  const { change: tx } = s.do(owner, "delete", { collection: "cuts", id: b });
   s.do(owner, "delete", { collection: "cuts", id: c });
   await pass(60);
-  s.do(owner, "undo", { tx });
+  s.do(owner, "undo", { change: tx });
   await pass(60);
   assert.deepEqual([await s.has(shared), await s.has(twice), await s.has(plain), await s.has(page), await s.has(paper)], [true, true, false, true, true]);
   // Nothing uses them any more: the time runs from now, not from the first deletion.
@@ -228,16 +228,16 @@ test("a file stays while anything uses it, then for 90 days, and coming back int
   assert.ok(unused.files.some((f: Data) => f.id === shared && f.deletedAfter));
   await pass(89);
   assert.ok(await s.has(shared));
-  const change = s.do(owner, "update", { collection: "cuts", id: b, data: { stills: null } }).tx;
+  const change = s.do(owner, "update", { collection: "cuts", id: b, data: { stills: null } }).change;
   await pass(2);
   assert.deepEqual([await s.has(shared), await s.has(page), await s.has(twice)], [false, false, true]);
   await pass(90);
   // The rest of the earlier version comes back, and the answer says which file did not.
-  const back = s.do(owner, "undo", { tx: change });
+  const back = s.do(owner, "undo", { change: change });
   assert.deepEqual([back.lost[0].file, back.lost[0].name, typeof back.lost[0].deletedAt], [twice, "twice", "string"]);
   assert.match(refuses("not_found", () => s.workspace.shelf.get(owner, twice)).message, /was deleted on 2027-/);
   assert.ok(await s.has(paper), "contracts keep their files forever");
-  assert.ok(s.do(banto, "apply", { patch: { collections: { contracts: { keepFiles: "30d" } } } }).asked, "keeping files for less asks");
+  assert.ok(s.do(banto, "apply", { patch: { collections: { contracts: { keepFiles: "30d" } } } }).state === "waiting", "keeping files for less asks");
   s.do(owner, "apply", { patch: { collections: { contracts: { keepFiles: "30d" } } } });
   await pass(1);
   assert.equal(await s.has(paper), false);
@@ -251,17 +251,17 @@ test("deleting one file for good: at once, everywhere, with one question unless 
   const id = (await s.send("secret", "boss", "Taro.mp4")).file.id;
   const link = s.do(boss, "file_link", { id }).path;
   const record = s.do(owner, "create", { collection: "cuts", data: { title: "open", film: id, stills: [id] } }).record.id;
-  const { asked } = s.do(boss, "delete_file", { id });
-  const shown = s.workspace.slip(asked.id, owner).changes!;
+  const asked = s.do(boss, "delete_file", { id });
+  const shown = s.workspace.requests.slip(asked.change, owner).changes!;
   assert.equal((shown.find((c) => c.deletedFile) as Data).name, "Taro.mp4");
   assert.deepEqual([(shown.find((c) => c.record) as Data).before, (shown.find((c) => c.record) as Data).after], [{ film: id, stills: [id] }, { film: null, stills: null }]);
-  s.do(owner, "decide", { id: asked.id, approve: true });
+  s.do(owner, "decide", { change: asked.change, approve: true });
   assert.equal((await s.http("GET", link, "")).status, 404);
   assert.equal((await s.http("GET", `/files/${id}`, "boss")).status, 404);
   await s.tidy();
   assert.equal(await s.has(id), false);
   assert.equal(s.do(owner, "get", { collection: "cuts", id: record }).record.film, null);
-  for (const table of ["files", "journal", "asks", "uploads", "requests"]) assert.equal(JSON.stringify(s.db.all(`SELECT * FROM ${table}`)).includes("Taro"), false, `${table} does not keep the name`);
+  for (const table of ["files", "journal", "changes", "uploads", "requests"]) assert.equal(JSON.stringify(s.db.all(`SELECT * FROM ${table}`)).includes("Taro"), false, `${table} does not keep the name`);
   const pdf = (await s.send("x")).file.id;
   s.do(owner, "create", { collection: "contracts", data: { title: "c", pdf } });
   refuses("refused", () => s.do(owner, "delete_file", { id: pdf }), /needs this file/);
@@ -277,12 +277,12 @@ test("purging a record also deletes files that only its earlier versions had, bu
   const id = s.do(owner, "create", { collection: "cuts", data: { title: "a", film: old, stills: [other] } }).record.id;
   s.do(owner, "update", { collection: "cuts", id, data: { film: now } });
   const b = s.do(owner, "create", { collection: "cuts", data: { title: "b", film: other } }).record.id;
-  const { tx } = s.do(owner, "update", { collection: "cuts", id: b, data: { film: null } });
+  const { change: tx } = s.do(owner, "update", { collection: "cuts", id: b, data: { film: null } });
   s.do(owner, "delete", { collection: "cuts", id });
   s.do(owner, "purge", { collection: "cuts", id });
   await s.tidy();
   assert.deepEqual([await s.has(old), await s.has(now), await s.has(other)], [false, false, true]);
-  s.do(owner, "undo", { tx });
+  s.do(owner, "undo", { change: tx });
   assert.equal(s.do(owner, "get", { collection: "cuts", id: b }).record.film, other);
 });
 

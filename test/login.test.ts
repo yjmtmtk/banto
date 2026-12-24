@@ -91,35 +91,35 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   assert.notEqual((await send("/api/dump", {}, key)).status, 200);
   const asked = await send("/api/issue_key", { member: "banto" }, key);
   assert.equal(asked.status, 202);
-  assert.notEqual((await send("/api/decide", { id: asked.body.asked.id, approve: true }, key)).status, 200);
+  assert.notEqual((await send("/api/decide", { change: asked.body.change, approve: true }, key)).status, 200);
 
   // Approving what it asked does not open the conversation either: the AI can read this key.
-  const slip = (await send(`/ask/${asked.body.asked.id}`, {})).body;
+  const slip = (await send(`/ask/${asked.body.change}`, {})).body;
   assert.equal(slip.session, null);
-  await send(`/ask/${asked.body.asked.id}`, { answer: "approve", passkey: phone.get(slip.challenges.approve) });
+  await send(`/ask/${asked.body.change}`, { answer: "approve", passkey: phone.get(slip.challenges.approve) });
   assert.equal(local.workspace.db.all("SELECT count(*) n FROM sessions")[0]!.n, 0);
 
   // The command line waits for a decision too.
   const held = await run("save_member", "id=aya", "name=Aya", "role=staff");
   assert.equal(held.code, 2, "whoever chains commands stops here");
-  const id = JSON.parse(held.out).asked.id;
+  const id = JSON.parse(held.out).change;
   assert.ok(held.err.includes(`wait ${id} --workspace ${web.url}`));
   const outcome = run("wait", id);
   const second = (await send(`/ask/${id}`, {})).body;
   await send(`/ask/${id}`, { answer: "approve", passkey: phone.get(second.challenges.approve) });
   const { code: ended, out } = await outcome;
-  assert.deepEqual([ended, JSON.parse(out).state], [0, "approved"]);
+  assert.deepEqual([ended, JSON.parse(out).state], [0, "done"]);
 
   // An import begins with the yes, and what is chained behind it counts on all rows.
   call(local.workspace, owner, "apply", { patch: { collections: { sessions: { ask: { create: true } } } } });
   writeFileSync(join(away, "many.csv"), `title,startsAt,capacity,price\n${Array.from({ length: 6000 }, (_, i) => `S${i},2099-01-01,4,30`).join("\n")}\n`);
   const { file } = JSON.parse((await run("upload", join(away, "many.csv"))).out);
   const large = JSON.parse((await run("import_csv", file.id ?? file, "sessions")).out);
-  const both = run("wait", large.asked.id);
-  const third = (await send(`/ask/${large.asked.id}`, {})).body;
-  await send(`/ask/${large.asked.id}`, { answer: "approve", passkey: phone.get(third.challenges.approve) });
+  const both = run("wait", large.change);
+  const third = (await send(`/ask/${large.change}`, {})).body;
+  await send(`/ask/${large.change}`, { answer: "approve", passkey: phone.get(third.challenges.approve) });
   const whole = JSON.parse((await both).out);
-  assert.deepEqual([whole.state, whole.result.state, whole.result.created], ["approved", "done", 6000]);
+  assert.deepEqual([whole.state, whole.created], ["done", 6000]);
 
   // Logging in again leaves no old key behind, and logging out ends it at the workspace.
   await approve(/Code: (\S+)/.exec((await run("login", web.url)).out)![1]!);

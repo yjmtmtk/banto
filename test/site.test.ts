@@ -91,8 +91,8 @@ test("pages: only a page with ask is confirmed when it changes", () => {
   const t = open(preset("news"));
   inUse(t.workspace);
   t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: true }, "/about": { html: "a" } } } } } });
-  assert.ok(t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: null } } } } } }).asked);
-  assert.ok(!t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/about": { html: "b" } } } } } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { ask: null } } } } } }).state === "waiting");
+  assert.notEqual(t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/about": { html: "b" } } } } } }).state, "waiting");
   assert.equal(t.do(banto, "blueprint", { path: "plugins.site.pages./about" }).value.html, "b");
 });
 
@@ -160,8 +160,9 @@ test("the guide's key for a form sends that form and nothing else, and visitors 
   assert.equal(await send("create", { collection: "inquiries", data }, key), 200);
   assert.equal(await send("create", { collection: "inquiries", data }), 401);
   assert.equal(await send("create", { collection: "inquiries", data: { ...data, state: "done" } }, key), 403);
-  for (const [op, body] of [["find", { collection: "inquiries" }], ["create", { collection: "news", data: { title: "x" } }], ["blueprint", {}], ["journal", {}], ["members", {}]] as const)
+  for (const [op, body] of [["find", { collection: "inquiries" }], ["create", { collection: "news", data: { title: "x" } }], ["blueprint", {}], ["members", {}]] as const)
     assert.ok([403, 404].includes(await send(op, body, key)), op);
+  assert.deepEqual(t.do({ id: "form", name: "Form", role: "contact_form", kind: "agent" }, "changes").changes, [], "nothing of what was done");
 });
 
 const shop = () => {
@@ -400,8 +401,8 @@ test("an earlier address leads to the record as it is now, and only to what visi
   t.do(owner, "delete", { collection: "posts", id: id(4) });
   assert.equal(await to("/p/s4"), "404");
   // Taken back, the old address is the right one again.
-  const { tx } = set(5, { slug: "typo" });
-  t.do(owner, "undo", { tx });
+  const { change: tx } = set(5, { slug: "typo" });
+  t.do(owner, "undo", { change: tx });
   assert.equal(await to("/p/typo"), "301 /p/s5");
   assert.match((await visit(t, "/p/s5")).text, /<b>5<\/b>/);
   // Fields that no address goes by keep their past to themselves.

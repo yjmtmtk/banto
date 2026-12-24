@@ -98,9 +98,9 @@ test("news: publishing is one action; publishing later and taking down depend on
   const editor = t.member("ed", "editor");
   const id = t.do(writer, "create", { collection: "news", data: { title: "年末年始", body: "# 休みます", endAt: "2027-01-05" } }).record.id;
   assert.deepEqual(t.do(PUBLIC, "find", { collection: "news" }).records, []);
-  const asked = t.do(writer, "publish", { id, at: "2026-12-25 09:00" }).asked;
-  assert.ok(asked.id);
-  t.do(editor, "decide", { id: asked.id, approve: true });
+  const asked = t.do(writer, "publish", { id, at: "2026-12-25 09:00" });
+  assert.ok(asked.change);
+  t.do(editor, "decide", { change: asked.change, approve: true });
   assert.deepEqual(t.do(PUBLIC, "find", { collection: "news" }).records, []);
   t.advance(3 * DAY);
   const [seen] = t.do(PUBLIC, "find", { collection: "news", html: true }).records;
@@ -248,7 +248,7 @@ test("preview: shows the changes and makes none", () => {
   assert.equal(seen.preview, true);
   assert.equal(seen.changes[0].after.qty, 3);
   assert.equal(t.do(owner, "get", { collection: "products", id }).record.stock, 0);
-  assert.equal(t.do(owner, "journal", { collection: "moves" }).entries.length, 0);
+  assert.equal(t.do(owner, "changes", { state: "done", collection: "moves" }).changes.length, 0);
   assert.ok(t.do(banto, "save_member", { id: "x", role: "manager", preview: true }).needsApproval);
 });
 
@@ -260,12 +260,12 @@ test("delete: not while in use; can be undone; purge leaves no trace", () => {
   refuses("refused", () => t.do(owner, "delete", { collection: "sessions", id: session }), /1 in bookings refer/);
   const gone = t.do(owner, "delete", { collection: "bookings", id });
   refuses("not_found", () => t.do(owner, "get", { collection: "bookings", id }));
-  t.do(owner, "undo", { tx: gone.tx });
+  t.do(owner, "undo", { change: gone.change });
   assert.equal(t.do(owner, "get", { collection: "bookings", id }).record.name, "個人の名前");
   refuses("refused", () => t.do(owner, "purge", { collection: "bookings", id }), /Delete it first/);
   t.do(owner, "delete", { collection: "bookings", id });
   t.do(owner, "purge", { collection: "bookings", id });
-  for (const table of ["journal", "asks", "requests", "outbox", "c_bookings"])
+  for (const table of ["journal", "changes", "requests", "outbox", "c_bookings"])
     assert.equal(JSON.stringify(t.db.all(`SELECT * FROM ${table}`)).includes("個人の名前"), false, table);
 });
 
@@ -275,11 +275,11 @@ test("undo brings back no reference to what was deleted since", () => {
   const [room, tag] = [add("rooms"), add("tags")];
   for (const [collection, id, data] of [["rooms", room, { room }], ["tags", tag, { tags: [tag] }]] as const) {
     const stay = add("stays", data);
-    const { tx } = go(owner, "delete", { collection: "stays", id: stay });
+    const { change: tx } = go(owner, "delete", { collection: "stays", id: stay });
     const gone = go(owner, "delete", { collection, id });
-    refuses("conflict", () => go(owner, "undo", { tx }), /deleted since/);
-    go(owner, "undo", { tx: gone.tx });
-    go(owner, "undo", { tx });
+    refuses("conflict", () => go(owner, "undo", { change: tx }), /deleted since/);
+    go(owner, "undo", { change: gone.change });
+    go(owner, "undo", { change: tx });
     assert.deepEqual(go(owner, "get", { collection: "stays", id: stay }).record[Object.keys(data)[0]!], Object.values(data)[0]);
   }
 });
@@ -291,21 +291,21 @@ test("undo: reverses one whole call, and stops if something changed since", () =
   const shipped = t.do(owner, "ship", { customer: "x", lines: [{ product: id, qty: 1 }, { product: id, qty: 2 }] });
   const stock = () => t.do(owner, "get", { collection: "products", id }).record.stock;
   assert.equal(stock(), 2);
-  const undone = t.do(owner, "undo", { tx: shipped.tx });
+  const undone = t.do(owner, "undo", { change: shipped.change });
   assert.equal(stock(), 5);
   assert.equal(t.do(owner, "find", { collection: "orders" }).records.length, 0);
-  t.do(owner, "undo", { tx: undone.tx });
+  t.do(owner, "undo", { change: undone.change });
   assert.equal(stock(), 2, "undoing the undo");
-  const again = t.do(owner, "undo", { tx: shipped.tx });
+  const again = t.do(owner, "undo", { change: shipped.change });
   assert.equal(stock(), 5, "what was undone since does not count as a change");
-  refuses("conflict", () => t.do(owner, "undo", { tx: shipped.tx }));
-  t.do(owner, "undo", { tx: again.tx });
+  refuses("conflict", () => t.do(owner, "undo", { change: shipped.change }));
+  t.do(owner, "undo", { change: again.change });
   const order = t.do(owner, "find", { collection: "orders" }).records[0].id;
   t.do(owner, "return_order", { id: order });
-  const first = t.do(owner, "journal", { collection: "moves", limit: 50 }).entries.at(-1);
+  const first = t.do(owner, "changes", { state: "done", collection: "moves", limit: 50 }).changes.at(-1);
   refuses("refused", () => {
     t.do(owner, "ship", { customer: "y", lines: [{ product: id, qty: 5 }] });
-    t.do(owner, "undo", { tx: first.tx });
+    t.do(owner, "undo", { change: first.change });
   }, /在庫が足りません/);
 });
 
@@ -317,22 +317,22 @@ test("requests: only people approve, and never their own", () => {
   const manager = t.member("ten", "manager");
   const robot = t.member("robo", "manager", "agent");
   const id = book();
-  const ask = t.do(staff, "cancel_booking", { id, refund: 9000 }).asked.id;
+  const ask = t.do(staff, "cancel_booking", { id, refund: 9000 }).change;
   assert.equal(t.do(owner, "get", { collection: "bookings", id }).record.state, "requested", "nothing has changed yet");
-  refuses("forbidden", () => t.do(staff, "decide", { id: ask, approve: true }));
-  refuses("forbidden", () => t.do(robot, "decide", { id: ask, approve: true }));
-  refuses("forbidden", () => t.workspace.decide(banto, { id: ask, approve: true }));
-  refuses("forbidden", () => t.do(banto, "decide", { id: ask, approve: true }));
-  const done = t.do(manager, "decide", { id: ask, approve: true });
-  assert.equal(done.state, "approved");
-  const entry = t.do(owner, "journal", { collection: "bookings", id }).entries[0];
+  refuses("forbidden", () => t.do(staff, "decide", { change: ask, approve: true }));
+  refuses("forbidden", () => t.do(robot, "decide", { change: ask, approve: true }));
+  refuses("forbidden", () => t.workspace.requests.decide(banto, { change: ask, approve: true }));
+  refuses("forbidden", () => t.do(banto, "decide", { change: ask, approve: true }));
+  const done = t.do(manager, "decide", { change: ask, approve: true });
+  assert.equal(done.state, "done");
+  const entry = t.do(owner, "changes", { state: "done", collection: "bookings", id }).changes[0];
   assert.deepEqual([entry.by, entry.approvedBy], ["uketsuke", "ten"]);
-  refuses("conflict", () => t.do(manager, "decide", { id: ask, approve: true }), /already decided/);
-  assert.equal(t.do(staff, "asks", { id: ask }).asks[0].state, "approved");
+  refuses("conflict", () => t.do(manager, "decide", { change: ask, approve: true }), /already decided/);
+  assert.equal(t.do(staff, "changes", { change: ask }).state, "done");
   assert.equal(t.do(staff, "cancel_booking", { id: book(), refund: 100 }).done, "cancel_booking", "a small refund goes through");
-  const no = t.do(staff, "cancel_booking", { id: book(), refund: 9000 }).asked.id;
-  t.do(owner, "decide", { id: no, approve: false, note: "先方に確認" });
-  assert.equal(t.do(staff, "asks", { id: no }).asks[0].note, "先方に確認");
+  const no = t.do(staff, "cancel_booking", { id: book(), refund: 9000 }).change;
+  t.do(owner, "decide", { change: no, approve: false, note: "先方に確認" });
+  assert.equal(t.do(staff, "changes", { change: no }).note, "先方に確認");
 });
 
 test("requests: do not run if the outcome differs from what was seen; a new day alone is fine", () => {
@@ -346,20 +346,20 @@ test("requests: do not run if the outcome differs from what was seen; a new day 
     const id = t.do(hana, "create", { collection: "expenses", data: { title: "機材", amount: 80000, receipt: file } }).record.id;
     t.do(hana, "submit", { id });
     t.do(boss, "approve_expense", { id });
-    return { id, ask: t.do(ai, "pay", { id }).asked.id };
+    return { id, ask: t.do(ai, "pay", { id }).change };
   };
   const a = make();
   t.advance(DAY);
-  t.do(owner, "decide", { id: a.ask, approve: true });
+  t.do(owner, "decide", { change: a.ask, approve: true });
   assert.equal(t.do(owner, "get", { collection: "expenses", id: a.id }).record.paidOn, "2026-12-24", "paid on the day it ran");
   const b = make();
   t.do(owner, "update", { collection: "expenses", id: b.id, data: { amount: 90000 } });
-  refuses("conflict", () => t.do(owner, "decide", { id: b.ask, approve: true }), /differ from what was approved/);
+  refuses("conflict", () => t.do(owner, "decide", { change: b.ask, approve: true }), /differ from what was approved/);
   assert.equal(t.do(owner, "get", { collection: "expenses", id: b.id }).record.state, "approved");
-  assert.equal(t.do(ai, "asks", { id: b.ask }).asks[0].state, "failed");
+  assert.equal(t.do(ai, "changes", { change: b.ask }).state, "failed");
   const c = make();
   t.do(owner, "save_member", { id: "keiri", disabled: true });
-  refuses("refused", () => t.do(owner, "decide", { id: c.ask, approve: true }), /no longer a member/);
+  refuses("refused", () => t.do(owner, "decide", { change: c.ask, approve: true }), /no longer a member/);
 });
 
 test("blueprint: what can be undone goes through; removing a stop, or sending data outside, asks", () => {
@@ -390,14 +390,14 @@ test("blueprint: what can be undone goes through; removing a stop, or sending da
   ];
   for (const patch of risky) {
     assert.equal(t.do(banto, "plan", { patch }).needsApproval, true, JSON.stringify(patch));
-    assert.ok(t.do(banto, "apply", { patch }).asked, JSON.stringify(patch));
+    assert.ok(t.do(banto, "apply", { patch }).state === "waiting", JSON.stringify(patch));
   }
   assert.equal(t.workspace.rev, rev);
-  assert.ok(t.do(banto, "apply", { revision: 1 }).asked, "going back to a revision cannot remove a stop either");
-  const asks = t.do(owner, "asks").asks;
-  t.do(owner, "decide", { id: asks[1].id, approve: true });
+  assert.ok(t.do(banto, "apply", { revision: 1 }).state === "waiting", "going back to a revision cannot remove a stop either");
+  const asks = t.do(owner, "changes", { state: "waiting" }).changes;
+  t.do(owner, "decide", { change: asks[1].change, approve: true });
   assert.equal(t.workspace.rev, rev + 1);
-  refuses("conflict", () => t.do(owner, "decide", { id: asks[2].id, approve: true }), /blueprint changed/);
+  refuses("conflict", () => t.do(owner, "decide", { change: asks[2].change, approve: true }), /blueprint changed/);
 });
 
 test("confirmations: banto's everyday work never stops; only what cannot be undone and what was set asks", () => {
@@ -407,25 +407,25 @@ test("confirmations: banto's everyday work never stops; only what cannot be undo
   const [a, b, c] = [book(), book(), book()];
   const gone = t.do(banto, "delete", { collection: "bookings", id: a });
   assert.equal(gone.deleted, a);
-  t.do(banto, "undo", { tx: gone.tx });
-  t.do(banto, "undo", { tx: t.do(owner, "update", { collection: "bookings", id: a, data: { name: "別名" } }).tx });
+  t.do(banto, "undo", { change: gone.change });
+  t.do(banto, "undo", { change: t.do(owner, "update", { collection: "bookings", id: a, data: { name: "別名" } }).change });
   assert.ok(t.do(banto, "cancel_booking", { id: b, refund: 5000 }).done);
-  assert.ok(t.do(banto, "cancel_booking", { id: c, refund: 6000 }).asked, "a condition that was set applies to banto too");
+  assert.ok(t.do(banto, "cancel_booking", { id: c, refund: 6000 }).state === "waiting", "a condition that was set applies to banto too");
   assert.ok(t.do(owner, "cancel_booking", { id: c, refund: 6000 }).done, "someone who may approve it is not asked");
   t.do(banto, "delete", { collection: "bookings", id: a });
-  assert.ok(t.do(banto, "purge", { collection: "bookings", id: a }).asked);
+  assert.ok(t.do(banto, "purge", { collection: "bookings", id: a }).state === "waiting");
 });
 
 test("a request taken back cannot be approved, and only the one who asked takes it back", () => {
   const t = open(preset("booking"));
   const session = t.do(banto, "create", { collection: "sessions", data: { title: "a", startsAt: "2027-01-30", capacity: 9, price: 6000 } }).record.id;
   const id = t.do(banto, "book", { session, name: "山田", seats: 1 }).made.booking.id;
-  const ask = t.do(banto, "cancel_booking", { id, refund: 6000 }).asked.id;
-  refuses("not_found", () => t.do(t.member("s", "staff"), "withdraw", { id: ask }));
-  assert.equal(t.do(banto, "withdraw", { id: ask, note: "やめた" }).state, "withdrawn");
-  refuses("conflict", () => t.do(owner, "decide", { id: ask, approve: true }), /withdrawn/);
-  refuses("conflict", () => t.do(banto, "withdraw", { id: ask }));
-  assert.equal(t.workspace.slip(ask, owner).state, "withdrawn");
+  const ask = t.do(banto, "cancel_booking", { id, refund: 6000 }).change;
+  refuses("not_found", () => t.do(t.member("s", "staff"), "withdraw", { change: ask }));
+  assert.equal(t.do(banto, "withdraw", { change: ask, note: "やめた" }).state, "withdrawn");
+  refuses("conflict", () => t.do(owner, "decide", { change: ask, approve: true }), /withdrawn/);
+  refuses("conflict", () => t.do(banto, "withdraw", { change: ask }));
+  assert.equal(t.workspace.requests.slip(ask, owner).state, "withdrawn");
 });
 
 test("the page shows who is erased for good, without the request keeping it; a record without a text goes by what it refers to", () => {
@@ -435,25 +435,25 @@ test("the page shows who is erased for good, without the request keeping it; a r
   } });
   const a = t.do(banto, "create", { collection: "customers", data: { name: "山田 花子", phone: "090-1" } }).record.id;
   const q = t.do(banto, "create", { collection: "quotes", data: { customer: a, off: 0 } }).record.id;
-  const held = t.do(banto, "update", { collection: "quotes", id: q, data: { off: 20 } }).asked.id;
-  assert.equal(view(t.workspace.slip(held, owner), voice("ja")).title, "見積書「山田 花子」を変える");
-  t.do(banto, "withdraw", { id: held });
+  const held = t.do(banto, "update", { collection: "quotes", id: q, data: { off: 20 } }).change;
+  assert.equal(view(t.workspace.requests.slip(held, owner), voice("ja")).title, "見積書「山田 花子」を変える");
+  t.do(banto, "withdraw", { change: held });
   t.do(banto, "delete", { collection: "quotes", id: q });
   t.do(banto, "delete", { collection: "customers", id: a });
-  const ask = t.do(banto, "purge", { collection: "customers", id: a }).asked.id;
-  const shown = view(t.workspace.slip(ask, null), voice("ja"));
+  const ask = t.do(banto, "purge", { collection: "customers", id: a }).change;
+  const shown = view(t.workspace.requests.slip(ask, null), voice("ja"));
   assert.equal(shown.title, "顧客「山田 花子」：完全に消す");
-  assert.doesNotMatch(JSON.stringify(t.workspace.slip(ask, null)), /090-1/, "not to everyone who has the link");
-  assert.equal(t.workspace.slip(ask, null).hidden, true);
-  assert.deepEqual(view(t.workspace.slip(ask, owner), voice("ja")).sections[0]!.rows.map((r) => [r.label, r.before]), [["名前", "山田 花子"], ["電話", "090-1"]]);
-  assert.equal(JSON.stringify(t.db.all("SELECT * FROM asks WHERE id = ?", ask)).includes("山田"), false);
-  t.do(owner, "decide", { id: ask, approve: true });
-  assert.equal(JSON.stringify(t.workspace.slip(ask, owner)).includes("山田"), false);
+  assert.doesNotMatch(JSON.stringify(t.workspace.requests.slip(ask, null)), /090-1/, "not to everyone who has the link");
+  assert.equal(t.workspace.requests.slip(ask, null).hidden, true);
+  assert.deepEqual(view(t.workspace.requests.slip(ask, owner), voice("ja")).sections[0]!.rows.map((r) => [r.label, r.before]), [["名前", "山田 花子"], ["電話", "090-1"]]);
+  assert.equal(JSON.stringify(t.db.all("SELECT * FROM changes WHERE id = ?", ask)).includes("山田"), false);
+  t.do(owner, "decide", { change: ask, approve: true });
+  assert.equal(JSON.stringify(t.workspace.requests.slip(ask, owner)).includes("山田"), false);
 });
 
 test("people and keys: banto may ask, the owner always approves, and only they see the key", () => {
   const t = open(preset("booking"));
-  const yes = (r: any) => t.do(owner, "decide", { id: r.asked.id, approve: true }).result;
+  const yes = (r: any) => t.do(owner, "decide", { change: r.change, approve: true }).result;
   yes(t.do(banto, "save_member", { id: "hanako", name: "花子", role: "manager" }));
   const invited = t.do(banto, "invite", { member: "hanako" });
   const { key } = yes(invited);
@@ -461,7 +461,7 @@ test("people and keys: banto may ask, the owner always approves, and only they s
   const made = t.do(banto, "issue_key", { member: "banto" });
   const secret = yes(made).key;
   assert.equal(t.workspace.people.authenticate(secret).actor.id, "banto");
-  for (const s of [key, secret]) assert.equal(JSON.stringify([t.do(banto, "asks", { state: "all" }), t.db.all("SELECT * FROM asks"), t.db.all("SELECT * FROM journal")]).includes(s), false);
+  for (const s of [key, secret]) assert.equal(JSON.stringify([t.do(banto, "changes"), t.db.all("SELECT * FROM changes"), t.db.all("SELECT * FROM journal")]).includes(s), false);
   refuses("forbidden", () => t.do(t.member("s", "staff"), "invite", { member: "owner" }));
   yes(t.do(banto, "revoke_key", { id: t.do(banto, "members").members.find((m: any) => m.id === "banto").keys.at(-1).id }));
   refuses("unauthorized", () => t.workspace.people.authenticate(secret));
@@ -474,14 +474,14 @@ test("the page: before the person is checked it shows only what the one who aske
   const session = t.do(owner, "create", { collection: "sessions", data: { title: "a", startsAt: "2027-01-30", capacity: 9, price: 9000 } }).record.id;
   const id = t.do(owner, "create", { collection: "bookings", data: { name: "山田", session, seats: 1 } }).record.id;
   const ai = t.member("ai", "staff", "agent");
-  const ask = t.do(ai, "cancel_booking", { id, refund: 9000 }).asked.id;
-  const seen = t.workspace.slip(ask, null);
+  const ask = t.do(ai, "cancel_booking", { id, refund: 9000 }).change;
+  const seen = t.workspace.requests.slip(ask, null);
   assert.equal(seen.hidden, true);
   assert.equal(JSON.stringify(seen).includes("9000"), false);
-  const full = t.workspace.slip(ask, owner);
+  const full = t.workspace.requests.slip(ask, owner);
   assert.equal(full.hidden, false);
   assert.equal((full.changes![0]!.after as Data).refund, 9000);
-  refuses("forbidden", () => t.workspace.slip(ask, t.member("x", "staff")));
+  refuses("forbidden", () => t.workspace.requests.slip(ask, t.member("x", "staff")));
 });
 
 test("blueprint: every mistake is reported at once", () => {
@@ -508,7 +508,7 @@ test("blueprint: values and journal follow a rename; a removed field comes back 
   t.do(owner, "apply", { rename: { "items.n": "count", "items.tags": "labels", "items.on": "active" }, patch: { collections: { items: { fields: { twice: { expr: "count * 2" } } } } } });
   let r = t.do(owner, "get", { collection: "items", id }).record;
   assert.deepEqual([r.count, r.twice, r.labels, r.active, "n" in r], [8, 16, ["a"], true, false]);
-  t.do(owner, "undo", { tx: changed.tx });
+  t.do(owner, "undo", { change: changed.change });
   assert.equal(t.do(owner, "get", { collection: "items", id }).record.count, 7);
   t.do(owner, "apply", { patch: { collections: { items: { fields: { name: null } } } } });
   assert.equal("name" in t.do(owner, "update", { collection: "items", id, data: { count: 1 } }).record, false);
@@ -558,7 +558,7 @@ test("limits, and messages to the outside", () => {
   const id = t.do(writer, "create", { collection: "news", data: { title: "t", body: "b" } }).record.id;
   t.do(writer, "publish", { id });
   const told = t.workspace.post.due().find((x) => x.url === "https://example.com/a")!;
-  assert.match(told.body, /公開する https:\/\/workspace\.example\/ask\/ask_/, "the link to approve can go where people already look");
+  assert.match(told.body, /公開する https:\/\/workspace\.example\/ask\/tx_/, "the link to approve can go where people already look");
 });
 
 test("moving: keys and journal work after loading into an empty workspace", () => {
@@ -570,7 +570,7 @@ test("moving: keys and journal work after loading into an empty workspace", () =
   const to = open();
   assert.deepEqual(to.do(owner, "load", { tables }), { loaded: 2, revision: 1 });
   assert.equal(to.workspace.people.authenticate(key).actor.id, "banto");
-  to.do(owner, "undo", { tx: received.tx });
+  to.do(owner, "undo", { change: received.change });
   assert.equal(to.do(owner, "get", { collection: "products", id }).record.stock, 0);
   refuses("refused", () => to.do(owner, "load", { tables }));
 });
@@ -627,10 +627,10 @@ test("limits: banto has a stop too, and loosening it takes a person", () => {
   assert.match(stopped.hint!, /^Try again in \d+ seconds/);
   add(owner);
   assert.equal(t.do(banto, "find", { collection: "a", limit: 1 }).records.length, 1, "reading goes on");
-  assert.ok(t.do(banto, "apply", { patch: { agentLimit: "5000/hour" } }).asked, "a stopped AI can still ask for more");
-  assert.ok(t.do(banto, "apply", { patch: { agentLimit: "900/minute" } }).asked, "fewer but faster is looser");
-  assert.ok(!t.do(banto, "apply", { patch: { agentLimit: "10/hour" } }).asked, "stricter goes through");
-  assert.ok(t.do(banto, "apply", { patch: { agentLimit: null } }).asked, "going back to the default is looser too");
+  assert.ok(t.do(banto, "apply", { patch: { agentLimit: "5000/hour" } }).state === "waiting", "a stopped AI can still ask for more");
+  assert.ok(t.do(banto, "apply", { patch: { agentLimit: "900/minute" } }).state === "waiting", "fewer but faster is looser");
+  assert.notEqual(t.do(banto, "apply", { patch: { agentLimit: "10/hour" } }).state, "waiting", "stricter goes through");
+  assert.ok(t.do(banto, "apply", { patch: { agentLimit: null } }).state === "waiting", "going back to the default is looser too");
   t.do(owner, "apply", { patch: { agentLimit: "5000/hour" } });
   add();
   refuses("invalid", () => t.do(owner, "apply", { patch: { agentLimit: "たくさん" } }));
@@ -643,24 +643,24 @@ test("confirmations on a collection: hold whichever action writes, and jobs or b
   const set = (ask: Data | null) => t.do(banto, "apply", { patch: { collections: { sessions: { ask } } } });
   const make = (title: string) => t.do(owner, "create", { collection: "sessions", data: { title, startsAt: "2099-01-01", capacity: 5, price: 1000 } }).record.id;
   const [a, b] = [make("a"), make("b")];
-  assert.ok(!set({ delete: true, update: "before.price != price" }).asked, "adding one does not ask");
-  assert.ok(t.do(banto, "update", { collection: "sessions", id: a, data: { title: "A" } }).tx);
-  const price = t.do(banto, "update", { collection: "sessions", id: a, data: { price: 1 } }).asked;
+  assert.notEqual(set({ delete: true, update: "before.price != price" }).state, "waiting", "adding one does not ask");
+  assert.ok(t.do(banto, "update", { collection: "sessions", id: a, data: { title: "A" } }).change);
+  const price = t.do(banto, "update", { collection: "sessions", id: a, data: { price: 1 } });
   assert.ok(price);
-  assert.equal(t.do(owner, "decide", { id: price.id, approve: true }).state, "approved");
+  assert.equal(t.do(owner, "decide", { change: price.change, approve: true }).state, "done");
   assert.equal(t.do(owner, "get", { collection: "sessions", id: a }).record.price, 1);
-  assert.ok(t.do(banto, "delete", { collection: "sessions", id: b }).asked);
+  assert.ok(t.do(banto, "delete", { collection: "sessions", id: b }).state === "waiting");
   t.do(banto, "apply", { patch: { actions: { wipe: { on: "sessions", steps: [{ delete: true }] } } } });
-  assert.ok(t.do(banto, "wipe", { id: b }).asked, "deleting through a new action stops too");
+  assert.ok(t.do(banto, "wipe", { id: b }).state === "waiting", "deleting through a new action stops too");
   assert.ok(t.do(banto, "apply", { patch: { jobs: { wipe: { every: "1h", run: "wipe", where: "true" } } } }).revision);
   t.advance(3_600_000);
   t.workspace.tick();
   assert.equal(t.do(owner, "find", { collection: "sessions" }).records.length, 2, "a job stops at it too");
-  assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { min: null } } } } } }).asked);
-  assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { label: "料金" } } } } } }).asked, "what the person reads before saying yes");
+  assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { min: null } } } } } }).state === "waiting");
+  assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { label: "料金" } } } } } }).state === "waiting", "what the person reads before saying yes");
   assert.ok(t.do(banto, "apply", { patch: { collections: { sessions: { fields: { price: { description: "税込" } } } } } }).revision, "a description does not ask");
-  assert.ok(set(null).asked);
-  assert.ok(t.do(owner, "delete", { collection: "sessions", id: b }).tx, "someone who may approve it is not asked");
+  assert.ok(set(null).state === "waiting");
+  assert.ok(t.do(owner, "delete", { collection: "sessions", id: b }).change, "someone who may approve it is not asked");
 });
 
 test("says when a confirmation on a role does not cover banto", () => {
@@ -721,10 +721,10 @@ test("time to answer in the conversation: only the person's answers extend it, a
   t.workspace.people.startSession(owner, "c1", "sato");
   assert.equal(until(), null, "cannot open someone else's connection");
   t.workspace.people.startSession(owner, "c1", "owner");
-  assert.ok(!t.do(banto, "apply", { patch: { session: "0m" } }).asked);
+  assert.notEqual(t.do(banto, "apply", { patch: { session: "0m" } }).state, "waiting");
   assert.equal(until(), null, "making it shorter works at once");
-  assert.ok(t.do(banto, "apply", { patch: { session: null } }).asked);
-  assert.ok(t.do(banto, "apply", { patch: { sessionMax: "3d" } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: { session: null } }).state === "waiting");
+  assert.ok(t.do(banto, "apply", { patch: { sessionMax: "3d" } }).state === "waiting");
 });
 
 test("a default can keep a value of that moment, and an input can start from the record", () => {
@@ -773,9 +773,9 @@ test("two records cannot take the same time, whichever way they are written", ()
   // Swapping two of them in one go is fine, because only the outcome counts.
   const [c, d] = [use("C", 1, 2), use("C", 2, 3)];
   assert.equal(s.do(owner, "update", { collection: "uses", records: [{ id: c, data: { from: at(2), to: at(3) } }, { id: d, data: { from: at(1), to: at(2) } }] }).updated, 2);
-  const undone = s.do(owner, "delete", { collection: "uses", id: first }).tx;
+  const undone = s.do(owner, "delete", { collection: "uses", id: first }).change;
   use("A", 10, 11);
-  refuses("refused", () => s.do(owner, "undo", { tx: undone }), /taken/);
+  refuses("refused", () => s.do(owner, "undo", { change: undone }), /taken/);
   assert.deepEqual(s.do(owner, "summarize", { collection: "uses", group: ["tags"], where: "room == 'B' or room == 'A'" }).rows, [{ tags: null, count: 5 }, { tags: "b", count: 1 }]);
   refuses("invalid", () => s.do(owner, "apply", { patch: { collections: { uses: { noOverlap: [{ from: "from", to: "room", message: "x" }] } } } }));
 });
@@ -787,12 +787,12 @@ test("several records change in one call, all or none, also when a person has to
   refuses("conflict", () => s.do(banto, "update", { collection: "items", records: [{ id: ids[0], version: 4, data: { n: 5 } }] }));
   refuses("invalid", () => s.do(banto, "update", { collection: "items", id: ids[0] }), /either/);
   refuses("invalid", () => s.do(banto, "delete", { collection: "items" }), /either/);
-  const { tx } = s.do(banto, "update", { collection: "items", records: ids.map((id, i) => ({ id, data: { n: i } })) });
+  const { change: tx } = s.do(banto, "update", { collection: "items", records: ids.map((id, i) => ({ id, data: { n: i } })) });
   assert.deepEqual(s.do(banto, "summarize", { collection: "items", group: ["ok"] }).rows, [{ ok: false, count: 2 }, { ok: true, count: 1 }]);
-  s.do(banto, "undo", { tx });
-  const { asked } = s.do(banto, "delete", { collection: "items", ids: ids.slice(1) });
+  s.do(banto, "undo", { change: tx });
+  const asked = s.do(banto, "delete", { collection: "items", ids: ids.slice(1) });
   assert.ok(asked);
-  s.do(as("owner"), "decide", { id: asked.id, approve: true });
+  s.do(as("owner"), "decide", { change: asked.change, approve: true });
   assert.deepEqual(s.do(owner, "find", { collection: "items" }).records.map((r: Data) => [r.n, r.ok]), [[1, false]]);
 });
 
@@ -802,13 +802,13 @@ test("a workspace being set up: changes freely until a record or a device is the
   assert.ok(t.do(banto, "apply", { patch: loose }).revision, "nobody could answer yet");
   assert.ok(t.do(banto, "apply", { patch: { actions: { cancel_booking: null }, jobs: null, roles: null }, preview: true }).needsApproval === undefined, "the preset can be reshaped");
   t.do(banto, "apply", { patch: { session: "1h", actions: { book: { faceId: true, ask: true } } } });
-  assert.ok(t.do(banto, "apply", { patch: { session: "8h" } }).asked);
-  assert.ok(t.do(banto, "apply", { patch: { actions: { book: { faceId: null } } } }).asked);
+  assert.ok(t.do(banto, "apply", { patch: { session: "8h" } }).state === "waiting");
+  assert.ok(t.do(banto, "apply", { patch: { actions: { book: { faceId: null } } } }).state === "waiting");
   const { record } = t.do(banto, "create", { collection: "sessions", data: { title: "a", startsAt: "2027-01-30", capacity: 2 } });
   t.do(banto, "delete", { collection: "sessions", id: record.id });
-  const { asked } = t.do(banto, "apply", { patch: { roles: { staff: { can: { bookings: true } } } } });
+  const asked = t.do(banto, "apply", { patch: { roles: { staff: { can: { bookings: true } } } } });
   assert.ok(asked, "deleting every record does not bring it back");
-  assert.equal(t.do(banto, "asks", { id: asked.id }).asks[0].input, undefined, "the changes are enough");
+  assert.equal(t.do(banto, "changes", { change: asked.change }).input, undefined, "the changes are enough");
 });
 
 test("unique: a condition, words of its own, and labels", () => {
@@ -834,11 +834,11 @@ test("unique: a condition, words of its own, and labels", () => {
 
 test("people: someone new is added and invited with one approval; an existing one is never changed that way", () => {
   const t = open(preset("booking"));
-  const { asked } = t.do(banto, "invite", { member: "sato", name: "佐藤", role: "staff" });
+  const asked = t.do(banto, "invite", { member: "sato", name: "佐藤", role: "staff" });
   assert.equal(t.do(banto, "members").members.some((m: Data) => m.id === "sato"), false, "nothing before the approval");
-  const [note] = t.do(banto, "asks", { id: asked.id }).asks[0].changes;
+  const [note] = t.do(banto, "changes", { change: asked.change }).records;
   assert.deepEqual([note.name, note.role, note.added], ["佐藤", preset("booking").roles!.staff!.label, true]);
-  const { result } = t.do(owner, "decide", { id: asked.id, approve: true });
+  const { result } = t.do(owner, "decide", { change: asked.change, approve: true });
   assert.equal(t.workspace.people.authenticate(result.key).scope, "join");
   assert.equal(t.do(banto, "members").members.find((m: Data) => m.id === "sato").role, "staff");
   refuses("refused", () => t.do(owner, "invite", { member: "sato", name: "佐藤", role: "manager" }), /already a member/);
@@ -977,8 +977,8 @@ test("an action can look something up and answer, without showing the rest", () 
   assert.equal(s.do(owner, "find", { collection: "repairs" }).records[0].note, "seen");
   // Telling visitors more is a wider right, so a person is asked. Telling nobody in particular is not.
   inUse(s.workspace);
-  assert.ok(s.do(banto, "apply", { patch: { actions: { look: { answer: { note: "=it.note" } } } } }).asked);
-  assert.ok(!s.do(banto, "apply", { patch: { actions: { mine: { steps: repairs.actions.look.steps.map((x) => ({ ...x, where: "code == 'a1'" })), answer: { note: "=it.note" } } } } }).asked);
+  assert.ok(s.do(banto, "apply", { patch: { actions: { look: { answer: { note: "=it.note" } } } } }).state === "waiting");
+  assert.notEqual(s.do(banto, "apply", { patch: { actions: { mine: { steps: repairs.actions.look.steps.map((x) => ({ ...x, where: "code == 'a1'" })), answer: { note: "=it.note" } } } } }).state, "waiting");
   for (const steps of [[{ find: "repairs", as: "it" }], [{ find: "repairs", where: "code == 'a'" }], [{ find: "repairs", where: "code == 'a'", as: "it", set: {} }]])
     refuses("invalid", () => s.do(owner, "apply", { patch: { actions: { bad: { steps } } } }));
 });
@@ -1033,7 +1033,7 @@ test("find in a step goes by the usual order of the collection", () => {
     actions: { sell: { input: { day: { type: "date" } }, steps: [{ find: "prices", where: "since <= input.day", as: "p" }, { create: "sales", set: { day: "=input.day", price: "=p.price" }, as: "sale" }] } },
   });
   s.do(owner, "create", { collection: "prices", records: [{ since: "2027-09-01", price: 136 }, { since: "2027-09-16", price: 144 }] });
-  assert.equal(s.do(owner, "sell", { day: "2027-09-20" }).tx !== undefined && s.do(owner, "find", { collection: "sales" }).records[0].price, 144);
+  assert.equal(s.do(owner, "sell", { day: "2027-09-20" }).change !== undefined && s.do(owner, "find", { collection: "sales" }).records[0].price, 144);
 });
 
 test("the order of fields can change, and what is said about empty fields is true", () => {
@@ -1075,7 +1075,7 @@ test("a step repeats over the records that match", () => {
   const { notices } = s.do(owner, "bill", { month: "2027-01", preview: true });
   assert.deepEqual(notices.map((n: Data) => [n.title, n.text]), [["a", "2027-01"], ["b", "2027-01"], ["c", "2027-01"], ["free", undefined]], "a notice at the end tells how things ended up");
   assert.deepEqual(bills(), []);
-  const { tx } = s.do(owner, "bill", { month: "2027-01" });
+  const { change: tx } = s.do(owner, "bill", { month: "2027-01" });
   assert.deepEqual(bills(), [["c owner", "2027-01", 45], ["a owner", "2027-01", 10], ["b owner", "2027-01", 10]]);
   s.do(owner, "bill", { month: "2027-01" });
   assert.equal(bills().length, 3, "whoever has one gets none twice");
@@ -1084,7 +1084,7 @@ test("a step repeats over the records that match", () => {
   assert.equal(bills().length, 4);
   s.do(owner, "all");
   assert.deepEqual(s.do(owner, "find", { collection: "bills" }).records.map((r: Data) => r.no), [1, 1, 1, 1]);
-  refuses("conflict", () => s.do(owner, "undo", { tx }));
+  refuses("conflict", () => s.do(owner, "undo", { change: tx }));
 
   // Never only a part of them.
   for (let i = 0; i < 3; i++) s.do(owner, "create", { collection: "bills", records: Array.from({ length: 400 }, () => ({ month: "x", amount: 1 })) });

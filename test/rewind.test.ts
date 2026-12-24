@@ -63,8 +63,8 @@ test("after going back, records are as they were, and what may not come alive ag
     const stolen = s.workspace.people.newKey("nils", "stolen", "all", 30).key;
     s.db.all("INSERT INTO files(id,name,type,size,by,at,store) VALUES('file_old','a','text/plain',1,'owner',?,''),('file_moved','b','text/plain',1,'owner',?,'')", start.toISOString(), start.toISOString());
     s.db.all("INSERT INTO sessions VALUES('c','owner',?1,?1)", start.toISOString());
-    const later = s.do(owner, "prepare", { changes: [{ op: "update", collection: "guests", id: cleo, data: { name: "Chloe" } }] }).prepared;
-    s.do(owner, "release", { id: later, at: new Date(start.getTime() + 600_000).toISOString() });
+    const later = s.do(owner, "prepare", { steps: [{ op: "update", collection: "guests", id: cleo, data: { name: "Chloe" } }] }).change;
+    s.do(owner, "release", { change: later, at: new Date(start.getTime() + 600_000).toISOString() });
     assert.equal(s.workspace.post.due().length, 3);
     s.advance(60_000);
     t.stay();
@@ -108,7 +108,7 @@ test("after going back, records are as they were, and what may not come alive ag
     now.workspace.tick();
     assert.equal(now.do("find", { collection: "visits" }).records.length, 1);
     assert.equal(now.do("get", { collection: "guests", id: cleo }).record.name, "Cleo");
-    assert.match(now.do("prepared", { id: later }).error ?? JSON.stringify(now.do("prepared", { id: later })), /went back/);
+    assert.match(now.do("changes", { change: later }).error ?? JSON.stringify(now.do("changes", { change: later })), /went back/);
     assert.equal(now.db.all("SELECT coalesce(own_at, next_at) at FROM jobs")[0]!.at, "2026-12-23T18:00:00.000Z");
     // Files follow the store.
     const files = Object.fromEntries(now.db.all("SELECT id, gone, store, due_at FROM files").map((f) => [f.id, f]));
@@ -116,7 +116,7 @@ test("after going back, records are as they were, and what may not come alive ag
     assert.ok(files.file_new!.due_at);
     // Numbers go on, so nobody takes one thing for another.
     assert.ok(now.workspace.rev > revision && !now.workspace.blueprint.collections.guests!.fields.phone);
-    const entry = now.do("journal", { limit: 1 }).entries?.[0] ?? now.db.all("SELECT * FROM journal ORDER BY seq DESC LIMIT 1")[0];
+    const entry = now.do("changes", { state: "done", limit: 1 }).changes?.[0] ?? now.db.all("SELECT * FROM journal ORDER BY seq DESC LIMIT 1")[0];
     assert.equal(entry.op, "rewind");
     assert.ok(Number(now.db.all("SELECT min(seq) n FROM journal WHERE op = 'rewind'")[0]!.n) > seq);
     // It works on from there.

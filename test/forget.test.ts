@@ -42,7 +42,7 @@ test("a purge leaves the words of a record nowhere", async () => {
     return id;
   };
   const go = (op: string, input: Data, who = banto) => callAndWait(s.workspace, who, op, input) as Promise<any>;
-  const approve = (asked: { id: string }) => call(s.workspace, owner, "decide", { id: asked.id, approve: true });
+  const approve = (asked: Data) => call(s.workspace, owner, "decide", { change: asked.change, approve: true });
   const WORD = "Canary";
   const texts = Object.fromEntries(s.db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map((r) => [String(r.name), true]));
   /** Every table that has the word somewhere. */
@@ -69,22 +69,22 @@ test("a purge leaves the words of a record nowhere", async () => {
   s.workspace.post.settle(String(sent!.id), 1, null);
   s.workspace.post.settle(String(failed!.id), 9, `400 ${WORD} is not welcome`);
   // Approved, declined, withdrawn, and still waiting. An approved new record has another id than in the request.
-  approve(s.do(banto, "careful", { id: first, words: `${WORD} approved` }).asked);
-  s.do(owner, "decide", { id: s.do(banto, "careful", { id: first, words: `${WORD} declined` }).asked.id, approve: false, note: `Not ${WORD}` });
-  s.do(banto, "withdraw", { id: s.do(banto, "careful", { id: first, words: `${WORD} withdrawn` }).asked.id });
+  approve(s.do(banto, "careful", { id: first, words: `${WORD} approved` }));
+  s.do(owner, "decide", { change: s.do(banto, "careful", { id: first, words: `${WORD} declined` }).change, approve: false, note: `Not ${WORD}` });
+  s.do(banto, "withdraw", { change: s.do(banto, "careful", { id: first, words: `${WORD} withdrawn` }).change });
   s.do(banto, "careful", { id: first, words: `${WORD} waiting` });
-  approve(s.do(banto, "add", { words: `${WORD} by request` }).asked);
+  approve(s.do(banto, "add", { words: `${WORD} by request` }));
   // Prepared: released, and waiting.
-  const plan = (data: Data) => s.do(banto, "prepare", { changes: [{ op: "create", collection: "people", data }, { op: "update", collection: "people", id: first, data: { memo: `${WORD} planned` } }] }).prepared;
-  const released = s.do(banto, "release", { id: plan({ name: `${WORD} released` }) });
-  if (released.asked) approve(released.asked);
+  const plan = (data: Data) => s.do(banto, "prepare", { steps: [{ op: "create", collection: "people", data }, { op: "update", collection: "people", id: first, data: { memo: `${WORD} planned` } }] }).change;
+  const released = s.do(banto, "release", { change: plan({ name: `${WORD} released` }) });
+  if (released.state === "waiting") approve(released);
   plan({ name: "Somebody else" });
   // From a file: tried with problems, brought in with problems, and brought in with a person's yes.
   const rows = `name,code,state\n${WORD} Three,${WORD}-3,in\n${WORD} Four,${WORD}-1,in\n`;
   await go("import_csv", { file: file("file_a", "a.csv", rows), collection: "people", skip: true, preview: true });
   await go("import_csv", { file: file("file_b", "b.csv", rows), collection: "people", skip: true, columns: { name: "name", code: "code" }, data: { memo: `${WORD} from a file` } });
   const asked = (await go("import_csv", { file: file("file_c", "c.csv", rows.replaceAll("-3", "-5").replaceAll("-1", "-6")), collection: "people" })) as Data;
-  if (asked.asked) approve(asked.asked as { id: string });
+  if (asked.state === "waiting") approve(asked);
   await new Promise((r) => setTimeout(r, 50));
   await go("read_csv", { file: "file_c" });
   // From another service: done, and one that cannot be dealt with.

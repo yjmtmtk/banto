@@ -1,5 +1,6 @@
 import type { Imports } from "./batches.ts";
 import { ANY_ROLE, change, changesOf, differing, type Glimpse, LAST_IN_TX, type Tx, type WriteOptions } from "./change.ts";
+import type { Changes } from "./changes.ts";
 import type { Drafts } from "./drafts.ts";
 import { BantoError, fail } from "./errors.ts";
 import { actorVar, type Scope, table, type Var } from "./expr.ts";
@@ -13,7 +14,8 @@ import { inTheWay, type Later, short, type Since } from "./since.ts";
 import { type Db, PAGE_MAX, type Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Actor, type Blueprint, type Collection, type Data, type Grant, isComputed, isFound, type Role, type Row, type Verb } from "./types.ts";
 
-const PAGE = 50;
+/** How many records of one change a list shows. */
+const SHOWN = 20;
 
 /** What this needs of the workspace. */
 export interface Archive {
@@ -21,6 +23,7 @@ export interface Archive {
   readonly blueprint: Blueprint;
   /** The revision of the blueprint. */
   readonly rev: number;
+  readonly changes: Changes;
   readonly drafts: Drafts;
   readonly imports: Imports;
   readonly links: Links;
@@ -84,45 +87,83 @@ export class Past {
     this.home = home;
   }
 
-  list(actor: Actor, input: Data) {
-    if (!this.home.runsWorkspace(actor) && !this.home.role(actor)?.journal) fail("forbidden", "You may not read the journal");
-    const { collection, id, tx, by, before } = input as { collection?: string; id?: string; tx?: string; by?: string; before?: number };
-    const limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX);
+  /** Whether they may read what others did. */
+  mayRead = (actor: Actor) => this.home.runsWorkspace(actor) || !!this.home.role(actor)?.journal;
+
+  /** The rows of the journal somebody may look at, as a condition. Reading it shows who did what, not more of the records than they may read anyway. */
+  private open(actor: Actor, asked: { collection?: string | undefined; id?: string | undefined; by?: string | undefined }) {
     const where: string[] = [];
-    const params: SqlValue[] = [];
+    const values: SqlValue[] = [];
     const add = (sql: string, value: SqlValue | undefined) => {
       if (value === undefined) return;
-      where.push(sql);
-      params.push(value);
+      values.push(value);
+      where.push(sql.replace("?", `?${values.length}`));
     };
-    add("collection = ?", collection);
-    add("record = ?", id);
-    add("tx = ?", tx);
-    add("actor = ?", by);
-    add("seq < ?", before);
-    // Reading the journal shows who did what, not more of the records than this member may read anyway.
-    const all = this.home.runsWorkspace(actor);
-    if (!all) add("collection IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(this.home.blueprint.collections).filter((c) => this.home.grant(actor, c, "read"))));
+    add("@.collection = ?", asked.collection);
+    add("@.record = ?", asked.id);
+    add("@.actor = ?", asked.by);
+    if (!this.home.runsWorkspace(actor)) add("@.collection IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(this.home.blueprint.collections).filter((c) => this.home.grant(actor, c, "read"))));
+    return { of: (alias: string) => where.map((w) => ` AND ${w.replace("@", alias)}`).join(""), values };
+  }
+
+  /**
+   * What was done, the newest first: one entry for each change, however many records it wrote. An import writes in many steps, with other changes in between,
+   * and stands where it wrote last. So this goes from one change to the one before it, past all rows of the first.
+   */
+  done(actor: Actor, asked: { collection?: string; id?: string; by?: string; before?: number; limit: number }): { items: Data[]; next: number | null } {
+    const { of, values } = this.open(actor, asked);
+    const [before, count] = [`?${values.length + 1}`, `?${values.length + 2}`];
+    const first = (rest: string) => `SELECT j.seq FROM journal j WHERE ${rest}${of("j")} ORDER BY j.seq DESC LIMIT 1`;
+    const found = this.home.db.all(
+      `WITH RECURSIVE way(seq, tx, low) AS (
+        SELECT f.seq, f.tx, (SELECT min(m.seq) FROM journal m WHERE m.tx = f.tx) FROM journal f WHERE f.seq = (${first(`j.seq < ${before}`)})
+        UNION ALL
+        SELECT f.seq, f.tx, (SELECT min(m.seq) FROM journal m WHERE m.tx = f.tx) FROM way w JOIN journal f ON f.seq = (${first("j.seq < CASE WHEN w.seq - w.low + 1 = (SELECT count(*) FROM journal n WHERE n.tx = w.tx AND n.seq <= w.seq) THEN w.low ELSE w.seq END AND j.tx != w.tx")}))
+      SELECT w.seq, w.tx FROM way w WHERE NOT EXISTS (SELECT 1 FROM journal l WHERE l.tx = w.tx AND l.seq > w.seq${of("l")}) LIMIT ${count}`,
+      ...values, asked.before ?? Number.MAX_SAFE_INTEGER, asked.limit + 1);
+    const page = found.slice(0, asked.limit);
+    return { items: this.told(actor, page.map((r) => String(r.tx)), SHOWN, asked), next: found.length > asked.limit ? Number(page.at(-1)!.seq) : null };
+  }
+
+  /** One change of the journal, as one entry. null when there is none, or none of it is for them. */
+  whole(actor: Actor, tx: string): Data | null {
+    return this.told(actor, [tx], PAGE_MAX, {})[0] ?? null;
+  }
+
+  /** These changes, with the first records of each. */
+  private told(actor: Actor, list: string[], most: number, asked: { collection?: string; id?: string; by?: string }): Data[] {
+    const { of, values } = this.open(actor, asked);
     const rows = this.home.db.all(
-      `SELECT * FROM journal${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, ...params);
-    const page = rows.slice(0, limit).map((r) => ({ r, collection: r.collection, record: r.record, before: r.before ? (JSON.parse(String(r.before)) as Data) : null, after: r.after ? (JSON.parse(String(r.after)) as Data) : null }));
-    const seen = this.home.glimpse(actor, page.map(({ r, ...c }) => ({ ...c, reason: r.reason })), true);
-    const entries = page.flatMap(({ r }, i) => {
-      const part = seen[i];
-      if (!part) return [];
+      `SELECT j.*, t.key AS place FROM json_each(?${values.length + 1}) t JOIN journal j ON j.seq IN (SELECT s.seq FROM journal s WHERE s.tx = t.value${of("s")} ORDER BY s.seq LIMIT ?${values.length + 2}) ORDER BY t.key, j.seq`,
+      ...values, JSON.stringify(list), most);
+    const seen = this.home.glimpse(actor, rows.map(change), true);
+    const items = new Map<string, Data & { records: Data[] }>();
+    const count = new Map<string, number>();
+    for (const [i, r] of rows.entries()) {
+      const [part, tx] = [seen[i], String(r.tx)];
+      count.set(tx, (count.get(tx) ?? 0) + 1);
+      if (!part) continue;
+      const item = items.get(tx) ?? {
+        change: tx, state: "done", at: r.at, by: r.actor, ...(r.agent ? { viaAi: true } : {}), ...(r.via ? { via: r.via } : {}),
+        ...(r.approver ? { approvedBy: r.approver } : {}), ...(r.proof ? { proof: r.proof } : {}), op: r.op, ...(r.undoes ? { undoes: r.undoes } : {}), records: [],
+      };
+      items.set(tx, item);
+      if (part.reason) item.reason ??= part.reason;
       const pick = (d: Data | null) => (d ? Object.fromEntries(part.changed.map((n) => [n, d[n] ?? null])) : null);
-      return [{
-        seq: Number(r.seq), tx: r.tx, at: r.at, by: r.actor, ...(r.agent ? { viaAi: true } : {}), ...(r.via ? { via: r.via } : {}),
-        ...(r.approver ? { approvedBy: r.approver } : {}),
-        ...(r.proof ? { proof: r.proof } : {}),
-        op: r.op,
-        ...(part.reason ? { reason: part.reason } : {}),
-        ...(r.collection
-          ? { collection: r.collection, id: r.record, title: part.title, version: r.version, before: pick(part.before), after: pick(part.after) }
-          : { note: part.after }),
-      }];
-    });
-    return { entries, names: this.home.namesIn(entries, actor), next: rows.length > limit ? Number(page.at(-1)!.r.seq) : null };
+      if (r.collection) item.records.push({ collection: r.collection, id: r.record, title: part.title, version: r.version, before: pick(part.before), after: pick(part.after) });
+      else item.notes = [...((item.notes as unknown[]) ?? []), part.after];
+    }
+    for (const [tx, item] of items) if (count.get(tx) === most) {
+      const all = Number(this.home.db.all(`SELECT count(*) n FROM journal s WHERE s.tx = ?${values.length + 1}${of("s")}`, ...values, tx)[0]!.n);
+      if (all > most) item.of = all;
+    }
+    return list.flatMap((tx) => items.get(tx) ?? []);
+  }
+
+  /** The undo that took this back, unless that was taken back too. */
+  undoneBy(tx: string, depth = 0): string | null {
+    if (depth > 50) return null;
+    return this.home.db.all("SELECT tx FROM journal WHERE undoes = ? ORDER BY seq DESC LIMIT 10", tx).map((r) => String(r.tx)).find((by) => !this.undoneBy(by, depth + 1)) ?? null;
   }
 
   lastBy(collection: string, id: string): string {
@@ -133,20 +174,20 @@ export class Past {
   // ---- Undo ----
 
   undo(actor: Actor, input: Data, options: WriteOptions) {
-    const id = String(input.tx);
     if (!this.home.runsWorkspace(actor) && !this.home.role(actor)?.undo) fail("forbidden", "You may not undo");
+    const id = this.home.changes.txOf(String(input.change));
     const design = this.designIn(id);
     // Going back to the blueprint before is a change of the blueprint, with the same questions. With a requestId it may be the answer to the first try that is asked for.
     if (design && (design.revision === this.home.rev || options.requestId)) return { ...this.home.apply(actor, { revision: design.revision - 1, baseRevision: design.revision, rename: design.rename }, options), undone: id };
     return this.home.write(actor, "undo", input, options, (tx) => {
       const first = this.home.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0];
       const own = first?.actor === actor.id;
-      if (!first || (!own && !this.home.runsWorkspace(actor))) return fail("not_found", `There is no transaction "${id}"`);
+      if (!first || (!own && !this.home.runsWorkspace(actor))) return fail("not_found", `Nothing was done as "${String(input.change)}"`, "changes lists what was done. What is still open ends with withdraw.");
       // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
       if (!this.home.isOwner(actor) && first.approver) {
         // Whoever alone could approve it is the one to ask before it is taken back.
-        const row = this.home.db.all("SELECT named FROM asks WHERE state = 'approved' AND json_extract(result, '$.tx') = ?", id)[0];
-        for (const by of row?.named ? (JSON.parse(String(row.named)) as (string | null)[]) : [ANY_ROLE]) tx.asks.push({ why: "undoing what a person approved", ...(by === ANY_ROLE ? {} : { by: this.home.unless(actor, by) }) });
+        const asked = this.home.changes.of(id).find((c) => c.round && c.decidedBy);
+        for (const by of asked?.named ?? [ANY_ROLE]) tx.asks.push({ why: "undoing what a person approved", ...(by === ANY_ROLE ? {} : { by: this.home.unless(actor, by) }) });
       }
       // What people have read does not come back with the records, and they may act on it.
       const told = this.home.runsWorkspace(actor) ? this.home.db.all("SELECT member, title, state FROM notices WHERE tx = ? AND title IS NOT NULL ORDER BY at LIMIT 20", id) : [];
@@ -157,14 +198,15 @@ export class Past {
 
   revert(tx: Tx, id: string, leave = false): Data {
     tx.undoes = id;
-    const imported = this.home.db.all("SELECT * FROM imports WHERE tx = ?", id)[0];
+    const of = this.home.changes.of(id);
+    const imported = of.find((c) => c.kind === "import");
     if (imported) return this.home.imports.giveBack(tx, imported, leave);
     const changes = this.changesIn(id);
     if (changes.some((r) => r.collection === null))
       return fail("refused", "undo does not work on members, and of the blueprint only on the newest change", `To go back to an earlier blueprint, pass its number as revision to apply${((n) => (n ? `: the one before this was ${n - 1}` : ""))(this.designIn(id)?.revision)}.`);
     const backs = this.weigh(tx, changes);
     // What was released can be corrected and released again.
-    const prepared = this.home.drafts.takenBack(tx, id);
+    const prepared = this.home.drafts.takenBack(tx, of);
     const lost: Data[] = [];
     const ways: Later[] = [];
     const count = { done: 0, stays: 0, there: 0, way: 0 };
@@ -179,7 +221,7 @@ export class Past {
         free ? `leaveChanged: true takes back the other ${free} and leaves these. Or undo the newer changes first.` : "Undo the newer changes first, or correct it with update.", { inTheWay: this.home.since.told(tx.actor, ways), records: ways.length, free });
     if (backs.length && !free) return count.there ? fail("conflict", "It was undone already, or is as it was before") : fail("refused", "Other records use what this made, or would have it made again", "Change or delete those first.");
     return {
-      undone: id, records: free, ...(prepared ? { prepared } : {}), ...(lost.length ? { lost } : {}),
+      undone: id, records: free, ...(prepared ? { preparedAgain: prepared } : {}), ...(lost.length ? { lost } : {}),
       ...(ways.length ? { left: ways.length, leftAsTheyAre: this.home.since.told(tx.actor, ways) } : {}),
     };
   }

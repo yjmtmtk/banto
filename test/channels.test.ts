@@ -69,9 +69,9 @@ test("HTTP: keys, what is public, GET and POST", async () => {
 test("HTTP: a request returns 202 and the page to approve it on; the owner's key can decide", async () => {
   const made = await post("/api/save_member", { id: "new", role: "staff" }, keys.banto);
   assert.equal(made.status, 202);
-  assert.equal(made.body.asked.url, `${running.url}/ask/${made.body.asked.id}`);
-  assert.equal((await post("/api/decide", { id: made.body.asked.id, approve: true }, keys.banto)).status, 403);
-  assert.equal((await post("/api/decide", { id: made.body.asked.id, approve: true }, keys.owner)).body.state, "approved");
+  assert.equal(made.body.url, `${running.url}/ask/${made.body.change}`);
+  assert.equal((await post("/api/decide", { change: made.body.change, approve: true }, keys.banto)).status, 403);
+  assert.equal((await post("/api/decide", { change: made.body.change, approve: true }, keys.owner)).body.state, "done");
 });
 
 test("approval: only the person with a registered device decides, once, the request they saw, with that answer", async () => {
@@ -84,8 +84,8 @@ test("approval: only the person with a registered device decides, once, the requ
   assert.equal((await post("/join", { key: invite, passkey: phone.create(who.challenge) })).status, 200);
   assert.equal((await post("/join", { key: invite })).status, 401, "an invitation works once");
 
-  const ask = async () => (await post("/api/save_member", { id: `m${randomBytes(3).toString("hex")}`, role: "staff", reason: "増員" }, keys.banto)).body.asked;
-  const { url, id } = await ask();
+  const ask = async () => (await post("/api/save_member", { id: `m${randomBytes(3).toString("hex")}`, role: "staff", reason: "増員" }, keys.banto)).body;
+  const { url, change: id } = await ask();
   assert.equal(url, `${running.url}/ask/${id}`);
   assert.match((await fetch(url)).headers.get("Content-Security-Policy")!, /script-src 'self'/);
   const slip = (await post(`/ask/${id}`, {})).body;
@@ -99,18 +99,18 @@ test("approval: only the person with a registered device decides, once, the requ
   assert.equal((await say("approve", phone.get(approve, 5, "https://evil.example"))).status, 401, "a signature made on another site");
   assert.equal((await say("approve", { ...phone.get(approve), signature: "AAAA" })).status, 401);
   const other = await ask();
-  assert.equal((await post(`/ask/${other.id}`, { answer: "approve", passkey: phone.get(approve) })).status, 401, "does not work for another request");
+  assert.equal((await post(`/ask/${other.change}`, { answer: "approve", passkey: phone.get(approve) })).status, 401, "does not work for another request");
   assert.equal((await post(`/ask/${id}`, {})).body.state, "waiting");
   const again = (await post(`/ask/${id}`, {})).body.challenges.approve;
-  assert.equal((await say("approve", phone.get(again))).body.state, "approved");
+  assert.equal((await say("approve", phone.get(again))).body.state, "done");
   assert.equal((await say("approve", phone.get(again))).status, 401, "a signature works once");
-  const no = (await post(`/ask/${other.id}`, {})).body.challenges.decline;
-  assert.equal((await post(`/ask/${other.id}`, { answer: "decline", passkey: phone.get(no) })).body.state, "declined");
+  const no = (await post(`/ask/${other.change}`, {})).body.challenges.decline;
+  assert.equal((await post(`/ask/${other.change}`, { answer: "decline", passkey: phone.get(no) })).body.state, "declined");
 
   const invited = (await post("/api/invite", { member: "owner" }, keys.banto)).body;
   assert.equal(JSON.stringify(invited).includes("/join#"), false, "the AI does not see the invitation link");
-  const c = (await post(`/ask/${invited.asked.id}`, {})).body.challenges.approve;
-  assert.match((await post(`/ask/${invited.asked.id}`, { answer: "approve", passkey: phone.get(c) })).body.result.url, /\/join#bnt_/);
+  const c = (await post(`/ask/${invited.change}`, {})).body.challenges.approve;
+  assert.match((await post(`/ask/${invited.change}`, { answer: "approve", passkey: phone.get(c) })).body.result.url, /\/join#bnt_/);
 });
 
 test("there is no admin screen", async () => {
@@ -160,7 +160,7 @@ for (const mode of ["legacy", "auto"] as const)
     assert.deepEqual([me.you.role, me.you.kind], ["banto", "agent"]);
     (await client.callTool({ name: "book", arguments: { session, name: `客${mode}`, seats: 1, reason: "電話" } })).structuredContent as any;
     const asked = (await client.callTool({ name: "issue_key", arguments: { member: "banto" } })).structuredContent as any;
-    assert.match(asked.asked.url, /\/ask\/ask_/);
+    assert.match(asked.url, /\/ask\/tx_/);
     const full = await client.callTool({ name: "book", arguments: { session, name: "x", seats: 20 } });
     assert.equal(full.isError, true);
     assert.equal((full.structuredContent as any).error.code, "refused");
@@ -278,13 +278,13 @@ test("CLI: turns words into types; mistakes give exit code 1 and go to standard 
   const made = JSON.parse(run("create", "sessions", "title=CLI", "startsAt=2099-02-01 10:00", "capacity=3", "open=false", "-m", "試し").stdout);
   assert.deepEqual([made.record.capacity, made.record.open], [3, false]);
   assert.equal(JSON.parse(run("find", "sessions", "--where", "title == 'CLI'").stdout).records.length, 1);
-  assert.equal(JSON.parse(run("journal", "sessions", made.record.id).stdout).entries[0].reason, "試し");
+  assert.equal(JSON.parse(run("changes", "--state", "done", "--collection", "sessions", "--id", made.record.id).stdout).changes[0].reason, "試し");
   assert.equal(JSON.parse(run("delete", "sessions", made.record.id).stdout).deleted, made.record.id);
-  const asked = JSON.parse(run("purge", "sessions", made.record.id).stdout).asked.id;
+  const asked = JSON.parse(run("purge", "sessions", made.record.id).stdout).change;
   const refused = run("approve", asked);
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /Only a person can approve/);
-  assert.equal(JSON.parse(run("approve", asked, "--owner").stdout).state, "approved");
+  assert.equal(JSON.parse(run("approve", asked, "--owner").stdout).state, "done");
   assert.match(run("blueprint", "--guide").stdout, /# Writing a blueprint/);
   assert.ok(Array.isArray(JSON.parse(run("files", "--unused").stdout).files));
   assert.equal("url" in JSON.parse(run("blueprint", "path=roles").stdout), false);
@@ -401,21 +401,21 @@ test("a workspace from an earlier version, with an AI the owner connected by pas
     const { access_token } = (await (await fetch(`${web.url}/oauth/token`, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: client, redirect_uri: redirect, code_verifier: verifier }) })).json()) as any;
     const tool = async (name: string, args: Data) => (await send("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, access_token)).result.structuredContent;
 
-    assert.ok((await tool("cancel_booking", { id: small, refund: 5000 })).tx, "up to the limit it does not ask");
-    const { asked } = await tool("cancel_booking", { id: big, refund: 11000, reason: "旦那の依頼" });
+    assert.ok((await tool("cancel_booking", { id: small, refund: 5000 })).change, "up to the limit it does not ask");
+    const asked = await tool("cancel_booking", { id: big, refund: 11000, reason: "旦那の依頼" });
     assert.ok(asked.url.startsWith(`${web.url}/ask/`));
     assert.equal((await tool("get", { collection: "bookings", id: big })).record.state, "requested", "nothing has changed yet");
-    assert.ok((await tool("apply", { patch: { actions: { cancel_booking: { ask: null } } } })).asked, "removing the confirmation asks the owner too");
-    const slip = await send(`/ask/${asked.id}`, {});
-    assert.equal((await tool("asks", { id: asked.id, wait: 1 })).asks[0].state, "waiting", "returns after a while when nobody decides");
-    const waited = tool("asks", { id: asked.id, wait: 45 });
+    assert.ok((await tool("apply", { patch: { actions: { cancel_booking: { ask: null } } } })).state === "waiting", "removing the confirmation asks the owner too");
+    const slip = await send(`/ask/${asked.change}`, {});
+    assert.equal((await tool("changes", { change: asked.change, wait: 1 })).state, "waiting", "returns after a while when nobody decides");
+    const waited = tool("changes", { change: asked.change, wait: 45 });
     const started = Date.now();
-    assert.equal((await send(`/ask/${asked.id}`, { answer: "approve", passkey: phone.get(slip.challenges.approve) })).state, "approved");
-    const [told] = (await waited).asks;
-    assert.equal(told.state, "approved", "the AI notices the decision by itself");
+    assert.equal((await send(`/ask/${asked.change}`, { answer: "approve", passkey: phone.get(slip.challenges.approve) })).state, "done");
+    const told = await waited;
+    assert.equal(told.state, "done", "the AI notices the decision by itself");
     assert.ok(told.result && Date.now() - started < 3000);
     assert.equal((await tool("get", { collection: "bookings", id: big })).record.refund, 11000);
-    const entry = (await tool("journal", { collection: "bookings", id: big })).entries[0];
+    const entry = (await tool("changes", { state: "done", collection: "bookings", id: big })).changes[0];
     assert.deepEqual([entry.by, entry.viaAi, entry.approvedBy], ["owner", true, "owner"], "shows what the AI did and who approved");
     assert.equal(workspace.workspace.rev, 2, "brought up to date only once");
   } finally {

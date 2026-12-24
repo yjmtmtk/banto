@@ -126,13 +126,13 @@ test("a phone is turned on with its passkey, hears once per oven and bill, and g
   assert.equal(t.do(banto, "create", { collection: "ovens", data: { name: "B", temp: 300 }, preview: true }).notices[0].title, "B is at 300");
   assert.equal(t.do(banto, "messages").notices.length, before, "a try tells nobody");
   // Taking back a change does not take back what people have read.
-  const { tx } = t.do(owner, "update", { collection: "ovens", id: oven, data: { temp: 190 } });
-  assert.equal(t.do(banto, "undo", { tx, preview: true }).alreadyTold, undefined);
-  t.do(banto, "undo", { tx });
+  const { change: tx } = t.do(owner, "update", { collection: "ovens", id: oven, data: { temp: 190 } });
+  assert.equal(t.do(banto, "undo", { change: tx, preview: true }).alreadyTold, undefined);
+  t.do(banto, "undo", { change: tx });
   t.do(owner, "update", { collection: "ovens", id: oven, data: { temp: 190 } });
-  const hot = t.do(owner, "update", { collection: "ovens", id: oven, data: { temp: 230 } }).tx;
+  const hot = t.do(owner, "update", { collection: "ovens", id: oven, data: { temp: 230 } }).change;
   await t.round();
-  for (const preview of [true, false]) assert.deepEqual(t.do(banto, "undo", { tx: hot, preview }).alreadyTold.map((n: Data) => ({ ...n })), [{ member: "owner", title: "A is at 230", state: "sent" }]);
+  for (const preview of [true, false]) assert.deepEqual(t.do(banto, "undo", { change: hot, preview }).alreadyTold.map((n: Data) => ({ ...n })), [{ member: "owner", title: "A is at 230", state: "sent" }]);
 
   // Rent: one for each tenant, never again the next day.
   t.do(owner, "create", { collection: "bills", records: [{ tenant: "Sato", due: "2027-01-10" }, { tenant: "Abe", due: "2027-01-12" }, { tenant: "Ito", due: "2027-01-01", paid: true }] });
@@ -278,21 +278,21 @@ test("a request from outside the conversation rings those who may approve it, an
   };
   t.do(banto, "send", { id: add("a") });
   assert.deepEqual(await heard(11_000), [], "their own conversation");
-  const { asked } = t.do(ann, "send", { id: add("b") });
+  const asked = t.do(ann, "send", { id: add("b") });
   assert.deepEqual(await heard(1_000), []);
-  const link = `${site}/ask/${asked.id}`;
+  const link = `${site}/ask/${asked.change}`;
   assert.deepEqual(await heard(10_000), [[0, "確認のお願い: 督促", "ann", link], [1, "確認のお願い: 督促", "ann", link]]);
 
   // Answered before it goes out: nothing to say, and the phones stay on.
-  const early = t.do(ann, "send", { id: add("c") }).asked.id;
+  const early = t.do(ann, "send", { id: add("c") }).change;
   assert.deepEqual(await heard(60_000), [], "not again so soon");
-  t.do(bob, "decide", { id: early, approve: true });
+  t.do(bob, "decide", { change: early, approve: true });
   assert.deepEqual(await heard(600_000), []);
   assert.equal(t.do(banto, "messages").phones.on.length, 3);
 
   add("job");
   t.do(ann, "send", { id: add("d") });
-  assert.equal(t.do(owner, "asks", {}).asks.length >= 2, true);
+  assert.equal(t.do(owner, "changes", { state: "waiting" }).changes.length >= 2, true);
   t.advance(3_600_000);
   t.workspace.tick();
   const rung = await heard(700_000);

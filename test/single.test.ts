@@ -30,13 +30,13 @@ test("a collection with one record: no second one, and nobody has to know its id
   assert.equal(t.do(banto, "history", { collection: "hours" }).versions.length, 3);
   t.do(banto, "restore", { collection: "hours", version: 1 });
   assert.equal(t.do(banto, "get", { collection: "hours" }).record.open, "9-17");
-  const set = t.do(banto, "prepare", { changes: [{ op: "update", collection: "hours", data: { open: "8" } }, { op: "rush" }] }).prepared;
-  t.do(banto, "release", { id: set });
+  const set = t.do(banto, "prepare", { steps: [{ op: "update", collection: "hours", data: { open: "8" } }, { op: "rush" }] }).change;
+  t.do(banto, "release", { change: set });
   assert.equal(t.do(banto, "get", { collection: "hours" }).record.open, "8");
   // Gone and back.
-  const { tx } = t.do(banto, "delete", { collection: "hours" });
+  const { change: tx } = t.do(banto, "delete", { collection: "hours" });
   t.do(banto, "create", { collection: "hours", data: { open: "new" } });
-  refuses("refused", () => t.do(banto, "undo", { tx }));
+  refuses("refused", () => t.do(banto, "undo", { change: tx }));
   // Everywhere else the id is still needed.
   t.do(banto, "create", { collection: "news", data: { title: "a" } });
   assert.match(refuses("invalid", () => t.do(banto, "get", { collection: "news" })).message, /id: is required/);

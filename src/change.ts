@@ -1,4 +1,5 @@
 import { alike, canonical } from "./json.ts";
+import type { Basis } from "./changes.ts";
 import type { Broke } from "./worse.ts";
 import type { Later } from "./since.ts";
 import type { SqlRow } from "./sql.ts";
@@ -65,6 +66,12 @@ export interface Tx {
   stayed: Places;
   /** The change this takes back. */
   undoes?: string;
+  /** The change put aside earlier that this carries out, or goes on with. */
+  of?: string;
+  /** What has to come out, because a person saw it. */
+  basis?: Basis;
+  /** It is to happen at a later time, and this is what would come out then. */
+  plan?: { now: string; rows: Data[] };
   /** What others changed beside what this writes, after whoever writes had read it. */
   since: Later[];
   /** Rules that were broken before this and are no worse by it, once that is known. Without this, a change that ends with a broken rule is refused at once. */

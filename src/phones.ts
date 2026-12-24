@@ -1,3 +1,4 @@
+import { type Changes, opOf } from "./changes.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
 import { type Messages, voice } from "./messages.ts";
 import type { Message } from "./post.ts";
@@ -22,6 +23,7 @@ export type Waiting = { actor: Actor; op: string; subject: string[]; named: (str
 export interface Home {
   readonly db: Db;
   readonly name: string;
+  readonly changes: Changes;
   /** Its address, for links. */
   readonly base: string;
   time(): Date;
@@ -84,9 +86,7 @@ export class Phones {
   /** The requests that still wait for them since the notice was planned. With none left there is nothing to tell. */
   private asking(id: string, person: Actor, since: string) {
     const { t, all } = voice(this.home.speaks(person.id));
-    const open = this.home.db.all("SELECT id, actor, op, subject, named FROM asks WHERE state = 'waiting' AND at >= ? ORDER BY id DESC LIMIT 100", since)
-      .map((r) => ({ id: String(r.id), op: String(r.op), actor: JSON.parse(String(r.actor)) as Actor, subject: JSON.parse(String(r.subject)) as string[], named: r.named ? (JSON.parse(String(r.named)) as (string | null)[]) : null }))
-      .filter((a) => this.unheard(person, a));
+    const open = this.home.changes.waiting(since, 100).map((c) => ({ id: c.id, op: opOf(c), actor: c.asker!, subject: c.subject, named: c.named })).filter((a) => this.unheard(person, a));
     if (!open.length) return this.home.db.all("DELETE FROM notices WHERE id = ?", id);
     const what = (a: (typeof open)[number]) => (a.op.startsWith("run.") ? this.home.opName(a.op) : (all[`op_${a.op}` as keyof Messages] ?? a.op));
     const from = (a: (typeof open)[number]) => (a.actor.kind === "person" || a.actor.kind === "agent" ? a.actor.name : "");

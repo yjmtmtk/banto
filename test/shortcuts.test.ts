@@ -104,16 +104,16 @@ test("a card says beforehand what it reads and does, and that has to work for th
 test("sharing asks whoever decides about these roles, and shares what they saw", () => {
   const t = cafeOpen();
   const id = t.mine();
-  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id, for: ["staff"] });
+  const asked = t.do(t.agent(t.ken), "share_shortcut", { id, for: ["staff"] });
   assert.ok(asked);
-  assert.deepEqual(t.do(t.mori, "asks").asks.map((a: Data) => a.youCanDecide), [true]);
-  assert.equal(t.workspace.offered(t.mori, asked.id).source, id);
+  assert.deepEqual(t.do(t.mori, "changes", { state: "waiting" }).changes.map((a: Data) => a.youCanDecide), [true]);
+  assert.equal(t.workspace.requests.offered(t.mori, asked.change).source, id);
   // approve: true is about other things.
-  refuses("not_found", () => t.workspace.offered(t.aoi, asked.id));
-  assert.ok(!(t.do(t.aoi, "asks").asks as Data[]).some((a) => a.youCanDecide));
+  refuses("not_found", () => t.workspace.requests.offered(t.aoi, asked.change));
+  assert.ok(!(t.do(t.aoi, "changes", { state: "waiting" }).changes as Data[]).some((a) => a.youCanDecide));
   // What Ken changes meanwhile is not what was asked.
   t.do(t.ken, "save_shortcut", { id, title: "Something else" });
-  t.do(t.mori, "decide", { id: asked.id, approve: true });
+  t.do(t.mori, "decide", { change: asked.change, approve: true });
   const lee = t.member("lee", "staff");
   const [shared] = t.do(lee, "shortcuts").shortcuts;
   assert.deepEqual([shared.title, shared.for], ["Stock", ["staff"]]);
@@ -122,7 +122,7 @@ test("sharing asks whoever decides about these roles, and shares what they saw",
   // Ken has a newer one of his own beside it. Shared again, it takes the place of the other, and one is enough.
   assert.equal(t.workspace.shortcuts.of(t.ken).length, 2);
   const again = t.do(t.agent(t.ken), "share_shortcut", { id });
-  t.do(t.mori, "decide", { id: again.asked.id, approve: true });
+  t.do(t.mori, "decide", { change: again.change, approve: true });
   assert.deepEqual(t.workspace.shortcuts.of(t.ken).map((s) => [s.id, s.title]), [[shared.id, "Something else"]]);
   refuses("forbidden", () => t.do(lee, "remove_shortcut", { id: shared.id }));
   t.do(t.mori, "remove_shortcut", { id: shared.id });
@@ -133,7 +133,7 @@ test("the owner entrusts it once, and only for the roles named", () => {
   const t = cafeOpen();
   const id = t.mine(t.mori);
   assert.ok(t.do(t.agent(t.mori), "share_shortcut", { id, for: ["staff"] }).shortcut, "nobody is asked");
-  assert.ok(t.do(t.agent(t.mori), "share_shortcut", { id, for: ["staff", "helper"] }).asked);
+  assert.ok(t.do(t.agent(t.mori), "share_shortcut", { id, for: ["staff", "helper"] }).state === "waiting");
   refuses("invalid", () => t.do(t.mori, "share_shortcut", { id, for: ["public"] }), /public/);
   refuses("invalid", () => t.do(t.mori, "share_shortcut", { id, for: ["nobody"] }), /nobody/);
   // Who may place them is a right, so an AI cannot give it.
@@ -144,13 +144,13 @@ test("taking one from somebody is decided by who may give it to them", () => {
   const t = cafeOpen();
   const { shortcut } = t.do(owner, "share_shortcut", { id: t.do(owner, "save_shortcut", card).shortcut.id, for: ["staff", "manager"] });
   const copy = t.do(t.ken, "save_shortcut", { id: shortcut.id, title: "Mine" }).shortcut.id;
-  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id: copy, for: ["staff"] });
-  refuses("not_found", () => t.workspace.offered(t.mori, asked.id));
-  assert.deepEqual(t.workspace.offered(owner, asked.id).losesNames, ["manager"]);
-  assert.ok(t.do(t.agent(t.mori), "share_shortcut", { id: shortcut.id, for: ["staff"] }).asked, "nor at once by who places for the staff alone");
+  const asked = t.do(t.agent(t.ken), "share_shortcut", { id: copy, for: ["staff"] });
+  refuses("not_found", () => t.workspace.requests.offered(t.mori, asked.change));
+  assert.deepEqual(t.workspace.requests.offered(owner, asked.change).losesNames, ["manager"]);
+  assert.ok(t.do(t.agent(t.mori), "share_shortcut", { id: shortcut.id, for: ["staff"] }).state === "waiting", "nor at once by who places for the staff alone");
   // What was agreed to is what they saw, also in who loses it.
   t.do(owner, "share_shortcut", { id: shortcut.id, for: ["staff", "manager", "helper"] });
-  refuses("conflict", () => t.do(owner, "decide", { id: asked.id, approve: true }));
+  refuses("conflict", () => t.do(owner, "decide", { change: asked.change, approve: true }));
 });
 
 test("one that is shared is changed as a copy, which then takes its place", () => {
@@ -160,8 +160,8 @@ test("one that is shared is changed as a copy, which then takes its place", () =
   assert.equal(copy.shortcut.changes, shortcut.id);
   assert.equal(t.do(t.ken, "save_shortcut", { id: shortcut.id, title: "Better still" }).shortcut.id, copy.shortcut.id, "one copy, not one each time");
   assert.equal(t.workspace.shortcuts.open(t.member("lee", "staff"), shortcut.id).shortcut.title, "Stock");
-  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id: copy.shortcut.id });
-  t.do(t.mori, "decide", { id: asked.id, approve: true });
+  const asked = t.do(t.agent(t.ken), "share_shortcut", { id: copy.shortcut.id });
+  t.do(t.mori, "decide", { change: asked.change, approve: true });
   assert.deepEqual(t.workspace.shortcuts.of(as("staff", "lee")).map((s) => [s.id, s.title]), [[shortcut.id, "Better still"]]);
 });
 
@@ -220,7 +220,7 @@ test("people enter with their device, and the card does only what it said", asyn
   assert.equal((await ask({ load: "constructor" })).error.code, "not_found");
 
   const milk = shown.data.items[1].id;
-  assert.equal((await ask({ do: "count", input: { id: milk, n: 9 } })).asked, undefined);
+  assert.equal((await ask({ do: "count", input: { id: milk, n: 9 } })).state, undefined);
   assert.match((await ask({ do: "count", input: { id: milk, n: -1 } })).error.message, /Number.*0/);
   for (const other of ["update items", "save_member", "create items", "decide"]) assert.equal((await ask({ do: other, input: { id: milk, data: { stock: 1 } } })).error.code, "forbidden");
   // The collection comes from the card, whatever the page sends.
@@ -228,9 +228,9 @@ test("people enter with their device, and the card does only what it said", asyn
   assert.equal(t.do(owner, "find", { collection: "counts" }).records.length, 1);
   assert.equal((await b.board({ fresh: true })).cards[0].html, undefined);
   const { asked, result } = await ask({ do: "waste", input: { id: milk } });
-  assert.deepEqual([result, asked.url.startsWith("/ask/"), asked.yours], [{ asked: true }, true, false]);
+  assert.deepEqual([result, asked.url.startsWith("/ask/"), asked.yours], [{ change: result.change, state: "waiting" }, true, false]);
   assert.equal(t.do(owner, "get", { collection: "items", id: milk }).record.stock, 9, "a card confirms no more than an AI would");
-  assert.match(JSON.stringify(t.do(owner, "journal", { limit: 3 })), /Stock/, "the journal names the shortcut");
+  assert.match(JSON.stringify(t.do(owner, "changes", { state: "done", limit: 3 })), /Stock/, "the journal names the shortcut");
 });
 
 test("the session of the dashboard opens nothing else, and ends with the device", async () => {
@@ -265,19 +265,19 @@ test("the session of the dashboard opens nothing else, and ends with the device"
 
 test("whoever is asked can try the card, and nothing is saved", async () => {
   const t = cafeOpen();
-  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id: t.mine(), for: ["staff"] });
+  const asked = t.do(t.agent(t.ken), "share_shortcut", { id: t.mine(), for: ["staff"] });
   const b = browser(t);
   await b.enter("mori");
   const board = await b.board();
-  assert.deepEqual([board.cards.length, board.waits.length, board.waits[0].url], [0, 1, `/ask/${asked.id}?next=/dashboard`]);
-  const { cards: [shown] } = await b.board({ try: asked.id });
+  assert.deepEqual([board.cards.length, board.waits.length, board.waits[0].url], [0, 1, `/ask/${asked.change}?next=/dashboard`]);
+  const { cards: [shown] } = await b.board({ try: asked.change });
   const item = shown.data.items[0];
-  assert.ok((await b.board({ try: asked.id, card: shown.id, do: "count", input: { id: item.id, n: 99 } })).result);
+  assert.ok((await b.board({ try: asked.change, card: shown.id, do: "count", input: { id: item.id, n: 99 } })).result);
   assert.equal(t.do(owner, "get", { collection: "items", id: item.id }).record.stock, 5);
-  assert.equal((await b.board({ try: asked.id, card: shown.id, send: true })).error.code, "refused");
+  assert.equal((await b.board({ try: asked.change, card: shown.id, send: true })).error.code, "refused");
   const other = browser(t);
   await other.enter("aoi");
-  assert.equal((await other.board({ try: asked.id })).error.code, "not_found");
+  assert.equal((await other.board({ try: asked.change })).error.code, "not_found");
 });
 
 test("the frame of a card is closed to everything but its page", async () => {
@@ -292,9 +292,9 @@ test("the frame of a card is closed to everything but its page", async () => {
 test("a request keeps the version it was made for, however often the maker goes on", () => {
   const t = cafeOpen();
   const id = t.mine();
-  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id, for: ["staff"] });
+  const asked = t.do(t.agent(t.ken), "share_shortcut", { id, for: ["staff"] });
   for (let n = 0; n < 25; n++) t.do(t.ken, "save_shortcut", { id, title: `Stock ${n}` });
-  t.do(t.mori, "decide", { id: asked.id, approve: true });
+  t.do(t.mori, "decide", { change: asked.change, approve: true });
   const lee = t.member("lee", "staff");
   assert.equal(t.workspace.shortcuts.of(lee)[0]!.title, "Stock");
   t.do(t.ken, "save_shortcut", { id, title: "Last" });
@@ -306,9 +306,9 @@ test("one that does not work for a role is not shared with it, neither at once n
   const secret = t.do(owner, "save_shortcut", { ...card, data: { items: { collection: "items", where: "cost > 1" } } }).shortcut.id;
   refuses("invalid", () => t.do(owner, "share_shortcut", { id: secret, for: ["staff"] }), /cost.*staff/);
   assert.equal(t.workspace.shortcuts.of(t.ken).length, 0);
-  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id: t.mine(), for: ["staff"] });
+  const asked = t.do(t.agent(t.ken), "share_shortcut", { id: t.mine(), for: ["staff"] });
   t.do(owner, "apply", { patch: { roles: { staff: { run: { count: null } } } } });
-  assert.throws(() => t.do(t.mori, "decide", { id: asked.id, approve: true }));
+  assert.throws(() => t.do(t.mori, "decide", { change: asked.change, approve: true }));
   assert.equal(t.workspace.shortcuts.of(t.member("lee", "staff")).length, 0);
 });
 
@@ -320,15 +320,15 @@ test("a changed one leaves no copy behind, and the owner sees what it shows some
   // Whoever would be left with nothing keeps their own.
   const own = t.mine(t.mori, { title: "For staff" });
   t.do(owner, "apply", { patch: { roles: { manager: { shortcuts: null } } } });
-  for (let n = 0; n < 2; n++) t.do(owner, "decide", { id: t.do(t.agent(t.mori), "share_shortcut", { id: own, for: ["staff"] }).asked.id, approve: true });
+  for (let n = 0; n < 2; n++) t.do(owner, "decide", { change: t.do(t.agent(t.mori), "share_shortcut", { id: own, for: ["staff"] }).change, approve: true });
   assert.equal(t.workspace.shortcuts.of(t.mori)[0]!.id, own);
 
   // Nor does a yes to an earlier version take what the maker did since.
   t.do(owner, "apply", { patch: { roles: { manager: { shortcuts: ["staff"] } } } });
   const copy = t.do(t.ken, "save_shortcut", { id: shortcut.id, title: "E" }).shortcut.id;
-  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id: copy });
+  const asked = t.do(t.agent(t.ken), "share_shortcut", { id: copy });
   t.do(t.ken, "save_shortcut", { id: copy, title: "F" });
-  t.do(t.mori, "decide", { id: asked.id, approve: true });
+  t.do(t.mori, "decide", { change: asked.change, approve: true });
   assert.deepEqual([shortcut.id, copy].map((id) => t.do(t.ken, "shortcuts", { id }).shortcut.title), ["E", "F"]);
 
   const mine = t.do(owner, "save_shortcut", { ...card, data: { items: { collection: "items", sort: "name" } } }).shortcut.id;
@@ -340,11 +340,11 @@ test("a changed one leaves no copy behind, and the owner sees what it shows some
 test("the page says that a shared one takes the place of the one people have", async () => {
   const t = cafeOpen();
   const { shortcut } = t.do(t.mori, "share_shortcut", { id: t.mine(t.mori), for: ["staff"] });
-  const { asked } = t.do(t.agent(t.ken), "share_shortcut", { id: t.do(t.ken, "save_shortcut", { id: shortcut.id, title: "Better" }).shortcut.id });
+  const asked = t.do(t.agent(t.ken), "share_shortcut", { id: t.do(t.ken, "save_shortcut", { id: shortcut.id, title: "Better" }).shortcut.id });
   const first = t.do(t.agent(t.ken), "share_shortcut", { id: t.mine(), for: ["staff"] });
   const b = browser(t);
-  assert.match(JSON.stringify((await b.send(`/ask/${asked.id}`, {})).body.sections), /入れ替わります/);
-  assert.doesNotMatch(JSON.stringify((await b.send(`/ask/${first.asked.id}`, {})).body.sections), /入れ替わります/);
+  assert.match(JSON.stringify((await b.send(`/ask/${asked.change}`, {})).body.sections), /入れ替わります/);
+  assert.doesNotMatch(JSON.stringify((await b.send(`/ask/${first.change}`, {})).body.sections), /入れ替わります/);
 });
 
 /** Whatever goes wrong, a person reads it in their language. Two English words in a row are none. Labels and messages of this workspace are single words or Japanese. */
@@ -394,7 +394,7 @@ test("a refusal on the dashboard is in the language of whoever reads it, or in t
   ]) await hear(body);
   t.do(owner, "delete", { collection: "counts", id: n });
   // One that stopped working says so on the card. One that failed after a request says why on its page.
-  const ask = (await b.board({ card: id, do: "twice", input: { name: "New" } })).asked;
+  const { asked: ask } = await b.board({ card: id, do: "twice", input: { name: "New" } });
   t.do(owner, "create", { collection: "items", data: { name: "New" } });
   const o = browser(t);
   await o.enter("owner");
@@ -413,15 +413,15 @@ test("after the device showed a person, a press decides for as long as in the co
   const t = cafeOpen();
   const ken = t.agent(t.ken);
   const item = t.do(owner, "find", { collection: "items", where: "stock > 4" }).records[0].id;
-  const waits = () => `/ask/${t.do(ken, "waste", { id: item }).asked.id}`;
+  const waits = () => `/ask/${t.do(ken, "waste", { id: item }).change}`;
   const b = browser(t);
   await b.enter("mori");
   const view = async (path: string) => (await b.send(path, {})).body;
   const press = async (path: string, headers: Record<string, string> = {}, answer = "approve") => (await b.send(path, { answer, open: true }, headers)).body;
 
   const first = waits();
-  assert.deepEqual([(await view(first)).open, (await view(first)).challenges, (await press(first)).state], [true, undefined, "approved"]);
-  assert.equal(t.do(owner, "journal", { limit: 5 }).entries.find((e: Data) => e.op === "run.waste").proof, "page");
+  assert.deepEqual([(await view(first)).open, (await view(first)).challenges, (await press(first)).state], [true, undefined, "done"]);
+  assert.equal(t.do(owner, "changes", { state: "done", limit: 5 }).changes.find((e: Data) => e.op === "run.waste").proof, "page");
   assert.equal((await press(waits(), {}, "decline")).state, "declined");
 
   // Not from anywhere else: another site, a card, or without the cookie.
@@ -447,7 +447,7 @@ test("after the device showed a person, a press decides for as long as in the co
   t.do(owner, "delete", { collection: "items", id: tea });
   const banto = { id: "banto", name: "Banto", role: "banto", kind: "agent" } as const;
   for (const [op, input] of [["purge", { collection: "items", id: tea }], ["invite", { member: "ken" }], ["issue_key", { member: "ken" }]] as const) {
-    const path = `/ask/${t.do(banto, op, input).asked.id}`;
+    const path = `/ask/${t.do(banto, op, input).change}`;
     assert.equal((await o.send(path, {})).body.open, undefined, op);
     assert.equal((await o.send(path, { answer: "approve", open: true })).body.error.code, "unauthorized", op);
   }
@@ -455,7 +455,7 @@ test("after the device showed a person, a press decides for as long as in the co
   // It ends 8 hours after the last answer, however long the dashboard stays signed in, and the device opens it again.
   const three = waits();
   t.advance(7 * 3_600_000);
-  assert.equal((await press(waits())).state, "approved", "the answer extends it");
+  assert.equal((await press(waits())).state, "done", "the answer extends it");
   t.advance(7 * 3_600_000);
   assert.equal((await view(three)).open, true);
   t.advance(2 * 3_600_000);
@@ -463,8 +463,8 @@ test("after the device showed a person, a press decides for as long as in the co
   assert.equal(closed.open, undefined);
   assert.equal((await press(three)).error.code, "unauthorized");
   assert.ok((await b.board()).cards, "the dashboard itself is still open");
-  assert.equal((await b.send(three, { answer: "approve", passkey: b.phone.get(closed.challenges.approve) })).body.state, "approved");
-  assert.equal((await press(waits())).state, "approved");
+  assert.equal((await b.send(three, { answer: "approve", passkey: b.phone.get(closed.challenges.approve) })).body.state, "done");
+  assert.equal((await press(waits())).state, "done");
   const four = waits();
   t.do(t.mori, "end_session", {});
   assert.equal((await view(four)).open, undefined, "Lock it now ends it here too");

@@ -33,18 +33,18 @@ test("a record written twice in one change is one change in the preview, the jou
   assert.equal(shown.length, 1);
   assert.match(JSON.stringify(shown), /"b"/);
   assert.doesNotMatch(JSON.stringify(shown), /"a"/);
-  const { tx } = s.do(banto, "twice", { id });
+  const { change: tx } = s.do(banto, "twice", { id });
   assert.equal(s.db.all("SELECT 1 FROM journal WHERE tx = ?", tx).length, 1);
   assert.equal(s.do(owner, "get", { collection: "notes", id }).record.version, 2);
   assert.equal(s.db.all("SELECT 1 FROM outbox").length, 2, "one for each change");
-  s.do(owner, "undo", { tx });
+  s.do(owner, "undo", { change: tx });
   assert.equal(s.do(owner, "get", { collection: "notes", id }).record.state, null);
 });
 
 test("what comes and goes within one change was never there", () => {
   const s = open(shop);
   const id = note(s);
-  const { tx } = s.do(owner, "passing", { id });
+  const { change: tx } = s.do(owner, "passing", { id });
   assert.deepEqual(s.db.all("SELECT collection FROM journal WHERE tx = ?", tx).map((r) => r.collection), ["notes"]);
   assert.equal(s.db.all("SELECT 1 FROM c_log").length, 0);
 });
@@ -75,24 +75,24 @@ test("an import with hooks can be taken back with all it set off, also what seve
   const count = () => s.do(owner, "get", { collection: "counters", id: counter }).record.n;
   const done = await go("import_csv", { file: "file_1", collection: "notes", hooks: true });
   assert.deepEqual([done.state, done.created, count()], ["done", 450, 450]);
-  const back = await go("undo", { tx: done.tx });
-  assert.deepEqual([back.state, back.records, count()], ["done", 451, 0]);
+  const back = await go("undo", { change: done.change });
+  assert.deepEqual([back.state, back.returned, count()], ["done", 451, 0]);
   assert.equal(s.do(owner, "summarize", { collection: "notes" }).rows[0].count, 0);
-  const again = await go("undo", { tx: back.tx });
+  const again = await go("undo", { change: back.change });
   assert.deepEqual([again.state, count()], ["done", 450]);
 });
 
 test("a request from before one record was one change still goes through", () => {
   const s = open({ ...shop, actions: { ...shop.actions, twice: { ...shop.actions.twice, ask: true } } });
   const id = note(s);
-  const { asked: ask } = s.do(banto, "twice", { id });
-  const [row] = s.db.all("SELECT basis FROM asks WHERE id = ?", ask.id) as { basis: string }[];
+  const ask = s.do(banto, "twice", { id });
+  const [row] = s.db.all("SELECT basis FROM changes WHERE id = ?", ask.change) as { basis: string }[];
   const basis = JSON.parse(row!.basis) as { entries: Data[] };
   const [only] = basis.entries as [Data];
   const between = { ...(only.after as Data), state: "a" };
   basis.entries = [{ ...only, after: between }, { ...only, before: between, version: Number(only.version) + 1 }];
-  s.db.all("UPDATE asks SET basis = ? WHERE id = ?", JSON.stringify(basis), ask.id);
-  s.do(owner, "decide", { id: ask.id, approve: true });
+  s.db.all("UPDATE changes SET basis = ? WHERE id = ?", JSON.stringify(basis), ask.change);
+  s.do(owner, "decide", { change: ask.change, approve: true });
   assert.equal(s.do(owner, "get", { collection: "notes", id }).record.state, "b");
 });
 
@@ -255,7 +255,7 @@ test("a visitor hears the message written for them, and nothing of the condition
   t.do(visitor, "bump", { id });
   heard.push(refuses("refused", () => t.do(visitor, "bump", { id }), /Full/).toJSON());
   const held = t.do(visitor, "held", { id });
-  assert.deepEqual(Object.keys(held.asked), ["id"], "it waits, and the condition is not told");
+  assert.deepEqual(Object.keys(held), ["change", "state", "message"], "it waits, and the condition is not told");
   assert.doesNotMatch(JSON.stringify([heard, held]), /limit|token|target/);
   assert.match(refuses("refused", () => t.do(owner, "bump", { id })).hint!, /target\.limit/, "whoever builds the workspace still hears it");
 });
@@ -275,13 +275,13 @@ test("what ends as it was is no change: nobody is asked, nothing is set off, and
   const { record } = t.do(owner, "create", { collection: "a", data: { n: 1 } });
   for (const [actor, op, input] of [[banto, "update", { collection: "a", id: record.id, data: { n: 1 } }], [banto, "there_and_back", { id: record.id }], [as("clerk"), "update", { collection: "a", id: record.id, data: { n: 1 } }], [as("clerk"), "there_and_back", { id: record.id }]] as const) {
     const done = t.do(actor, op, input);
-    assert.equal(done.asked, undefined, op);
-    assert.equal(done.tx, undefined, op);
+    assert.equal(done.state, undefined, op);
+    assert.equal(done.change, undefined, op);
     assert.deepEqual(done.record, record, op);
   }
   assert.equal(t.do(owner, "find", { collection: "log" }).records.length, 0);
   assert.equal(t.do(owner, "history", { collection: "a", id: record.id }).versions.length, 1);
-  assert.ok(t.do(banto, "update", { collection: "a", id: record.id, data: { n: 2 } }).asked);
+  assert.ok(t.do(banto, "update", { collection: "a", id: record.id, data: { n: 2 } }).state === "waiting");
 });
 
 test("a record is called the same everywhere: by its own text, or by what it refers to, as far as the reader may read", () => {
@@ -294,7 +294,7 @@ test("a record is called the same everywhere: by its own text, or by what it ref
   const [ann, bob] = t.do(owner, "create", { collection: "people", records: [{ name: "Ann" }, { name: "Bob", hidden: true }] }).ids;
   t.do(owner, "create", { collection: "bookings", data: { who: ann, n: 1 } });
   t.do(owner, "create", { collection: "bookings", data: { who: bob, n: 2 } });
-  const called = (actor: Actor) => t.do(actor, "journal", { collection: "bookings" }).entries.map((e: Data) => e.title || "");
+  const called = (actor: Actor) => t.do(actor, "changes", { state: "done", collection: "bookings" }).changes.map((e: Data) => (e.records as Data[])[0]!.title || "");
   assert.deepEqual(called(owner), ["Bob", "Ann"]);
   assert.deepEqual(called(as("all")), ["Bob", "Ann"]);
   assert.deepEqual(called(as("some")), ["", "Ann"], "not the name of someone the role may not see");
@@ -324,9 +324,9 @@ test("fewer rooms than before leave what is booked alone, as long as it takes no
   for (const change of [{ note: "late" }, { to: "2027-01-04" }, { n: 1 }]) set(a, change)();
   for (const change of [{ to: "2027-01-06" }, { n: 2 }, { n: 0 }, { from: "2026-12-31" }]) refuses("refused", set(a, change), /Full/);
   refuses("refused", set(off, { state: "on" }), /Full/);
-  const { tx } = set(b, { state: "off" })();
+  const { change: tx } = set(b, { state: "off" })();
   set(a, { n: 2 })();
-  refuses("refused", () => t.do(owner, "undo", { tx }), /Full/);
+  refuses("refused", () => t.do(owner, "undo", { change: tx }), /Full/);
   refuses("refused", () => t.do(owner, "create", { collection: "stays", data }), /Full/);
   const { misfits } = t.do(owner, "plan", { patch: { collections: { stays: { noOverlap: [{ by: ["kind"], from: "from", to: "to", max: 1, amount: "n", message: "Full" }] } } } });
   assert.equal(misfits[0].count, 3, "whoever changes the rule hears of those over it");
@@ -379,7 +379,7 @@ test("what came and went meanwhile is no news", () => {
   t.workspace.team.catchUp(ai);
   const make = () => t.do(owner, "create", { collection: "people", data: { name: "Tom" } });
   const first = make();
-  t.do(owner, "undo", { tx: first.tx });
+  t.do(owner, "undo", { change: first.change });
   const second = make();
   const { changes } = t.workspace.team.catchUp(ai) as { changes: Data[] };
   assert.deepEqual(changes.map((c) => [c.op, (c.records as Data[]).map((r) => r.id)]), [["create", [second.record.id]]]);

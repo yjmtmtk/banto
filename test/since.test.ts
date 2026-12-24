@@ -76,7 +76,7 @@ test("made-up changes: undo and version go by field, as a model without the engi
       } else {
         const tx = d.one([...changes.keys()].slice(-10));
         const leaveChanged = d.chance(0.5);
-        [op, input] = ["undo", { tx, leaveChanged }];
+        [op, input] = ["undo", { change: tx, leaveChanged }];
         let [free, ways] = [0, 0];
         for (const [id, [before, after]] of changes.get(tx)!) {
           const now = live.get(id) ?? null;
@@ -104,7 +104,7 @@ test("made-up changes: undo and version go by field, as a model without the engi
         assert.deepEqual(new Map([...now].sort().map(([id, r]) => [id, pick(r)])), new Map([...next].sort()), what);
         for (const r of now.values()) assert.equal(r.twice ?? null, r.a == null ? null : Number(r.a) * 2, what);
         if (told) { assert.deepEqual(Object.keys(answer.meanwhile?.[0]?.fields ?? {}).sort(), told.sort(), what); if (told.length) meanwhile++; }
-        if (answer.tx) {
+        if (answer.change) {
           const mine = new Map<string, [Rec | null, Rec | null]>();
           for (const id of new Set([...live.keys(), ...next.keys()])) {
             const [before, after] = [live.get(id) ?? null, next.get(id) ?? null];
@@ -112,7 +112,7 @@ test("made-up changes: undo and version go by field, as a model without the engi
             mine.set(id, [before, after]);
             versions.set(id, [...(versions.get(id) ?? []), after]);
           }
-          changes.set(String(answer.tx), mine);
+          changes.set(String(answer.change), mine);
         }
         live.clear();
         for (const [id, r] of next) live.set(id, r);
@@ -145,15 +145,15 @@ test("whoever is refused hears what stands in the way, by whom and in which chan
   const twice = go("double", { id: one });
   const later = go("update", { collection: "orders", id: one, data: { qty: 7 } }, as("clerk", "cleo"));
   go("update", { collection: "orders", id: two, data: { note: "x" } }, as("clerk", "cleo"));
-  const refused = refuses("conflict", () => go("undo", { tx: twice.tx }), /1 of 3 records have changed since/);
+  const refused = refuses("conflict", () => go("undo", { change: twice.change }), /1 of 3 records have changed since/);
   assert.match(refused.hint!, /the other 2/);
   const { at, ...way } = (refused.details as any).inTheWay[0].fields.qty;
-  assert.deepEqual(way, { was: 2, now: 7, by: "cleo", tx: later.tx });
+  assert.deepEqual(way, { was: 2, now: 7, by: "cleo", tx: later.change });
   assert.ok(at);
   assert.deepEqual([(refused.details as any).records, (refused.details as any).free], [1, 2]);
-  const tried = go("undo", { tx: twice.tx, leaveChanged: true, preview: true });
+  const tried = go("undo", { change: twice.change, leaveChanged: true, preview: true });
   assert.equal(tried.changes.length, 2);
-  const back = go("undo", { tx: twice.tx, leaveChanged: true });
+  const back = go("undo", { change: twice.change, leaveChanged: true });
   assert.deepEqual([back.records, back.left, back.leftAsTheyAre[0].id], [2, 1, one]);
   const now = () => Object.fromEntries((go("find", { collection: "orders" }).records as Data[]).map((r) => [r.name, [r.qty, r.note ?? null]]));
   assert.deepEqual(now(), { one: [7, null], two: [1, "x"], three: [1, null] });
@@ -178,16 +178,16 @@ test("what was closed since stands in the way of an undo, and is left out when t
   const go = (op: string, input: Data) => s.do(owner, op, input) as any;
   const bill = go("create", { collection: "bills", data: {} }).record.id;
   const [one] = go("create", { collection: "orders", records: [{ name: "in", qty: 1, bill }, { name: "out", qty: 1 }] }).ids;
-  const { tx } = go("double", { id: one });
+  const { change: tx } = go("double", { id: one });
   const gone = go("update", { collection: "orders", id: one, data: { bill: null } });
   go("update", { collection: "bills", id: bill, data: { sentOn: "2027-01-01" } });
-  refuses("conflict", () => go("undo", { tx: gone.tx }), /closed/);
-  go("undo", { tx: go("journal", { limit: 1 }).entries[0].tx });
-  go("undo", { tx: gone.tx });
+  refuses("conflict", () => go("undo", { change: gone.change }), /closed/);
+  go("undo", { change: go("changes", { state: "done", limit: 1 }).changes[0].change });
+  go("undo", { change: gone.change });
   go("update", { collection: "bills", id: bill, data: { sentOn: "2027-01-01" } });
-  const refused = refuses("conflict", () => go("undo", { tx }));
+  const refused = refuses("conflict", () => go("undo", { change: tx }));
   assert.deepEqual((refused.details as any).inTheWay, [{ collection: "orders", id: one, title: "in", closed: true }]);
-  assert.equal(go("undo", { tx, leaveChanged: true }).records, 1);
+  assert.equal(go("undo", { change: tx, leaveChanged: true }).records, 1);
   assert.deepEqual(go("find", { collection: "orders", sort: "name" }).records.map((r: Data) => r.qty), [2, 1]);
 });
 
@@ -198,16 +198,16 @@ test("the newest change of the blueprint can be undone, with the questions of an
   const added = go("apply", { patch: { collections: { orders: { fields: { size: { type: "text" } } } } } });
   go("update", { collection: "orders", id, data: { size: "L" } });
   const renamed = go("apply", { patch: {}, rename: { "orders.size": "width" } });
-  refuses("refused", () => go("undo", { tx: added.tx }), /only on the newest/);
-  assert.equal(go("undo", { tx: renamed.tx }).undone, renamed.tx);
+  refuses("refused", () => go("undo", { change: added.change }), /only on the newest/);
+  assert.equal(go("undo", { change: renamed.change }).undone, renamed.change);
   assert.equal(go("get", { collection: "orders", id }).record.size, "L");
   // An AI has to ask before a role reads more, also when it did before.
   const wide = go("apply", { patch: { roles: { clerk: { can: { orders: { read: { fields: ["name"] } } } } } } });
-  assert.ok(go("undo", { tx: wide.tx }, banto).asked);
-  assert.ok(go("undo", { tx: wide.tx }).revision);
+  assert.ok(go("undo", { change: wide.change }, banto).state === "waiting");
+  assert.ok(go("undo", { change: wide.change }).revision);
   const last = go("apply", { patch: { name: "V" } });
-  const once = go("undo", { tx: last.tx, requestId: "r" });
-  assert.deepEqual(go("undo", { tx: last.tx, requestId: "r" }), once);
+  const once = go("undo", { change: last.change, requestId: "r" });
+  assert.deepEqual(go("undo", { change: last.change, requestId: "r" }), once);
 });
 
 test("prepared changes go by field too, and say what others did beside them", () => {
@@ -215,12 +215,12 @@ test("prepared changes go by field too, and say what others did beside them", ()
   const go = (op: string, input: Data, who: Actor = owner) => s.do(who, op, input) as any;
   const id = go("create", { collection: "orders", data: { name: "a", qty: 2 } }).record.id;
   go("update", { collection: "orders", id, data: { note: "new" } });
-  const { prepared, meanwhile } = go("prepare", { changes: [{ op: "update", collection: "orders", id, version: 1, data: { qty: 5 } }] });
+  const { change: prepared, meanwhile } = go("prepare", { steps: [{ op: "update", collection: "orders", id, version: 1, data: { qty: 5 } }] });
   assert.equal(meanwhile[0].fields.note.now, "new");
-  refuses("conflict", () => go("prepare", { changes: [{ op: "update", collection: "orders", id, version: 1, data: { note: "old" } }] }), /note of/);
+  refuses("conflict", () => go("prepare", { steps: [{ op: "update", collection: "orders", id, version: 1, data: { note: "old" } }] }), /note of/);
   // Somebody already wrote the same: nothing is lost.
   go("update", { collection: "orders", id, data: { qty: 5, name: "b" } });
-  go("release", { id: prepared });
+  go("release", { change: prepared });
   assert.equal(go("get", { collection: "orders", id }).record.name, "b");
 });
 
@@ -328,15 +328,15 @@ test("what stays broken is said where a person decides, and the approval is for 
   const rule = (check: string) => go("apply", { patch: { collections: { items: { rules: [{ check, message: "too many" }] }, caps: { rules: [{ check: "sum <= max", message: "over" }] } } } });
   rule("n <= 3");
   const clerk = s.member("cleo", "clerk");
-  const { asked } = go("update", { collection: "items", id, data: { n: 8 } }, clerk);
-  const shown = s.workspace.slip(asked.id, owner) as any;
+  const asked = go("update", { collection: "items", id, data: { n: 8 } }, clerk);
+  const shown = s.workspace.requests.slip(asked.change, owner) as any;
   assert.deepEqual(shown.changes.filter((c: Data) => c.stillBroken).flatMap((c: any) => c.stillBroken.map((b: Data) => [b.title, b.message])).sort(), [["", "over"], ["pen", "too many"]]);
-  go("decide", { id: asked.id, approve: true });
+  go("decide", { change: asked.change, approve: true });
   assert.equal(go("get", { collection: "items", id }).record.n, 8);
   // Now something else is broken than what was shown.
-  const next = go("update", { collection: "items", id, data: { n: 7 } }, clerk).asked;
+  const next = go("update", { collection: "items", id, data: { n: 7 } }, clerk);
   go("update", { collection: "caps", id: cap, data: { max: 7 } });
-  refuses("conflict", () => go("decide", { id: next.id, approve: true }));
+  refuses("conflict", () => go("decide", { change: next.change, approve: true }));
   go("update", { collection: "caps", id: cap, data: { max: 8 } });
   rule("n <= 3 and name != 'x'");
   s.db.all("UPDATE \"c_caps\" SET data = json_set(data, '$.max', 6)");
@@ -344,7 +344,7 @@ test("what stays broken is said where a person decides, and the approval is for 
   const tried = (who: Actor) => go("update", { collection: "items", id, data: { n: 7 }, preview: true }, who).stillBroken.map((b: Data) => b.collection);
   assert.deepEqual([tried(clerk), tried(s.member("al", "all")).sort()], [["items"], ["caps", "items"]]);
   // Prepared changes are borne like any other. An import is not.
-  const { prepared, problem } = go("prepare", { changes: [{ op: "update", collection: "items", id, data: { n: 7 } }] });
+  const { change: prepared, problem } = go("prepare", { steps: [{ op: "update", collection: "items", id, data: { n: 7 } }] });
   assert.equal(problem, undefined);
-  assert.equal(go("release", { id: prepared }).stillBroken.length, 2);
+  assert.equal(go("release", { change: prepared }).stillBroken.length, 2);
 });

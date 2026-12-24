@@ -1,3 +1,4 @@
+import { notAgain } from "./changes.ts";
 import { fail } from "./errors.ts";
 import type { Db, SqlRow } from "./sql.ts";
 import { DAY } from "./time.ts";
@@ -37,9 +38,9 @@ export const ACCESS = ["members", "keys", "passkeys", "devices", "oauth", "proof
 export const GOES_BACK: Record<string, string> = {
   marks: "goes back", opened: "goes back with the journal", journal: "goes back, but its numbers go on", blueprints: "goes back, as a revision of its own", meta: "goes back, but for SETTINGS",
   files: "goes back, but for what the store has or no longer has", uploads: "goes back; the store refuses what is no longer there", upload_parts: "the same", links: "goes back", file_uses: "goes back",
-  asks: "goes back; what waited is withdrawn", outbox: "goes back; what waited is not sent", notices: "the same", inbox: "goes back; what waited is not dealt with again",
-  prepared: "goes back; what was due since is not released by itself", jobs: "planned anew", sessions: "emptied, so everyone shows their device again",
-  requests: "goes back with what it is about", imports: "goes back and goes on", notes: "goes back", shortcuts: "goes back", shortcut_versions: "goes back", seen: "goes back", rates: "goes back", offsets: "the same at any time",
+  changes: "goes back; what waited is withdrawn, what was planned for since is prepared again, and an import goes on", outbox: "goes back; what waited is not sent", notices: "the same", inbox: "goes back; what waited is not dealt with again",
+  jobs: "planned anew", sessions: "emptied, so everyone shows their device again",
+  requests: "goes back with what it is about", notes: "goes back", shortcuts: "goes back", shortcut_versions: "goes back", seen: "goes back", rates: "goes back", offsets: "the same at any time",
 };
 const SETTINGS = ["recovered", "push_key", "hook_secret", "base", "files_store"];
 
@@ -140,8 +141,7 @@ export function putBack(db: Db, kept: Kept) {
   db.all("UPDATE outbox SET state = 'failed', error = ? WHERE state = 'waiting'", why);
   db.all("UPDATE notices SET state = 'sent' WHERE state IN ('waiting', 'held')");
   db.all("UPDATE inbox SET state = 'failed', error = ?, next_at = NULL WHERE next_at IS NOT NULL", why);
-  db.all("UPDATE asks SET state = 'withdrawn', decided_by = 'system', decided_at = ?, note = ? WHERE state = 'waiting'", kept.at, why);
-  db.all("UPDATE prepared SET release_at = NULL, releaser = NULL, error = ? WHERE done_at IS NULL AND release_at <= ?", why, kept.at);
+  notAgain(db, kept.at, why);
   db.all("DELETE FROM jobs");
 }
 

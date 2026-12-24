@@ -1,6 +1,7 @@
 import { workOf } from "./actors.ts";
 import type { Importing } from "./batches.ts";
 import { change, type Glimpse, type Tx, type WriteOptions } from "./change.ts";
+import { IMPORTED } from "./changes.ts";
 import { fail } from "./errors.ts";
 import { newId } from "./ids.ts";
 import { type Db, PAGE_MAX, type SqlRow } from "./sql.ts";
@@ -60,7 +61,7 @@ export class Team {
     const end = Number(this.db.all("SELECT max(seq) n FROM journal")[0]?.n ?? 0);
     const rows = this.db.all(
       `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session')
-        AND tx NOT IN (SELECT tx FROM imports UNION SELECT other FROM imports WHERE other IS NOT NULL) ORDER BY seq DESC LIMIT ${PAGE_MAX}`, seq, end, work);
+        AND tx NOT IN ${IMPORTED} ORDER BY seq DESC LIMIT ${PAGE_MAX}`, seq, end, work);
     const keeper = this.home.runsWorkspace(actor);
     const lines = new Map<string, Data & { records?: Data[]; seen?: Map<unknown, Data> }>();
     let setup = false;
@@ -123,7 +124,7 @@ export class Team {
       ...(decided.length ? { decided } : {}),
       ...(waiting.length ? { waiting: waiting.slice(0, NEWS_MAX) } : {}),
       ...(waiting.length > NEWS_MAX ? { moreWaiting: waiting.length - NEWS_MAX } : {}),
-      ...(prepared.length ? { prepared: prepared.slice(0, NEWS_MAX).map(({ id, name, by, releaseAt, failed }) => ({ id, ...(name ? { name } : {}), by, ...(releaseAt ? { releaseAt } : {}), ...(failed ? { failed } : {}) })) } : {}),
+      ...(prepared.length ? { prepared: prepared.slice(0, NEWS_MAX).map(({ change, state, name, by, releaseAt, failed }) => ({ change, ...(state === "prepared" ? {} : { state }), ...(name ? { name } : {}), by, ...(releaseAt ? { releaseAt } : {}), ...(failed ? { failed } : {}) })) } : {}),
       ...(notes.length ? { notes: notes.slice(0, NEWS_MAX) } : {}),
       ...(notes.length > NEWS_MAX ? { moreNotes: notes.length - NEWS_MAX } : {}),
     };
@@ -223,6 +224,12 @@ export class Team {
       if (held)
         fail("conflict", `"${record}" in ${collection} is taken by ${String(held.holder_name)} until ${String(held.held_until)}`, "Do something else, or ask the person. If they tell you to go on, call note with take and over: true.");
     }
+  }
+
+  /** Leaves a note from the workspace itself for the next one with this role. */
+  leave(role: string, text: string) {
+    const now = this.home.time();
+    this.db.all("INSERT INTO notes(id,at,actor,role,text) VALUES(?,?,'system',?,?)", newId("note", now.getTime()), now.toISOString(), role, text.slice(0, NOTE_MAX));
   }
 
   /** Leaves word for the next one who works here. One matter is one note, however often it comes up. */

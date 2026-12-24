@@ -1,5 +1,6 @@
 import { workOf } from "./actors.ts";
 import { add, changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { type Change, type Changes, type Patch, type State } from "./changes.ts";
 import { cellText, plain } from "./csv.ts";
 import { BantoError, fail } from "./errors.ts";
 import { actorVar, column, compile, needsOf, type Scope, table, type Var } from "./expr.ts";
@@ -17,6 +18,7 @@ import { type Actor, type Blueprint, type Collection, type Data, type Field, typ
 /** One CSV import, or one undo of it, and how far it is. */
 export interface Importing {
   id: string;
+  tx: string;
   at: string;
   kind: "import" | "undo";
   actor: Actor;
@@ -24,23 +26,24 @@ export interface Importing {
   /** What was asked for, and what was found out about the file. */
   input: Data;
   reason: string | null;
-  /** checking, waiting (for a person), running, returning (taking back); then checked, misfits, done or failed. */
-  state: string;
+  state: State;
+  /** What is done while it runs: checking, writing, or returning (taking back). At the end: checked (only tried), misfits, done or failed. */
+  phase: string;
   total: number | null;
   done: number;
   counts: Counts;
   problems: Misfit[];
-  tx: string;
   /** The transaction an undo takes back, or the one that takes back an import that broke off. */
   other: string | null;
   cursor: number | null;
-  ask: string | null;
   approver: string | null;
   proof: Proof | null;
   error: string | null;
   tries: number;
   finishedAt: string | null;
 }
+/** What of it is kept as it goes. */
+type Progress = Partial<Pick<Importing, "phase" | "total" | "done" | "counts" | "problems" | "cursor" | "tries">>;
 const IMPORT_TRIES = 20;
 
 /** Records of an import that are tried before it is taken back. A trial is one step, and nobody else can be served during it. */
@@ -63,10 +66,11 @@ export interface Books {
   /** Reads the blueprint again, after a transaction was taken back. */
   forget(): void;
   file(actor: Actor, id: string): { name: string };
+  readonly changes: Changes;
+  /** Whom a change waits for, and why. */
+  waitsFor(c: Change): Data;
   /** Someone who wrote earlier, with the role they have now. null when they are no longer a member. */
   asNow(who: Actor): Actor | null;
-  /** How a request stands, and whom it waits for. */
-  askOf(id: string): { id: string; state: string; why: string[]; note: string | null; who: Data } | null;
 
   // What they may do.
   isOwner(actor: Actor): boolean;
@@ -119,51 +123,57 @@ export class Imports {
     return this.home.db;
   }
 
-  private read(r: SqlRow): Importing {
-    const json = (v: SqlValue | undefined) => JSON.parse(String(v));
+  private read(c: Change): Importing {
+    const { op, input } = c.steps[0]!;
+    const work = c.work as Required<Progress> & { collection: string };
     return {
-      id: String(r.id), at: String(r.at), kind: r.kind as Importing["kind"], actor: json(r.actor), collection: String(r.collection), input: json(r.input),
-      reason: r.reason as string | null, state: String(r.state), total: r.total === null ? null : Number(r.total), done: Number(r.done), counts: json(r.counts), problems: json(r.problems),
-      tx: String(r.tx), other: r.other as string | null, cursor: r.cursor === null ? null : Number(r.cursor), ask: r.ask as string | null, approver: r.approver as string | null, proof: r.proof as Proof | null,
-      error: r.error as string | null, tries: Number(r.tries), finishedAt: r.finished_at as string | null,
+      ...work, id: c.id, tx: c.tx, at: c.at, kind: op === "undo" ? "undo" : "import", actor: c.actor, input, reason: c.reason, state: c.state, other: c.other,
+      approver: c.decidedBy, proof: c.proof, error: c.error, finishedAt: c.finishedAt,
     };
   }
 
   /** What ended since, but for what this conversation did itself. */
   since(from: string, work: string): Importing[] {
-    return this.db.all("SELECT * FROM imports WHERE finished_at > ? AND state = 'done' AND json_extract(actor,'$.work') IS NOT ? ORDER BY finished_at DESC LIMIT 20", from, work).map((r) => this.read(r));
+    return this.home.changes.imported(from, 20).filter((c) => c.actor.work !== work).map((c) => this.read(c)).filter((job) => job.phase === "done");
   }
 
   private one(id: string): Importing {
-    const row = this.db.all("SELECT * FROM imports WHERE id = ?", id)[0];
-    return row ? this.read(row) : fail("not_found", `There is no import "${id}"`);
+    const c = this.home.changes.one(id);
+    return c.kind === "import" ? this.read(c) : fail("not_found", `There is no import "${id}"`);
   }
 
-  /** What is due next. next_at is empty for what is finished or waits for a person. */
+  /** What is due next. */
   next(): Importing | null {
-    const row = this.db.all("SELECT * FROM imports WHERE next_at <= ? ORDER BY next_at LIMIT 1", this.home.time().toISOString())[0];
-    return row ? this.read(row) : null;
+    const c = this.home.changes.due("import", this.home.time().toISOString());
+    return c && this.read(c);
   }
 
-  private set(id: string, values: Record<string, SqlValue | object>) {
-    const names = Object.keys(values);
-    this.db.all(`UPDATE imports SET ${names.map((n) => `${n} = ?`).join(", ")} WHERE id = ?`, ...names.map((n) => (values[n] !== null && typeof values[n] === "object" ? JSON.stringify(values[n]) : (values[n] as SqlValue))), id);
+  /** Takes down how far it is, and when it goes on. to is where it stands from now on, if that changes. */
+  private set(id: string, { phase, total, done, counts, problems, cursor, tries, ...given }: Progress & Patch & { input?: Data }, to?: State) {
+    const c = this.home.changes.one(id);
+    const { input, ...more } = given;
+    const progress = Object.fromEntries(Object.entries({ phase, total, done, counts, problems, cursor, tries }).filter(([, v]) => v !== undefined));
+    const values: Patch = { ...more, ...(Object.keys(progress).length ? { work: { ...c.work, ...progress } } : {}), ...(input ? { steps: [{ ...c.steps[0]!, input }] } : {}) };
+    if (to) this.home.changes.move(c, to, values);
+    else this.home.changes.note(id, values);
   }
 
-  private close(id: string, state: string, more: Record<string, SqlValue | object> = {}) {
-    this.set(id, { state, next_at: null, finished_at: this.home.time().toISOString(), ...more });
+  private close(id: string, state: "done" | "failed", phase: string, more: Parameters<Imports["set"]>[1] = {}) {
+    this.set(id, { ...more, phase }, state);
   }
 
-  private add(tx: Tx, kind: Importing["kind"], collection: string, input: Data, state: string, more: Record<string, SqlValue> = {}): string {
-    const { origin: _, ...who } = tx.actor;
-    const id = newId("imp", tx.now.getTime());
+  /** Begins one. When a person approved it first, it goes on as the change they approved. */
+  private add(tx: Tx, op: "import_csv" | "undo", collection: string, input: Data, phase: string, { total = null, other = null }: { total?: number | null; other?: string | null } = {}): Data {
+    const { origin: _, ...actor } = tx.actor;
     const at = tx.now.toISOString();
-    this.db.all(
-      "INSERT INTO imports(id,at,kind,actor,collection,input,reason,state,counts,problems,tx,next_at) VALUES(?,?,?,?,?,?,?,?,?,'[]',?,?)",
-      id, at, kind, JSON.stringify({ ...who, work: workOf(tx.actor) }), collection, JSON.stringify(input), tx.reason, state, JSON.stringify({ created: 0, updated: 0, same: 0, misfits: 0 }), tx.id, at);
-    this.set(id, more.approver === undefined ? { ...more, approver: tx.approver, proof: tx.proof ?? null } : more);
+    const who = { ...actor, work: workOf(tx.actor) } as Actor;
+    const work = { phase, collection, total, done: 0, counts: { created: 0, updated: 0, same: 0, misfits: 0 }, problems: [], cursor: null, tries: 0 };
+    const values = { kind: "import" as const, actor: who, steps: [{ op, input, who }], work, other, due: at, asker: who, reason: tx.reason };
+    const known = tx.of === undefined ? null : this.home.changes.one(tx.of);
+    if (known) this.home.changes.move(known, "running", values);
+    else this.home.changes.add({ ...values, id: tx.id, state: "running", at, decidedBy: tx.approver, proof: tx.proof ?? null });
     this.home.wake();
-    return id;
+    return { change: known?.id ?? tx.id, state: "running" };
   }
 
   /** Whether they may import into it at all. Every row is checked again when it is written. */
@@ -188,7 +198,7 @@ export class Imports {
     // A trial leaves nothing behind that a second call with the same mark could mistake for the real one.
     return this.home.write(actor, "import_csv", input, preview || !requestId ? rest : { ...rest, requestId }, (tx) => {
       if (data) this.home.valid(actor, Object.fromEntries(Object.keys(data).filter((n) => Object.hasOwn(fields, n)).map((n) => [n, fields[n]!])), data);
-      return { import: this.add(tx, "import", collection, { ...input, name, ...(preview ? { preview } : {}) }, "checking") };
+      return this.add(tx, "import_csv", collection, { ...input, name, ...(preview ? { preview } : {}) }, "checking");
     });
   }
 
@@ -381,7 +391,7 @@ export class Imports {
           if (counts.misfits && !input.skip) throw new Undone();
           this.home.commit(tx);
           const before = this.one(job.id).counts;
-          this.set(job.id, { done, tries: 0, counts: Object.fromEntries(Object.entries(before).map(([n, v]) => [n, v + counts[n as keyof Counts]])) });
+          this.set(job.id, { done, tries: 0, counts: Object.fromEntries(Object.entries(before).map(([n, v]) => [n, v + counts[n as keyof Counts]])) as unknown as Counts });
         });
       } catch (e) {
         this.home.forget();
@@ -451,63 +461,62 @@ export class Imports {
     const job = this.one(id);
     const { input } = job;
     const actor = this.actorOf(job);
-    if (counts.misfits && !input.skip) return this.close(id, "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
-    if (input.preview) return this.close(id, "checked", { counts, problems, input: { ...input, ...(unsure.length ? { unsure } : {}), ...(asks.length ? { asks: reasons(asks) } : {}) } });
-    if (job.approver && (!alike(input.tried, counts) || input.content !== content || input.design !== this.home.rev)) return this.close(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
-    if (!counts.created && !counts.updated) return this.close(id, "done", { counts, problems });
+    if (counts.misfits && !input.skip) return this.close(id, "failed", "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
+    if (input.preview) return this.close(id, "done", "checked", { counts, problems, input: { ...input, ...(unsure.length ? { unsure } : {}), ...(asks.length ? { asks: reasons(asks) } : {}) } });
+    if (job.approver && (!alike(input.tried, counts) || input.content !== content || input.design !== this.home.rev)) return this.close(id, "failed", "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
+    if (!counts.created && !counts.updated) return this.close(id, "done", "done", { counts, problems });
     this.db.tx(() => {
       if (asks.length && !job.approver) {
-        const { columns, key, data, file, name } = input;
-        const { asked } = this.home.write(actor, "import_csv", { import: id, file, collection: job.collection, columns, key, data }, job.reason ? { reason: job.reason } : {}, (tx) => {
+        const { name } = input;
+        this.home.write(actor, "import_csv", input, job.reason ? { reason: job.reason } : {}, (tx) => {
+          tx.of = id;
           tx.asks.push(...asks);
           tx.subjects.add(job.collection);
           tx.shown.push({ imported: { file: name, collection: job.collection, ...counts, ...(input.fills ? { locked: input.fills } : {}) } }, ...shown);
           return {};
-        }) as { asked: { id: string } };
-        return this.set(id, { state: "waiting", next_at: null, ask: asked.id, counts, problems, input: { ...input, tried: counts, content, design: this.home.rev } });
+        });
+        return this.set(id, { phase: "waiting", counts, problems, input: { ...input, tried: counts, content, design: this.home.rev } });
       }
       // The call itself was the first.
       const writes = Math.ceil(job.total! / PAGE_MAX) - 1;
       if (writes && !job.approver) this.home.countWrite(actor, "import_csv", writes);
-      this.set(id, { state: "running", done: 0, problems, input: { ...input, tried: counts, design: this.home.rev }, counts: { created: 0, updated: 0, same: 0, misfits: 0 } });
+      this.set(id, { phase: "writing", done: 0, problems, input: { ...input, tried: counts, design: this.home.rev }, counts: { created: 0, updated: 0, same: 0, misfits: 0 } });
     });
   }
 
-  approved(tx: Tx, id: string): Data {
-    const job = this.one(id);
-    if (job.state !== "waiting") return fail("conflict", "This import is no longer waiting");
-    this.set(id, { state: "checking", done: 0, approver: tx.approver, proof: tx.proof ?? null, next_at: tx.now.toISOString() });
+  /** A person said yes to what was tried. It is tried once more, because time has gone by. */
+  approved(tx: Tx, c: Change): Data {
+    this.set(c.id, { phase: "checking", done: 0, decidedBy: tx.approver, proof: tx.proof ?? null, due: tx.now.toISOString() }, "running");
     this.home.wake();
-    tx.id = job.tx;
-    return { import: id, message: "It runs now. Call import_status to hear how it ends." };
+    return { change: c.id, state: "running", message: "It runs now. Call changes with its id and wait to hear how it ends." };
   }
 
   end(id: string) {
-    this.close(id, "done");
+    this.close(id, "done", "done");
   }
 
   /** Stops, and takes back what was already written. */
   private breakOff(id: string, error: string) {
     const { done } = this.one(id);
-    if (!done) return this.close(id, "failed", { error });
-    this.set(id, { state: "returning", error, other: newId("tx", this.home.time().getTime()), next_at: this.home.time().toISOString() });
+    if (!done) return this.close(id, "failed", "failed", { error });
+    this.set(id, { phase: "returning", error, other: newId("tx", this.home.time().getTime()), due: this.home.time().toISOString() });
   }
 
   /** A refusal ends an import. Anything else, such as a store that does not answer, is tried again for a while. */
   troubled(id: string, e: unknown) {
     this.home.forget();
-    const { state, tries } = this.one(id);
+    const { phase, tries } = this.one(id);
     const refused = e instanceof BantoError && e.code !== "internal";
     const error = refused ? [e.message, e.hint].filter(Boolean).join(". ") : "Something went wrong inside Banto";
-    if (!refused && tries < IMPORT_TRIES) return this.set(id, { tries: tries + 1, next_at: new Date(this.home.time().getTime() + Math.min(60, 2 ** tries) * 1000).toISOString() });
-    if (state === "running") this.breakOff(id, error);
-    else this.close(id, "failed", { error });
+    if (!refused && tries < IMPORT_TRIES) return this.set(id, { tries: tries + 1, due: new Date(this.home.time().getTime() + Math.min(60, 2 ** tries) * 1000).toISOString() });
+    if (phase === "writing") this.breakOff(id, error);
+    else this.close(id, "failed", "failed", { error });
   }
 
   /** Undoing an import takes as long as the import, so it goes the same way, a batch at a time. */
-  giveBack(tx: Tx, row: SqlRow, leave: boolean): Data {
-    const job = this.read(row);
-    if (job.state !== "done") return fail("conflict", "This import has not ended yet", "Wait for it with import_status, then undo it.");
+  giveBack(tx: Tx, c: Change, leave: boolean): Data {
+    const job = this.read(c);
+    if (job.state !== "done") return fail("conflict", "This import has not ended yet", "Wait for it with changes, then undo it.");
     if (!this.home.blueprint.collections[job.collection]) return fail("refused", `The blueprint no longer has the collection "${job.collection}"`);
     const total = Number(this.db.all(`SELECT count(*) n FROM journal j WHERE j.tx = ? AND ${LAST_IN_TX}`, job.tx)[0]!.n);
     if (!total) return fail("not_found", "This import changed nothing");
@@ -531,7 +540,7 @@ export class Imports {
       tx.asks.push(...asks);
       tx.shown.push({ imported: { file: job.input.name, collection: job.collection, ...trial } });
     }
-    return { import: this.add(tx, "undo", job.collection, { name: job.input.name }, "returning", { other: job.tx, total }) };
+    return this.add(tx, "undo", job.collection, { change: job.id, name: job.input.name }, "returning", { other: job.tx, total });
   }
 
   /**
@@ -605,12 +614,12 @@ export class Imports {
   /** Takes back one batch, the newest first. true while there is more. What others have used or changed since stays, and is listed. */
   goBack(id: string): boolean {
     const job = this.one(id);
-    if (job.state !== "returning") return false;
+    if (job.phase !== "returning") return false;
     const undo = job.kind === "undo";
     const [from, as] = undo ? [job.other!, job.tx] : [job.tx, job.other!];
     const rows = this.home.changesIn(from, job.cursor ?? undefined, BATCH);
     if (!rows.length) {
-      this.close(id, undo ? "done" : "failed");
+      this.close(id, undo ? "done" : "failed", undo ? "done" : "failed");
       return false;
     }
     const actor = this.actorOf(job);
@@ -630,35 +639,41 @@ export class Imports {
     return true;
   }
 
-  /** How far it is, and what became of it. unfinished is true while it goes on by itself. */
-  status(actor: Actor, id: string): Data & { unfinished: boolean } {
-    const job = this.one(id);
-    if (job.actor.id !== actor.id && !this.home.runsWorkspace(actor)) return fail("not_found", `There is no import "${id}"`);
-    const { state, counts, input, total, done, error, problems, collection, kind } = job;
-    const ask = state === "waiting" ? this.home.askOf(job.ask!) : null;
-    const base = { import: id, collection, ...(input.name ? { file: input.name } : {}) };
-    const unfinished = ["checking", "running", "returning"].includes(state);
-    if (kind === "undo") {
+  /** How far it is, and what became of it, for whoever began it and those who run the workspace. */
+  part(actor: Actor, c: Change): Data | null {
+    const job = this.read(c);
+    if (job.actor.id !== actor.id && !this.home.runsWorkspace(actor)) return null;
+    const { state, phase, counts, input, total, done, error, problems, collection } = job;
+    const base = { state, collection, ...(input.name ? { file: input.name } : {}) };
+    const doing = state === "running" ? { doing: phase === "returning" ? "taking back" : phase, done, ...(error ? { because: error } : {}) } : {};
+    if (job.kind === "undo") {
       const { updated: returned, misfits: left } = counts;
-      return { ...base, unfinished, state: unfinished ? "undoing" : state, undone: job.other, records: returned, ...(unfinished ? { of: total } : {}), ...(left ? { left, problems: whyLeft(problems) } : {}), ...(state === "done" ? { tx: job.tx } : {}), ...(error ? { because: error } : {}) };
+      return { ...base, ...doing, undoes: job.other, returned, ...(state === "running" ? { of: total } : {}), ...(left ? { left, problems: whyLeft(problems) } : {}), ...(state !== "running" && error ? { because: error } : {}) };
     }
+    if (state === "running") return { ...base, ...doing, rows: total };
+    if (state === "declined" || state === "withdrawn") return { ...base, message: "Nothing changed." };
     // An import sets nothing off unless told to. Whoever counts on it, such as for a bill with every order, has to hear that.
     const silent = input.hooks ? [] : Object.entries(this.home.blueprint.when ?? {}).filter(([, { on }]) => [on].flat().some((event) => (event === `${collection}.create` && counts.created) || (event === `${collection}.update` && counts.updated))).map(([name]) => name);
     const seen = {
-      ...(silent.length ? { notRun: silent, aboutNotRun: `These entries of when do not run for what is imported. If they should, ${["done", "undone"].includes(state) ? "take the import back and send it again" : "send it again"} with hooks: true, which also sends the messages of hooks.` } : {}),
-      ...(state === "checking" ? {} : { created: counts.created, updated: counts.updated, ...(counts.same ? { unchanged: counts.same } : {}), ...(counts.misfits ? { misfits: counts.misfits } : {}) }),
+      ...(silent.length ? { notRun: silent, aboutNotRun: `These entries of when do not run for what is imported. If they should, ${phase === "done" ? "take the import back and send it again" : "send it again"} with hooks: true, which also sends the messages of hooks.` } : {}),
+      created: counts.created, updated: counts.updated, ...(counts.same ? { unchanged: counts.same } : {}), ...(counts.misfits ? { misfits: counts.misfits } : {}),
       ...(problems.length ? { problems } : {}),
       ...((input.ignored as string[] | undefined)?.length ? { ignoredColumns: input.ignored } : {}),
       ...(Object.keys((input.locked as Data | undefined) ?? {}).length ? { lockedColumns: input.locked, about: "Usually only actions write the fields in lockedColumns, so those columns were left out. To bring them into new records, name every column in columns. A person then approves it once." } : {}),
-      ...(state === "checked" && input.unsure ? { unsure: input.unsure, aboutUnsure: "These rows break a rule only without the rows far above them, which a trial does not keep. The import itself checks them in order, and takes everything back if one does not fit." } : {}),
+      ...(phase === "checked" && input.unsure ? { unsure: input.unsure, aboutUnsure: "These rows break a rule only without the rows far above them, which a trial does not keep. The import itself checks them in order, and takes everything back if one does not fit." } : {}),
       ...(input.used ? { columns: input.used } : {}),
     };
-    if (unfinished) return { ...base, unfinished, state: state === "returning" ? "taking back" : state, rows: total, done, ...(error ? { because: error } : {}) };
-    if (ask?.state === "waiting") return { ...base, unfinished, state, asked: { id: ask.id, why: ask.why, ...ask.who }, ...seen, message: "Every row was tried and nothing has changed yet. This waits for a person to approve it, and then runs." };
-    if (ask) return { ...base, unfinished, state: ask.state, ...(ask.note ? { note: ask.note } : {}), message: "Nothing changed." };
-    if (state === "failed") return { ...base, unfinished, state, because: error, ...(problems.length ? { problems } : {}), message: "Nothing is left of it." };
-    if (state === "misfits") return { ...base, unfinished, state, rows: total, misfits: counts.misfits, ...(error ? { stopped: error } : {}), ...seen, message: "Nothing was saved. Correct the file, columns or the settings and try again, or pass skip: true to bring in the rows that fit." };
-    if (state === "checked") return { ...base, unfinished, preview: true, rows: total, ...seen, ...(input.asks ? { needsApproval: input.asks } : {}), message: "Nothing has changed. This is what it would do." };
-    return { ...base, unfinished, state, rows: total, ...seen, ...(counts.created + counts.updated ? { tx: job.tx } : {}) };
+    if (state === "waiting") return { ...base, ...seen, message: "Every row was tried and nothing has changed yet. This waits for a person to approve it, and then runs." };
+    if (phase === "misfits") return { ...base, rows: total, ...seen, misfits: counts.misfits, ...(error ? { stopped: error } : {}), message: "Nothing was saved. Correct the file, columns or the settings and try again, or pass skip: true to bring in the rows that fit." };
+    if (state === "failed") return { ...base, because: error, ...(problems.length ? { problems } : {}), message: "Nothing is left of it." };
+    if (phase === "checked") return { ...base, preview: true, rows: total, ...seen, ...(input.asks ? { needsApproval: input.asks } : {}), message: "Nothing has changed. This is what it would do." };
+    return { ...base, rows: total, ...seen };
+  }
+
+  /** The same as an answer to whoever began it. */
+  status(actor: Actor, id: string): Data {
+    const c = this.home.changes.one(id);
+    const part = (c.kind === "import" && this.part(actor, c)) || fail("not_found", `There is no import "${id}"`);
+    return { change: c.id, ...(c.state === "waiting" ? this.home.waitsFor(c) : {}), ...(c.note ? { note: c.note } : {}), ...part };
   }
 }

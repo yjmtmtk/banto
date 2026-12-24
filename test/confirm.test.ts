@@ -62,7 +62,7 @@ test("the device once at the start, then answers in the conversation", () => sto
   });
   const [a, b] = [t.book(), t.book()];
   const first = await ai("cancel_booking", { id: a, refund: 11000, reason: "旦那の依頼" });
-  assert.ok(first.confirmed && first.tx, JSON.stringify(first));
+  assert.ok(first.confirmed && first.change, JSON.stringify(first));
   assert.equal(t.seen[0]!.mode, "url");
   assert.match(t.seen[0]!.message, /8 時間/);
   assert.ok((await ai("describe", {})).you.confirmsInChatUntil);
@@ -72,7 +72,7 @@ test("the device once at the start, then answers in the conversation", () => sto
   assert.equal(t.seen.length, 2);
   assert.equal(t.seen[1]!.mode, "form");
   assert.match(t.seen[1]!.message, /^「田中」の予約を取り消す。返金額: 11,000 円。状態: 「申し込み」から「取り消し」に。/);
-  const last = (call(t.workspace, owner, "journal", { limit: 10 }) as any).entries;
+  const last = (call(t.workspace, owner, "changes", { state: "done", limit: 10 }) as any).changes;
   assert.deepEqual(last.filter((e: any) => e.op === "run.cancel_booking").map((e: any) => [e.proof, e.approvedBy, e.viaAi]), [["chat", "owner", true], ["faceId", "owner", true]]);
   assert.equal(last.filter((e: any) => e.op === "start_session").length, 1);
 
@@ -98,7 +98,7 @@ test("the device once at the start, then answers in the conversation", () => sto
   assert.equal(t.seen.at(-1)!.mode, "url", "an action set to ask on the device every time");
 
   assert.equal((await ai("end_session", {})).ended, 1);
-  await ai("undo", { tx: second.tx });
+  await ai("undo", { change: second.change });
   assert.equal(t.seen.at(-1)!.mode, "url", "after closing, the device again");
 }));
 
@@ -114,13 +114,13 @@ test("in the conversation: declining, not answering, other connections, reused a
   const state = (id: string) => (call(t.workspace, owner, "get", { collection: "bookings", id }) as any).record.state;
   const id = t.book();
   say = { action: "decline" };
-  assert.ok((await ai("cancel_booking", { id, refund: 11000 })).asked.url, "a refusal that comes at once means nobody saw it");
+  assert.ok((await ai("cancel_booking", { id, refund: 11000 })).url, "a refusal that comes at once means nobody saw it");
   slow = 1600;
-  assert.ok((await ai("cancel_booking", { id, refund: 11000 })).declined);
+  assert.equal((await ai("cancel_booking", { id, refund: 11000 })).state, "declined");
   slow = 0;
   say = { action: "cancel" };
-  const { asked } = await ai("cancel_booking", { id, refund: 11000 });
-  assert.equal((await t.page(asked.url)).state, "approved", "what was not answered can be decided on the page later");
+  const asked = await ai("cancel_booking", { id, refund: 11000 });
+  assert.equal((await t.page(asked.url)).state, "done", "what was not answered can be decided on the page later");
   assert.equal(state(id), "cancelled");
 
   // Another connection starts from the beginning, even for the same person.
@@ -151,16 +151,16 @@ test("in the conversation: declining, not answering, other connections, reused a
   assert.equal(state(x), "requested");
   assert.ok((await raw(input, { ...yes, requestState })).result.structuredContent.confirmed);
   const again = (await raw(input, { ...yes, requestState })).result.structuredContent;
-  assert.equal((call(t.workspace, owner, "journal", { id: x }) as any).entries.filter((e: any) => e.op === "run.cancel_booking").length, 1, JSON.stringify(again));
+  assert.equal((call(t.workspace, owner, "changes", { state: "done", id: x }) as any).changes.filter((e: any) => e.op === "run.cancel_booking").length, 1, JSON.stringify(again));
   // An app that cannot ask only gets the link. What the AI says moves nothing.
   const none = (await raw({ id: y, refund: 11000 }, {}, undefined)).result;
-  assert.ok(none.resultType === "input_required" || none.structuredContent.asked);
+  assert.ok(none.resultType === "input_required" || none.structuredContent.state === "waiting");
   const mute = await t.connect(t.key, () => ({ action: "accept" }), null);
-  assert.ok((await mute("cancel_booking", { id: y, refund: 11000 })).asked.url);
+  assert.ok((await mute("cancel_booking", { id: y, refund: 11000 })).url);
   assert.equal(state(y), "requested");
   // Claiming to have opened the URL moves nothing either.
   const lazy = await t.connect(other, () => ({ action: "accept" }), { form: {} });
-  assert.ok((await lazy("cancel_booking", { id: y, refund: 11000 })).asked.url);
+  assert.ok((await lazy("cancel_booking", { id: y, refund: 11000 })).url);
   assert.equal(state(y), "requested");
 }));
 
@@ -192,7 +192,7 @@ test("the page and the question follow the person's language, and fall back to E
     assert.deepEqual(new Set(ja[name]!.match(/\{\w+\}/g)), new Set(text.match(/\{\w+\}/g)), name);
 
   const ai = await t.connect(t.key, () => ({ action: "cancel" }));
-  const { asked } = await ai("cancel_booking", { id: t.book(), refund: 11000 });
+  const asked = await ai("cancel_booking", { id: t.book(), refund: 11000 });
   const read = async (lang: string) => (await (await fetch(asked.url, { method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": lang }, body: "{}" })).json()) as any;
   const [en, jp] = [await read("en-US"), await read("ja")];
   assert.deepEqual([en.title, jp.title], ["予約を取り消す: “田中”", "「田中」の予約を取り消す"]);
@@ -227,17 +227,17 @@ test("whoever runs Banto can change how the pages look, replace them, and answer
     const session = (call(local.workspace, owner, "create", { collection: "sessions", data: { title: "陶芸", startsAt: "2099-01-01", capacity: 99, price: 5500 } }) as any).record.id;
     const id = (call(local.workspace, owner, "book", { session, name: "田中", seats: 2 }) as any).made.booking.id;
     const banto = { id: "banto", name: "番頭", role: "banto", kind: "agent" } as const;
-    const { asked } = call(local.workspace, banto, "cancel_booking", { id, refund: 11000 }) as any;
+    const asked = call(local.workspace, banto, "cancel_booking", { id, refund: 11000 }) as any;
     const from = async (site: string) => {
-      const read = await send(`/ask/${asked.id}`, {}, site);
-      return { read, done: await send(`/ask/${asked.id}`, { answer: "approve", passkey: phone.get(read.body.challenges.approve, undefined, site) }, site) };
+      const read = await send(`/ask/${asked.change}`, {}, site);
+      return { read, done: await send(`/ask/${asked.change}`, { answer: "approve", passkey: phone.get(read.body.challenges.approve, undefined, site) }, site) };
     };
     const evil = await from("https://evil.example");
     assert.equal(evil.read.allow, null);
     assert.equal(evil.done.body.error.code, "unauthorized", "a signature made on a site that was not named is refused");
     const mine = await from(app);
     assert.equal(mine.read.allow, app);
-    assert.equal(mine.done.body.state, "approved");
+    assert.equal(mine.done.body.state, "done");
   } finally {
     await web.stop();
     local.close();

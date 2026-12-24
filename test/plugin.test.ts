@@ -26,7 +26,7 @@ test("a plugin works only where the blueprint has it, and stops when removed; da
   assert.match(t.do(banto, "blueprint", { guide: true }).guide, /`site`/);
   assert.match(t.do(banto, "blueprint", { plugin: "site" }).guide, /data-banto/);
   assert.equal((await get(t, "/banto.js")).status, 404);
-  assert.ok(!t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { title: "店", html: "<h1>ようこそ</h1>" } } } } } }).asked);
+  assert.notEqual(t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { title: "店", html: "<h1>ようこそ</h1>" } } } } } }).state, "waiting");
   assert.match((await get(t, "/")).text, /ようこそ/);
   assert.deepEqual(t.do(banto, "describe").plugins.site.pages, ["/（店）"]);
   t.do(banto, "apply", { patch: { plugins: { site: null } } });
@@ -54,7 +54,7 @@ test("a plugin cannot take paths of the core or read hidden data, and always run
   inUse(t.workspace);
   const wrong = refuses("invalid", () => t.do(banto, "apply", { patch: { plugins: { greedy: { word: 1 } } } }));
   assert.equal((wrong.details as Data[])[0]!.field, "plugins.greedy.word");
-  assert.ok(t.do(banto, "apply", { patch: { plugins: { greedy: { word: "x" } } } }).asked, "a plugin that does not explain its changes always asks");
+  assert.ok(t.do(banto, "apply", { patch: { plugins: { greedy: { word: "x" } } } }).state === "waiting", "a plugin that does not explain its changes always asks");
   t.do(owner, "apply", { patch: { plugins: { greedy: { word: "x" } } } });
   const own = await get(t, "/anything");
   assert.match(own.headers.get("Content-Security-Policy")!, /^sandbox (?!.*allow-same-origin)/);

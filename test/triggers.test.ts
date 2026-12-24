@@ -201,21 +201,21 @@ test("jobs: an action that asks waits for a person, is not asked twice, and a no
   t.do(owner, "apply", { patch: { actions: { charge: { ask: true } } } });
   const [a, b] = t.do(owner, "create", { collection: "members", records: [{ name: "a" }, { name: "b" }] }).ids;
   for (let i = 0; i < 3; i++) (t.advance(HOUR), round(t));
-  const asks = t.do(owner, "asks").asks as Data[];
+  const asks = t.do(owner, "changes", { state: "waiting" }).changes as Data[];
   assert.equal(asks.length, 2);
   assert.equal(months(t).length, 0);
-  const of = (id: string) => (t.db.all("SELECT id FROM asks WHERE json_extract(input,'$.id') = ?", id)[0]!.id as string);
-  assert.equal(t.do(owner, "decide", { id: of(a), approve: true }).state, "approved");
+  const of = (id: string) => (t.db.all("SELECT id FROM changes WHERE steps->>'$[0].input.id' = ?", id)[0]!.id as string);
+  assert.equal(t.do(owner, "decide", { change: of(a), approve: true }).state, "done");
   assert.equal(months(t).length, 1);
-  t.do(owner, "decide", { id: of(b), approve: false });
+  t.do(owner, "decide", { change: of(b), approve: false });
   t.do(owner, "update", { collection: "members", id: a, data: { active: false } });
   t.advance(HOUR);
   round(t);
-  assert.equal(t.db.all("SELECT 1 FROM asks WHERE state = 'waiting'").length, 0, "nobody is asked again about the same thing");
+  assert.equal(t.db.all("SELECT 1 FROM changes WHERE state = 'waiting'").length, 0, "nobody is asked again about the same thing");
   t.do(owner, "update", { collection: "members", id: b, data: { name: "B" } });
   t.advance(HOUR);
   round(t);
-  assert.equal(t.db.all("SELECT 1 FROM asks WHERE state = 'waiting'").length, 1, "now it is another thing");
+  assert.equal(t.db.all("SELECT 1 FROM changes WHERE state = 'waiting'").length, 1, "now it is another thing");
 });
 
 const stock = (when: Data, more: Data = {}) => ({
@@ -250,8 +250,8 @@ test("when: runs with the change, is taken back with it, and stops it when it ca
   assert.deepEqual(orders().map((o) => [o.product, o.qty, o.by]), [[id, 17, "seller"]], "the role itself may not make orders");
   set(2);
   assert.equal(orders().length, 1, "only when it falls below");
-  t.do(owner, "undo", { tx: t.db.all("SELECT tx FROM journal ORDER BY seq DESC LIMIT 1")[0]!.tx });
-  t.do(owner, "undo", { tx: done.tx });
+  t.do(owner, "undo", { change: t.db.all("SELECT tx FROM journal ORDER BY seq DESC LIMIT 1")[0]!.tx });
+  t.do(owner, "undo", { change: done.change });
   assert.equal(orders().length, 0);
   assert.equal(t.do(owner, "get", { collection: "products", id }).record.stock, 6, "and the undo sets nothing off");
   t.do(owner, "apply", { patch: { collections: { orders: { rules: [{ check: "qty < 5", message: "Too many" }] } } } });
@@ -284,10 +284,10 @@ test("when: a confirmation of the action holds the whole change", () => {
   const t = open(stock({ low }));
   t.do(owner, "apply", { patch: { actions: { order: { ask: "input.qty > 15" } } } });
   const id = t.do(owner, "create", { collection: "products", data: { name: "A" } }).record.id;
-  const { asked } = t.do(banto, "update", { collection: "products", id, data: { stock: 1 } });
+  const asked = t.do(banto, "update", { collection: "products", id, data: { stock: 1 } });
   assert.ok(asked);
   assert.equal(t.do(owner, "get", { collection: "products", id }).record.stock, 10);
-  t.do(owner, "decide", { id: asked.id, approve: true });
+  t.do(owner, "decide", { change: asked.change, approve: true });
   assert.equal(t.do(owner, "find", { collection: "orders" }).records[0].qty, 19);
   assert.equal(t.do(owner, "get", { collection: "products", id }).record.stock, 1);
 });
@@ -333,7 +333,7 @@ test("inbox: only what is genuine comes in, once, and what cannot be dealt with 
   assert.deepEqual((await stripe(event("e1", id))).body, { received: 1, again: 1 });
   assert.deepEqual([booking(id).paid, booking(id).times], [1200, 1]);
   assert.equal(t.db.all("SELECT body FROM inbox")[0]!.body, null, "what was sent is not kept once it is dealt with");
-  assert.equal(t.do(banto, "journal", { id }).entries[0].reason, "Inbox stripe");
+  assert.equal(t.do(banto, "changes", { state: "done", id }).changes[0].reason, "Inbox stripe");
 
   // The notice overtakes the booking.
   assert.deepEqual((await stripe(event("e2", "book_later"))).body, { received: 1, waiting: 1 });
@@ -379,11 +379,11 @@ test("inbox: opening one takes a person, and mistakes in it are found before it 
   inUse(t.workspace);
   t.workspace.post.hasSecret = () => false;
   const set = (inbox: Data) => t.do(banto, "apply", { patch: { inbox: { x: inbox } } });
-  const { asked } = set(inbox.stripe);
+  const asked = set(inbox.stripe);
   assert.ok(asked);
-  t.do(owner, "decide", { id: asked.id, approve: true });
+  t.do(owner, "decide", { change: asked.change, approve: true });
   assert.match(t.do(banto, "messages").inbox[0].missing, /STRIPE_SECRET/);
-  assert.ok(!t.do(banto, "apply", { patch: { inbox: { x: null } } }).asked, "closing it does not");
+  assert.notEqual(t.do(banto, "apply", { patch: { inbox: { x: null } } }).state, "waiting", "closing it does not");
   for (const bad of [
     { secret: "whsec_abc" }, { secret: "$BANTO_SETUP" }, { verify: "strip" }, { id: undefined }, { run: "none" }, { input: {} }, { if: "type = 1" },
     { verify: { header: "X-S", signed: "{timestamp}" } }, { verify: { header: "X-S", timestamp: "X-T" } }, { verify: { header: "X S" } },
@@ -398,7 +398,7 @@ test("what was due while nothing ran is done in the order it was due", () => {
       actions: { bill: { on: "prices", steps: [{ create: "bills", set: { sum: "=target.price", kind: "bill" } }] }, count: { on: "prices", steps: [{ create: "bills", set: { kind: "count" } }] }, close: { on: "prices", steps: [{ set: { state: "closed" } }] } },
       jobs: { a_close: { at: "10:00", run: "close", where: "state == 'open'" }, bill: { at: "09:00", run: "bill", where: "price > 0", missed: "each" }, z_count: { at: "08:00", run: "count", where: "state == 'open'" } } }, at("10T12:00").toISOString());
     const id = t.do(owner, "create", { collection: "prices", data: { price: 1000, state: "open" } }).record.id;
-    const plan = (price: number, when: string) => t.do(owner, "release", { id: t.do(owner, "prepare", { name: String(price), changes: [{ op: "update", collection: "prices", id, data: { price } }] }).prepared, at: at(when).toISOString() });
+    const plan = (price: number, when: string) => t.do(owner, "release", { change: t.do(owner, "prepare", { name: String(price), steps: [{ op: "update", collection: "prices", id, data: { price } }] }).change, at: at(when).toISOString() });
     plan(1200, "12T00:00");
     for (const stop of stops) {
       t.clock.now = at(stop);
