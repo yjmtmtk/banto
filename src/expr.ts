@@ -354,8 +354,26 @@ export const sentVar = (value: unknown, params: Params): Var & { kind: "sent" } 
 const inside = (at: string, path: string[]) => at.replace(/'\)$/, `${path.map((name) => (/^\d+$/.test(name) ? `[${name}]` : `."${name}"`)).join("")}')`);
 
 export const table = (collection: string) => `"c_${collection}"`;
+const names = new WeakMap<Blueprint, Map<string, Map<string, string>>>();
+/** What a field is called in names of the database. To SQLite, a and A are the same, so the second of two such gets a mark. */
+export function dbName(bp: Blueprint, collection: string, field: string): string {
+  const known = names.get(bp) ?? new Map<string, Map<string, string>>();
+  names.set(bp, known);
+  let all = known.get(collection);
+  if (!all) {
+    const taken = new Set(["id"]);
+    all = new Map(Object.keys(bp.collections[collection]?.fields ?? {}).map((name) => {
+      let own = name;
+      for (let n = 2; taken.has(own.toLowerCase()); n++) own = `${name}~${n}`;
+      taken.add(own.toLowerCase());
+      return [name, own];
+    }));
+    known.set(collection, all);
+  }
+  return all.get(field) ?? field;
+}
 /** The values of a field that holds several, each with the records that have it. SQLite keeps it in step, see schema.ts. */
-export const valuesOf = (collection: string, field: string) => `"m:${collection}:${field}"`;
+export const valuesOf = (bp: Blueprint, collection: string, field: string) => `"m:${collection}:${dbName(bp, collection, field)}"`;
 /** When a closure ends, as an index has it: a day without an end is that day, a time without one goes on. */
 export const closedUntil = (bp: Blueprint, { in: name, from, to }: NonNullable<NoOverlap["closed"]>, alias = "") => {
   const at = (field: string) => column(bp, name, alias, field);
@@ -380,13 +398,11 @@ export function columnsOf(bp: Blueprint, collection: string): Set<string> {
   if (there) return there;
   const short = Object.entries(bp.collections[collection]?.fields ?? {}).filter(([, f]) =>
     !isComputed(f) && f.type !== "list" && f.type !== "markdown" && !("multiple" in f && f.multiple) && !(f.type === "text" && (f.maxLength ?? 0) > LONG_TEXT));
-  const found = new Map<string, string>();
-  // To SQLite, a and A are the same column.
+  const found = new Set<string>();
   for (const [name] of [...short.filter(([, f]) => f.type !== "text" && f.type !== "file"), ...short.filter(([, f]) => f.type === "text" || f.type === "file")])
-    if (found.size < FIELDS_MAX && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), name);
-  const names = new Set(found.values());
-  known.set(collection, names);
-  return names;
+    if (found.size < FIELDS_MAX) found.add(name);
+  known.set(collection, found);
+  return found;
 }
 /** What text may have when the blueprint does not say. */
 const LONG_TEXT = 2000;
@@ -394,10 +410,10 @@ export const inData = (alias: string, field: string) => `json_extract(${alias &&
 /** Where a field that is not computed is read. The only place that knows. */
 export const column = (bp: Blueprint, collection: string, alias: string, field: string) =>
   isSystemField(field) ? `${alias && `${alias}.`}${SYSTEM_FIELDS[field]}`
-    : columnsOf(bp, collection).has(field) ? `${alias && `${alias}.`}"f:${field}"`
+    : columnsOf(bp, collection).has(field) ? `${alias && `${alias}.`}"f:${dbName(bp, collection, field)}"`
     : inData(alias, field);
 /** The columns of fields that pieces of SQL read from r. */
-const columnsIn = (sqls: string[]) => [...new Set(sqls.flatMap((sql) => [...sql.matchAll(/\br\.("f:\w+")/g)].map((m) => m[1]!)))];
+const columnsIn = (sqls: string[]) => [...new Set(sqls.flatMap((sql) => [...sql.matchAll(/\br\.("f:[\w~]+")/g)].map((m) => m[1]!)))];
 /** What rows called r need so that these pieces can be computed from them. */
 export const needsOf = (sqls: string[]) => [...SYSTEM_COLUMNS, ...columnsIn(sqls)].map((c) => `r.${c}`).join(", ");
 
@@ -405,7 +421,7 @@ export const needsOf = (sqls: string[]) => [...SYSTEM_COLUMNS, ...columnsIn(sqls
  * An index on a field is not used against a TEXT column, because SQLite first turns the field into text.
  * A + on the column drops its type and the index works. The larger the child table, the more it helps.
  */
-const isField = (sql: string) => /^(json_extract\(\w+\.data,'\$\.\w+'\)|\w+\."f:\w+")$/.test(sql);
+const isField = (sql: string) => /^(json_extract\(\w+\.data,'\$\.\w+'\)|\w+\."f:[\w~]+")$/.test(sql);
 const plain = (sql: string, other: string) => (isField(other) && !isField(sql) && !sql.startsWith("json_extract(") ? `+${sql}` : sql);
 
 const YES_NO = new Set(["empty", "contains", "startsWith", "has"]);
@@ -511,7 +527,8 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
       // Counting afresh tells what it reads, and while a blueprint is checked, what is wrong with it.
       if (!kept || s.reads || (s.strict && !s.inside)) sql = afresh(field, alias, inner);
       else sql = "";
-      if (kept) sql = field.op === "min" || field.op === "max" ? `(SELECT "${name}" FROM ${kept})` : `coalesce((SELECT ${field.op === "count" ? `"${name}"` : keptSum(name)} FROM ${kept}),0)`;
+      const at = dbName(s.blueprint, collection, name);
+      if (kept) sql = field.op === "min" || field.op === "max" ? `(SELECT "${at}" FROM ${kept})` : `coalesce((SELECT ${field.op === "count" ? `"${at}"` : keptSum(at)} FROM ${kept}),0)`;
       else s.strays?.();
       if (field.op === "sum") sql = tidy(below(sql), false);
     } else return fail("internal", "Not a computed field");
@@ -527,9 +544,9 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
     const where = field.where ? ` AND (${condition(field.where, { ...childScope, asked: true })})` : "";
     const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
     // Deleted records are not in there, so counting needs nothing else.
-    if (several && field.op === "count" && !where) return `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
+    if (several && field.op === "count" && !where) return `(SELECT count(*) FROM ${valuesOf(s.blueprint, field.from, field.via)} WHERE value = +${alias}.id)`;
     const from = several
-      ? `${valuesOf(field.from, field.via)} l${child} CROSS JOIN ${table(field.from)} ${child} ON ${child}.id = l${child}.id WHERE l${child}.value = +${alias}.id${where}`
+      ? `${valuesOf(s.blueprint, field.from, field.via)} l${child} CROSS JOIN ${table(field.from)} ${child} ON ${child}.id = l${child}.id WHERE l${child}.value = +${alias}.id${where}`
       : `${table(field.from)} ${child} WHERE ${column(s.blueprint, field.from, child, field.via)} IS +${alias}.id AND ${child}.deleted_at IS NULL${where}`;
     if (field.op === "sum") return `(SELECT "#0" FROM (SELECT coalesce(sum(iif(abs(v)<${TOO_LARGE},${before("v")},abs(v)*9e999))+sum(${behind("v")})/1e8,0) AS "#0" FROM (SELECT ${value} AS v FROM ${from} LIMIT -1)))`;
     return single(field.op === "count" ? "count(*)" : `${field.op}(${value})`, from);
@@ -606,7 +623,7 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
     const name = list.t === "path" && list.path.length === 1 ? list.path[0]! : "";
     const known = item.t === "lit" ? item.v : item.t === "path" ? given(item.path) : undefined;
     if (s.few && s.row && (typeof known === "string" || typeof known === "number") && holdsSeveral(s.blueprint.collections[s.row.collection]?.fields[name]) && s.few(s.row.collection, name, known))
-      return `(${s.row.alias}.id IN (SELECT id FROM ${valuesOf(s.row.collection, name)} WHERE value = ${value}))`;
+      return `(${s.row.alias}.id IN (SELECT id FROM ${valuesOf(s.blueprint, s.row.collection, name)} WHERE value = ${value}))`;
     return `EXISTS(SELECT 1 FROM ${rows} j WHERE j.value IS ${value})`;
   }
 
@@ -1104,7 +1121,7 @@ export function listed(source: string, s: Scope): string | null {
   if (!s.row || !item || item.t !== "lit" || (typeof item.v !== "string" && typeof item.v !== "number") || list?.t !== "path" || list.path.length !== 1) return null;
   const { collection } = s.row;
   const [name] = list.path as [string];
-  return holdsSeveral(s.blueprint.collections[collection]?.fields[name]) ? `${valuesOf(collection, name)} WHERE value = ${s.params.add(item.v)}` : null;
+  return holdsSeveral(s.blueprint.collections[collection]?.fields[name]) ? `${valuesOf(s.blueprint, collection, name)} WHERE value = ${s.params.add(item.v)}` : null;
 }
 
 /** The names an expression reads, as paths. */

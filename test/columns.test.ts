@@ -111,3 +111,26 @@ test("a workspace whose tables have no such columns gets them when it opens, wit
   new Workspace({ ...db, all: (sql, ...params) => (/^(CREATE|DROP|ALTER|INSERT|DELETE)/.test(sql) && !sql.includes("IF NOT EXISTS") && written.push(sql), all(sql, ...params)) }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
   assert.deepEqual(written, []);
 });
+
+test("names that differ only in case, or are used inside, work wherever the database has a name for them", () => {
+  const pick = { type: "select", options: ["x", "y"] };
+  const several = { ...pick, multiple: true };
+  const total = (field?: string) => ({ type: "rollup", from: "things", via: "group", op: field ? "sum" : "count", ...(field ? { field } : {}) });
+  const s = open({ name: "x", collections: {
+    groups: { fields: { c: total("n"), C: total(), p: total("n"), s: total("N"), v: total(), v0: total("n"), x: { type: "rollup", from: "things", via: "Group", op: "max", field: "n" }, ID: total("N") } },
+    things: { index: [["state", "n"], ["State", "n"]], fields: { state: pick, State: pick, tags: several, Tags: several, n: { type: "number" }, N: { type: "number", unique: true }, group: { type: "ref", to: "groups" }, Group: { type: "ref", to: "groups" } } },
+  } });
+  const group = s.do(owner, "create", { collection: "groups", data: {} }).record.id;
+  s.do(owner, "create", { collection: "things", records: [{ state: "x", State: "y", tags: ["x"], Tags: ["y"], n: 1, N: 10, group }, { state: "y", State: "x", tags: ["y"], Tags: ["x"], n: 2, N: 20, group, Group: group }] });
+  const found = (where: string) => values(s, { collection: "things", where }, "n");
+  assert.deepEqual([found("state == 'x'"), found("State == 'x'"), found("has(tags, 'x')"), found("has(Tags, 'x')"), found("N == 10"), found("n == 1")], [[1], [2], [1], [2], [1], [1]]);
+  const of = (name: string) => s.do(owner, "get", { collection: "groups", id: group }).record[name];
+  assert.deepEqual(["c", "C", "p", "s", "v", "v0", "x", "ID"].map(of), [3, 2, 3, 30, 2, 3, 2, 30]);
+  // Another order, one renamed to what only the case tells apart, one taken out and one added.
+  const { Tags, tags, state, State, ...rest } = s.workspace.blueprint.collections.things!.fields;
+  s.do(owner, "apply", { blueprint: { ...s.workspace.blueprint, collections: { ...s.workspace.blueprint.collections, things: { ...s.workspace.blueprint.collections.things, fields: { ...rest, Tags, tags, State, state } } } } });
+  assert.deepEqual([found("state == 'x'"), found("State == 'x'"), found("has(tags, 'x')"), found("has(Tags, 'x')")], [[1], [2], [1], [2]]);
+  s.do(owner, "apply", { patch: { collections: { groups: { fields: { c: null } }, things: { index: null, fields: { state: null, tags: null } } } } });
+  s.do(owner, "apply", { rename: { "things.State": "STATE", "things.Tags": "TAGS" }, patch: {} });
+  assert.deepEqual([found("STATE == 'x'"), found("has(TAGS, 'x')"), of("C")], [[2], [2], 2]);
+});

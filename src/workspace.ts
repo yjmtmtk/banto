@@ -265,7 +265,7 @@ export class Workspace {
     store: (...given) => on.store(...given),
     target: (...given) => on.target(...given),
     after: (...given) => on.after(...given),
-    judge: (...given) => on.judge(...given),
+    judge: (tx, collection, id, data, written) => (on.judge(tx, collection, id, data), on.apartOf(tx, collection, id, data, written)),
     unless: (...given) => on.unless(...given),
     peopleNamed: (bp, name) => on.peopleOf(roleOrMember(bp, name)),
     namesOf: (bp) => on.names(bp),
@@ -484,7 +484,7 @@ export class Workspace {
 
   /** Whether few enough records have a value to begin with them. Popular ones are found soon along the order of the list. */
   private few = (collection: string, field: string, value: string | number) =>
-    Number(this.db.all(`SELECT count(*) n FROM (SELECT 1 FROM ${valuesOf(collection, field)} WHERE value = ? LIMIT ${FEW + 1})`, value)[0]!.n) <= FEW;
+    Number(this.db.all(`SELECT count(*) n FROM (SELECT 1 FROM ${valuesOf(this.blueprint, collection, field)} WHERE value = ? LIMIT ${FEW + 1})`, value)[0]!.n) <= FEW;
 
   private policy(
     actor: Actor, collection: string, verb: Verb, alias: string, params: Params, now: Date, state?: Scope["state"], few?: Scope["few"], bare = false,
@@ -1834,17 +1834,28 @@ export class Workspace {
     this.askForRows(tx);
     // What this transaction wrote is at hand. Only the records around it need reading.
     const written = new Map(touched.map(([key, e]) => [key, e.after]));
-    for (let i = 0; i < queue.length; i++) {
-      const { collection, id } = queue[i]!;
-      const key = `${collection}/${id}`;
-      const row = written.has(key) ? { data: written.get(key)! } : this.raw(collection, id);
-      if (!row) continue;
-      if (!row.data || ("deletedAt" in row && row.deletedAt)) {
-        this.assertUnreferenced(collection, id);
-        continue;
+    // First what was written, then what sums that up, and so on. Each time the database answers for all records of a collection at once. Only where
+    // something is not in order are they gone through one by one, so the refusal is about the first of them and says what is wrong with it.
+    for (let done = 0; done < queue.length; ) {
+      const round = queue.slice(done);
+      done = queue.length;
+      const others = this.stored(round.filter(({ collection, id }) => !written.has(`${collection}/${id}`)));
+      const states = round.flatMap(({ collection, id }) => {
+        const key = `${collection}/${id}`;
+        return written.has(key) ? [{ collection, id, data: written.get(key)!, written: true }] : others.has(key) ? [{ collection, id, data: others.get(key)!, written: false }] : [];
+      });
+      const [there, gone] = [states.filter((r) => r.data), states.filter((r) => !r.data)].map((some) => Map.groupBy(some, (r) => r.collection)) as [Map<string, typeof states>, Map<string, typeof states>];
+      const fine = new Set([...there].filter(([name, some]) => some.length > 1 && this.allKeep(tx, name, some.map((r) => r.id))).map(([name]) => name));
+      const free = new Set([...gone].filter(([name, some]) => some.length > 1 && !this.usersOf(name, some.map((r) => r.id)).length).map(([name]) => name));
+      for (const { collection, id, data, written } of states) {
+        if (!data) {
+          if (!free.has(collection)) this.assertUnreferenced(collection, id);
+          continue;
+        }
+        parents(collection, data);
+        if (!fine.has(collection)) this.judge(tx, collection, id, data);
+        this.apartOf(tx, collection, id, data, written);
       }
-      parents(collection, row.data);
-      this.judge(tx, collection, id, row.data, written.has(key));
     }
     for (const [key, e] of tx.entries) {
       const was = tx.was.get(key);
@@ -1853,8 +1864,50 @@ export class Workspace {
     return queue;
   }
 
-  /** Whether a record as it is stored now keeps the rules of its collection. written tells whether this change wrote it. */
-  private judge(tx: Tx, collection: string, id: string, data: Data, written: boolean) {
+  /** What records hold that are stored, null where one is deleted. */
+  private stored(places: { collection: string; id: string }[]): Map<string, Data | null> {
+    const found = new Map<string, Data | null>();
+    for (const [collection, some] of Map.groupBy(places, (p) => p.collection))
+      for (const r of this.db.all(`SELECT id, deleted_at, data FROM ${table(collection)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(some.map((p) => p.id))))
+        found.set(`${collection}/${String(r.id)}`, r.deleted_at === null ? (JSON.parse(String(r.data)) as Data) : null);
+    return found;
+  }
+
+  private uniquesOf(collection: string): Unique[] {
+    const def = this.blueprint.collections[collection]!;
+    return [
+      ...Object.entries(def.fields).filter(([, f]) => f.unique).map(([name]) => ({ fields: [name] })),
+      ...(def.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)),
+      // The same with nothing in common.
+      ...(def.single ? [{ fields: [] }] : []),
+    ];
+  }
+
+  /** Whether all of these records keep the rules and are unique where they have to be: what judge() asks of one, asked of many at once. */
+  private allKeep(tx: Tx, collection: string, ids: string[]): boolean {
+    const make = this.over(collection, tx.now);
+    const rules = (this.blueprint.collections[collection]!.rules ?? []).map((r) => r.check);
+    if (rules.length) {
+      const params = new Params();
+      const { values, needs, from } = computeAll(rules, make(params));
+      const rows = `(SELECT ${needs} FROM ${table(collection)} r WHERE r.id IN (SELECT value FROM ${params.each(ids)}) LIMIT -1)`;
+      if (this.query(`SELECT 1 FROM ${from(rows)} r WHERE ${values.map((value) => `(${value}) IS NOT 1`).join(" OR ")} LIMIT 1`, params).length) return false;
+    }
+    return this.uniquesOf(collection).every(({ fields, where }) => {
+      const params = new Params();
+      const own = this.over(collection, tx.now, {}, "x")(params);
+      const same = fields.map((name) => {
+        const [a, b] = ["r", "x"].map((alias) => column(this.blueprint, collection, alias, name));
+        return ` AND ${b} IS NOT NULL AND ${b} != '' AND ${a} = ${b}`;
+      }).join("");
+      return !this.query(
+        `SELECT 1 FROM ${params.each(ids)} j CROSS JOIN ${table(collection)} x ON x.id = j.value${where ? ` AND (${condition(where, own)})` : ""} CROSS JOIN ${table(collection)} r` +
+        ` WHERE r.deleted_at IS NULL AND r.id != x.id${same}${where ? ` AND (${condition(where, make(params))})` : ""} LIMIT 1`, params).length;
+    });
+  }
+
+  /** Whether a record as it is stored now keeps the rules of its collection. */
+  private judge(tx: Tx, collection: string, id: string, data: Data) {
     const def = this.blueprint.collections[collection]!;
     const rules = def.rules ?? [];
     const answers = this.evaluate(
@@ -1868,13 +1921,7 @@ export class Workspace {
       broken.tables = compile(rules[n]!.check, { ...this.over(collection, tx.now)(new Params()), totals: () => null });
       throw broken;
     });
-    const uniques: Unique[] = [
-      ...Object.entries(def.fields).filter(([, f]) => f.unique).map(([name]) => ({ fields: [name] })),
-      ...(def.unique ?? []).map((u) => (Array.isArray(u) ? { fields: u } : u)),
-      // The same with nothing in common.
-      ...(def.single ? [{ fields: [] }] : []),
-    ];
-    for (const { fields: set, where: only, message } of uniques) {
+    for (const { fields: set, where: only, message } of this.uniquesOf(collection)) {
       const values = set.map((name) => data[name] ?? null);
       if (values.some((v) => v === null || v === "")) continue;
       const make = this.over(collection, tx.now);
@@ -1890,21 +1937,34 @@ export class Workspace {
         fail("refused", message ?? speak.t("taken", values), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`, undefined, message ? { words: message } : { entry: "taken", values });
       }
     }
-    // A record nobody wrote still moves when its length is summed up from others.
+  }
+
+  /** Whether it stays apart from others in time. written tells whether this change wrote it: one nobody wrote still moves when its length is summed up from others. */
+  private apartOf(tx: Tx, collection: string, id: string, data: Data, written: boolean) {
+    const def = this.blueprint.collections[collection]!;
     for (const rule of def.noOverlap ?? []) if (written || rule.where || isComputed(def.fields[rule.to]!)) this.overlaps.assertApart({ now: tx.now, undo: tx.op === "undo", before: tx.entries.get(`${collection}/${id}`)?.before ?? null, inTheWay: (other) => this.inTheWay(tx.actor, collection, other) }, collection, id, data, rule);
   }
 
   /** The record in the way, for those who may read it. */
   private inTheWay = (actor: Actor, collection: string, id: string) => (this.visible(actor, collection, id) ? ` by "${id}" in ${collection}` : "");
 
-  private assertUnreferenced(collection: string, id: string) {
+  /** Where records still refer to one of these. */
+  private usersOf(collection: string, ids: string[]): { name: string; field: string; count: number }[] {
+    const found: { name: string; field: string; count: number }[] = [];
     for (const [name, c] of Object.entries(this.blueprint.collections))
       for (const [field, def] of Object.entries(c.fields)) {
         if (def.type !== "ref" || def.to !== collection) continue;
-        const using = def.multiple ? `${valuesOf(name, field)} WHERE value = ?` : `${table(name)} r WHERE r.deleted_at IS NULL AND ${column(this.blueprint, name, "r", field)} = ?`;
-        const count = Number(this.db.all(`SELECT count(*) n FROM ${using}`, id)[0]!.n);
-        if (count) fail("refused", `Cannot delete: ${count} in ${name} refer to it`, `Change ${field} in ${name} or delete those first.`, undefined, { entry: "error_inUse" });
+        const wanted = "IN (SELECT value FROM json_each(?))";
+        const using = def.multiple ? `${valuesOf(this.blueprint, name, field)} WHERE value ${wanted}` : `${table(name)} r WHERE r.deleted_at IS NULL AND ${column(this.blueprint, name, "r", field)} ${wanted}`;
+        const count = Number(this.db.all(`SELECT count(*) n FROM ${using}`, JSON.stringify(ids))[0]!.n);
+        if (count) found.push({ name, field, count });
       }
+    return found;
+  }
+
+  private assertUnreferenced(collection: string, id: string) {
+    const [first] = this.usersOf(collection, [id]);
+    if (first) fail("refused", `Cannot delete: ${first.count} in ${first.name} refer to it`, `Change ${first.field} in ${first.name} or delete those first.`, undefined, { entry: "error_inUse" });
   }
 
   /** Confirmations on a collection. They look at every record that ends up changed, whichever way it was written, so there is no way around. */

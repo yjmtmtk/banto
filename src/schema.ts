@@ -1,4 +1,4 @@
-import { closedUntil, column, compile, holdsSeveral, keptOf, scope, table, totalsOf, valuesOf } from "./expr.ts";
+import { closedUntil, column, compile, holdsSeveral, inData, keptOf, scope, table, totalsOf, valuesOf } from "./expr.ts";
 import { prepareSearch } from "./search.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
 import { createTables } from "./tables.ts";
@@ -162,8 +162,8 @@ function summaries(bp: Blueprint) {
       const s = scope({ blueprint: bp, params: new Params(), now: new Date(0), row: { collection: name, alias: "r" } });
       const sql = compile(field, kept ? { ...s, totals: (at, total) => (at === name && total === field ? null : totalsOf(at)) } : s);
       const child = "t1";
-      const used = [...sql.matchAll(new RegExp(`json_extract\\(${child}\\.data,'\\$\\.(\\w+)'\\)|\\b${child}\\.(?:"f:(\\w+)"|(\\w+))`, "g"))];
-      const columns = [...new Set(used.map((m) => m[3] ?? column(bp, def.from, "", m[1] ?? m[2]!)))]
+      const used = [...sql.matchAll(new RegExp(`json_extract\\(${child}\\.data,'\\$\\.(\\w+)'\\)|\\b${child}\\.(?:"f:([\\w~]+)"|(\\w+))`, "g"))];
+      const columns = [...new Set(used.map((m) => m[3] ?? (m[2] ? `"f:${m[2]}"` : inData("", m[1]!))))]
         .filter((c) => c !== "data" && c !== "deleted_at" && c !== column(bp, def.from, "", def.via))
         .sort();
       found.set([def.from, def.via, ...columns].join(), { from: def.from, via: def.via, columns });
@@ -176,16 +176,21 @@ function summaries(bp: Blueprint) {
  * Deleted records are not in it.
  */
 function createValues(db: Db, bp: Blueprint) {
-  const wanted = new Set<string>();
+  const wanted = new Set(Object.entries(bp.collections).flatMap(([name, { fields }]) => Object.keys(fields).filter((f) => holdsSeveral(fields[f])).map((f) => valuesOf(bp, name, f).slice(1, -1))));
   const there = db.all("SELECT type, name, sql FROM sqlite_master WHERE name LIKE 'm:%'");
   const known = new Set(there.filter((r) => r.type === "table").map((r) => String(r.name)));
   const written = new Map(there.map((r) => [r.name, r.sql]));
+  // First, because a new name may differ from one that goes only in what SQLite does not tell apart.
+  for (const name of known) {
+    if (wanted.has(name)) continue;
+    for (const suffix of ["new", "changed", "gone"]) db.all(`DROP TRIGGER IF EXISTS "${name}:${suffix}"`);
+    db.all(`DROP TABLE "${name}"`);
+  }
   for (const [name, { fields }] of Object.entries(bp.collections))
     for (const [field, def] of Object.entries(fields)) {
       if (!holdsSeveral(def)) continue;
-      const target = valuesOf(name, field);
+      const target = valuesOf(bp, name, field);
       const plain = target.slice(1, -1);
-      wanted.add(plain);
       const at = (row: string) => `json_each(${row}.data,'$.${field}')`;
       const add = `INSERT OR IGNORE INTO ${target}(value,id) SELECT j.value, new.id FROM ${at("new")} j WHERE new.deleted_at IS NULL AND j.value IS NOT NULL;`;
       const drop = `DELETE FROM ${target} WHERE id = old.id AND value IN (SELECT j.value FROM ${at("old")} j);`;
@@ -205,11 +210,6 @@ function createValues(db: Db, bp: Blueprint) {
       trigger("changed", `UPDATE ON ${table(name)} WHEN (old.deleted_at IS NULL) != (new.deleted_at IS NULL) OR json_extract(old.data,'$.${field}') IS NOT json_extract(new.data,'$.${field}')`, `${drop} ${add}`);
       trigger("gone", `DELETE ON ${table(name)}`, drop);
     }
-  for (const name of known) {
-    if (wanted.has(name)) continue;
-    for (const suffix of ["new", "changed", "gone"]) db.all(`DROP TRIGGER IF EXISTS "${name}:${suffix}"`);
-    db.all(`DROP TABLE "${name}"`);
-  }
 }
 
 const was = (field: string) => `json_extract(before,'$.${field}')`;
@@ -226,17 +226,17 @@ export const stagesOf = (field: string) => `SELECT at, before FROM journal WHERE
  */
 export function createCollections(db: Db, bp: Blueprint, names: { collection: string; field: string }[] = []) {
   createTables(db, bp);
-  const wanted = new Set<string>();
-  const known = new Map(db.all("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name LIKE 'i!_%' ESCAPE '!'").map((r) => [String(r.name), String(r.sql)]));
+  /** Every index there should be, under names SQLite tells apart. */
+  const wanted = new Map<string, { name: string; sql: string }>();
   const rollups = summaries(bp);
   const index = (name: string, target: string, columns: string) => {
-    wanted.add(name);
-    const sql = `CREATE INDEX "${name}" ON ${target}${columns && `(${columns})`}`;
-    if (known.get(name) === sql) return;
-    // An earlier version wrote it differently, or a field has a column now.
-    if (known.has(name)) db.all(`DROP INDEX "${name}"`);
-    db.all(sql);
-    known.set(name, sql);
+    const what = ` ON ${target}${columns && `(${columns})`}`;
+    let own = name;
+    for (let n = 2; wanted.has(own.toLowerCase()); n++) {
+      if (wanted.get(own.toLowerCase())!.sql.endsWith(`"${what}`)) return;
+      own = `${name}~${n}`;
+    }
+    wanted.set(own.toLowerCase(), { name: own, sql: `CREATE INDEX "${own}"${what}` });
   };
   for (const [name, collection] of Object.entries(bp.collections)) {
     const target = table(name);
@@ -268,12 +268,17 @@ export function createCollections(db: Db, bp: Blueprint, names: { collection: st
   for (const { closed } of Object.values(bp.collections).flatMap((c) => c.noOverlap ?? []))
     if (closed) index(`i_${closed.in}__until_${closed.to ?? closed.from}`, table(closed.in), closedUntil(bp, closed));
   for (const { from, via, columns } of rollups) {
-    const names = columns.map((c) => c.replace(/.*(?:\$\.|"f:)(\w+).*/, "$1"));
+    const names = columns.map((c) => c.replace(/.*(?:\$\.|"f:)([\w~]+).*/, "$1"));
     index(`i_${from}__${via}_for_${names.join("_")}`, table(from), [column(bp, from, "", via), "deleted_at", ...columns].join(","));
   }
   // Few records ever change their name, so this stays small, and it holds nothing the journal does not.
   for (const { collection, field } of names) index(`i_journal__was_${collection}.${field}`, `journal(${was(field)}) WHERE ${renamed(collection, field)}`, "");
-  for (const name of known.keys()) if (!wanted.has(name)) db.all(`DROP INDEX "${name}"`);
+  // One that reads otherwise is from an earlier version, or a field has a column now.
+  const right = new Set<string>();
+  for (const { name, sql } of db.all("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name LIKE 'i!_%' ESCAPE '!'"))
+    if (wanted.get(String(name).toLowerCase())?.sql === sql) right.add(String(name));
+    else db.all(`DROP INDEX "${name}"`);
+  for (const { name, sql } of wanted.values()) if (!right.has(name)) db.all(sql);
   createValues(db, bp);
   createTotals(db, bp);
   prepareSearch(db, bp);

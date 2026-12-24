@@ -1,4 +1,4 @@
-import { column, compile, condition, type Kept, keptOf, partsIn, partsOf, scope, type Scope, table, totalsOf } from "./expr.ts";
+import { column, compile, condition, dbName, type Kept, keptOf, partsIn, partsOf, scope, type Scope, table, totalsOf } from "./expr.ts";
 import { type Db, Literals } from "./sql.ts";
 import type { Blueprint } from "./types.ts";
 
@@ -7,7 +7,6 @@ import type { Blueprint } from "./types.ts";
  * They stand in a table beside the collection, one row for each record that something was ever counted for. Triggers keep them right whatever writes:
  * what a record gave before is taken away, what it gives now is added. For a record itself a total is no change, so nothing else notices.
  */
-const partsFor = ({ name, field }: Kept): string[] => (field.op === "sum" ? partsOf(name) : [`"${name}"`]);
 const adds = ({ field }: Kept) => field.op === "sum" || field.op === "count";
 
 /** A record a total counts, as an expression sees it: the row, where its own totals are, and what the statement reads it from. */
@@ -16,6 +15,7 @@ interface Side { alias: string; totals?: Scope["totals"]; from?: string }
 /** Everything as it should be: the tables, those that others are made of first, and the triggers. */
 function wanted(bp: Blueprint) {
   const kept = [...keptOf(bp).values()];
+  const partsFor = ({ collection, name, field }: Kept): string[] => (field.op === "sum" ? partsOf(dbName(bp, collection, name)) : [`"${dbName(bp, collection, name)}"`]);
   const about = (collection: string, { alias, totals }: Side): Scope =>
     scope({ blueprint: bp, params: new Literals(), now: new Date(0), row: { collection, alias }, ...(totals ? { totals } : {}) });
 
@@ -76,7 +76,7 @@ function wanted(bp: Blueprint) {
   }
   for (const totals of groups.values()) {
     const { collection, field: { from, via } } = totals[0]!;
-    const name = `k:${from}.${via}>${collection}`;
+    const name = `k:${from}.${dbName(bp, from, via)}>${collection}`;
     const at = tables.get(collection)!;
     const trigger = (suffix: string, on: string, was: Side | null, is: Side | null, some = totals) =>
       triggers.set(`${name}:${suffix}`, { target: collection, sql: `CREATE TRIGGER "${name}:${suffix}" AFTER ${on} BEGIN ${turn(some, was, is).join("; ")}; END` });

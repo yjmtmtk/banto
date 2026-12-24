@@ -274,3 +274,42 @@ test("the page of what belongs to one record, or is in one state, comes without 
       }
   }
 });
+
+test("the end of a change asks the same number of questions for many records as for a few, and the refusal is about the first", () => {
+  const db = openDb(":memory:");
+  let asked: string[] = [];
+  const made = new Workspace({ all: (sql, ...p) => (asked.push(sql), db.all(sql, ...p)), tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
+  made.people.open();
+  const run = (op: string, input: Data) => ((asked = []), call(made, owner, op, input) as any);
+  run("apply", { blueprint: { name: "x", collections: {
+    parts: { fields: { code: { type: "text", unique: true }, group: { type: "text" }, open: { type: "boolean" }, left: { type: "rollup", from: "moves", via: "part", op: "sum", field: "qty" } }, unique: [{ fields: ["group"], where: "open" }], rules: [{ check: "left >= 0", message: "not enough" }] },
+    moves: { fields: { part: { type: "ref", to: "parts" }, qty: { type: "number" } }, rules: [{ check: "qty != 0", message: "zero" }] },
+  } } });
+  const parts: string[] = run("create", { collection: "parts", records: Array.from({ length: 400 }, (_, i) => ({ code: `c${i}` })) }).ids;
+  const reads = (count: number) => {
+    const { ids } = run("create", { collection: "moves", records: parts.slice(0, count).map((part) => ({ part, qty: 1 })) });
+    // Each record is written by itself, and what it refers to is looked up when it is.
+    const made = asked.filter((sql) => /^\s*SELECT/.test(sql) && !/^SELECT 1 FROM "c_\w+" WHERE id = \?/.test(sql)).length;
+    run("delete", { collection: "moves", ids });
+    return [made, asked.filter((sql) => /^\s*SELECT/.test(sql) && !/WHERE id = \?/.test(sql)).length];
+  };
+  const [few, many] = [reads(10), reads(400)];
+  assert.deepEqual(many, few);
+  const refused = (op: string, input: Data) => {
+    try {
+      run(op, input);
+    } catch (e: any) {
+      return e.message;
+    }
+    return null;
+  };
+  const moves = (...some: [number, number][]) => refused("create", { collection: "moves", records: some.map(([i, qty]) => ({ part: parts[i], qty })) });
+  assert.deepEqual([moves([0, 1], [1, -1], [2, 0]), moves([0, 1], [2, 0], [1, -1])], ["not enough", "zero"]);
+  const set = (...some: [number, Data][]) => refused("update", { collection: "parts", records: some.map(([i, data]) => ({ id: parts[i], data })) });
+  assert.match(set([1, { group: "a", open: true }], [2, { group: "b", open: true }], [3, { code: "c9" }], [4, { group: "b", open: true }]), /group/);
+  assert.match(set([1, { group: "a", open: true }], [3, { code: "c9" }], [4, { group: "a" }]), /code/);
+  assert.equal(set([1, { group: "a", open: true }], [2, { group: "a" }], [3, { code: "c4" }], [4, { code: "c3" }], [5, { code: "" }], [6, { code: "" }]), null);
+  run("create", { collection: "moves", data: { part: parts[7], qty: 1 } });
+  assert.match(refused("delete", { collection: "parts", ids: parts.slice(5, 9) }), /1 in moves refer to it/);
+  assert.equal(refused("delete", { collection: "parts", ids: [parts[5], parts[6], parts[8]] }), null);
+});

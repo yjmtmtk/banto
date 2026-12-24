@@ -1,4 +1,4 @@
-import { columnsOf, inData, SYSTEM_COLUMNS, table } from "./expr.ts";
+import { columnsOf, dbName, inData, SYSTEM_COLUMNS, table } from "./expr.ts";
 import type { Db } from "./sql.ts";
 import type { Blueprint } from "./types.ts";
 
@@ -8,7 +8,8 @@ import type { Blueprint } from "./types.ts";
  * them from data itself. They cannot differ from it, nothing has to move with them, and an earlier version writes them without knowing.
  */
 const OWN = "id TEXT PRIMARY KEY, version INTEGER NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, deleted_at TEXT";
-const made = (field: string, how: "STORED" | "VIRTUAL") => `"f:${field}" AS (${inData("", field)}) ${how}`;
+/** Each column with how SQLite makes it, without whether it is stored. */
+const made = (bp: Blueprint, collection: string, field: string) => `"f:${dbName(bp, collection, field)}" AS (${inData("", field)})`;
 
 /** What a Durable Object takes in one table, columns of fields that are gone included. */
 const COLUMNS_MAX = 100;
@@ -23,20 +24,21 @@ export function createTables(db: Db, bp: Blueprint) {
   let triggers: string[] | null = null;
   for (const collection of Object.keys(bp.collections)) {
     const name = table(collection);
-    const fields = columnsOf(bp, collection);
-    const create = (as: string) => db.all(`CREATE TABLE ${as} (${[OWN, ...[...fields].map((f) => made(f, "STORED")), "data TEXT NOT NULL"].join(", ")})`);
+    const fields = [...columnsOf(bp, collection)].map((field) => made(bp, collection, field));
+    const create = (as: string) => db.all(`CREATE TABLE ${as} (${[OWN, ...fields.map((f) => `${f} STORED`), "data TEXT NOT NULL"].join(", ")})`);
     const sql = there.get(name.slice(1, -1));
     if (sql === undefined) {
       create(name);
       continue;
     }
-    const has = new Map([...sql.matchAll(/"f:(\w+)" AS /g)].map(([, field]) => [field!.toLowerCase(), field!]));
-    const missing = [...fields].filter((f) => has.get(f.toLowerCase()) !== f);
+    const called = (column: string) => column.split(" ")[0]!.toLowerCase();
+    const has = new Map([...sql.matchAll(/"f:[\w~]+" AS \(json_extract\([^)]*\)\)/g)].map(([column]) => [called(column), column]));
+    const missing = fields.filter((f) => has.get(called(f)) !== f);
     if (!missing.length) continue;
-    const clash = missing.some((f) => has.has(f.toLowerCase())) || SYSTEM_COLUMNS.length + has.size + missing.length > COLUMNS_MAX;
+    const clash = missing.some((f) => has.has(called(f))) || SYSTEM_COLUMNS.length + has.size + missing.length > COLUMNS_MAX;
     const most = has.size ? AGAIN_MAX : FIRST_MAX;
     if (!clash && db.all(`SELECT 1 FROM ${name} LIMIT 1 OFFSET ${most}`).length) {
-      for (const field of missing) db.all(`ALTER TABLE ${name} ADD COLUMN ${made(field, "VIRTUAL")}`);
+      for (const field of missing) db.all(`ALTER TABLE ${name} ADD COLUMN ${field} VIRTUAL`);
       continue;
     }
     if (!triggers) {

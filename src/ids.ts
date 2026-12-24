@@ -3,7 +3,14 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 
 const written = (n: bigint, length: number) => Array.from({ length }, (_, i) => ALPHABET[Number((n >> BigInt(5 * (length - 1 - i))) & 31n)]).join("");
-const random = (bits: number) => BigInt(`0x${randomBytes(8).toString("hex")}`) >> BigInt(64 - bits);
+/** Asked for one by one, random numbers would take longer than writing the record they are for. None is used twice. */
+let pool = Buffer.alloc(0);
+const random = (bits: number) => {
+  if (!pool.length) pool = randomBytes(1024);
+  const taken = pool.readBigUInt64BE();
+  pool = pool.subarray(8);
+  return taken >> BigInt(64 - bits);
+};
 let last = { now: 0, rest: 0n };
 
 /**
