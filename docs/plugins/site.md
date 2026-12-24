@@ -28,7 +28,7 @@ Written in `plugins.site.pages` of the blueprint.
 - **Only what the `public` role can read is shown.** If a page uses anything else, `plan` and `apply` say so in `notes`.
 - `*` is the frame around every page. `{content}` is where the page goes, and `<style>` belongs here. Without a frame or styles you get a plain default look.
 - `<html lang="…">` in the frame sets the language of dates and messages, and the region the form of dates: `en` gives Jan 12, `en-GB` 12 Jan. Without it, pages with Japanese kana count as Japanese and the rest as English.
-- `/news/{id}` with `of` is the page of one record. Another field works too, such as `{slug}` (make it `unique`). When a record gets another `slug`, its earlier addresses lead to the new one by themselves (301), changes from before this page existed included. A record that has the old value now goes first. Works for `text` fields.
+- `/news/{id}` with `of` is the page of one record. Another field works too, such as `{slug}` (make it `unique`). When a record gets another `slug`, its earlier addresses lead to the new one by themselves (301), changes from before this page existed included. What it was called while visitors could not see it leads nowhere. A record that has the old value now goes first. Works for `text` fields.
 - A list is `data-banto="collection"` with a `<template>` directly inside. Narrow it with `data-where` `data-sort` `data-limit`. On the page of one record, a condition can use its values, like `data-where="session == {id}"`. `data-id="?id"` is the record in `?id=` of the URL.
 - **More of a long list**: `<a data-more>More</a>` inside the list, beside its `<template>`. In a table or a `<ul>`, put it in its own `<tr><td>` or `<li>`. It shows only while more follows, always after the records, and each press adds `data-limit` more. Not for lists inside lists.
 - `{field}` goes in as text. `|date` `|day` (the day and month) `|datetime` `|time` `|number` `|file` (URL of the file) `|excerpt` (the first 120 characters) `|label` (what people call an option, from `labels` of a `select`) change its form. One step along a reference works, like `{session.title}`. Along several, as in `{makers.name}`, it gives them all with commas between. Markdown goes in with `data-html="field"`. `data-if="field"` removes the element when it is empty, `data-if="!field"` when it is not.
@@ -43,7 +43,7 @@ Written in `plugins.site.pages` of the blueprint.
 
 ## On a site you already have
 
-Any HTML, anywhere, can load `banto.js` and use the same lists and forms. `"plugins": { "site": {} }` is enough. Here the browser draws them. What `{session.title}` or `{item.name}` reads along a reference has to be named: `data-expand="session,tags"`.
+Any HTML, anywhere, can load `banto.js` and use the same lists and forms. `"plugins": { "site": {} }` is enough. Here the browser draws them. What `{session.title}` or `{item.name}` reads along a reference has to be named: `data-expand="session,tags"`. A list inside a list asks the workspace once more for each record around it, so keep the outer one short, or use `/draw`.
 
 ```html
 <ul data-banto="news" data-limit="5">

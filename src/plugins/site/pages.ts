@@ -41,9 +41,11 @@ function quietly<T>(fn: () => T, otherwise: T): T {
   }
 }
 
+/** path is as it stands in the address, since a value in it may hold a slash of its own. */
 function match(pages: Record<string, Page>, path: string): { route: string; page: Page; param?: { field: string; value: string } } | null {
-  if (path !== "/404" && Object.hasOwn(pages, path)) return path === "*" ? null : { route: path, page: pages[path]! };
-  const parts = path.split("/");
+  const parts = path.split("/").map(decodeURIComponent);
+  const whole = parts.join("/");
+  if (whole !== "/404" && Object.hasOwn(pages, whole)) return { route: whole, page: pages[whole]! };
   for (const [route, page] of Object.entries(pages)) {
     if (!page.of) continue;
     const want = route.split("/");
@@ -93,9 +95,9 @@ function answer(workspace: Host<Site>, request: Request, url: URL): Response | n
   if (url.pathname === "/banto.js")
     return new Response(EMBED, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } });
   if (!Object.keys(pages).length) return null;
-  let path: string;
+  const path = url.pathname;
   try {
-    path = decodeURIComponent(url.pathname);
+    decodeURIComponent(path);
   } catch {
     return null;
   }
@@ -106,7 +108,7 @@ function answer(workspace: Host<Site>, request: Request, url: URL): Response | n
 
   const found = match(pages, path);
   if (!found && path.length > 1 && path.endsWith("/") && match(pages, path.replace(/\/+$/, "")))
-    return elsewhere(encodeURI(path.replace(/\/+$/, "").replace(/^\/+/, "/")), url);
+    return elsewhere(path.replace(/\/+$/, "").replace(/^\/+/, "/"), url);
   if (found?.page.feed) return send(feed(workspace, found.page, url.origin, found.route, zone), "application/rss+xml", request);
 
   const about = found?.param

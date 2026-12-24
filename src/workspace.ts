@@ -47,7 +47,7 @@ import { type Blobs, type Content, OWN } from "./store.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
-import { COPIES, createCollections, createSystem, formerly, SYSTEM_TABLES } from "./schema.ts";
+import { COPIES, createCollections, createSystem, formerly, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { DAY, lengthOf, openHours, timeOf } from "./spans.ts";
 import { nextRun, noticed, passed } from "./schedule.ts";
@@ -896,15 +896,23 @@ export class Workspace {
     return active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.names?.(config, bp) ?? []);
   }
 
-  /** The record that had this value here before, if this reader may see it and it has another one now. */
+  /** The record that had this value here before, if this reader may see it now, could see it then, and it has another one now. */
   former(actor: Actor, collection: string, field: string, value: string): string | null {
     if (!this.names().some((n) => n.collection === collection && n.field === field) || !this.grant(actor, collection, "read") || !this.readable(actor, collection).has(field)) return null;
     const ids = new Set(this.db.all(formerly(collection, field), value).map((r) => String(r.record)));
     for (const id of ids) {
       const now = this.visible(actor, collection, id, { only: [field] })?.[field];
-      if (typeof now === "string" && now && now !== value) return id;
+      if (typeof now === "string" && now && now !== value && this.wasSeen(actor, collection, id, field, value)) return id;
     }
     return null;
+  }
+
+  /** Whether this reader could see the record while it had this value. What a draft was called stays among those who wrote it. */
+  private wasSeen(actor: Actor, collection: string, id: string, field: string, value: string): boolean {
+    const { where } = this.grant(actor, collection, "read")!;
+    // Each state it was in ended with an entry. Whatever was going to show by itself, at a time set before, had shown by then.
+    return !where || this.db.all(stagesOf(field), collection, id, value).some(({ at, before }) =>
+      this.holds(where, this.over(collection, new Date(String(at)), { actor: actorVar(actor) }), { collection, id, was: JSON.parse(String(before)) }));
   }
 
   /** Grows with every change. */

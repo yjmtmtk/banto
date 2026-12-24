@@ -384,6 +384,18 @@ test("an earlier address leads to the record as it is now, and only to what visi
   set(3, { slug: "secret", open: false });
   assert.equal(await to("/p/s3"), "404");
   assert.equal((await draw(t, "", "/posts/slug/s3")).headers.get("Banto-Moved"), null);
+  // What it was called as a draft does not come out later, but what it was called in public still counts when it was renamed as a draft.
+  const draft = t.do(owner, "create", { collection: "posts", data: { no: 7, slug: "working-title", open: false } }).record.id;
+  for (const data of [{ slug: "public" }, { open: true }, { open: false }, { slug: "final" }, { open: true }]) t.do(owner, "update", { collection: "posts", id: draft, data });
+  assert.equal(await to("/p/working-title"), "404");
+  assert.equal(await to("/p/public"), "301 /p/final");
+  // A slash in a value belongs to the value.
+  t.do(owner, "update", { collection: "posts", id: draft, data: { slug: "a/b" } });
+  assert.match((await visit(t, "/p/a%2Fb")).text, /<b>7<\/b>/);
+  assert.equal(await to("/p/final"), "301 /p/a%2Fb");
+  assert.equal(await to("/p/a%2Fb/"), "301 /p/a%2Fb");
+  assert.equal(await to("/p/a/b"), "404");
+  assert.match((await visit(t, "/sitemap.xml")).text, /\/p\/a%2Fb</);
   set(4, { slug: "gone" });
   t.do(owner, "delete", { collection: "posts", id: id(4) });
   assert.equal(await to("/p/s4"), "404");

@@ -48,6 +48,9 @@
     const v = show(at(c.record, path), style, c.labels[within(path, c.each)], c.zone);
     return encode && style !== "file" ? encodeURIComponent(v) : v;
   });
+  // Values go into a condition as text or numbers, whatever is in them.
+  const literal = (v) => typeof v === "number" || typeof v === "boolean" ? String(v) : v === null || v === undefined ? "null" : `'${String(v).replace(/[\\']/g, "\\$&")}'`;
+  const ask = (text, c) => text.replace(/(['"]?)\{([A-Za-z]\w*(?:\.\w+)*)(?:\|\w+)?\}\1/g, (_, q, path) => literal(at(c.record, path)));
   // c is what the marks inside stand for: the record, which fields are HTML, the words of options, and what {item} is one of.
   function draw(parent, c) {
     for (const n of [...parent.childNodes]) {
@@ -72,6 +75,7 @@
     }
     for (const a of [...n.attributes]) {
       if (!a.value.includes("{") || /^(on|srcdoc$)/i.test(a.name)) continue;
+      if (/^data-where$/i.test(a.name)) { a.value = ask(a.value, c); continue; }
       const link = /^(href|src|action|srcset|formaction|poster)$/i.test(a.name);
       // A link that is only a value, like {url}, is used as it is, but only http(s) and relative addresses.
       const whole = link && /^\{[^{}]+\}$/.test(a.value);
@@ -128,7 +132,9 @@
         for (const record of records) {
           const node = template.content.cloneNode(true);
           draw(node, { record, safe, labels, zone });
+          const nodes = [...node.childNodes];
           el.append(node);
+          nodes.forEach(start);
         }
         if (last && next) {
           link.setAttribute("href", "#");
@@ -161,6 +167,7 @@
       if (!there || mark(there) < 0) throw new Error();
       const nodes = [...there.childNodes].slice(mark(there) + 1);
       part(el, link).replaceWith(...nodes);
+      nodes.forEach(start);
       el.dispatchEvent(new CustomEvent("banto:more", { bubbles: true }));
     } catch {
       location.href = link.href;
@@ -218,10 +225,14 @@
     });
   }
 
-  const run = () => {
-    document.querySelectorAll("[data-banto]").forEach(list);
-    document.querySelectorAll("form[data-banto-run], form[data-banto-create]").forEach(form);
-  };
+  // Lists and forms begin to work here, those of the page and those that come in with a record. What stands in a <template> waits for its record.
+  function start(node) {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (node.matches("form[data-banto-run], form[data-banto-create]")) form(node);
+    [...node.children].forEach(start);
+    if (node.matches("[data-banto]:not(form)")) list(node);
+  }
+  const run = () => start(document.documentElement);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run);
   else run();
 })();

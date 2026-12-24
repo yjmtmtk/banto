@@ -50,7 +50,7 @@ export interface Host<C = Data> {
   blueprint: Blueprint;
   /** Calls a standard operation as a visitor without a key. Only what the public role allows. */
   visit(op: string, input: Data): Data;
-  /** The id of the record that had this value in this field before, if visitors may read it. Only for the fields that `names` lists. */
+  /** The id of the record that had this value in this field before, if visitors may read it and could then. Only for the fields that `names` lists. */
   former(collection: string, field: string, value: string): string | null;
 }
 

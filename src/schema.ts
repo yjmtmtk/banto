@@ -211,6 +211,8 @@ const was = (field: string) => `json_extract(before,'$.${field}')`;
 const renamed = (collection: string, field: string) => `collection = '${collection}' AND ${was(field)} IS NOT json_extract(after,'$.${field}')`;
 /** Which records had a value before, the last one first. */
 export const formerly = (collection: string, field: string) => `SELECT record FROM journal WHERE ${renamed(collection, field)} AND ${was(field)} = ? ORDER BY seq DESC LIMIT 20`;
+/** What a record was like while it had a value, the last state first. */
+export const stagesOf = (field: string) => `SELECT at, before FROM journal WHERE collection = ? AND record = ? AND ${was(field)} = ? ORDER BY seq DESC LIMIT 50`;
 
 /**
  * Makes a table for each collection, and indexes for references, unique fields and sorting.
