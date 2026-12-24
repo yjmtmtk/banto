@@ -72,6 +72,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   s.do(owner, "create", { collection: "bookings", records: Array.from({ length: 300 }, (_, i) => ({ session: sessions[i % 60], name: `客${i}`, seats: 1 })) });
   const id = s.do(owner, "find", { collection: "bookings", limit: 1 }).records[0].id;
   const visitor: Actor = { id: "public", name: "", role: "public", kind: "public" };
+  const clerk: Actor = { id: "clerk", name: "", role: "staff", kind: "person" };
   const ai = { ...banto, connection: "k", work: "k" };
   s.do(owner, "apply", { patch: { actions: { ring: { on: "sessions", steps: [{ tell: "owner", title: "=target.title", once: "=target.id", list: { from: "bookings", where: "session == target.id", line: "=name" } }] } } } });
   s.do(ai, "describe");
@@ -91,6 +92,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["undo", 15, () => s.do(ai, "undo", { change: tx })],
     ["changes", 8, () => s.do(ai, "changes")],
     ["journal", 6, () => s.do(ai, "changes", { state: "done" })],
+    ["one's own part of the journal", 8, () => s.do(clerk, "changes", { state: "done" })],
     ["journal of a collection", 6, () => s.do(ai, "changes", { state: "done", collection: "sessions" })],
     ["journal of a record", 6, () => s.do(ai, "changes", { state: "done", collection: "bookings", id })],
     ["history", 4, () => s.do(ai, "history", { collection: "bookings", id })],
@@ -313,4 +315,22 @@ test("the end of a change asks the same number of questions for many records as 
   run("create", { collection: "moves", data: { part: parts[7], qty: 1 } });
   assert.match(refused("delete", { collection: "parts", ids: parts.slice(5, 9) }), /1 in moves refer to it/);
   assert.equal(refused("delete", { collection: "parts", ids: [parts[5], parts[6], parts[8]] }), null);
+});
+
+test("the rows of one change are found by it alone, however large the collection is", () => {
+  const db = openDb(":memory:");
+  const asked: string[] = [];
+  const all: typeof db.all = (sql, ...params) => {
+    if (/journal/.test(sql) && /^\s*(SELECT|WITH)/.test(sql)) asked.push(...db.all(`EXPLAIN QUERY PLAN ${sql}`, ...params).map((r) => String(r.detail)));
+    return db.all(sql, ...params);
+  };
+  const made = new Workspace({ all, tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
+  made.people.open();
+  call(made, owner, "apply", { blueprint: { name: "x", collections: { items: { fields: { title: { type: "text" } } } } } });
+  call(made, owner, "create", { collection: "items", data: { title: "a" } });
+  asked.length = 0;
+  for (const more of [{}, { collection: "items" }, { by: "owner" }, { collection: "items", by: "owner" }]) call(made, owner, "changes", { state: "done", ...more });
+  const inside = asked.filter((d) => /^(SEARCH|SCAN) [lsnm]\b/.test(d));
+  assert.ok(inside.length > 8, asked.join("\n"));
+  for (const d of inside) assert.match(d, /journal_tx/);
 });

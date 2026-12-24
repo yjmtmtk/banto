@@ -118,6 +118,7 @@ test("made-up lives of changes: done once, never without the yes they need, and 
       }
       if (what === "look" || what === "decline" || what === "withdraw" || what.startsWith("prepare") || !answer) if (what !== "time") assert.deepEqual(real.map((r) => r.tx), [], `${about}: something was written`);
       if (what === "approve" && answer) assert.ok(["done", "planned"].includes(String(answer.state)), about);
+      if (what === "time") assert.equal(s.db.all("SELECT 1 FROM changes WHERE state = 'waiting' AND due <= ?", s.clock.now.toISOString()).length, 0, `${about}: it still asks about a time that has passed`);
       // Every state is one of ours, and what is over is not open.
       for (const c of s.db.all("SELECT state, finished_at, round, asker FROM changes"))
         assert.equal((c.round === 0 || c.asker !== null) && (STATES as readonly string[]).includes(String(c.state)) && (c.finished_at === null) === ["prepared", "waiting", "planned", "running"].includes(String(c.state)), true, about);
@@ -147,4 +148,51 @@ test("a page that was opened before the question changed answers nothing", () =>
   const back = s.do(owner, "undo", { change });
   assert.equal(s.do(owner, "changes", { change }).undoneBy, back.change);
   assert.deepEqual([s.do(ann, "changes", { change: back.preparedAgain }).state, s.do(ann, "changes", { change: back.preparedAgain }).steps.length], ["prepared", 2]);
+});
+
+test("a question about a time ends when that time comes, and a name asks and unplans nothing", () => {
+  const s = open(blueprint);
+  const [ann, hal] = [s.member("ann", "staff"), s.member("hal", "head")];
+  inUse(s.workspace);
+  const a = s.do(owner, "create", { collection: "items", data: { name: "a" } }).record.id;
+  const at = () => new Date(s.clock.now.getTime() + 3_600_000).toISOString();
+  const { change, steps } = s.do(ann, "prepare", { steps: [{ op: "move", id: a, by: 50 }] });
+  assert.deepEqual([steps[0].op, steps[0].id, steps[0].input], ["move", a, { by: 50 }]);
+  s.do(ann, "release", { change, at: at() });
+  assert.equal(s.do(ann, "prepare", { change, name: "late" }).state, "waiting");
+  assert.deepEqual(s.do(ann, "changes").changes[0].steps[0], { n: 1, op: "move", id: a, input: { by: 50 } });
+  // Whoever comes a moment too late, before anything looked at the clock, hears why.
+  s.advance(3_600_001);
+  refuses("conflict", () => s.do(hal, "decide", { change, approve: true }), /has passed/);
+  s.do(ann, "release", { change, at: at() });
+  s.advance(3_600_001);
+  s.workspace.tick();
+  const now = s.do(ann, "changes", { change });
+  assert.deepEqual([now.state, now.last, now.name], ["prepared", "failed", "late"]);
+  assert.match(now.failed, /Nobody approved it before/);
+  assert.equal((s.workspace.requests.slip(change, hal) as Data).state, "failed");
+  assert.match(s.do(ann, "catch_up").notes[0].text, /late.*can be released now/);
+  assert.equal(s.workspace.nextWake(), null);
+  // Planned, it stays planned under another name.
+  s.do(owner, "release", { change, at: at() });
+  assert.equal(s.do(owner, "prepare", { change, name: "later" }).state, "planned");
+});
+
+test("everybody finds what they did, and nothing of what others did", () => {
+  const s = open(blueprint);
+  const [ann, bob, hal] = [s.member("ann", "staff"), s.member("bob", "staff"), s.member("hal", "head")];
+  inUse(s.workspace);
+  const a = s.do(owner, "create", { collection: "items", data: { name: "a" } }).record.id;
+  const own = s.do(ann, "update", { collection: "items", id: a, data: { note: "x" } }).change;
+  const other = s.do(bob, "update", { collection: "items", id: a, data: { note: "y" } }).change;
+  assert.deepEqual(s.do(ann, "changes").changes.map((c: Data) => c.change), [own]);
+  assert.deepEqual([s.do(ann, "changes", { change: own }).state, s.do(ann, "changes", { by: "ann" }).changes.length, s.do(ann, "changes", { by: "bob" }).changes.length], ["done", 1, 0]);
+  refuses("not_found", () => s.do(ann, "changes", { change: other }));
+  // Whoever decides goes on seeing what was decided.
+  const asked = s.do(ann, "move", { id: a, by: 50 }).change;
+  s.do(hal, "decide", { change: asked, approve: true });
+  assert.deepEqual([ann, hal, bob].map((who) => s.do(who, "changes", { state: "done" }).changes.some((c: Data) => c.change === asked)), [true, true, false]);
+  // What came to nothing is not something others use.
+  const idle = s.do(ann, "update", { collection: "items", id: a, data: { note: "y" } }).change;
+  if (idle) refuses("refused", () => s.do(owner, "undo", { change: idle }), /wrote nothing|as it was/);
 });

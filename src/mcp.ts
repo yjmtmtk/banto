@@ -85,11 +85,12 @@ async function settled(workspace: Workspace, person: Actor, state: ReturnType<ty
 }
 
 /** How a question to the person ended, in the shape the operation itself would have answered. */
-function outcome({ change, state, last = state, result, note, message }: Data, how = "The person approved it."): Data {
+function outcome({ change, state, last = state, result, note, message, decidedBy, failed }: Data, how = "The person approved it."): Data {
   const nothing = (text: string) => ({ change, state: last, message: `${text} Nothing changed.`, ...(note ? { note } : {}) });
   if (last === "waiting") return { change, state, message: "Nothing has changed yet. The person has not answered. Show them url to decide." };
   if (last === "declined") return nothing("The person declined.");
   if (last === "withdrawn" || last === "prepared") return nothing("The request was taken back.");
+  if (last === "failed" && failed && !decidedBy) return nothing(`${failed}.`);
   if (last === "failed") return { ...nothing("The person approved it, but it could not run."), ...(result as Data | undefined) };
   return { change, state, ...(result as Data | undefined), confirmed: how, ...(message ? { message } : {}) };
 }

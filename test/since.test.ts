@@ -149,7 +149,7 @@ test("whoever is refused hears what stands in the way, by whom and in which chan
   const refused = refuses("conflict", () => go("undo", { change: twice.change }), /1 of 3 records have changed since/);
   assert.match(refused.hint!, /the other 2/);
   const { at, ...way } = (refused.details as any).inTheWay[0].fields.qty;
-  assert.deepEqual(way, { was: 2, now: 7, by: "cleo", tx: later.change });
+  assert.deepEqual(way, { was: 2, now: 7, by: "cleo", change: later.change });
   assert.ok(at);
   assert.deepEqual([(refused.details as any).records, (refused.details as any).free], [1, 2]);
   const tried = go("undo", { change: twice.change, leaveChanged: true, preview: true });

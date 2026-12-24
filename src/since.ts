@@ -40,6 +40,7 @@ export interface Witness {
   readonly db: Db;
   readonly blueprint: Blueprint;
   runsWorkspace(actor: Actor): boolean;
+  mayUndo(actor: Actor): boolean;
   readable(actor: Actor, collection: string): Set<string>;
   glimpse(actor: Actor, changes: Data[], brief?: boolean): (Glimpse | null)[];
   undoneBy(tx: string): string | null;
@@ -71,7 +72,7 @@ export class Since {
   twice(tx: Tx, said: string | null): Data {
     const from = new Date(tx.now.getTime() - TWICE_MS).toISOString();
     const last = said && this.home.db.all(LATELY_SAID, said, tx.actor.id, from).find((r) => !this.home.undoneBy(String(r.tx)));
-    return last ? { alike: { change: last.tx, at: last.at }, aboutAlike: "You sent exactly this a moment ago too, and both are saved. If one was a mistake, take it back." } : {};
+    return last ? { alike: { change: last.tx, at: last.at }, aboutAlike: `You sent exactly this a moment ago too, and both are saved. If one was a mistake, ${this.home.mayUndo(tx.actor) ? "take it back with undo" : "tell whoever may undo"}.` } : {};
   }
 
   /** The fields someone may read, or null for those who read all. */
@@ -122,6 +123,6 @@ export class Since {
   }
 }
 
-const who = (r: SqlRow | undefined): Data => (r ? { by: r.actor, ...(r.via ? { via: r.via } : {}), at: r.at, tx: r.tx } : {});
+const who = (r: SqlRow | undefined): Data => (r ? { by: r.actor, ...(r.via ? { via: r.via } : {}), at: r.at, change: r.tx } : {});
 /** A long text would fill the context of an AI that only wants to know that it changed. */
 export const short = (v: unknown) => (typeof v === "string" && v.length > 100 ? `${v.slice(0, 100)}… (${v.length} characters)` : (v ?? null));

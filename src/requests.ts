@@ -325,6 +325,7 @@ export class Requests {
       return { change: c.id, state: "declined" };
     }
     try {
+      if (c.due && c.due <= answer.decidedAt) failTo("tooLate", "conflict", `The time it was meant for has passed (${c.due})`);
       return this.home.bearing((again) => this.home.db.tx(() => {
         const as = c.asker!.kind === "system" ? SYSTEM_ACTOR : this.home.asNow(c.asker!) ?? fail("refused", "The one who asked is no longer a member of this workspace");
         const tx: Tx = again({ ...this.home.begin(as, opOf(c), c.reason, actor.id), proof });

@@ -198,12 +198,12 @@ export class Changes {
   imported(since: string, limit: number): Change[] {
     return this.rows("kind = 'import' AND finished_at > ? AND state = 'done' ORDER BY finished_at DESC LIMIT ?", since, limit);
   }
-  /** The first whose time has come. */
+  /** The first whose time has come, also one that still waits for a yes to it. */
   due(kind: Change["kind"], at: string): Change | null {
-    return this.rows("due <= ? AND state IN ('planned', 'running') AND kind = ? ORDER BY due, n LIMIT 1", at, kind)[0] ?? null;
+    return this.rows("due <= ? AND state IN ('planned', 'waiting', 'running') AND kind = ? ORDER BY due, n LIMIT 1", at, kind)[0] ?? null;
   }
   nextDue(): string | null {
-    return (this.db.all("SELECT min(due) at FROM changes WHERE due IS NOT NULL AND state IN ('planned', 'running')")[0]?.at as string | null) ?? null;
+    return (this.db.all("SELECT min(due) at FROM changes WHERE due IS NOT NULL AND state IN ('planned', 'waiting', 'running')")[0]?.at as string | null) ?? null;
   }
 
   add(change: Parameters<typeof addChange>[1]) {

@@ -287,6 +287,7 @@ export class Workspace {
     approves: (...given) => on.requests.approves(...given),
     lastBy: (...given) => on.past.lastBy(...given),
     undoneBy: (tx) => on.past.undoneBy(tx),
+    mayUndo: (actor) => on.past.mayUndo(actor),
     previewFor: (...given) => on.previewFor(...given),
     namesIn: (...given) => on.namesIn(...given),
     wordsFor: (...given) => on.wordsFor(...given),

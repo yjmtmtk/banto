@@ -163,7 +163,8 @@ test("a price list switches at midnight, with the approval given beforehand", as
   assert.ok(asked.change);
   const slip = s.workspace.requests.slip(asked.change, owner);
   assert.equal(slip.changes!.filter((c: Data) => c.collection === "prices").length, 2, "the person sees the prices");
-  assert.equal(s.workspace.nextWake(), null);
+  // The question ends when the time comes.
+  assert.equal(s.workspace.nextWake(), Date.parse("2027-03-31T15:00:00Z"));
   s.do(owner, "decide", { change: asked.change, approve: true });
   assert.equal(s.do(staff, "changes", { change: prepared }).releaseAt, "2027-03-31T15:00:00.000Z");
   assert.equal(s.workspace.nextWake(), Date.parse("2027-03-31T15:00:00Z"));

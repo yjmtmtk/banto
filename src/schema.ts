@@ -137,6 +137,7 @@ export function createSystem(db: Db) {
       "journal_undoes ON journal(undoes) WHERE undoes IS NOT NULL",
       "notices_tx ON notices(tx) WHERE title IS NOT NULL",
       "journal_collection ON journal(collection)",
+      "journal_actor ON journal(actor)",
       "files_due ON files(due_at) WHERE gone = 0 AND due_at IS NOT NULL",
       "files_gone ON files(id) WHERE gone = 1",
     ]) db.all(`CREATE INDEX IF NOT EXISTS ${index}`);

@@ -197,7 +197,7 @@ export const STANDARD: Op[] = [
     { collection, id: itsId, version, ids: { type: "array", items: { type: "string" }, description: "Ids of several records" } }, ["collection"],
     verb("delete"), (workspace, actor, input, options) => workspace.delete(actor, input, options), { args: ["collection", "id"] }),
 
-  op("changes", "See changes", "Returns what is open and what was done, newest first: who, what, when and why. state is prepared, waiting (for a person), planned (for a time), running (a long import), done, declined, withdrawn or failed. yourPersonCanDecide marks those the person you work for decides: give them the url. With change, returns one of them whole; with wait too, as soon as it no longer waits or runs. How much you see goes by your role.", "read", {
+  op("changes", "See changes", "Returns what is open and what was done, newest first: who, what, when and why. state is prepared, waiting (for a person), planned (for a time), running (a long import), done, declined, withdrawn or failed. yourPersonCanDecide marks those the person you work for decides: give them the url. With change, returns one of them whole; with wait too, as soon as it no longer waits or runs. How much you see goes by your role; what you did yourself you always find.", "read", {
     change: text("id of one change, from the answer that made it"), state: text("Only these. Left out, what is open and then what was done"), collection, id, by: text("id of the member"),
     before: number("next from the last answer"), limit: number("How many. 50 unless set", 1), wait: number(`With change: seconds to wait until it is decided and has run. ${WAIT_MAX} at most`),
   }, [], () => true, (workspace, actor, input) => workspace.listing.list(actor, input), { args: ["change"] }),
@@ -268,7 +268,7 @@ export const STANDARD: Op[] = [
     compare: flag("true shows a comparison of every change instead of the page"), days: number("How long the link works. 7 unless set, 30 at most", 1),
   }, [], writes, previewLink, { args: ["change"] }),
 
-  op("release", "Release a prepared change", "Does all its steps in one go, now or at a time. The usual rules, permissions and approvals apply. If someone changed the same field meanwhile, you get conflict. undo takes the release back, and the steps are prepared again.", "write", {
+  op("release", "Release a prepared change", "Does all its steps in one go, now or at a time. If the computer was off at that time, it happens at the next start. The usual rules, permissions and approvals apply, and a yes that comes after the time is too late. If someone changed the same field meanwhile, you get conflict. undo takes the release back, and the steps are prepared again.", "write", {
     change: text("id of the prepared change"), at: text("When, such as 2027-04-01T00:00. Left out, now"),
   }, ["change"], writes, (workspace, actor, input, options) => workspace.drafts.release(actor, input, options), { args: ["change"] }),
 

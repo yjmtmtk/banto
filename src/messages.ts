@@ -276,6 +276,7 @@ const en = {
   error_noAsk: "This request can’t be found.",
   error_decided: "This has already been decided.",
   error_askedAgain: "This changed since you opened it. Look at it again, then decide.",
+  error_tooLate: "This was meant for a time that has passed before it was approved. Nothing changed.",
   error_changed: "The data changed after this was asked, so the result would differ from what you approved. Nothing changed.",
   error_inUse: "This can’t be deleted, because other records still refer to it.",
   // What each kind of error means to a person, when nothing more was written for the case.
@@ -635,6 +636,7 @@ const ja: Messages = {
   error_noAsk: "この伺いは見つかりません。",
   error_decided: "この伺いは、もう決まっています。",
   error_askedAgain: "開いたあとに内容が変わりました。もう一度見て、決めてください。",
+  error_tooLate: "認める前に、予定の時刻が過ぎました。何も変えていません。",
   error_changed: "頼まれた後にデータが変わり、認めた内容と違う結果になります。何も変えていません。",
   error_inUse: "ほかの記録で使われているので、消せません。",
   code_invalid: "送られた内容のままでは受け付けられません。これを作った人に伝えてください。",

@@ -72,6 +72,11 @@ export interface Look {
   /** Shows what changes, field by field, instead of the pages of a plugin. */
   list: boolean;
 }
+/** A step in short: which record it is about, or what an action was given. */
+const brief = ({ op, id, input }: Step, i: number): Data => ({
+  n: i + 1, op: op.replace("run.", ""), ...(input.collection ? { collection: input.collection } : {}), ...(id ?? input.id ? { id: id ?? input.id } : {}), ...(op.startsWith("run.") && input.input ? { input: input.input } : {}),
+});
+
 /**
  * Changes put aside, to be looked at and released together, now or at a time: each keeps who prepared it and what was there then.
  * And links that show the workspace as it will be.
@@ -173,7 +178,7 @@ export class Drafts {
     const ended = state === "prepared" && c.error && !c.result ? { failed: c.error } : {};
     const about = { ...(c.name ? { name: c.name } : {}), ...(c.updatedAt === c.at ? {} : { updatedAt: c.updatedAt }), ...(c.due ? { releaseAt: c.due } : {}), ...ended };
     if (state === "done") return about;
-    if (!whole) return { ...about, steps: c.steps.map(({ op, id, input }, i) => ({ n: i + 1, op: op.replace("run.", ""), ...(input.collection ? { collection: input.collection } : {}), ...(id ?? input.id ? { id: id ?? input.id } : {}) })) };
+    if (!whole) return { ...about, steps: c.steps.map(brief) };
     const clashes: string[] = [];
     let problem: string | null;
     let asks: Need[] = [];
@@ -219,6 +224,12 @@ export class Drafts {
     if (!known && !steps.length) return fail("invalid", "Send steps, such as [{ \"op\": \"update\", \"collection\": \"…\", \"id\": \"…\", \"data\": {…} }]");
     if (name !== undefined && (!name.trim() || name.length > 80)) fail("invalid", "name needs 1 to 80 characters");
     for (const n of drop ?? []) if (!known || !Number.isInteger(n) || n < 1 || n > known.steps.length) fail("invalid", `There is no step ${n}`);
+    // What it is called changes nothing about what was asked or planned.
+    if (known && !steps.length && !drop?.length && name !== undefined)
+      return this.home.write(actor, "prepare", input, options, () => {
+        this.home.changes.note(known.id, { name: name.trim() });
+        return { change: known.id, state: known.state, name: name.trim(), steps: known.steps.map(brief) };
+      });
     let list = (known?.steps ?? []).filter((_, i) => !drop?.includes(i + 1));
     const fresh = new Map<Step, Set<string>>();
     /** What was read before it changed. */
@@ -291,8 +302,8 @@ export class Drafts {
       return {
         change: key, state: "prepared",
         steps: list.map((c, i) => {
-          const record = c.id ?? c.input.id;
-          return { n: i + 1, op: c.op.replace("run.", ""), ...(c.input.collection ? { collection: c.input.collection } : {}), ...(record ? { id: record } : {}), ...(titles.get(String(record)) ? { title: titles.get(String(record)) } : {}) };
+          const title = titles.get(String(c.id ?? c.input.id));
+          return { ...brief(c, i), ...(title ? { title } : {}) };
         }),
         ...(tx?.asks.length ? { needsApproval: reasons(tx.asks) } : {}),
         ...(clashes.length ? { conflicts: clashes } : {}),
@@ -345,7 +356,7 @@ export class Drafts {
   /** The one planned for the earliest time that has come. */
   due(now: Date): { when: number; run: () => number } | null {
     const c = this.home.changes.due("set", now.toISOString());
-    return c ? { when: Date.parse(c.due!), run: () => (this.releaseDue(c, now), 1) } : null;
+    return c ? { when: Date.parse(c.due!), run: () => (c.state === "waiting" ? this.missed(c) : this.releaseDue(c, now), 1) } : null;
   }
 
   /** What was released with a transaction that is undone is prepared again, as a new set. Answers its id. */
@@ -396,6 +407,13 @@ export class Drafts {
       this.home.changes.move(c, "prepared", { ended: "failed", error });
     }
     this.home.leave(c.actor.role, `The prepared changes ${c.name ?? ""} (${c.id}) were planned for ${c.due}, but could not be released: ${error}`.slice(0, NOTE_MAX));
+  }
+
+  /** Its time came before anybody said yes, and a yes to that time means nothing any more. */
+  private missed(c: Change) {
+    const error = `Nobody approved it before ${c.due}, the time it was meant for`;
+    this.home.changes.move(c, "prepared", { ended: "failed", error, say: { entry: "error_tooLate" }, result: null });
+    this.home.leave(c.actor.role, `The prepared changes ${c.name ?? ""} (${c.id}) were not released: ${error}. They are still there, and can be released now or for another time.`.slice(0, NOTE_MAX));
   }
 
   // ---- Looking before the release ----

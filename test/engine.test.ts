@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { parseArgs } from "../src/args.ts";
 import { validate } from "../src/blueprint.ts";
 import { BantoError } from "../src/errors.ts";
 import { PLUGINS } from "../src/plugins.ts";
@@ -1096,4 +1097,9 @@ test("a step repeats over the records that match", () => {
 test("a part sent as the whole blueprint is told where it belongs", () => {
   const s = open({ name: "x", collections: { a: { fields: { t: { type: "text" } } } } });
   refuses("invalid", () => s.do(owner, "plan", { blueprint: { collections: { a: { fields: { n: { type: "number" } } } } } }), /looks like a part/);
+});
+
+test("a flag that is only true or false needs no value, whatever operation it belongs to", () => {
+  assert.deepEqual(parseArgs(["preview-link", "tx_1", "--compare", "--days", "30"]).flags, { compare: true, days: "30" });
+  assert.deepEqual(parseArgs(["history", "a", "b", "--version", "2", "--compare", "0"]).flags, { version: "2", compare: "0" });
 });

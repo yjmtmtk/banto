@@ -10,8 +10,13 @@ export interface Parsed {
   pairs: [string, string | { json: unknown }][];
 }
 
-/** Flags without a value. Any other --name takes the next word. */
+/** Flags without a value, besides those of an operation that are only true or false. Any other --name takes the next word. */
 const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "back", "here", "skip", "clear", "hooks", "leave-changed", "leaveChanged", "unused", "largest"]);
+
+function isSwitch(name: string, command: string): boolean {
+  const type = STANDARD.find((o) => o.name === command.replace(/-/g, "_"))?.input[name.replace(/-(\w)/g, (_, c: string) => c.toUpperCase())]?.type;
+  return type === "boolean" || (type !== "string" && SWITCHES.has(name));
+}
 
 export function parseArgs(argv: string[]): Parsed {
   const out: Parsed = { words: [], flags: {}, pairs: [] };
@@ -23,7 +28,7 @@ export function parseArgs(argv: string[]): Parsed {
       if (long?.[2] !== undefined) out.flags[name] = long[2];
       // changes takes a number of seconds here, login takes nothing.
       // For save_shortcut, html is what it shows.
-      else if ((SWITCHES.has(name) && STANDARD.find((o) => o.name === (out.words[0] ?? "").replace(/-/g, "_"))?.input[name]?.type !== "string") || (name === "wait" && !/^\d+$/.test(argv[i + 1] ?? ""))) {
+      else if (isSwitch(name, out.words[0] ?? "") || (name === "wait" && !/^\d+$/.test(argv[i + 1] ?? ""))) {
         // --hooks true is how some write it. false is as if it were not there.
         const said = /^(true|false)$/.test(argv[i + 1] ?? "") ? argv[++i] : "true";
         if (said === "true") out.flags[name] = true;
