@@ -3,10 +3,11 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { BantoError } from "../src/errors.ts";
+import { compile, keptOf, type Scope, scope, table } from "../src/expr.ts";
 import { height } from "../src/height.ts";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
-import type { Db } from "../src/sql.ts";
+import { type Db, Params } from "../src/sql.ts";
 import type { AnyPlugin } from "../src/plugin.ts";
 import { PLUGINS } from "../src/plugins.ts";
 import { Workspace } from "../src/workspace.ts";
@@ -55,10 +56,21 @@ function sameWithoutIndexes<T extends Db>(db: T): T {
   } };
 }
 
+/** Every total that is kept has to be what counting the records gives, whatever was written, to the last digit. */
+export function assertTotals(db: Db, blueprint: Blueprint) {
+  for (const { collection, name } of keptOf(blueprint).values()) {
+    const params = new Params();
+    const value = (more: Partial<Scope>) => compile(name, scope({ blueprint, params, now: new Date(0), row: { collection, alias: "r" }, ...more }));
+    const sql = `SELECT id, ${value({})} AS kept, ${value({ totals: () => null })} AS counted FROM ${table(collection)} r`;
+    for (const { id, kept, counted } of sql.includes("?1") ? db.all(sql, params.json) : db.all(sql)) assert.equal(kept, counted, `${collection}.${name} of ${id}`);
+  }
+}
+
 /** A workspace in memory with a clock moved by hand. */
 export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z", plugins: readonly AnyPlugin[] = PLUGINS) {
   const clock = { now: new Date(start) };
-  const db = sameWithoutIndexes(asOnCloudflare(openDb(":memory:")));
+  const plain = openDb(":memory:");
+  const db = sameWithoutIndexes(asOnCloudflare(plain));
   const workspace = new Workspace(db, () => new Date(clock.now), plugins);
   workspace.people.open();
   if (blueprint) call(workspace, owner, "apply", { blueprint });
@@ -67,7 +79,13 @@ export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.
     db,
     clock,
     // biome-ignore lint: tests do not need the exact shape of results
-    do: (actor: Actor, op: string, input: Data = {}) => call(workspace, actor, op, input) as any,
+    do: (actor: Actor, op: string, input: Data = {}) => {
+      try {
+        return call(workspace, actor, op, input) as any;
+      } finally {
+        assertTotals(plain, workspace.blueprint);
+      }
+    },
     member: (id: string, role: string, kind: "person" | "agent" = "person") => {
       call(workspace, owner, "save_member", { id, role, kind });
       return as(role, id, kind);

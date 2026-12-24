@@ -1864,7 +1864,7 @@ export class Workspace {
     answers.forEach((answer, n) => {
       if (answer === 1) return;
       const broken = new BantoError("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`, undefined, { words: rules[n]!.message });
-      broken.tables = compile(rules[n]!.check, this.over(collection, tx.now)(new Params()));
+      broken.tables = compile(rules[n]!.check, { ...this.over(collection, tx.now)(new Params()), totals: () => null });
       throw broken;
     });
     const uniques: Unique[] = [

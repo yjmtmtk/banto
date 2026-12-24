@@ -1,6 +1,7 @@
-import { closedUntil, compile, holdsSeveral, scope, table, valuesOf } from "./expr.ts";
+import { closedUntil, compile, holdsSeveral, keptOf, scope, table, totalsOf, valuesOf } from "./expr.ts";
 import { prepareSearch } from "./search.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
+import { createTotals } from "./totals.ts";
 import { type Blueprint, type Data, isSystemField, type Row, SYSTEM_FIELDS } from "./types.ts";
 
 const SYSTEM = `
@@ -154,7 +155,11 @@ function summaries(bp: Blueprint) {
   for (const [name, collection] of Object.entries(bp.collections))
     for (const [field, def] of Object.entries(collection.fields)) {
       if (def.type !== "rollup" || holdsSeveral(bp.collections[def.from]!.fields[def.via])) continue;
-      const sql = compile(field, scope({ blueprint: bp, params: new Params(), now: new Date(0), row: { collection: name, alias: "r" } }));
+      // One that is kept needs them only to find the next when the largest or smallest goes.
+      const kept = keptOf(bp).has(`${name}.${field}`);
+      if (kept && (def.op === "sum" || def.op === "count")) continue;
+      const s = scope({ blueprint: bp, params: new Params(), now: new Date(0), row: { collection: name, alias: "r" } });
+      const sql = compile(field, kept ? { ...s, totals: (at, total) => (at === name && total === field ? null : totalsOf(at)) } : s);
       const child = "t1";
       const used = [...sql.matchAll(new RegExp(`json_extract\\(${child}\\.data,'\\$\\.(\\w+)'\\)|\\b${child}\\.(\\w+)`, "g"))];
       const columns = [...new Set(used.map((m) => (m[1] ? `json_extract(data,'$.${m[1]}')` : m[2]!)))]
@@ -267,6 +272,7 @@ export function createCollections(db: Db, bp: Blueprint, names: { collection: st
   for (const row of db.all(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'i!_%' ESCAPE '!'`))
     if (!wanted.has(String(row.name))) db.all(`DROP INDEX IF EXISTS "${row.name}"`);
   createValues(db, bp);
+  createTotals(db, bp);
   prepareSearch(db, bp);
 }
 

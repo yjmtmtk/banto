@@ -30,11 +30,12 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - What comes along when the whole database goes back to an earlier moment: src/rewind.ts. A new table must be put in `ACCESS` or `GOES_BACK`.
   - Where copies of a record's words are: `COPIES` in src/schema.ts. `purge` goes through it, and a new table must be put there or in `NO_COPIES`.
   - What kind of value an expression gives (a day, a moment, yes or no): `kindOf()` in src/expr.ts. How a number comes out: `tidy()` there.
+  - Which totals are kept as records are written, and which are counted when read: `keptOf()` in src/expr.ts. src/totals.ts keeps them, with triggers, so nothing that writes has to think of them.
   - What `plan` says: it is `apply`, taken back.
   - What SQLite computes once and what stays below the limits of a Durable Object: `Frame` in src/expr.ts. A value needed twice, or too high, becomes a column of a row below; `computeAll()` shares them between several values of a record. Names go by how deep they stand, so what computes the same reads the same. Never write a long piece of SQL out twice yourself. test/helpers.ts holds every statement of every test to those limits, and asks each again without indexes: the answer has to be the same.
 - src/workspace.ts holds what cannot be taken apart: permissions, reading, the transaction, requests. Everything else is a part in a file of its own (the list is under "Shape" in docs/design.md). A part says in an interface what it needs of the workspace, and gets it from `own` in src/workspace.ts. Do the same with what is new.
 - What people type on the command line: src/args.ts. How it reaches a workspace: src/connect.ts. A new command is one function and one entry in a table of src/cli.ts.
-- These tests look for faults nobody thought of. Run them longer after a change to what they cover: `RANDOM=2000 node --test test/random.test.ts` (made-up workspaces), `REACH=100000 … test/reach.test.ts` (hidden fields through every operation), `ZONES=all … test/zones.test.ts` (clocks); `DEEP=2000 … test/deep.test.ts` (computed fields on computed fields); test/forget.test.ts looks for what a purge leaves behind.
+- These tests look for faults nobody thought of. Run them longer after a change to what they cover: `RANDOM=2000 node --test test/random.test.ts` (made-up workspaces), `REACH=100000 … test/reach.test.ts` (hidden fields through every operation), `ZONES=all … test/zones.test.ts` (clocks); `DEEP=2000 … test/deep.test.ts` (computed fields on computed fields); `TOTALS=500 … test/totals.test.ts` (kept totals); test/forget.test.ts looks for what a purge leaves behind.
 - Check with `npm run check` and `npm test`.
 
 ## Releases

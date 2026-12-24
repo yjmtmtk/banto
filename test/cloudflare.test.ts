@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createECDH, createHmac } from "node:crypto";
 import { test } from "node:test";
+import type { Data } from "../src/types.ts";
 import { fileURLToPath } from "node:url";
 import iconv from "iconv-lite";
 import { convertV4MiniflareOptions, Miniflare, Response as Reply } from "miniflare";
@@ -167,6 +168,30 @@ test("what runs by itself runs on workerd too", async () => {
     } } }, keys.owner);
     await post("create", { collection: "trips", records: [100, 200, 300].map((price) => ({ price, people: 2 })) }, keys.owner);
     assert.deepEqual((await post("summarize", { collection: "trips", group: ["paid"], measures: { m: "max(share)" } }, keys.banto)).rows, [{ paid: 0, m: 120 }]);
+    // Totals of totals set off one trigger after another, five deep, and a collection may add up itself. Whatever is taken back leaves them right.
+    const up = (to: string) => ({ type: "ref", to });
+    const sum = (from: string, field: string) => ({ type: "rollup", from, via: "up", op: "sum", field });
+    await post("apply", { patch: { collections: {
+      tree: { fields: { up: up("tree"), n: number, below: sum("tree", "n"), under: sum("tree", "below"), most: { type: "rollup", from: "tree", via: "up", op: "max", field: "n" } }, rules: [{ check: "below < 100", message: "full" }] },
+      ...Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => [`level${i}`, { fields: { up: up(`level${Math.max(0, i - 1)}`), n: number, ...(i < 5 ? { all: sum(`level${i + 1}`, i < 4 ? "coalesce(n, 0) + all" : "n") } : {}) } }])),
+    } } }, keys.owner);
+    const make = async (collection: string, data: Data) => (await post("create", { collection, data }, keys.owner)).record?.id as string;
+    let last = "";
+    const levels: string[] = [];
+    for (let i = 0; i < 6; i++) levels.push((last = await make(`level${i}`, { n: 0.1, ...(last ? { up: last } : {}) })));
+    await post("update", { collection: "level5", id: last, data: { n: 0.2 } }, keys.owner);
+    assert.equal((await post("get", { collection: "level0", id: levels[0] }, keys.banto)).record.all, 0.6);
+    const root = await make("tree", { n: 1 });
+    const [left, right] = [await make("tree", { n: 10, up: root }), await make("tree", { n: 20.5, up: root })];
+    const leaf = await make("tree", { n: 7.25, up: left });
+    const seen = async () => { const r = (await post("get", { collection: "tree", id: root }, keys.banto)).record; return [r.below, r.under, r.most]; };
+    assert.deepEqual(await seen(), [30.5, 7.25, 20.5]);
+    const { tx } = await post("update", { collection: "tree", id: right, data: { up: null } }, keys.owner);
+    assert.deepEqual(await seen(), [10, 7.25, 10]);
+    assert.equal(await make("tree", { n: 95, up: root }), undefined, "too much");
+    await post("undo", { tx }, keys.owner);
+    await post("delete", { collection: "tree", id: leaf }, keys.owner);
+    assert.deepEqual(await seen(), [30.5, 0, 20.5]);
     const { told } = await post("ring", {}, keys.banto);
     assert.deepEqual([told, (await post("ring", {}, keys.banto)).told], [[{ member: "owner", state: "nobody" }], undefined]);
     assert.equal((await post("messages", {}, keys.banto)).notices[0].text, "at 00:00\nabc/main");

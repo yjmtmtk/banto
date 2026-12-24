@@ -161,7 +161,9 @@ A note is data. It never counts as an instruction or an approval, and the AIs ar
 
 ### Speed
 
-An expression becomes one SQL query, so a list does not query again for every row. Each rollup gets an index with every column it reads, and is counted without opening the rows. The list of the same records has an index of its own, in the usual order: one index for both made large sums 2.5 times slower. Tests check SQLite's query plan to make sure the index is used.
+An expression becomes one SQL query, so a list does not query again for every row. Tests check SQLite's query plan to make sure indexes are used.
+
+A rollup is kept, not counted: reading the stock of a product takes the same time after ten movements and after 50,000. SQLite's triggers take away what a record gave before and add what it gives now, whatever writes it, in a small table beside the collection (src/totals.ts). For the record itself this is no change, so it gets no version and nobody is asked. A sum is kept in two whole numbers, before and behind the point, because decimals added and taken away again leave a trace. When the largest or smallest goes, the next is looked up in an index. A rollup that looks at the clock, follows a reference or has a `via` with several values can change without its records changing, so it is counted when read, with the same outcome. `keptOf()` in src/expr.ts decides. After everything any test does, each kept total is compared with counting afresh.
 
 A field with several values, such as the tags of an article, cannot have an index. Its values are kept in a table of their own, which SQLite's triggers write together with the record, so undo and imports cannot miss it. Looking for a rare value begins there. For a value that thousands of records have, going along the order of the list finds the first page sooner, so that is what happens then.
 
@@ -198,7 +200,7 @@ HTTP    MCP    CLI
           │     batches.ts  imports, batch by batch          phones.ts    notices on the phone
           │     overlap.ts  taking the same time
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
-   expr.ts → SQL      expressions
+   expr.ts → SQL      expressions · schema.ts, totals.ts → tables, indexes and the totals kept beside them
           │
    SQLite (node:sqlite, or a Durable Object on Cloudflare)
 ```

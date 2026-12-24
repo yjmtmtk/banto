@@ -1,6 +1,6 @@
 import { fail } from "./errors.ts";
 import { height } from "./height.ts";
-import type { Params } from "./sql.ts";
+import { Params } from "./sql.ts";
 import { duration, localDate, neverChanges, offsetMinutes, isDate, normalizeDateTime } from "./time.ts";
 import {
   type Actor,
@@ -60,7 +60,7 @@ const MAX_SQL_ALL = 600_000;
  * A query of a Durable Object has 100,000. So much for the computed fields of a record, and so much for what a caller asks for:
  * by whatever the blueprint may have as one field, a caller can filter and sort. Rules and actions are asked alone, so they may be longer.
  */
-const MAX_FIELD = 20_000;
+const MAX_FIELD = 24_000;
 const MAX_COMPUTED = 50_000;
 const MAX_ASKED = 40_000;
 /** From this height on, a part of an expression is computed below the rest of it. */
@@ -316,6 +316,10 @@ export interface Scope {
   inside?: string[];
   /** For a computed field, that of the expression naming it. */
   frame?: Frame;
+  /** Where a total is kept, for the record of this alias: what stands after FROM. null counts it afresh. Left out, it is where keptOf() says. */
+  totals?: (collection: string, name: string, alias: string) => string | null;
+  /** Hears when the outcome can change though the record does not: it looks at another record, or at the clock. */
+  strays?: () => void;
 }
 
 export function scope(
@@ -370,6 +374,21 @@ const DIGITS = (value: string) => `CAST(printf('%.15g',${value}) AS REAL)`;
  * Sums also stop at 8 decimals, because taking away leaves a remainder where the last digits were.
  */
 export const tidy = (sql: string, sum: boolean) => `CAST(nullif(printf('%.15g',coalesce(${sum ? `round(${sql},8)` : sql},9e999)),'Inf') AS NUMERIC)`;
+/**
+ * A sum adds two whole numbers, what is before the point and what is behind it in steps of 1e-8, because only whole numbers add up to the same in any
+ * order, and take away without a trace. A value too large for that makes the sum endless, which tidy() turns into nothing. Where a sum is kept, the
+ * third column counts those.
+ */
+const TOO_LARGE = "1e15";
+const before = (v: string) => `CAST(${v} AS INTEGER)`;
+const behind = (v: string) => `round((${v}-${before(v)})*1e8)`;
+export const partsOf = (name: string): [string, string, string] => [`"${name}"`, `"${name}.f"`, `"${name}.x"`];
+const keptSum = (name: string) => { const [w, f, x] = partsOf(name); return `iif(${x},9e999,${w}+${f}/1e8)`; };
+export const partsIn = (v: string) => [
+  `coalesce(iif(abs(${v})<${TOO_LARGE},${before(v)},0),0)`,
+  `coalesce(iif(abs(${v})<${TOO_LARGE},CAST(${behind(v)} AS INTEGER),0),0)`,
+  `coalesce(abs(${v})>=${TOO_LARGE},0)`,
+];
 export const tidied = (sum: number) => Number(Number(sum.toFixed(8)).toPrecision(15));
 
 const zoneOf = (s: Scope) => {
@@ -383,6 +402,7 @@ const zoneOf = (s: Scope) => {
 const shift = (s: Scope, value: string, back = false) => {
   const zone = zoneOf(s);
   if (neverChanges(zone)) return `'${(back ? -1 : 1) * offsetMinutes(s.now, zone)} minutes'`;
+  s.strays?.();
   const by = back ? "local" : "since";
   return `(SELECT ${back ? "-" : ""}z.minutes FROM offsets z WHERE z.zone = '${zone.replace(/'/g, "''")}' AND z.${by} <= ${value} ORDER BY z.${by} DESC LIMIT 1) || ' minutes'`;
 };
@@ -442,22 +462,32 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
     else if (field.type === "rollup") {
       s.reads?.(field.from, field.via, "used", asked);
       s.state.lookups++;
-      const child = `t${depth + 1}`;
-      const childScope = inner({ collection: field.from, alias: child });
-      const value = field.field ? compile(field.field, childScope, field.op === "sum") : "1";
-      const total = field.op === "count" ? "count(*)" : `${field.op}(${value})`;
-      const where = field.where ? ` AND (${condition(field.where, { ...childScope, asked: true })})` : "";
-      const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
-      // Deleted records are not in there, so counting needs nothing else.
-      if (several && field.op === "count" && !where) sql = `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
-      else if (several)
-        sql = single(total, `${valuesOf(field.from, field.via)} l${child} CROSS JOIN ${table(field.from)} ${child} ON ${child}.id = l${child}.id WHERE l${child}.value = +${alias}.id${where}`);
-      else sql =
-        single(total, `${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id AND ${child}.deleted_at IS NULL${where}`);
-      if (field.op === "sum") sql = `coalesce(${isWhole(field.field!, field.from, s.blueprint) ? below(sql) : tidy(below(sql), true)},0)`;
+      const kept = (s.totals ?? keptAt(s.blueprint))(collection, name, alias);
+      // Counting afresh tells what it reads, and while a blueprint is checked, what is wrong with it.
+      if (!kept || s.reads || (s.strict && !s.inside)) sql = afresh(field, alias, inner);
+      else sql = "";
+      if (kept) sql = field.op === "min" || field.op === "max" ? `(SELECT "${name}" FROM ${kept})` : `coalesce((SELECT ${field.op === "count" ? `"${name}"` : keptSum(name)} FROM ${kept}),0)`;
+      else s.strays?.();
+      if (field.op === "sum") sql = tidy(below(sql), false);
     } else return fail("internal", "Not a computed field");
     s.state.lookups = Math.min(s.state.lookups, before + 1);
     return sql;
+  }
+
+  /** A total, counted from the records it is about. */
+  function afresh(field: Rollup, alias: string, inner: (row: Scope["row"]) => Scope): string {
+    const child = `t${depth + 1}`;
+    const childScope = inner({ collection: field.from, alias: child });
+    const value = field.field ? compile(field.field, childScope, field.op === "sum") : "1";
+    const where = field.where ? ` AND (${condition(field.where, { ...childScope, asked: true })})` : "";
+    const several = holdsSeveral(s.blueprint.collections[field.from]?.fields[field.via]);
+    // Deleted records are not in there, so counting needs nothing else.
+    if (several && field.op === "count" && !where) return `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
+    const from = several
+      ? `${valuesOf(field.from, field.via)} l${child} CROSS JOIN ${table(field.from)} ${child} ON ${child}.id = l${child}.id WHERE l${child}.value = +${alias}.id${where}`
+      : `${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id AND ${child}.deleted_at IS NULL${where}`;
+    if (field.op === "sum") return `(SELECT "#0" FROM (SELECT coalesce(sum(iif(abs(v)<${TOO_LARGE},${before("v")},abs(v)*9e999))+sum(${behind("v")})/1e8,0) AS "#0" FROM (SELECT ${value} AS v FROM ${from} LIMIT -1)))`;
+    return single(field.op === "count" ? "count(*)" : `${field.op}(${value})`, from);
   }
 
   /** Reads a value from one record (alias), following references. */
@@ -477,6 +507,7 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
   }
 
   function follow(collection: string, id: string, rest: string[], within: boolean): string {
+    s.strays?.();
     s.state.lookups++;
     const alias = `t${++depth}`;
     const policy = s.policy?.(collection, alias);
@@ -629,6 +660,7 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
     const arg = (n: number) => emit(args[n]!);
     const shifted = () => {
       arity(0, 1);
+      s.strays?.();
       if (!args.length) return s.now;
       const node = args[0]!;
       const ms = node.t === "lit" && typeof node.v === "string" ? duration(node.v) : null;
@@ -834,6 +866,67 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
   if ((s.strict || s.guard) && height(sql) > (s.guard ? ASKED_HIGH : HIGH)) return broken(source.slice(0, 80), "it is computed over too many steps inside each other", "Keep one of those between in a stored field that an action sets.");
   return sql;
 }
+
+type Rollup = Field & { type: "rollup" };
+/** A total that is kept beside the records of its collection. totals.ts makes the tables and keeps them right. */
+export interface Kept { collection: string; name: string; field: Rollup }
+/** What is kept beside the records of a collection. */
+export const totalsOf = (collection: string) => `"k:${collection}"`;
+/** How many totals of totals of totals. A Durable Object lets ten triggers set each other off. */
+const KEPT_DEPTH = 5;
+/** A total longer than this is counted when it is read. */
+const KEPT_LENGTH = 4000;
+const kept = new WeakMap<Blueprint, Map<string, Kept>>();
+
+/**
+ * Which totals are kept as records are written, by their full names, those that others are made of first. It takes that they hang on nothing but the
+ * records they count: no clock, no reference to follow. The others are counted when they are read, with the same outcome.
+ */
+export function keptOf(bp: Blueprint): Map<string, Kept> {
+  const known = kept.get(bp);
+  if (known) return known;
+  const found = new Map<string, Kept>();
+  const seen = new Set<string>();
+  /** Which tables of totals a table of totals is made from. */
+  const made = new Map<string, Set<string>>();
+  const deep = (collection: string, way: string[] = []): number =>
+    way.includes(collection) ? Infinity : 1 + Math.max(0, ...[...(made.get(collection) ?? [])].map((from) => deep(from, [...way, collection])));
+  /** A mistake in one is told where the blueprint is checked. */
+  function visit(collection: string, name: string): boolean {
+    const own = `${collection}.${name}`;
+    const field = bp.collections[collection]!.fields[name];
+    if (field?.type !== "rollup" || seen.has(own)) return found.has(own);
+    seen.add(own);
+    const via = bp.collections[field.from]?.fields[field.via];
+    if (via?.type !== "ref" || via.multiple) return false;
+    let strays = false;
+    let nested = false;
+    const s = scope({
+      blueprint: bp, params: new Params(), now: new Date(0), row: { collection: field.from, alias: "t0" }, strays: () => void (strays = true),
+      totals: (at, total) => (visit(at, total) ? ((nested = true), totalsOf(at)) : null),
+    });
+    let sql: string;
+    try {
+      sql = [field.field && compile(field.field, s), field.where && condition(field.where, s)].filter(Boolean).join();
+    } catch {
+      return false;
+    }
+    if (strays || sql.length > KEPT_LENGTH || height(sql) > LOW * 2) return false;
+    if (nested) {
+      const from = made.get(collection) ?? new Set();
+      if (!from.has(field.from)) {
+        made.set(collection, new Set([...from, field.from]));
+        if (Object.keys(bp.collections).some((c) => deep(c) > KEPT_DEPTH)) return made.set(collection, from), false;
+      }
+    }
+    found.set(own, { collection, name, field });
+    return true;
+  }
+  for (const [collection, { fields }] of Object.entries(bp.collections)) for (const name of Object.keys(fields)) visit(collection, name);
+  kept.set(bp, found);
+  return found;
+}
+const keptAt = (bp: Blueprint) => (collection: string, name: string, alias: string) => (keptOf(bp).has(`${collection}.${name}`) ? `${totalsOf(collection)} WHERE id = ${alias}.id` : null);
 
 const varies = (n: Node): boolean =>
   n.t === "path" ? n.path[0] !== "actor" : n.t === "call" ? n.args.some(varies) : n.t === "unary" ? varies(n.arg) : n.t === "binary" && (varies(n.left) || varies(n.right));

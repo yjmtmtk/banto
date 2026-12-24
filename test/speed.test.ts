@@ -13,7 +13,7 @@ import { banto, owner, preset } from "./helpers.ts";
  * Timings differ between machines, so this looks at what the database is asked instead:
  * how many statements an operation needs, and whether any of them reads a whole table that grows with the workspace.
  */
-const GROWS = /\b(c_\w+|journal|files|links|file_uses|asks|requests|outbox|notes|notices|r)\b/;
+const GROWS = /\b(c_\w+|k:\w+|journal|files|links|file_uses|asks|requests|outbox|notes|notices|r)\b/;
 /** Read whole on purpose. */
 const FINE = [
   /FROM \(SELECT NULL AS id/, // one row that is not stored yet
@@ -21,6 +21,7 @@ const FINE = [
   /^UPDATE outbox SET body = '' WHERE state = 'sent'/, // the same
   /^DELETE FROM (requests|outbox|notes) WHERE /, // cleaning up, every ten minutes
   /^SELECT \(SELECT max\(rowid\) FROM/, // how large a collection is, from its last 20 records, once a minute
+  /^SELECT count\(\*\) AS m0 FROM "c_\w+" r WHERE r.deleted_at IS NULL LIMIT 1000$/, // how many an export has, which then reads them all
   /^SELECT count\(\*\) n, coalesce\(sum\(size\)/, // how much space files take
 ];
 
