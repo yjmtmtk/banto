@@ -1,0 +1,102 @@
+import { canonical } from "./blueprint.ts";
+import type { SqlRow } from "./sql.ts";
+import type { Actor, Data, Row } from "./types.ts";
+
+/** What a change is, from the first record written to the moment it is complete. */
+
+/** One change. null in before means it did not exist, in after that it was deleted. */
+export interface Entry {
+  collection: string;
+  record: string;
+  version: number;
+  before: Data | null;
+  after: Data | null;
+}
+/** How we know that a person decided: their device, an answer in the conversation or a press on the page after their device had shown them lately, or a key. */
+export type Proof = "faceId" | "chat" | "page" | "key";
+export interface Tx {
+  id: string;
+  now: Date;
+  actor: Actor;
+  /** Who prepared it, when somebody else releases it. */
+  author?: Actor;
+  op: string;
+  reason: string | null;
+  /** Who approved the request. When set, nothing asks again. */
+  approver: string | null;
+  /** How we knew it was them. */
+  proof?: Proof;
+  /** One change for each record, however many steps wrote it: from what it was to what it is now. Whatever tells of the change goes by this. */
+  entries: Map<string, Entry>;
+  /** The records as they were before all of it. */
+  was: Map<string, Row>;
+  asks: Need[];
+  subjects: Set<string>;
+  events: { event: string; collection?: string; record?: string }[];
+  /** Records written since the blueprint last looked at what a change sets off. */
+  fresh: Set<string>;
+  /** What else a preview should say. */
+  more?: Data;
+  /** Whom it tells what, for a preview. */
+  told: Data[];
+  /** What waits until the change is complete, with all it set off: a notice that tells of it, a confirmation that looks at it. */
+  last: (() => void)[];
+  /** What the changes set off (when), by name, for which records it already ran, and how new records were when it first looked. */
+  ran: { names: Set<string>; done: Set<string>; made: Map<string, Data> };
+  /** Nothing is set off: an undo takes back what was, and an import brings in what already exists. */
+  quiet?: boolean;
+  /** Hooks hear nothing of it. */
+  silent?: boolean;
+  /** Changes that are not records (blueprint, members). The journal keeps a summary. */
+  notes: Data[];
+  /** Changes that a person should see before approving, though they happen later. */
+  shown: Data[];
+  /** Planned earlier. A record that an AI has taken meanwhile does not stop it. */
+  due?: boolean;
+  /** Locked fields that an import of older records fills. */
+  fills?: readonly string[];
+  /** For a try: what the action would answer, and the computed fields around the change. */
+  answer?: Data | undefined;
+  around?: { places: { collection: string; id: string }[]; after: Map<string, Data> };
+}
+/** Something a person has to approve. by is who alone may, besides the owner: a member or a role, null when there is nobody else. Without it, the roles say who. */
+export interface Need {
+  why: string;
+  by?: string | null;
+}
+export const reasons = (asks: Need[]) => [...new Set(asks.map((n) => n.why))];
+const sameNeed = (n: Need) => canonical([n.why, n.by]);
+/** Each only once. */
+export const distinct = (asks: Need[]) => [...new Map(asks.map((n) => [sameNeed(n), n])).values()];
+
+export interface WriteOptions {
+  reason?: string;
+  requestId?: string;
+  preview?: boolean;
+  /** Whoever tries this in the place of the actor. It counts as theirs. */
+  triedBy?: Actor;
+}
+
+/** The fields in which two states of a record differ. */
+export const differing = (a: Data | null | undefined, b: Data | null | undefined) =>
+  [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].filter((n) => canonical(a?.[n] ?? null) !== canonical(b?.[n] ?? null));
+/** A row of the journal, as a change. */
+export const change = (r: SqlRow): Data => ({ collection: r.collection, record: r.record, before: r.before ? JSON.parse(String(r.before)) : null, after: r.after ? JSON.parse(String(r.after)) : null, reason: r.reason });
+/** Of several rows of the journal about one record in one transaction, the last. */
+export const LAST_IN_TX = "NOT EXISTS (SELECT 1 FROM journal l WHERE l.collection = j.collection AND l.record = j.record AND l.tx = j.tx AND l.seq > j.seq)";
+/** What came and went is no change, and neither is what ends up as it was. */
+export const isChange = ({ before, after }: { before: Data | null; after: Data | null }) => (before && after ? differing(before, after).length > 0 : Boolean(before || after));
+/** One change for each record, from a list that can have several of it, the oldest first. */
+export const netOf = (list: Entry[]): Entry[] => {
+  const found = new Map<string, Entry>();
+  for (const e of list) {
+    const first = found.get(`${e.collection}/${e.record}`);
+    found.set(`${e.collection}/${e.record}`, first ? { ...e, version: first.version, before: first.before } : e);
+  }
+  return [...found.values()].filter(isChange);
+};
+/** The changes of a transaction. */
+export const changesOf = (tx: Tx) => [...tx.entries.values()].filter(isChange);
+
+/** Ends a transaction that was only to look. */
+export class Undone extends Error {}

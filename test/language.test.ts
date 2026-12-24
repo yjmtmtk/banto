@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { validate } from "../src/blueprint.ts";
 import { PLUGINS } from "../src/plugins.ts";
-import { PUBLIC } from "../src/workspace.ts";
+import { PUBLIC } from "../src/actors.ts";
 import type { Actor, Blueprint } from "../src/types.ts";
 import { banto, open, owner, preset, refuses } from "./helpers.ts";
 

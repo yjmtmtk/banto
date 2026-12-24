@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mergePatch } from "../src/blueprint.ts";
 import { handle, work } from "../src/http.ts";
 import type { Data } from "../src/types.ts";
-import { PUBLIC } from "../src/workspace.ts";
+import { PUBLIC } from "../src/actors.ts";
 import { banto, inUse, open, owner, refuses } from "./helpers.ts";
 
 /** Ways around permissions and confirmations that once worked. Each stays closed. */

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { validate } from "../src/blueprint.ts";
 import { BantoError } from "../src/errors.ts";
 import { PLUGINS } from "../src/plugins.ts";
-import { PUBLIC } from "../src/workspace.ts";
+import { PUBLIC } from "../src/actors.ts";
 import { normalizeDateTime } from "../src/time.ts";
 import type { Data } from "../src/types.ts";
 import { voice } from "../src/messages.ts";

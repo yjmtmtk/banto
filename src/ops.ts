@@ -5,7 +5,9 @@ import { GUIDE, GUIDES } from "./assets.gen.ts";
 import { finished, readCsv } from "./imports.ts";
 import { openapi } from "./openapi.ts";
 import { active } from "./plugin.ts";
-import { PUBLIC, type Workspace, type WriteOptions } from "./workspace.ts";
+import { PUBLIC } from "./actors.ts";
+import type { WriteOptions } from "./change.ts";
+import type { Workspace } from "./workspace.ts";
 import type { Actor, Data } from "./types.ts";
 
 type Schema = Record<string, unknown>;

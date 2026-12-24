@@ -31,6 +31,8 @@ import {
   BUILTIN_ROLES,
   grantOf,
 } from "./blueprint.ts";
+import { appName, PUBLIC, SYSTEM_ACTOR, sender, voiceOf, workOf } from "./actors.ts";
+import { type Entry, change, changesOf, differing, distinct, isChange, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, sentVar, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
@@ -48,7 +50,7 @@ import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { COPIES, createCollections, createSystem, formerly, stagesOf, SYSTEM_TABLES } from "./schema.ts";
-import { type Db, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
+import { type Db, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { DAY, lengthOf, openHours, timeOf } from "./spans.ts";
 import { nextRun, noticed, passed } from "./schedule.ts";
 import { type Mark, wayOf } from "./inbox.ts";
@@ -73,17 +75,6 @@ import {
 } from "./types.ts";
 import { FORMAT } from "./version.ts";
 
-/** One change. null in before means it did not exist, in after that it was deleted. */
-export interface Entry {
-  collection: string;
-  record: string;
-  version: number;
-  before: Data | null;
-  after: Data | null;
-}
-/** A passkey on a device, an answer in the conversation, or a key. */
-/** How we know that a person decided: their device, an answer in the conversation or a press on the page after their device had shown them lately, or a key. */
-export type Proof = "faceId" | "chat" | "page" | "key";
 /** What nobody can take back once it is done, and what hands out a way in, which an AI would see in the conversation. An answer alone is not enough for these. */
 const FOR_GOOD = ["purge", "delete_file", "issue_key", "invite"];
 interface Tally {
@@ -91,68 +82,6 @@ interface Tally {
   done: number;
   failed: number;
   broken: boolean;
-}
-interface Tx {
-  id: string;
-  now: Date;
-  actor: Actor;
-  /** Who prepared it, when somebody else releases it. */
-  author?: Actor;
-  op: string;
-  reason: string | null;
-  /** Who approved the request. When set, nothing asks again. */
-  approver: string | null;
-  /** How we knew it was them. */
-  proof?: Proof;
-  /** One change for each record, however many steps wrote it: from what it was to what it is now. Whatever tells of the change goes by this. */
-  entries: Map<string, Entry>;
-  /** The records as they were before all of it. */
-  was: Map<string, Row>;
-  asks: Need[];
-  subjects: Set<string>;
-  events: { event: string; collection?: string; record?: string }[];
-  /** Records written since the blueprint last looked at what a change sets off. */
-  fresh: Set<string>;
-  /** What else a preview should say. */
-  more?: Data;
-  /** Whom it tells what, for a preview. */
-  told: Data[];
-  /** What waits until the change is complete, with all it set off: a notice that tells of it, a confirmation that looks at it. */
-  last: (() => void)[];
-  /** What the changes set off (when), by name, for which records it already ran, and how new records were when it first looked. */
-  ran: { names: Set<string>; done: Set<string>; made: Map<string, Data> };
-  /** Nothing is set off: an undo takes back what was, and an import brings in what already exists. */
-  quiet?: boolean;
-  /** Hooks hear nothing of it. */
-  silent?: boolean;
-  /** Changes that are not records (blueprint, members). The journal keeps a summary. */
-  notes: Data[];
-  /** Changes that a person should see before approving, though they happen later. */
-  shown: Data[];
-  /** Planned earlier. A record that an AI has taken meanwhile does not stop it. */
-  due?: boolean;
-  /** Locked fields that an import of older records fills. */
-  fills?: readonly string[];
-  /** For a try: what the action would answer, and the computed fields around the change. */
-  answer?: Data | undefined;
-  around?: { places: { collection: string; id: string }[]; after: Map<string, Data> };
-}
-/** Something a person has to approve. by is who alone may, besides the owner: a member or a role, null when there is nobody else. Without it, the roles say who. */
-export interface Need {
-  why: string;
-  by?: string | null;
-}
-const reasons = (asks: Need[]) => [...new Set(asks.map((n) => n.why))];
-const sameNeed = (n: Need) => canonical([n.why, n.by]);
-/** Each only once. */
-export const distinct = (asks: Need[]) => [...new Map(asks.map((n) => [sameNeed(n), n])).values()];
-
-export interface WriteOptions {
-  reason?: string;
-  requestId?: string;
-  preview?: boolean;
-  /** Whoever tries this in the place of the actor. It counts as theirs. */
-  triedBy?: Actor;
 }
 export type Record_ = { id: string } & Data;
 /** One write that waits in a prepared set. */
@@ -266,9 +195,6 @@ class Rollback extends Error {
 /** The first records that could not go back, and why. */
 const whyLeft = (left: Misfit[]) => left.slice(0, 100).map(({ record, problem }) => ({ record, problem }));
 
-/** Ends a transaction that was only to look. */
-class Undone extends Error {}
-
 /** One thing summarize computes, such as sum(price * qty). */
 const MEASURE = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/;
 
@@ -278,7 +204,6 @@ const LOOK_DAYS_MAX = 30;
 const PAGE = 50;
 /** How many records of a collection a new blueprint is held against. */
 const SURVEY_MAX = 5000;
-const PAGE_MAX = 500;
 
 /** Stands for whoever a role lets approve, beside others who are named. No id or role can look like it. */
 const ANY_ROLE = "*";
@@ -308,8 +233,8 @@ const VISITORS_S = 15;
 const PAGE_S = 3;
 /** What takes no longer is not turned away, however much visitors asked for. */
 const QUICK_S = 0.002;
-/** Only the owner decides these, whatever else a role may approve. */
 const ASK_STATES = ["waiting", "approved", "declined", "withdrawn", "failed", "all"];
+/** Only the owner decides these, whatever else a role may approve. */
 const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
 const STEP_MAX = 1000;
 /** How many records one purge erases, and how many people one invite takes. A person looks through them before approving. */
@@ -330,10 +255,6 @@ const TRIES_MAX = 100;
 const RETRY_MS = [60_000, 600_000, 3_600_000, 6 * 3_600_000];
 const UNUSED_FILE_MS = 7 * 86_400_000;
 const PUBLIC_LIMIT = "30/minute";
-export const PUBLIC: Actor = { id: "public", name: "Visitor", role: "public", kind: "public" };
-/** The language an error is written in: that of whoever reads the answer themself, else English. */
-const voiceOf = (actor: Actor | null) => voice(actor?.kind === "public" || actor?.onPage ? actor.lang : "en");
-const SYSTEM_ACTOR: Actor = { id: "system", name: "Scheduled job", role: "system", kind: "system" };
 /** How far back the first look of a connection goes. */
 const FIRST_LOOK_MS = 3 * 86_400_000;
 /** Lines and notes in one catch-up. It has to stay short, because it uses up the AI's context. */
@@ -347,7 +268,6 @@ const showSize = (bytes: number) => {
   const step = Math.min(4, Math.floor(Math.log2(Math.max(bytes, 1)) / 10));
   return `${Math.round((bytes / 1024 ** step) * 10) / 10} ${["B", "KB", "MB", "GB", "TB"][step]}`;
 };
-const sender = (actor: Actor) => (actor.kind === "public" ? "public" : actor.id);
 interface Use {
   field: string;
   file: string;
@@ -361,36 +281,11 @@ const mentions = (value: unknown): string[] => {
 const MESSAGE_BATCH = 20;
 const TIDY_MS = 10 * 60_000;
 const HOLD_MAX_MS = 8 * 3_600_000;
-/** The fields in which two states of a record differ. */
-const differing = (a: Data | null | undefined, b: Data | null | undefined) =>
-  [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].filter((n) => canonical(a?.[n] ?? null) !== canonical(b?.[n] ?? null));
-/** A row of the journal, as a change. */
-const change = (r: SqlRow): Data => ({ collection: r.collection, record: r.record, before: r.before ? JSON.parse(String(r.before)) : null, after: r.after ? JSON.parse(String(r.after)) : null, reason: r.reason });
-/** Of several rows of the journal about one record in one transaction, the last. */
-const LAST_IN_TX = "NOT EXISTS (SELECT 1 FROM journal l WHERE l.collection = j.collection AND l.record = j.record AND l.tx = j.tx AND l.seq > j.seq)";
-/** What came and went is no change, and neither is what ends up as it was. */
-const isChange = ({ before, after }: { before: Data | null; after: Data | null }) => (before && after ? differing(before, after).length > 0 : Boolean(before || after));
-/** One change for each record, from a list that can have several of it, the oldest first. */
-const netOf = (list: Entry[]): Entry[] => {
-  const found = new Map<string, Entry>();
-  for (const e of list) {
-    const first = found.get(`${e.collection}/${e.record}`);
-    found.set(`${e.collection}/${e.record}`, first ? { ...e, version: first.version, before: first.before } : e);
-  }
-  return [...found.values()].filter(isChange);
-};
-/** The changes of a transaction. */
-const changesOf = (tx: Tx) => [...tx.entries.values()].filter(isChange);
-
 /** What a write answers. Where records are shown, it is worked out once the change is complete. */
 type Reply = Data | (() => Data);
 interface Glimpse { before: Data | null; after: Data | null; changed: string[]; /** Something else changed too, which this reader may not read. */ partly: boolean; title: string; reason: string | null }
 
-const workOf = (actor: Actor) => actor.work ?? actor.connection ?? null;
 const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-
-/** The name an app gives itself. People see it next to requests, so it gets no room to say more than a name. */
-export const appName = (name: string) => name.replace(/[\p{C}\p{Z}\s]+/gu, " ").replace(/[^\p{L}\p{N} ._#-]/gu, "").trim().slice(0, 30);
 
 /** The keys of an order, and the id last, so that records alike in the rest always stand the same way: the newest first when it goes down. */
 const orderOf = (sort: string): { name: string; desc: boolean }[] => {

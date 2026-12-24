@@ -2,7 +2,8 @@ import { sha256 } from "./ids.ts";
 import { cellText, cellValue, csvLine, type CsvRow, delimiterOf, DELIMITERS, encode, type Encoding, encodingOf, headingsOf, pieces, plain, type Reading, rowsOf, Unread } from "./csv.ts";
 import { BantoError, fail } from "./errors.ts";
 import type { Actor, Collection, Data, Field } from "./types.ts";
-import { distinct, type Importing, type Need, type Workspace } from "./workspace.ts";
+import { distinct, type Need } from "./change.ts";
+import type { Importing, Workspace } from "./workspace.ts";
 
 /**
  * Brings the rows of a CSV file into a collection, and writes one from it.

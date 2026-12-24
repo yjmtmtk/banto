@@ -17,6 +17,9 @@ export interface Db {
   scrub?(): void;
 }
 
+/** The most rows one answer holds. */
+export const PAGE_MAX = 500;
+
 /**
  * Values in expressions travel as one JSON array in one parameter.
  * Nothing is pasted into SQL, and the limit of 100 parameters in a Durable Object does not matter.

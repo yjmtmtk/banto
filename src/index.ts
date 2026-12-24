@@ -9,6 +9,7 @@ export { PAGES, type Pages } from "./pages.ts";
 export { available, call, inputSchema } from "./ops.ts";
 export type { AnyPlugin, Host, Plugin, PluginChange } from "./plugin.ts";
 export { PLUGINS } from "./plugins.ts";
-export { PUBLIC, Workspace } from "./workspace.ts";
+export { PUBLIC } from "./actors.ts";
+export { Workspace } from "./workspace.ts";
 export type { Db, SqlRow, SqlValue } from "./sql.ts";
 export type * from "./types.ts";

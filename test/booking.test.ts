@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openHours } from "../src/spans.ts";
 import type { Data } from "../src/types.ts";
-import { PUBLIC } from "../src/workspace.ts";
+import { PUBLIC } from "../src/actors.ts";
 import { banto, open, owner, refuses } from "./helpers.ts";
 
 /** Hires bicycles by the hour, rooms of a kind by the night, and one hairdresser at a time. */
