@@ -4,6 +4,16 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.14.0
+
+2026-12-24
+
+For websites:
+
+- A long list goes on: `<a data-more>More</a>` inside it. The same in pages of the workspace, with banto.js and through `/draw`, and without a script too.
+- When the `slug` of a page changes, its old address leads to the new one. `/draw` tells the site's own server with `Banto-Moved`.
+- Finished pages are sent to everyone for up to a minute, so a rush of visitors does not reach the workspace. A change can take that long to show. `banto draw /page` always shows the newest.
+
 ## 0.13.1
 
 2026-12-24
