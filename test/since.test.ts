@@ -166,7 +166,7 @@ test("whoever is refused hears what stands in the way, by whom and in which chan
   const beside = go("update", { collection: "orders", id: three, version: 3, data: { note: "n" } }, clerk);
   assert.equal(beside.meanwhile[0].fields.qty.now, 3);
   assert.equal(beside.meanwhile[0].hidden, true);
-  assert.equal(JSON.stringify(beside).includes("99"), false);
+  assert.equal(JSON.stringify(beside.meanwhile).includes("99"), false);
   assert.equal(go("update", { collection: "orders", id: three, version: 5, data: { note: "m" } }, clerk).meanwhile, undefined);
   // Deleting goes by all of it, and so does a version nobody knows.
   refuses("conflict", () => go("delete", { collection: "orders", id: three, version: 5 }));

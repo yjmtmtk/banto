@@ -68,7 +68,8 @@ export const PAGES: Pages = {
 
 | 名前 | 中身 |
 |---|---|
-| `state` | `waiting` `approved` `declined` `withdrawn`（頼んだ側が取り下げた） `failed` のどれか |
+| `state` | `waiting`。答えた後は `done` `running`（長い取り込み） `planned`（決めた日時に行う） `declined`。`withdrawn` は頼んだ側が取り下げたもの、`failed` は認めたのに実行できなかったもの、`prepared` は後から内容が変わり、今は誰にも尋ねていないもの |
+| `round` | 同じ変更を、内容を変えて尋ね直したときの、何度目の伺いか。前の伺いへの答えは断られ、最新の内容を読み直す |
 | `title` `from` `reason` `workspace` | 題名、誰がいつ頼んだか、AI の書いた理由、ワークスペースの名前 |
 | `key` | 金額など、確認の決め手になる値。大きく見せる |
 | `sections` | `{ title, rows, note }`。行は `{ label, before, after }` で、`null` は「ない」。`code` のある行は、条件を言葉に直したもので、`code` が設計図での書き方。両方を見せる |
@@ -94,7 +95,7 @@ export const PAGES: Pages = { origins: ["https://app.example.com"] };
 
 ```js
 import { open } from "https://your-workspace.example/confirm.js";
-const request = await open("https://your-workspace.example/ask/ask_…");
+const request = await open("https://your-workspace.example/ask/tx_…");
 ```
 
 パスキーは、ワークスペースのホスト名に付いています。使えるかどうかは、それで決まります。

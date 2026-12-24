@@ -45,6 +45,8 @@ An operation that needs a person really runs inside a transaction. We record wha
 
 On approval it runs again as the one who asked, and the outcome is compared with the record. If it differs, it does not happen. Only new ids and times based on now may differ. What the person approved is what they saw.
 
+A change is one thing from beginning to end. Prepared, waiting for a person, planned for a time, running for a while or done, it goes by the same id, `tx_…`, and that is its id in the journal. Requests, prepared changes and imports are not three mechanisms but states of one (src/changes.ts). So `changes` answers for all of them, and `withdraw` and `undo` work on any. A change that ends with its call is only written to the journal and leaves nothing else. A prepared one can be corrected after somebody was asked, and asked about again. Every answer says which of these questions it is for, so a page opened earlier cannot approve what nobody saw there.
+
 ### 5. An AI is always treated as an AI
 
 Whoever connects over MCP is banto, even with permission from the owner. banto, and members registered as AIs, cannot approve requests. They can ask for keys and invitations, but a person always approves, and the key or link appears only on that person's page.
@@ -73,7 +75,7 @@ People decide the rest by talking. A condition in `ask` of an action stops whoev
 
 Changes that only make things stricter do not ask. If we cannot be sure a change is stricter, it counts as looser.
 
-An AI that gave someone a link can wait for the answer with `wait` on `asks`, up to 45 seconds at a time. The workspace does the waiting, by looking at one row once a second. The person does not have to type that they approved, and the AI does not keep asking.
+An AI that gave someone a link can wait for the answer with `wait` on `changes`, up to 45 seconds at a time. The workspace does the waiting, by looking at one row once a second. The person does not have to type that they approved, and the AI does not keep asking.
 
 The same goes for talking. An AI connected to Banto does what was asked and stops. It brings something up unasked only when staying silent would do real harm: lost data, wrong money, a broken promise, or private things seen by others. New versions, tidying up and better ways to work wait until someone asks.
 
@@ -197,7 +199,7 @@ A sent bill must not move, and it can in four ways: someone changes it, someone 
 
 Every business has a file from Excel, so reading one is part of the core. The AI decides what goes where, and never carries the rows: it would be slow, cost its context, and drop some.
 
-**One transaction, in pieces.** Writes go one after another here, so 100,000 rows in one database transaction would stop everybody for ten seconds. An import is one transaction in the journal instead. First every row runs through the same code as any other write, a batch at a time, and each batch is rolled back. Only when all fit are they written, again in batches, under one transaction id. The place it reached is stored with each batch, so it goes on after a restart. If a row that did fit no longer does, because someone changed something in between, the import takes itself back. The price is that for some seconds others can see a part of it. Up to 200 rows are one batch, and nobody sees a part.
+**One transaction, in pieces.** Writes go one after another here, so 100,000 rows in one database transaction would stop everybody for ten seconds. An import is one change in the journal instead. First every row runs through the same code as any other write, a batch at a time, and each batch is rolled back. Only when all fit are they written, again in batches, under one transaction id. The place it reached is stored with each batch, so it goes on after a restart. If a row that did fit no longer does, because someone changed something in between, the import takes itself back. The price is that for some seconds others can see a part of it. Up to 200 rows are one batch, and nobody sees a part.
 
 **The write limit** stops an AI that repeats itself. It counts an import as one write for every 500 rows, the same as records created in one call, and counts them before the first row is written.
 
@@ -222,7 +224,8 @@ HTTP    MCP    CLI
           │     batches.ts  imports, batch by batch          phones.ts    notices on the phone
           │     overlap.ts  taking the same time             links.ts     references that find their record
           │     locks.ts    what is closed                   since.ts     what others changed meanwhile
-          │     worse.ts    whether a broken rule gets worse
+          │     worse.ts    whether a broken rule gets worse   changes.ts   what is not over yet
+          │     requests.ts who decides, and what they see   listing.ts   the list of all changes
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
    expr.ts → SQL      expressions · schema.ts, tables.ts, totals.ts → tables, indexes and the totals kept beside them
           │

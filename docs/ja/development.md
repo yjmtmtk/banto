@@ -18,6 +18,7 @@
 - CLI の言葉の読み取りは src/args.ts、ワークスペースへの接続は src/connect.ts。コマンドを足すときは、src/cli.ts に関数を 1 つ書き、表に 1 つ足す。
 - 次のものは、1 か所だけで決める。ほかで決め直さない（全部の一覧は [CLAUDE.md](../../CLAUDE.md)）。
   - 何が変わったか: `tx.entries`。変化と数えるか: src/change.ts の `isChange()`。
+  - 呼び出し 1 回で終わらない変更が、いまどの状態か: src/changes.ts。状態を変えるのは `move()` だけ。
   - 役割が台帳や操作をどこまで使えるか: src/rights.ts の `grantOf()` と `runOf()`。
   - 読めないはずの項目が、誰に出ていくか: src/reach.ts の `reaches()`。
   - 2 つの値が同じか: src/json.ts の `alike()`。

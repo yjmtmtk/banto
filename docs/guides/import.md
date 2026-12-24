@@ -7,8 +7,8 @@ For: a spreadsheet, a CSV file, another system, or a pile of paper.
 3. **Shape.** One collection for each kind of thing, not one for each sheet. A name that repeats in many rows (a customer, a product) becomes its own collection with a `ref`. Totals and balances are not imported: they are computed. Give each collection a field with `unique: true` that the old system knew it by, such as a code. That makes a second try safe.
 4. **Order.** What others refer to goes first. Locked fields, such as the states of old orders, can be filled in new records: leave out `key`. A person is asked once.
 5. **Try.** `import_csv` with `preview: true`. Read `problems`: each has the line in the file, the column, the value and what is wrong. A problem that many rows share is listed once, with `rows`. Correct `columns` or the blueprint yourself. If the file is wrong, show the person the lines and ask.
-6. **Bring it in**, with a `reason`. If it says that it goes on, call `import_status`.
-7. **Check.** `summarize` with `count()` and `sum(…)`, against the old numbers. Say what did not come over. If something is wrong, `undo` with its `tx` takes back all of it.
+6. **Bring it in**, with a `reason`. If `state` is `running`, it goes on by itself: call `changes` with `change` and `wait: 45` until it is `done`.
+7. **Check.** `summarize` with `count()` and `sum(…)`, against the old numbers. Say what did not come over. If something is wrong, `undo` with its `change` takes back all of it.
 
 ```json
 {
@@ -27,7 +27,7 @@ For: a spreadsheet, a CSV file, another system, or a pile of paper.
 
 **What it reads.** `1,200円` `¥1,200` `△500` `(500)` as numbers. `2026/12/23` `2026年12月23日` `令和8年12月23日` `R8.12.23` `20261223` `23 Dec 2026` as dates. `yes` `はい` `○` `1` as true. A select by its value or its label. Zeros in front stay in a text field, so phone numbers and codes are text. What could mean two things does not fit until you say which: `1/2/2026` needs `dates`, `1.200,50` needs `decimal: ","`.
 
-**How it runs.** Every row is tried by all rules and permissions, and taken back. Only when all fit are they written, 200 at a time, and others go on working in between. So for a few seconds people see a part of a large file. It is still one transaction in the journal: one `undo` takes all of it back, and if something stops it halfway, it takes itself back. 100,000 rows take about 15 seconds.
+**How it runs.** Every row is tried by all rules and permissions, and taken back. Only when all fit are they written, 200 at a time, and others go on working in between. So for a few seconds people see a part of a large file. It is still one change: one `undo` takes all of it back, and if something stops it halfway, it takes itself back. 100,000 rows take about 15 seconds.
 
 - One import counts as one write for every 500 rows, against the limit of the role or the 1,000 an hour of an AI.
 - The trial takes every 200 rows back, so a row that needs one far above it, such as stock that came in earlier in the file, cannot be judged there. `preview` lists such rows in `unsure`. The import itself goes in the order of the file and decides.

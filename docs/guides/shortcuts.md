@@ -37,7 +37,7 @@ To see what the card reads for somebody else, the owner and banto pass `"as": "<
 | `await banto.file(id)` | The address of a file in what the card read, for `<img>` |
 | `banto.me.name`, `banto.lang` | Who has it open, and their language |
 
-- When the workspace refuses, `do` and `load` throw, and `e.message` is what to show, in the language of whoever reads it. When a person has to approve, `do` returns `{ asked: true }` and the dashboard says so by itself. Do not write "saved" then.
+- When the workspace refuses, `do` and `load` throw, and `e.message` is what to show, in the language of whoever reads it. When a person has to approve, `do` returns `state: "waiting"` and the dashboard says so by itself. Do not write "saved" then.
 - Put values in with `textContent`, never `innerHTML`. Records hold what strangers wrote.
 - `show` is called again while someone types. Keep what they type outside of what it draws, or leave a field that has the focus alone.
 - Turn a button off while it works, and say what happened afterwards.
@@ -65,8 +65,8 @@ banto.show(({ items }) => {
         if (input.value === "") return;
         button.disabled = true;
         try {
-          const { asked } = await banto.do("count", { id: item.id, n: Number(input.value) });
-          say.textContent = asked ? "" : `${item.name}: ${input.value}`;
+          const { state } = await banto.do("count", { id: item.id, n: Number(input.value) });
+          say.textContent = state === "waiting" ? "" : `${item.name}: ${input.value}`;
           input.value = "";
         } catch (e) { say.textContent = e.message; }
         button.disabled = false;

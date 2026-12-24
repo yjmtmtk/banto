@@ -68,7 +68,8 @@ export const PAGES: Pages = {
 
 | Name | What it is |
 |---|---|
-| `state` | `waiting`, `approved`, `declined`, `withdrawn` (taken back by the one who asked) or `failed` |
+| `state` | `waiting`. After an answer `done`, `running` (a long import) or `planned` (for its time), or `declined`. `withdrawn`: taken back by the one who asked. `failed`: approved, but it could not run. `prepared`: it changed since, and nobody is asked now |
+| `round` | Which question this is, when a change is asked about again with other contents. An answer to an earlier one is refused, and the view is read again |
 | `title` `from` `reason` `workspace` | The heading, who asked and when, the reason the AI gave, the workspace |
 | `key` | Values the confirmation is about, such as the amount. Show these large |
 | `sections` | `{ title, rows, note }`. Each row is `{ label, before, after }`, where `null` means there is none. When a row has `code`, `before` and `after` put a condition into words and `code` is how the blueprint writes it. Show both |
@@ -94,7 +95,7 @@ export const PAGES: Pages = { origins: ["https://app.example.com"] };
 
 ```js
 import { open } from "https://your-workspace.example/confirm.js";
-const request = await open("https://your-workspace.example/ask/ask_…");
+const request = await open("https://your-workspace.example/ask/tx_…");
 ```
 
 A passkey belongs to the workspace's host name. That decides what works:

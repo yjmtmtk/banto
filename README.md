@@ -6,7 +6,7 @@
 
 Bookings, stock, news, expense claims: you run them by talking to an AI. **There is no admin screen.** Ask "what is free tomorrow?", "cancel the Smith booking" or "add a phone number field", and it is done.
 
-It only checks with you when needed. Everyday work does not ask, because every transaction can be undone. It asks when you said so, such as "check with me on refunds over 50 dollars", when something cannot be undone, and when the AI would give itself more power.
+It only checks with you when needed. Everyday work does not ask, because every change can be undone. It asks when you said so, such as "check with me on refunds over 50 dollars", when something cannot be undone, and when the AI would give itself more power.
 
 <img src="docs/ask.png" width="320" alt="The confirmation page: the reason the AI gave, what would change, and buttons to decline or approve">
 
@@ -18,7 +18,7 @@ You answer in the conversation. Once at the start you show it is you, the way yo
 - **The AI can change the workspace too.** Ask for a new field and it edits the blueprint. Ordinary changes do not ask, because you can go back. It asks before giving a role more, or loosening a confirmation you set.
 - **You set confirmations by talking.** Say "check with me on refunds over 50" and the AI writes `"ask": "input.refund > 50"` on the action. Smaller refunds go through. Saying so removes it too, after one confirmation. If the data moved after you approved and the outcome would differ, it does not run. No AI can approve, whatever its role.
 - **It does not store counts.** Seats left and stock are computed every time. Write `left >= 0` and you never go over capacity, even with bookings arriving together.
-- **A journal.** Who changed what, when and why, and every transaction can be undone.
+- **A journal.** Who changed what, when and why, and every change can be undone.
 - **Go back, or prepare what comes next.** Any record returns to any earlier version, also after later changes, and two versions can be compared. The next version of a page, new prices or new terms can wait while the current ones stay in use. A private link shows how it will look, and everything switches in one go, now or at a time you set.
 - **Several AIs at once.** The journal tells Claude Code from Codex, even with the same key. Each AI hears at the start what the others changed, and can leave notes on a record or take work for a while so that two do not do the same thing.
 - **Files of any size.** Films and drawings go up in parts and go on after a stop. They live in R2, a folder, or any S3-compatible store such as Backblaze B2, and what nobody uses any more clears itself. See [Files](docs/files.md).
@@ -71,7 +71,7 @@ cd ~/my-workspace
 banto create sessions title="Indigo dyeing" "startsAt=2099-05-01 10:00" capacity=6 price=60
 banto find sessions --where "left > 0"
 banto delete sessions <id> -m "wrong day"          # does not ask
-banto undo <tx>                                    # and it is back
+banto undo <id>                                    # and it is back
 ```
 
 For a workspace on the internet, from any folder:

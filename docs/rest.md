@@ -27,7 +27,7 @@ const { records, next } = await banto("find", { collection: "news" });
 - **Writing.** `create` takes `data`, or up to 500 `records`. `update` takes `id` and `data`, or `records` of `{ id, data }`. A call happens completely or not at all. `"preview": true` shows the outcome without changing anything, and in `computed` what it does to totals and other computed fields.
 - **Sending again.** After a timeout, send the same call with the same `requestId`. It never runs twice.
 - **Two writers.** Send the `version` you read. If someone changed a field you write since, you get `conflict`, and `details` says who, when and to what. If they changed only others, yours is saved and `meanwhile` lists theirs. For `delete` and actions any change is a `conflict`.
-- **CSV.** Send the file, then `import_csv` with its id. It answers when it is done, or after 20 seconds with a `message` that it goes on: ask `import_status` with `id` set to `import`. Look at `state`: only `done` means that something was saved. `export_csv` returns a `url` that streams the file.
+- **CSV.** Send the file, then `import_csv` with its id. It answers when it is done, or after 20 seconds with `state: "running"`: then ask `changes` with its `change` and `wait: 45`. Only `done` means that something was saved. `export_csv` returns a `url` that streams the file.
 - **Files.** See [Files](files.md#over-http). `/files/<collection>/<id>/<field>` always gives the current file.
 
 ## Answers
@@ -35,7 +35,7 @@ const { records, next } = await banto("find", { collection: "news" });
 | Status | `error.code` | What to do |
 |---|---|---|
 | 200 | | Done |
-| 202 | | `asked`: a person decides at `asked.url` first. Do not send it again. `asks` with `id` and `wait: 45` answers as soon as they decide. With `yourPersonCanDecide: false`, somebody other than the person you work for decides |
+| 202 | | `state: "waiting"`: a person decides at `url` first. Do not send it again. `changes` with its `change` and `wait: 45` answers as soon as they decide. With `yourPersonCanDecide: false`, somebody other than the person you work for decides |
 | 422 | `invalid` | The input is wrong. `details` names each field |
 | 401, 403 | `unauthorized`, `forbidden` | The key or its role does not allow it |
 | 404 | `not_found` | Not there, or not for you |

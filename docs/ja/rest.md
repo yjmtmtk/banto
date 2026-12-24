@@ -27,7 +27,7 @@ const { records, next } = await banto("find", { collection: "news" });
 - **書く。** `create` は `data`、または 500 件までの `records`。`update` は `id` と `data`、または `{ id, data }` を並べた `records`。1 回の呼び出しは、全部成功するか、何も起きないかのどちらか。`"preview": true` なら、変えずに結果だけを見せる。合計などの計算項目がどう変わるかは `computed` に入る。
 - **送り直す。** 返事が来なかったら、同じ `requestId` で同じ内容を送る。二重には実行されない。
 - **同時に書く。** 読んだときの `version` を送る。その後に、同じ項目を誰かが変えていれば `conflict` になり、`details` に、誰が、いつ、何に変えたかが出る。ほかの項目だけなら保存され、`meanwhile` にその変更が並ぶ。`delete` と操作では、どの変更でも `conflict` になる。
-- **CSV。** ファイルを送り、その id で `import_csv` を呼びます。終われば答えが返ります。20 秒を超えると、続いていると `message` で知らせるので、`import` の値を `id` にして `import_status` を呼びます。`state` を見てください。保存されたのは `done` のときだけです。`export_csv` は、ファイルが流れてくる `url` を返します。
+- **CSV。** ファイルを送り、その id で `import_csv` を呼びます。終われば答えが返ります。20 秒を超えると `state: "running"` が返るので、その `change` と `wait: 45` で `changes` を呼びます。保存されたのは `done` のときだけです。`export_csv` は、ファイルが流れてくる `url` を返します。
 - **ファイル。** [ファイル](files.md)を見る。`/files/<コレクション>/<id>/<項目>` は、いつもいまのファイルを返す。
 
 ## 返事
@@ -35,7 +35,7 @@ const { records, next } = await banto("find", { collection: "news" });
 | 状態 | `error.code` | どうするか |
 |---|---|---|
 | 200 | | 済んだ |
-| 202 | | `asked`: 人が `asked.url` で決めるまで待つ。送り直さない。`asks` に `id` と `wait: 45` を渡すと、決まりしだい結果が返る。`yourPersonCanDecide: false` なら、決めるのは、いま頼んでいる人とは別の人 |
+| 202 | | `state: "waiting"`: 人が `url` で決めるまで待つ。送り直さない。`changes` に、その `change` と `wait: 45` を渡すと、決まりしだい結果が返る。`yourPersonCanDecide: false` なら、決めるのは、いま頼んでいる人とは別の人 |
 | 422 | `invalid` | 入力が違う。`details` に項目ごとの理由がある |
 | 401, 403 | `unauthorized`, `forbidden` | 鍵か、その役割では許されていない |
 | 404 | `not_found` | ないか、見せられない |

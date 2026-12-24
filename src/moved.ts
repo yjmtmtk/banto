@@ -19,10 +19,11 @@ function askedFor(r: SqlRow): Partial<Change> {
   const preview = json<Data[]>(r.preview)!;
   const basis = json<{ now: string; entries: Entry[]; rev?: number; still?: Data[] }>(r.basis)!;
   const planned = r.op === "release" ? (preview.find((p) => p.scheduled)?.scheduled as { at: string } | undefined)?.at : undefined;
+  const shown = preview.map((p) => (p.scheduled ? { ...p, scheduled: (({ id, mark: _, ...rest }) => ({ change: id, ...rest }))(p.scheduled as Data) } : p));
   const seen: Basis = planned === undefined ? basis : { now: planned, rows: preview.filter((p) => p.collection || p.stillBroken), ...(basis.rev === undefined ? {} : { rev: basis.rev }) };
   return {
     round: 1, asker: json<Actor>(r.actor)!, askedAt: String(r.at), reason: r.reason as string | null, subject: json<string[]>(r.subject)!, why: json<string[]>(r.why)!,
-    named: json<string[]>(r.named), shown: preview, basis: seen, decidedBy: r.decided_by as string | null, decidedAt: r.decided_at as string | null,
+    named: json<string[]>(r.named), shown, basis: seen, decidedBy: r.decided_by as string | null, decidedAt: r.decided_at as string | null,
     proof: (r.proof ?? null) as Change["proof"], note: r.note as string | null, result: r.result == null ? null : result, say: say ?? null,
     ...(planned !== undefined && r.state === "waiting" ? { due: planned } : {}),
   };
