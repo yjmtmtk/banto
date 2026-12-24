@@ -5,7 +5,7 @@ import { lasting, type Voice, voice } from "./messages.ts";
 import type { Pages } from "./pages.ts";
 import { challenge as prove, page, proven } from "./person.ts";
 import { escape } from "./reply.ts";
-import { DAY } from "./time.ts";
+import { DAY, HOUR } from "./time.ts";
 import type { Actor, Data } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -19,7 +19,7 @@ import type { Workspace } from "./workspace.ts";
 const CODE_MS = 5 * 60_000;
 const CLIENT_MS = 365 * DAY;
 /** An app that nobody has connected with yet. */
-const CLIENT_NEW_MS = 3_600_000;
+const CLIENT_NEW_MS = HOUR;
 const CLIENTS = 5000;
 const DEVICES = 1000;
 const BODY_MAX = 64 * 1024;
@@ -116,7 +116,7 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
     });
 
   if (path === "/oauth/register" && request.method === "POST") {
-    if (!workspace.spare("register", from, 30, 3_600_000)) return problem("temporarily_unavailable", "too many from this address, try again in an hour", 429);
+    if (!workspace.spare("register", from, 30, HOUR)) return problem("temporarily_unavailable", "too many from this address, try again in an hour", 429);
     let body: Data | null = null;
     try {
       body = JSON.parse(await text()) as Data | null;

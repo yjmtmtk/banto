@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clockChanges, localTime, normalizeDateTime } from "../src/time.ts";
+import { clockChanges, DAY, HOUR, localTime, normalizeDateTime } from "../src/time.ts";
 import type { Data } from "../src/types.ts";
 import { open, owner, refuses } from "./helpers.ts";
 
@@ -9,8 +9,6 @@ const ALL = Intl.supportedValuesOf("timeZone");
 const ZONES = process.env.ZONES === "all" ? ALL
   : ["UTC", "Asia/Tokyo", "Asia/Kolkata", "Asia/Kathmandu", "Asia/Tehran", "Asia/Gaza", "Europe/London", "Europe/Dublin", "Europe/Moscow", "Europe/Istanbul", "Africa/Casablanca", "Africa/Cairo", "America/New_York", "America/St_Johns",
     "America/Santiago", "America/Havana", "America/Sao_Paulo", "Australia/Lord_Howe", "Australia/Adelaide", "Pacific/Apia", "Pacific/Chatham", "Pacific/Kiritimati", "Antarctica/Troll"];
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
 
 test("dates, times and steps go by the clock on the wall, in every zone and around every change of the clocks", () => {
   const f = (expr: string) => ({ type: "formula", expr });

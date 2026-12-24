@@ -1,5 +1,5 @@
 import type { BantoError, ErrorCode, Say } from "./errors.ts";
-import { DAY, duration } from "./time.ts";
+import { DAY, duration, HOUR } from "./time.ts";
 
 /**
  * Everything a person can read on the pages and in a confirmation shown inside a conversation.
@@ -761,6 +761,6 @@ export const fill = (text: string, values: Record<string, string | number>) =>
 /** "8h" as "8 hours" or "8 時間". */
 export function lasting(text: string, { locale }: Voice): string {
   const ms = duration(text) ?? 0;
-  const [size, unit] = ms % DAY === 0 ? [DAY, "day"] : ms % 3_600_000 === 0 ? [3_600_000, "hour"] : [60_000, "minute"];
+  const [size, unit] = ms % DAY === 0 ? [DAY, "day"] : ms % HOUR === 0 ? [HOUR, "hour"] : [60_000, "minute"];
   return new Intl.NumberFormat(locale, { style: "unit", unit: unit as string, unitDisplay: "long" }).format(ms / (size as number));
 }

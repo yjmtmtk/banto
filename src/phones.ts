@@ -3,7 +3,7 @@ import { type Messages, voice } from "./messages.ts";
 import type { Message } from "./post.ts";
 import type { Device } from "./push.ts";
 import { type Db, recall } from "./sql.ts";
-import { DAY } from "./time.ts";
+import { DAY, HOUR } from "./time.ts";
 import type { Actor, Data } from "./types.ts";
 
 /** A notice: its length, the lines of a list in it, and how many ring one person's phone in an hour. */
@@ -46,14 +46,14 @@ export class Phones {
   leave(n: { member: string; title: string; text: string; hidden: boolean; once: string | null; records: string[]; tx: string | null }): string | null {
     const now = this.home.time();
     const at = now.toISOString();
-    const recent = Number(this.home.db.all("SELECT count(*) n FROM notices WHERE member = ? AND at > ?", n.member, new Date(now.getTime() - 3_600_000).toISOString())[0]!.n);
+    const recent = Number(this.home.db.all("SELECT count(*) n FROM notices WHERE member = ? AND at > ?", n.member, new Date(now.getTime() - HOUR).toISOString())[0]!.n);
     const id = newSecret("ntc");
     if (!this.home.db.all("INSERT OR IGNORE INTO notices(id,at,member,title,text,hidden,once,records,tx,state) VALUES(?,?,?,?,?,?,?,?,?,'waiting') RETURNING id", id, at, n.member, n.title, n.text, n.hidden ? 1 : 0, n.once, n.records.length ? JSON.stringify(n.records) : null, n.tx).length) return null;
     // A mistake in a condition should not ring a phone all night.
     if (recent >= NOTICES_AN_HOUR) {
       this.home.db.all("UPDATE notices SET state = 'held' WHERE id = ?", id);
       this.home.tell(`held_${n.member}`, `More than ${NOTICES_AN_HOUR} notices for ${n.member} came within an hour, so the rest go to the phone as one, with their titles. messages has them. Check the action that sends them.`);
-      this.together(SUM, n.member, 60_000, 3_600_000);
+      this.together(SUM, n.member, 60_000, HOUR);
       return "held";
     }
     return this.dispatch(id, n.member);

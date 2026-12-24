@@ -4,12 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, s
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { hasLocal, localKeys, openLocal, serve } from "../src/node.ts";
 import { call } from "../src/ops.ts";
-import { device, owner, preset } from "./helpers.ts";
+import { cli, device, owner, preset } from "./helpers.ts";
 
-const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const folder = mkdtempSync(join(tmpdir(), "banto-login-"));
 const away = mkdtempSync(join(tmpdir(), "banto-away-"));
 let local: ReturnType<typeof openLocal>;

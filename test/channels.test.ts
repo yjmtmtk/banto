@@ -6,17 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { work } from "../src/work.ts";
 import { localKeys, openLocal, serve } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import type { Data } from "../src/types.ts";
-import { banto, device, owner, preset, refuses } from "./helpers.ts";
+import { cli, banto, device, owner, preset, refuses } from "./helpers.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "banto-"));
-const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 let local: ReturnType<typeof openLocal>;
 let running: Awaited<ReturnType<typeof serve>>;
 let keys: { owner: string; banto: string; invite: string };

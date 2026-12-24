@@ -10,6 +10,7 @@ import type { Subject } from "./overlap.ts";
 import type { Phones } from "./phones.ts";
 import { RETRY_MS } from "./schedule.ts";
 import { type Db, PAGE_MAX, type Params, type SqlValue } from "./sql.ts";
+import { HOUR } from "./time.ts";
 import type { Actor, Blueprint, Data, Job, Trigger } from "./types.ts";
 
 /** Messages sent at the same time. */
@@ -112,7 +113,7 @@ export class Post {
   }
 
   settle(id: string, attempts: number, error: string | null) {
-    const wait = Math.min(30_000 * 4 ** (attempts - 1), 6 * 3_600_000);
+    const wait = Math.min(30_000 * 4 ** (attempts - 1), 6 * HOUR);
     // Once it has arrived, nobody needs its words here. It could name anyone.
     if (error === null) this.db.all("UPDATE outbox SET state = 'sent', error = NULL, body = CASE WHEN hook = '' THEN body ELSE '' END WHERE id = ?", id);
     else if (attempts >= 8) this.db.all("UPDATE outbox SET state = 'failed', error = ? WHERE id = ?", error, id);

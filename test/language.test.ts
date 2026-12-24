@@ -39,5 +39,8 @@ test("what AIs and programs read is in English", () => {
   const t = open();
   const seen = JSON.stringify([t.do({ ...owner, name: "Owner" }, "describe"), t.do(owner, "members")]);
   assert.equal(JAPANESE.test(seen), false, seen);
-  for (const path of ["src/ops.ts", "src/mcp.ts", "src/cli.ts", "src/workspace.ts", "src/blueprint.ts", "src/expr.ts"]) assert.equal(JAPANESE.test(read(path)), false, path);
+  // Words for people are in messages.ts, those that show a page's data in the site plugin, and csv.ts knows how people write yes and no.
+  const people = /^(messages|csv|.*assets\.gen|plugins\/site\/pages)\.ts$/;
+  for (const path of readdirSync(new URL("../src", import.meta.url), { recursive: true }) as string[])
+    if (path.endsWith(".ts") && !people.test(path)) assert.equal(JAPANESE.test(read(`src/${path}`)), false, path);
 });

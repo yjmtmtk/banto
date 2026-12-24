@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { BantoError } from "../src/errors.ts";
 import { height } from "../src/height.ts";
 import { openDb } from "../src/node.ts";
@@ -10,6 +11,9 @@ import type { AnyPlugin } from "../src/plugin.ts";
 import { PLUGINS } from "../src/plugins.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Actor, Blueprint, Data } from "../src/types.ts";
+
+/** The command line, to run as a program of its own. */
+export const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 export const preset = (name: string) =>
   JSON.parse(readFileSync(new URL(`../blueprints/ja/${name}.json`, import.meta.url), "utf8")) as Blueprint;

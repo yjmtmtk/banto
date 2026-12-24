@@ -1,6 +1,6 @@
 import { type Node, parse } from "./expr.ts";
 import { alike } from "./json.ts";
-import { DAY } from "./time.ts";
+import { DAY, HOUR } from "./time.ts";
 import { type Blueprint, type Grant, isComputed, type Permission, type Role, type Verb } from "./types.ts";
 
 export const VERBS: Verb[] = ["read", "create", "update", "delete"];
@@ -62,7 +62,7 @@ export const AGENT_LIMIT = "1000/hour";
 export function parseLimit(text: string): { count: number; ms: number } | null {
   const m = /^(\d{1,6})\/(second|minute|hour|day)$/.exec(text);
   if (!m || !Number(m[1])) return null;
-  return { count: Number(m[1]), ms: { second: 1000, minute: 60_000, hour: 3_600_000, day: DAY }[m[2]!]! };
+  return { count: Number(m[1]), ms: { second: 1000, minute: 60_000, hour: HOUR, day: DAY }[m[2]!]! };
 }
 
 /** Whether a limit gets looser: either the count or the rate goes up. */

@@ -5,14 +5,12 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { bundled } from "./worker.ts";
-import { owner, preset } from "./helpers.ts";
+import { cli, owner, preset } from "./helpers.ts";
 import { openLocal } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 
-const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 test("a workspace moves from a folder to Cloudflare with one command, and a second one only updates it", async () => {
   const folder = mkdtempSync(join(tmpdir(), "banto-deploy-"));

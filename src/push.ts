@@ -1,3 +1,4 @@
+import { HOUR } from "./time.ts";
 import type { Workspace } from "./workspace.ts";
 
 /**
@@ -16,7 +17,6 @@ const SERVICES = /^(fcm\.googleapis\.com|([\w-]+\.)+(push\.apple\.com|push\.serv
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 /** How long the service keeps it for a phone that is off. */
 const KEEP_S = 3 * 86_400;
-const HOUR = 3_600_000;
 
 export const servesPush = (endpoint: unknown, site: string): boolean => {
   if (typeof endpoint !== "string" || endpoint.length > 2000 || !URL.canParse(endpoint)) return false;

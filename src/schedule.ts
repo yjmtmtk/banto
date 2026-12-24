@@ -1,4 +1,4 @@
-import { DAY, duration, localDate, normalizeDateTime } from "./time.ts";
+import { DAY, duration, HOUR, localDate, normalizeDateTime } from "./time.ts";
 import type { Job } from "./types.ts";
 
 /** When jobs run. Every time is computed from the schedule itself, so nothing has to look every minute. */
@@ -85,4 +85,4 @@ export function passed(job: Job, due: Date, now: Date, zone: string): { last: Da
 export const noticed = (job: Job) => !job.every || duration(job.every)! >= DAY;
 
 /** When a job or a notice that was refused is tried again: seven hours in all. */
-export const RETRY_MS = [60_000, 600_000, 3_600_000, 6 * 3_600_000];
+export const RETRY_MS = [60_000, 600_000, HOUR, 6 * HOUR];

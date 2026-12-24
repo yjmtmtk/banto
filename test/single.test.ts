@@ -1,9 +1,9 @@
+import { PUBLIC } from "../src/actors.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inputSchema, available } from "../src/ops.ts";
 import { banto, open, refuses } from "./helpers.ts";
 
-const PUBLIC = { id: "public", name: "", role: "public", kind: "public" } as const;
 const hours = () => open({
   name: "x",
   collections: {

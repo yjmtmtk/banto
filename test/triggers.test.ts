@@ -7,13 +7,11 @@ import { join } from "node:path";
 import { handle } from "../src/http.ts";
 import { openLocal, serve } from "../src/node.ts";
 import { call } from "../src/ops.ts";
-import { clockChanges, neverChanges, normalizeDateTime, offsetMinutes } from "../src/time.ts";
+import { clockChanges, DAY, HOUR, neverChanges, normalizeDateTime, offsetMinutes } from "../src/time.ts";
 import { nextRun, passed } from "../src/schedule.ts";
 import type { Data, Job } from "../src/types.ts";
 import { as, banto, inUse, open, owner, refuses } from "./helpers.ts";
 
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
 
 test("schedules: times of day, weekdays, month ends and the clocks changing", () => {
   const list = (job: Partial<Job>, from: string, zone: string, count: number) => {

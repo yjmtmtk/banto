@@ -32,7 +32,8 @@ export function localDate(at: Date, zone: string): string {
 
 const FROM = Date.UTC(1970, 0, 1);
 const UNTIL = Date.UTC(2100, 0, 1);
-export const DAY = 86_400_000;
+export const HOUR = 3_600_000;
+export const DAY = 24 * HOUR;
 const fixed = new Map<string, boolean>();
 
 /** Whether the clocks of a zone never change, as in Japan. Then one number is enough for every date. */
@@ -106,7 +107,7 @@ export function normalizeDateTime(value: string, zone: string): string | null {
   return (before === after || offsetMinutes(at(before), zone) === before || offsetMinutes(at(after), zone) !== after ? at(before) : at(after)).toISOString();
 }
 
-const UNIT_MS = { m: 60_000, h: 3_600_000, d: DAY, w: 604_800_000 };
+const UNIT_MS = { m: 60_000, h: HOUR, d: DAY, w: 604_800_000 };
 
 /** "15m" "2h" "-3d" "1w" in milliseconds. */
 export function duration(text: string): number | null {

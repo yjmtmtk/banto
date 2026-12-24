@@ -6,18 +6,16 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { PART, partSize, tidy } from "../src/files.ts";
 import { type Backend, handle } from "../src/http.ts";
 import { fileBlobs, localKeys, openLocal } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import { type Blobs, places, s3 } from "../src/store.ts";
 import type { Actor, Data } from "../src/types.ts";
-import { as, banto, inUse, open, owner, refuses } from "./helpers.ts";
+import { cli, as, banto, inUse, open, owner, refuses } from "./helpers.ts";
+import { DAY } from "../src/time.ts";
 
-const DAY = 86_400_000;
 const folder = mkdtempSync(join(tmpdir(), "banto-files-"));
-const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 /** Stands in for an S3-compatible store with versions, such as Backblaze B2. */
 const bucket = new Map<string, { version: string; body: Buffer; gone?: boolean }[]>();

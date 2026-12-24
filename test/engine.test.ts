@@ -4,13 +4,12 @@ import { validate } from "../src/blueprint.ts";
 import { BantoError } from "../src/errors.ts";
 import { PLUGINS } from "../src/plugins.ts";
 import { PUBLIC } from "../src/actors.ts";
-import { normalizeDateTime } from "../src/time.ts";
+import { DAY, normalizeDateTime } from "../src/time.ts";
 import type { Data } from "../src/types.ts";
 import { voice } from "../src/messages.ts";
 import { view } from "../src/view.ts";
 import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
-const DAY = 86_400_000;
 
 test("every preset is a valid blueprint", () => {
   for (const name of ["booking", "stock", "news", "approval"]) assert.equal(validate(preset(name), PLUGINS).timezone, "Asia/Tokyo");
