@@ -21,7 +21,7 @@ export interface Plugin<C = Data> {
   /** Not mistakes, but not what was meant either. Shown in the result of plan and apply. */
   notes?(config: C, bp: Blueprint): string[];
   /** Checks something made outside the workspace that uses this plugin, such as a page, or one about a record of a collection. Returns what is wrong, one sentence each. */
-  inspect?(config: C, bp: Blueprint, text: string, of?: string): string[];
+  inspect?(config: C, bp: Blueprint, text: string, of?: string): { problems: string[]; notes: string[] };
   /** What changed in the settings. Without this, any change asks a person. before is null when added, after when removed. */
   changes?(before: C | null, after: C | null): PluginChange[];
   /** A summary of the settings for describe. */

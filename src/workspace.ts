@@ -586,8 +586,8 @@ export class Workspace {
 
   /**
    * One database answers one question after the other, so nobody may hold it for long. How long a question takes is estimated from what it does for
-   * each record, how much is in one, and how many there are. A simple one is answered at any size, but what walks through every record counts for
-   * visitors all the same.
+   * each record, how much is in one, and how many there are. A simple one is answered at any size. What it really
+   * took counts afterwards, see asked().
    */
   private limitWork(actor: Actor, collection: string, others: ReadonlySet<string>, { steps, walks }: Work) {
     const visitor = actor.kind === "public";
@@ -598,7 +598,7 @@ export class Workspace {
     const seconds = (records * (steps * 0.1 + walks * (0.7 + long * 0.0016))) / 1e6;
     if (!simple && seconds > (visitor ? VISITOR_S : MEMBER_S))
       fail("too_large", `This would take about ${Math.ceil(seconds)} seconds with the records in ${collection}, and everyone else would wait`, "Ask for less at once: fewer functions, or one part after the other. To find words, use search.");
-    this.expected = seconds;
+    this.expected = records ? seconds / records : 0;
   }
 
   /**
@@ -617,7 +617,7 @@ export class Workspace {
         fail("too_large", "One page asks for more than can be answered without keeping everyone else waiting", "Show fewer lists on it, or give the collection an index for what they filter and sort by.");
     }
     const rows = this.query(sql, params);
-    const seconds = Math.max(expected, this.db.cost?.(() => this.sizeOf(collection).length) ?? 0);
+    const seconds = this.db.cost?.(() => this.sizeOf(collection).length, expected) ?? 0;
     visitors.seconds += seconds;
     if (actor.visit) actor.visit.seconds += seconds;
     if (seconds > QUICK_S) quick.delete(sql);
@@ -625,7 +625,7 @@ export class Workspace {
     return rows;
   }
   private readonly quick = new Set<string>();
-  /** What limitWork() expects of the question that is being put together. */
+  /** The seconds limitWork() expects for each record that the question being put together looks at. */
   private expected = 0;
 
   /** About how many records there are, and how long one is. It need not be exact, so it is looked up once a minute. */
@@ -3504,6 +3504,8 @@ export class Workspace {
       return validate(JSON.parse(String(row.body)), this.plugins);
     }
     if (!input.blueprint === !input.patch) return fail("invalid", "Send either blueprint (all of it) or patch (what changes)");
+    if (this.rev && typeof input.blueprint === "object" && !("name" in input.blueprint!))
+      return fail("invalid", "blueprint is all of it, and this has no name, so it looks like a part", "Send what changes in patch. On the command line: --patch @file.json");
     const base = this.renamed(this.blueprint, (input.rename as Record<string, string> | undefined) ?? {});
     return validate(input.blueprint ?? mergePatch(base, input.patch), this.plugins);
   }

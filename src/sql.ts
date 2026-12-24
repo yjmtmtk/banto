@@ -9,8 +9,10 @@ export interface Db {
   all(sql: string, ...params: SqlValue[]): SqlRow[];
   /** If fn throws, rolls back what fn did and throws again. One inside another rolls back alone. */
   tx<T>(fn: () => T): T;
-  /** About how many seconds the last statement took. Where the clock stands still while something runs, it goes by what was read; length says how long a record is. */
-  cost?(length: () => number): number;
+  /**
+   * About how many seconds the last statement took. Where the clock stands still while something runs, it goes by what was read: length says how long a
+   * record is, and each how many seconds the question is expected to take for one. */
+  cost?(length: () => number, each: number): number;
   /** Something was erased for good, so once this is committed, no trace may stay in the files of the database. Where there are none, it is missing. */
   scrub?(): void;
 }

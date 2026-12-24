@@ -46,7 +46,7 @@
 | `ref` | 他のレコードの id | `to` `multiple` |
 | `member` | メンバーの id | |
 | `file` | ファイルの id | `accept`（一覧で書く。`["image/*", ".pdf"]`） `multiple` |
-| `list` | 小さな行の並び（注文の明細など） | `fields` |
+| `list` | 小さな行の並び（注文の明細など）。式では、足したり、いちばん安いものを探したりできない。それが要るなら、別のコレクションにして `rollup` を使う | `fields` |
 | `json` | 自由な JSON | |
 | `formula` | 他の項目から計算する | `expr` |
 | `rollup` | 自分を参照している行を集計する | `from` `via`（相手側の ref） `op`（count sum min max） `field` `where` |

@@ -196,30 +196,37 @@ export function notes(site: Site, bp: Blueprint): string[] {
   return [...found];
 }
 
-/** Checks HTML that lives on another site and uses banto.js. */
-export function inspect(_: Site, bp: Blueprint, html: string, of?: string): string[] {
+/** Checks HTML that lives on another site, and uses banto.js or is sent through /draw. */
+export function inspect(_: Site, bp: Blueprint, html: string, of?: string): { problems: string[]; notes: string[] } {
   const nodes = parseHtml(html);
   const found = new Set<string>();
-  let [parts, script] = [0, false];
+  const along = new Set<string>();
+  let [parts, forms, script] = [0, false, false];
   elements(nodes, (e) => {
-    if (["data-banto", "data-banto-run", "data-banto-create"].some((name) => attr(e, name) !== undefined)) parts++;
+    if (["data-banto-run", "data-banto-create"].some((name) => attr(e, name) !== undefined)) forms = !!++parts;
+    if (attr(e, "data-banto") !== undefined) parts++;
     const inner = lists(e) ? template(e) : undefined;
     const from = bp.collections[attr(e, "data-banto") ?? ""];
     if (inner && from && !of) {
-      const along = (attr(e, "data-expand") ?? "").split(",").map((s) => s.trim());
-      const missing = expands(inner.children).filter((name) => from.fields[name]?.type === "ref" && !along.includes(name));
-      if (missing.length) found.add(`data-banto="${attr(e, "data-banto")}": needs data-expand="${[...along.filter(Boolean), ...missing].join(",")}" for the browser to show ${missing.join(", ")}`);
+      const named = (attr(e, "data-expand") ?? "").split(",").map((s) => s.trim());
+      const missing = expands(inner.children).filter((name) => from.fields[name]?.type === "ref" && !named.includes(name));
+      if (missing.length) along.add(`data-banto="${attr(e, "data-banto")}": needs data-expand="${[...named.filter(Boolean), ...missing].join(",")}" for the browser to show ${missing.join(", ")}`);
     }
     if (e.name === "script" && /\/banto\.js(\?|$)/.test(attr(e, "src") ?? "")) script = true;
     if (attr(e, "data-banto") !== undefined && !lists(e)) found.add(`data-banto="${attr(e, "data-banto")}": needs a <template> directly inside`);
   });
-  if (!parts && !of) return ["Nothing here uses Banto. This checks the HTML of another website; plan and apply check the workspace itself. A list is data-banto=\"collection\" with a <template> inside, a form is data-banto-run or data-banto-create"];
-  if (!script && !of) found.add("The page does not load banto.js from the workspace, so nothing shows, unless a server of the site has it drawn through POST /draw. Add <script src=\"https://your-workspace.example/banto.js\" defer></script>. A page in plugins.site.pages needs neither that nor this check: plan and apply check it");
+  if (!parts && !of) return { notes: [], problems: ["Nothing here uses Banto. This checks the HTML of another website; plan and apply check the workspace itself. A list is data-banto=\"collection\" with a <template> inside, a form is data-banto-run or data-banto-create"] };
+  const tag = '<script src="https://your-workspace.example/banto.js" defer></script>';
+  const notes: string[] = [];
+  // Lists are drawn by banto.js or by /draw, and the page does not say which. A form always needs the script.
+  if (script) for (const line of along) found.add(line);
+  else if (forms) found.add(`The page does not load banto.js from the workspace, so its form sends nothing. Add ${tag}`);
+  else if (!of) notes.push(`The page does not load banto.js from the workspace. That is right when a server of the site sends it through POST /draw. Otherwise nothing shows: add ${tag}`);
   blanks(bp, "page", nodes, of ?? null, (_at, message) => void found.add(message));
   const seen = visitors(bp, found);
   if (of) seen.look("page", of, nodes);
   seen.nested("page", nodes);
-  return [...found].map((line) => line.replace(/^page: /, ""));
+  return { problems: [...found].map((line) => line.replace(/^page: /, "")), notes };
 }
 
 /** A page can go back to an earlier version, so changing it does not ask. Only pages marked with ask do. */

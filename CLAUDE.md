@@ -22,7 +22,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - What a reader sees of a change: `glimpse()`.
   - Which fields reach someone who may not read them: `reaches()` in src/blueprint.ts. Whatever new comes out to people, or leaves the workspace, is added there.
   - What an expression depends on, the fields and the time zone: compiling says so (`Scope.reads`, `Scope.zoned`). Never look for words in its text.
-  - How long a question may take: `limitWork()` in src/workspace.ts.
+  - How long a question may take: `limitWork()` in src/workspace.ts. What one of a visitor took: `asked()` there.
   - What waits until a change is complete, such as notices and the confirmations of a role: `tx.last`. Answers are functions, called at the very end.
   - What comes along when the whole database goes back to an earlier moment: src/rewind.ts. A new table must be put in `ACCESS` or `GOES_BACK`.
   - Where copies of a record's words are: `COPIES` in src/schema.ts. `purge` goes through it, and a new table must be put there or in `NO_COPIES`.

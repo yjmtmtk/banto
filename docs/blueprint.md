@@ -44,7 +44,7 @@ Use `description` for what the values cannot tell: what the sign of a number mea
 | `ref` | Id of another record | `to` `multiple` |
 | `member` | Id of a member | |
 | `file` | Id of a file | `accept` (a list: `["image/*", ".pdf"]`) `multiple` |
-| `list` | A few small rows, such as the lines of an order | `fields` |
+| `list` | A few small rows, such as the lines of an order. Expressions cannot add them up or find the lowest; for that, make them a collection of their own and use `rollup` | `fields` |
 | `json` | Any JSON | |
 | `formula` | Computed from other fields | `expr` |
 | `rollup` | Sums up the records that refer to this one | `from` `via` (the ref on their side) `op` (count sum min max) `field` `where` |

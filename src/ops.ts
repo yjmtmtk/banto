@@ -332,8 +332,8 @@ export const STANDARD: Op[] = [
     if (!checkers(workspace).length) fail("refused", "No plugin that checks such things is in use here", "For a website, add plugins.site to the blueprint first.");
     if (all.length !== 1) fail("invalid", `plugin must be one of ${checkers(workspace).map(({ plugin }) => plugin.name).join(", ")}`);
     if (input.of !== undefined && !Object.hasOwn(workspace.blueprint.collections, String(input.of))) fail("not_found", `There is no collection "${String(input.of)}"`);
-    const problems = all[0]!.plugin.inspect!(all[0]!.config, workspace.blueprint, String(input.text), input.of as string | undefined);
-    return { ok: !problems.length, problems };
+    const { problems, notes } = all[0]!.plugin.inspect!(all[0]!.config, workspace.blueprint, String(input.text), input.of as string | undefined);
+    return { ok: !problems.length, problems, ...(notes.length ? { notes } : {}) };
   }, { args: ["text"] }),
 
   op("members", "See the members", "Returns the people and AIs, their roles, and when their keys expire. Never the keys themselves.", "read", {}, [], keeper,

@@ -1078,3 +1078,8 @@ test("a step repeats over the records that match", () => {
   for (const each of [{ from: "none" }, { where: "true" }, { from: "bills", where: "nothing == 1" }, { from: "bills", limit: 3 }, 5, "bills"])
     refuses("invalid", () => s.do(owner, "plan", { patch: { actions: { all: { steps: [{ each, create: "bills", set: {} }] } } } }));
 });
+
+test("a part sent as the whole blueprint is told where it belongs", () => {
+  const s = open({ name: "x", collections: { a: { fields: { t: { type: "text" } } } } });
+  refuses("invalid", () => s.do(owner, "plan", { blueprint: { collections: { a: { fields: { n: { type: "number" } } } } } }), /looks like a part/);
+});

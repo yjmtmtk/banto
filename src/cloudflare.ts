@@ -76,9 +76,9 @@ export class BantoShop extends DurableObject<Env> {
         return rows;
       },
       // A few rows take no time worth looking up how long they are.
-      cost: (length) => {
+      cost: (length, each) => {
         const rows = read;
-        return (rows * (rows < FEW_ROWS ? 1 : 0.7 + length() * 0.0016)) / 1e6;
+        return rows * Math.max(each, (rows < FEW_ROWS ? 1 : 0.7 + length() * 0.0016) / 1e6);
       },
       tx: (fn) => {
         this.stay();
