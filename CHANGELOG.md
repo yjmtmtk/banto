@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.13.1
+
+2026-12-24
+
+- A search that finds its page of results soon, such as `contains(name, 'Item')`, no longer counts for visitors as if it had read the whole collection.
+- `banto check` accepts a page made for `/draw`, and only notes that it loads no banto.js. A form without banto.js is still a mistake.
+- A part of a blueprint sent as the whole is told to use `patch` (`--patch @file.json`).
+
 ## 0.13.0
 
 2026-12-24
