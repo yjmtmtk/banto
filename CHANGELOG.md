@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.14.3
+
+2026-12-25
+
+- `summarize` with `group` and a measure over a computed field, such as `max(share)` by `paid`, could answer null, a count of 0 or an error. It came from a fault in SQLite and depended on the indexes of the collection. Nothing stored was wrong, only these answers. If you relied on such a figure, ask for it again.
+
 ## 0.14.2
 
 2026-12-25
