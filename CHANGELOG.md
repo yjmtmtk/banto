@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.19.0
+
+2026-12-25
+
+- What is settled can be closed: `"lock": { "when": "sentOn != null", "with": ["orders.bill"], "except": ["paidOn"] }` on bills. A sent bill and its orders can then not be changed, deleted, added to or taken from, by anybody or anything, and they go on showing what they showed, also when a price is corrected later. See "Closing what is settled" in docs/blueprint.md.
+- Whoever changes something that closed records show hears under `stayed` which of them keep the old value. `plan` and `apply` say under `closed` how many records a new `lock` closes.
+- Going back to 0.18 or earlier is not possible after this version, because those would write into what is closed. Blueprints without `lock` work as before.
+
 ## 0.18.1
 
 2026-12-25
