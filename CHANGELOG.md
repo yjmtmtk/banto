@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.14.4
+
+2026-12-25
+
+- The list of what belongs to one record, such as the movements of a product, is quick also when there are tens of thousands of them and a sum is kept over them: 0.6 ms instead of 60 ms for 50,000. Such collections get one more index when the workspace is next opened. Writing many records at once takes about a fifth longer there, about 0.04 ms for each.
+
 ## 0.14.3
 
 2026-12-25
