@@ -5,6 +5,9 @@ import type { Actor, Data, Row } from "./types.ts";
 
 /** What a change is, from the first record written to the moment it is complete. */
 
+/** Stands for whoever a role lets approve, beside others who are named. No id or role can look like it. */
+export const ANY_ROLE = "*";
+
 /** One change. null in before means it did not exist, in after that it was deleted. */
 export interface Entry {
   collection: string;

@@ -255,14 +255,14 @@ export const STANDARD: Op[] = [
 
   op("journal", "Read the journal", "Returns who changed what, when and why, newest first.", "read", {
     collection, id, tx: text("id of the transaction"), by: text("id of the member"), before: number("next from the last answer"), limit: number("How many. 50 unless set", 1),
-  }, [], has("journal"), (workspace, actor, input) => workspace.journal(actor, input), { args: ["collection", "id"] }),
+  }, [], has("journal"), (workspace, actor, input) => workspace.past.list(actor, input), { args: ["collection", "id"] }),
 
   op("history", "See the versions of a record", "Returns who changed one record, when and what, newest first. With version, returns the record as it was then. With version and compare, returns only what differs between the two.", "read", {
     collection, id: itsId, version: number("Return this version"), compare: number("Compare version with this one. 0 is the current one"), before: number("next from the last answer"), limit: number("How many. 20 unless set", 1),
-  }, ["collection"], verb("update"), (workspace, actor, input) => workspace.history(actor, input), { args: ["collection", "id"] }),
+  }, ["collection"], verb("update"), (workspace, actor, input) => workspace.past.versions(actor, input), { args: ["collection", "id"] }),
 
   op("restore", "Go back to an earlier version", "Puts one record back to an earlier version, even when it changed several times since. It becomes a new version, so nothing is lost and undo works. States and other locked fields stay as they are now.", "write",
-    { collection, id: itsId, version: number("The version to go back to, from history") }, ["collection", "version"], verb("update"), (workspace, actor, input, options) => workspace.restore(actor, input, options), { args: ["collection", "id", "version"] }),
+    { collection, id: itsId, version: number("The version to go back to, from history") }, ["collection", "version"], verb("update"), (workspace, actor, input, options) => workspace.past.restore(actor, input, options), { args: ["collection", "id", "version"] }),
 
   op("prepare", "Prepare changes for later", "Puts changes aside without doing them: the next version of a page, new prices, new terms. Everyone keeps seeing the current state until release does them all at once. The changes are tried right away, and problems come back.", "write", {
     id: text("id of prepared changes, to add to them. Left out, starts new ones"), name: text("What they are for, such as Spring prices"),
@@ -309,22 +309,22 @@ export const STANDARD: Op[] = [
 
   op("undo", "Undo", "Reverses one whole transaction. If something changed since, you get conflict.", "danger",
     { tx: text("id of the transaction (tx_…)"), leaveChanged: flag("Only for an import: true takes back the records nobody changed since, and leaves the others") }, ["tx"], has("undo"),
-    (workspace, actor, input, options) => finishedIfImport(workspace, actor, workspace.undo(actor, input, options))),
+    (workspace, actor, input, options) => finishedIfImport(workspace, actor, workspace.past.undo(actor, input, options))),
 
   op("blueprint", "Read the blueprint", "Returns the blueprint of the workspace. With guide: true, returns how to write one. Read that once before writing.", "read",
     { path: text("Only this part, such as roles, actions.book or plugins.site"), revision: number("An earlier revision"), guide: flag("Return the guide"), plugin: text("With guide, return the guide of this plugin") }, [], keeper,
-    (workspace, actor, input) => (input.guide || input.plugin ? { guide: guide(workspace, input.plugin as string | undefined) } : workspace.readBlueprint(actor, input))),
+    (workspace, actor, input) => (input.guide || input.plugin ? { guide: guide(workspace, input.plugin as string | undefined) } : workspace.design.read(actor, input))),
 
   op("plan", "Try a change to the blueprint", "Returns what would change, what it does to existing records, and whether a person must approve. Changes nothing.", "read", {
     blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
     rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
-  }, [], keeper, (workspace, actor, input) => workspace.plan(actor, input)),
+  }, [], keeper, (workspace, actor, input) => workspace.design.plan(actor, input)),
 
   op("apply", "Change the blueprint", "Changes the blueprint. Usually send only what changes, in patch. Values of a removed field are kept and come back with it.", "write", {
     blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
     rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), revision: number("The revision to go back to"),
     baseRevision: number("The revision you read. If it has changed since, you get conflict"),
-  }, [], keeper, (workspace, actor, input, options) => workspace.apply(actor, input, options)),
+  }, [], keeper, (workspace, actor, input, options) => workspace.design.apply(actor, input, options)),
 
   op("check", "Check a page of another website", "Only for something made outside the workspace, such as the HTML of another website that shows records with banto.js or /draw: says what does not fit this workspace. It does not check the workspace itself. plan and apply do that, pages in plugins.site.pages included.", "read", {
     text: text("The content, such as the HTML of a page"), of: text("The collection, when the page is about one record of it"),

@@ -1,3 +1,4 @@
+import type { Look } from "./drafts.ts";
 import { BantoError, fail } from "./errors.ts";
 import { handleFiles } from "./files.ts";
 import type { Backend } from "./http.ts";
@@ -10,7 +11,6 @@ import { active, apart } from "./plugin.ts";
 import { escape } from "./reply.ts";
 import type { Actor, Data } from "./types.ts";
 import { moment, type Row, type Slip, view } from "./view.ts";
-import type { Look } from "./drafts.ts";
 
 /**
  * The workspace as it will be, for whoever has the link: prepared changes done, at the planned time, seen by a visitor.

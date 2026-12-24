@@ -1,9 +1,10 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { SYSTEM_ACTOR, voiceOf, workOf } from "./actors.ts";
 import { type Books, Imports } from "./batches.ts";
-import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, validate, wellNamed } from "./blueprint.ts";
-import { type Entry, change, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
-import { type Change, diff, liftAsks, loosensProof } from "./diff.ts";
+import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, wellNamed } from "./blueprint.ts";
+import { ANY_ROLE, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { type Basis, Design } from "./design.ts";
+import { type Change, liftAsks, loosensProof } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
 import { Eraser, type Ground } from "./eraser.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
@@ -12,16 +13,15 @@ import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord }
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
 import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
-import { alike, canonical, mergePatch } from "./json.ts";
-import { lines } from "./lines.ts";
+import { alike, canonical } from "./json.ts";
 import { toHtml } from "./markdown.ts";
 import { type Messages, voice } from "./messages.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
+import { type Archive, Past } from "./past.ts";
 import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import { Post, type Sender } from "./post.ts";
-import { askNotes, holdsBack, newlySeen, silentTells } from "./reach.ts";
 import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf } from "./rights.ts";
 import { createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
@@ -87,11 +87,7 @@ class Rollback extends Error {
 const MEASURE = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/;
 
 const PAGE = 50;
-/** How many records of a collection a new blueprint is held against. */
-const SURVEY_MAX = 5000;
 
-/** Stands for whoever a role lets approve, beside others who are named. No id or role can look like it. */
-const ANY_ROLE = "*";
 /** Before the name of a role, where the id of a member could stand as well. */
 const ROLE = "role:";
 /** What a name in the blueprint stands for: a role where there is one of this name, else the id of a member. An expression gives an id. */
@@ -211,12 +207,16 @@ export class Workspace {
     get shelf() { return on.shelf; },
     get jobs() { return on.jobs; },
     get drafts() { return on.drafts; },
+    get imports() { return on.imports; },
+    get post() { return on.post; },
+    get shortcuts() { return on.shortcuts; },
+    get plugins() { return on.plugins; },
     time: () => on.clock(),
     sign: (text) => on.sign(text),
     wake: () => on.wake?.(),
     more: () => { on.busy = true; },
     forget: () => on.forget(),
-    used: () => on.used(),
+    used: () => on.design.used(),
 
     member: (id) => on.people.member(id),
     personOf: (actor) => on.people.personOf(actor),
@@ -249,8 +249,8 @@ export class Workspace {
     rowsFor: (...given) => on.rowsFor(...given),
     titlesOf: (...given) => on.titlesOf(...given),
     glimpse: (...given) => on.glimpse(...given),
-    changesIn: (...given) => on.changesIn(...given),
-    restorable: (...given) => on.restorable(...given),
+    changesIn: (...given) => on.past.changesIn(...given),
+    restorable: (...given) => on.past.restorable(...given),
     file: (...given) => on.shelf.get(...given),
     shows: (file) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file)),
 
@@ -262,6 +262,13 @@ export class Workspace {
     createOne: (...given) => on.createOne(...given),
     put: (...given) => on.put(...given),
     enforce: (...given) => on.enforce(...given),
+    store: (...given) => on.store(...given),
+    target: (...given) => on.target(...given),
+    after: (...given) => on.after(...given),
+    judge: (...given) => on.judge(...given),
+    unless: (...given) => on.unless(...given),
+    peopleNamed: (bp, name) => on.peopleOf(roleOrMember(bp, name)),
+    namesOf: (bp) => on.names(bp),
     settle: (tx) => on.settle(tx),
     commit: (tx) => on.commit(tx),
     previewOf: (tx) => on.previewOf(tx),
@@ -270,7 +277,7 @@ export class Workspace {
     net: (tx) => on.net(tx),
     assertAsApproved: (...given) => on.assertAsApproved(...given),
     approves: (...given) => on.approves(...given),
-    lastBy: (...given) => on.lastBy(...given),
+    lastBy: (...given) => on.past.lastBy(...given),
     previewFor: (...given) => on.previewFor(...given),
     namesIn: (...given) => on.namesIn(...given),
     wordsFor: (...given) => on.wordsFor(...given),
@@ -293,7 +300,7 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground)(this);
+  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis)(this);
 
   readonly people = new People(this.own);
   readonly shelf = new Shelf(this.own);
@@ -305,6 +312,8 @@ export class Workspace {
   readonly team = new Team(this.own);
   readonly drafts = new Drafts(this.own);
   readonly eraser = new Eraser(this.own);
+  readonly past = new Past(this.own);
+  readonly design = new Design(this.own);
   private readonly overlaps = new Overlaps(this.own);
 
   // ---- Blueprint ----
@@ -810,6 +819,83 @@ export class Workspace {
         ` LIMIT 1000`;
     const rows = this.asked(actor, collection, sql, params);
     return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, yesNo[i] && v !== null ? v === 1 : v]))) };
+  }
+
+  // ---- Free times ----
+
+  /** Whether they may ask when something is free: whoever sees all its records, and roles that say so. */
+  private mayAskFree(actor: Actor, collection: string): boolean {
+    if (!this.blueprint.collections[collection]?.noOverlap?.length) return false;
+    return this.runsWorkspace(actor) || asksFree(this.role(actor), collection);
+  }
+  /** Collections with times to ask for. */
+  bookable = (actor: Actor): string[] => Object.keys(this.blueprint.collections).filter((c) => this.mayAskFree(actor, c));
+
+  /** When something is free, by a rule in noOverlap: the same rule that refuses a booking. Only times and numbers come back, never who took them. */
+  freeTime(actor: Actor, input: Data): Data {
+    const name = String(input.collection);
+    if (!this.mayAskFree(actor, name)) return fail("not_found", `There are no free times to ask for in "${name}"`, `You can use: ${this.bookable(actor).join(", ") || "none"}. A collection needs noOverlap, and a role that cannot read all of it needs "free": true.`);
+    const def = this.collection(name);
+    const given = (input.by as Data | undefined) ?? {};
+    const rule = def.noOverlap![Number(input.rule ?? 1) - 1] ?? fail("invalid", `${name} has ${def.noOverlap!.length} rules in noOverlap`);
+    const { by = [] } = rule;
+    const strange = Object.keys(given).find((k) => !by.includes(k));
+    if (strange) fail("invalid", `by has no ${strange}`, by.length ? `It takes ${by.join(", ")}.` : "This rule holds for the whole collection.");
+    const now = this.clock();
+    const daily = def.fields[rule.from]!.type === "date";
+    const read = (value: unknown, what: string) => {
+      const text = String(value);
+      const found = daily ? (isDate(text) ? text : null) : normalizeDateTime(text, this.zone);
+      return found ?? fail("invalid", `${what} is a ${daily ? "date, such as 2027-05-01" : "date or time, such as 2027-05-01 10:00"}`);
+    };
+    const start = input.from === undefined ? (daily ? localDate(now, this.zone) : now.toISOString()) : read(input.from, "from");
+    // A day without a time includes that day.
+    const until = read(input.to, "to");
+    const through = isDate(String(input.to)) ? new Date(Date.parse(until) + DAY).toISOString() : until;
+    const end = daily ? through.slice(0, 10) : through;
+    const [first, last] = [timeOf(start), timeOf(end)];
+    if (!(last > first)) fail("invalid", "to must be after from");
+    const days = actor.kind === "public" ? FREE_DAYS / 4 : FREE_DAYS;
+    if (last - first > days * DAY) fail("invalid", `One question covers at most ${days} days`);
+    const length = input.length === undefined ? (daily ? DAY : 1) : lengthOf(String(input.length)) ?? fail("invalid", daily ? "length is written like 2d" : "length is written like 90m, 2h or 1d");
+    if (daily && length % DAY) fail("invalid", "Days are booked here, so length is written like 2d");
+    const amount = Number(input.amount ?? 1);
+    if (!(amount > 0)) fail("invalid", "amount must be more than 0");
+    const hours = input.hours as { open: string; close: string; days?: number[] } | undefined;
+    if (hours) {
+      const clock = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$|^24:00$/.test(v);
+      if (daily) fail("invalid", "hours does not go with days");
+      if (!clock(hours.open) || !clock(hours.close) || hours.open === "24:00" || Object.keys(hours).some((k) => !["open", "close", "days"].includes(k)) || (hours.days && !(Array.isArray(hours.days) && hours.days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7))))
+        fail("invalid", 'hours is written like { "open": "10:00", "close": "18:00", "days": [1, 2, 3, 4, 5] }, where 1 is Monday');
+    }
+
+    // Whatever by leaves open is looked at for each choice there is.
+    const open = by.filter((n) => given[n] === undefined);
+    if (open.length > 1) fail("invalid", `by needs all of ${by.join(", ")} but one`);
+    const fixed = this.checked(Object.fromEntries(by.filter((n) => !open.includes(n)).map((n) => [n, def.fields[n]!])), given, this.lookup(actor), "badInput");
+    const left = open[0] === undefined ? null : def.fields[open[0]]!;
+    const names = new Map<string, string>();
+    let choices: unknown[] = [null];
+    let more = false;
+    if (left?.type === "ref") {
+      const found = this.find(actor, { collection: left.to, limit: FREE_CHOICES, ...(input.where === undefined ? {} : { where: input.where }) });
+      more = found.next !== null;
+      choices = found.records.map((r) => r.id);
+      this.titlesOf(actor, found.records.map((data) => ({ collection: left.to, data }))).forEach((title, i) => names.set(found.records[i]!.id, title));
+    } else if (left?.type === "select") choices = left.options;
+    else if (left) return fail("invalid", `by needs ${open[0]}`);
+    if (input.where !== undefined && left?.type !== "ref") fail("invalid", "where chooses among the records that by leaves open, and here is nothing to choose");
+
+    const sets = choices.map((choice) => ({ ...fixed, ...(open.length ? { [open[0]!]: choice } : {}) }));
+    const count = Math.min(Math.max(1, Number(input.limit ?? 20)), 200);
+    const windows = hours ? openHours(first, last, hours, this.zone) : [{ from: first, to: last }];
+    const show = (ms: number) => (daily ? new Date(ms).toISOString().slice(0, 10) : new Date(ms).toISOString());
+    const free = this.overlaps.free(name, rule, now, { fixed, open: open[0], choices, sets, start, end, amount, windows, length, count })
+      .map(({ set, gap }) => ({
+        ...(by.length ? { by: set } : {}), ...(open.length && names.has(String(set[open[0]!])) ? { name: names.get(String(set[open[0]!])) } : {}),
+        from: show(gap.from), to: show(gap.to), ...(rule.max === undefined ? {} : { left: gap.left }),
+      }));
+    return { free, ...(more ? { note: `Only the first ${FREE_CHOICES} of ${open[0]} were looked at. Choose with where or by.` } : {}) };
   }
 
   // ---- Writing: the transaction ----
@@ -1403,7 +1489,7 @@ export class Workspace {
     if (!row || row.deletedAt) return fail("not_found", `There is no "${id}" in ${collection}`);
     if (grant.where && !this.holds(grant.where, make, { collection, id })) return this.outOfReach(tx.actor, collection, id, grant.where);
     if (version !== undefined && version !== row.version)
-      fail("conflict", `It changed after you read it (version is now ${row.version}${this.lastBy(collection, id)})`, "Read it again with get, look at your change, then send it.");
+      fail("conflict", `It changed after you read it (version is now ${row.version}${this.past.lastBy(collection, id)})`, "Read it again with get, look at your change, then send it.");
     return row;
   }
 
@@ -1807,80 +1893,6 @@ export class Workspace {
 
   /** The record in the way, for those who may read it. */
   private inTheWay = (actor: Actor, collection: string, id: string) => (this.visible(actor, collection, id) ? ` by "${id}" in ${collection}` : "");
-  /** Whether they may ask when something is free: whoever sees all its records, and roles that say so. */
-  private mayAskFree(actor: Actor, collection: string): boolean {
-    if (!this.blueprint.collections[collection]?.noOverlap?.length) return false;
-    return this.runsWorkspace(actor) || asksFree(this.role(actor), collection);
-  }
-  /** Collections with times to ask for. */
-  bookable = (actor: Actor): string[] => Object.keys(this.blueprint.collections).filter((c) => this.mayAskFree(actor, c));
-
-  /** When something is free, by a rule in noOverlap: the same rule that refuses a booking. Only times and numbers come back, never who took them. */
-  freeTime(actor: Actor, input: Data): Data {
-    const name = String(input.collection);
-    if (!this.mayAskFree(actor, name)) return fail("not_found", `There are no free times to ask for in "${name}"`, `You can use: ${this.bookable(actor).join(", ") || "none"}. A collection needs noOverlap, and a role that cannot read all of it needs "free": true.`);
-    const def = this.collection(name);
-    const given = (input.by as Data | undefined) ?? {};
-    const rule = def.noOverlap![Number(input.rule ?? 1) - 1] ?? fail("invalid", `${name} has ${def.noOverlap!.length} rules in noOverlap`);
-    const { by = [] } = rule;
-    const strange = Object.keys(given).find((k) => !by.includes(k));
-    if (strange) fail("invalid", `by has no ${strange}`, by.length ? `It takes ${by.join(", ")}.` : "This rule holds for the whole collection.");
-    const now = this.clock();
-    const daily = def.fields[rule.from]!.type === "date";
-    const read = (value: unknown, what: string) => {
-      const text = String(value);
-      const found = daily ? (isDate(text) ? text : null) : normalizeDateTime(text, this.zone);
-      return found ?? fail("invalid", `${what} is a ${daily ? "date, such as 2027-05-01" : "date or time, such as 2027-05-01 10:00"}`);
-    };
-    const start = input.from === undefined ? (daily ? localDate(now, this.zone) : now.toISOString()) : read(input.from, "from");
-    // A day without a time includes that day.
-    const until = read(input.to, "to");
-    const through = isDate(String(input.to)) ? new Date(Date.parse(until) + DAY).toISOString() : until;
-    const end = daily ? through.slice(0, 10) : through;
-    const [first, last] = [timeOf(start), timeOf(end)];
-    if (!(last > first)) fail("invalid", "to must be after from");
-    const days = actor.kind === "public" ? FREE_DAYS / 4 : FREE_DAYS;
-    if (last - first > days * DAY) fail("invalid", `One question covers at most ${days} days`);
-    const length = input.length === undefined ? (daily ? DAY : 1) : lengthOf(String(input.length)) ?? fail("invalid", daily ? "length is written like 2d" : "length is written like 90m, 2h or 1d");
-    if (daily && length % DAY) fail("invalid", "Days are booked here, so length is written like 2d");
-    const amount = Number(input.amount ?? 1);
-    if (!(amount > 0)) fail("invalid", "amount must be more than 0");
-    const hours = input.hours as { open: string; close: string; days?: number[] } | undefined;
-    if (hours) {
-      const clock = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$|^24:00$/.test(v);
-      if (daily) fail("invalid", "hours does not go with days");
-      if (!clock(hours.open) || !clock(hours.close) || hours.open === "24:00" || Object.keys(hours).some((k) => !["open", "close", "days"].includes(k)) || (hours.days && !(Array.isArray(hours.days) && hours.days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7))))
-        fail("invalid", 'hours is written like { "open": "10:00", "close": "18:00", "days": [1, 2, 3, 4, 5] }, where 1 is Monday');
-    }
-
-    // Whatever by leaves open is looked at for each choice there is.
-    const open = by.filter((n) => given[n] === undefined);
-    if (open.length > 1) fail("invalid", `by needs all of ${by.join(", ")} but one`);
-    const fixed = this.checked(Object.fromEntries(by.filter((n) => !open.includes(n)).map((n) => [n, def.fields[n]!])), given, this.lookup(actor), "badInput");
-    const left = open[0] === undefined ? null : def.fields[open[0]]!;
-    const names = new Map<string, string>();
-    let choices: unknown[] = [null];
-    let more = false;
-    if (left?.type === "ref") {
-      const found = this.find(actor, { collection: left.to, limit: FREE_CHOICES, ...(input.where === undefined ? {} : { where: input.where }) });
-      more = found.next !== null;
-      choices = found.records.map((r) => r.id);
-      this.titlesOf(actor, found.records.map((data) => ({ collection: left.to, data }))).forEach((title, i) => names.set(found.records[i]!.id, title));
-    } else if (left?.type === "select") choices = left.options;
-    else if (left) return fail("invalid", `by needs ${open[0]}`);
-    if (input.where !== undefined && left?.type !== "ref") fail("invalid", "where chooses among the records that by leaves open, and here is nothing to choose");
-
-    const sets = choices.map((choice) => ({ ...fixed, ...(open.length ? { [open[0]!]: choice } : {}) }));
-    const count = Math.min(Math.max(1, Number(input.limit ?? 20)), 200);
-    const windows = hours ? openHours(first, last, hours, this.zone) : [{ from: first, to: last }];
-    const show = (ms: number) => (daily ? new Date(ms).toISOString().slice(0, 10) : new Date(ms).toISOString());
-    const free = this.overlaps.free(name, rule, now, { fixed, open: open[0], choices, sets, start, end, amount, windows, length, count })
-      .map(({ set, gap }) => ({
-        ...(by.length ? { by: set } : {}), ...(open.length && names.has(String(set[open[0]!])) ? { name: names.get(String(set[open[0]!])) } : {}),
-        from: show(gap.from), to: show(gap.to), ...(rule.max === undefined ? {} : { left: gap.left }),
-      }));
-    return { free, ...(more ? { note: `Only the first ${FREE_CHOICES} of ${open[0]} were looked at. Choose with where or by.` } : {}) };
-  }
 
   private assertUnreferenced(collection: string, id: string) {
     for (const [name, c] of Object.entries(this.blueprint.collections))
@@ -2060,7 +2072,7 @@ export class Workspace {
   /** The blueprint now and after the change, so that conditions can be put into words with the labels of their fields. */
   private designs(input: Data): Blueprint[] {
     try {
-      return [this.blueprint, this.next(input)];
+      return [this.blueprint, this.design.next(input)];
     } catch {
       return [this.blueprint]; // It can no longer be applied as it is. Approving will say why.
     }
@@ -2223,18 +2235,18 @@ export class Workspace {
     // The person approved this role as it was then.
     if ((ask.op === "invite" || ask.op === "save_member") && ask.basis.rev !== this.rev)
       for (const { role } of (input.people as Data[] | undefined) ?? [input])
-        if (typeof role === "string" && !alike((ask.basis.rev ? this.revision(ask.basis.rev).roles?.[role] : null) ?? null, this.blueprint.roles?.[role]))
+        if (typeof role === "string" && !alike((ask.basis.rev ? this.design.revision(ask.basis.rev).roles?.[role] : null) ?? null, this.blueprint.roles?.[role]))
           return fail("conflict", `What the role "${role}" may do changed after this was asked`);
     if (ask.op.startsWith("run.") || ["create", "update", "delete"].includes(ask.op)) return this.redo(tx, ask.op, input);
     switch (ask.op) {
       case "share_shortcut":
         return this.placeShortcut(tx, { had: [], losesNames: [], ...(ask.preview[0]!.shortcut as Omit<Offer, "had" | "losesNames">) });
       case "restore":
-        return this.bringBack(tx, input);
+        return this.past.bringBack(tx, input);
       case "release":
         return input.at ? this.drafts.schedule(tx, input, ask.preview) : this.drafts.carryOut(tx, String(input.id));
       case "undo":
-        return this.revert(tx, input.tx as string, input.leaveChanged === true);
+        return this.past.revert(tx, input.tx as string, input.leaveChanged === true);
       case "import_csv":
         return this.imports.approved(tx, String(input.import));
       case "purge":
@@ -2251,7 +2263,7 @@ export class Workspace {
         return this.people.revoke(tx, input);
       case "apply":
         if (ask.basis.rev !== this.rev) return fail("conflict", "The blueprint changed after this was asked");
-        return this.install(tx, input);
+        return this.design.install(tx, input);
       default:
         return fail("internal", `This cannot be a request: ${ask.op}`);
     }
@@ -2308,436 +2320,6 @@ export class Workspace {
     };
     if (!equal(before, after))
       failTo("changed", "conflict", "The data changed after this was asked, so the result would differ from what was approved");
-  }
-
-  // ---- Journal ----
-
-  journal(actor: Actor, input: Data) {
-    if (!this.runsWorkspace(actor) && !this.role(actor)?.journal) fail("forbidden", "You may not read the journal");
-    const { collection, id, tx, by, before } = input as { collection?: string; id?: string; tx?: string; by?: string; before?: number };
-    const limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX);
-    const where: string[] = [];
-    const params: SqlValue[] = [];
-    const add = (sql: string, value: SqlValue | undefined) => {
-      if (value === undefined) return;
-      where.push(sql);
-      params.push(value);
-    };
-    add("collection = ?", collection);
-    add("record = ?", id);
-    add("tx = ?", tx);
-    add("actor = ?", by);
-    add("seq < ?", before);
-    // Reading the journal shows who did what, not more of the records than this member may read anyway.
-    const all = this.runsWorkspace(actor);
-    if (!all) add("collection IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(this.blueprint.collections).filter((c) => this.grant(actor, c, "read"))));
-    const rows = this.db.all(
-      `SELECT * FROM journal${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, ...params);
-    const page = rows.slice(0, limit).map((r) => ({ r, collection: r.collection, record: r.record, before: r.before ? (JSON.parse(String(r.before)) as Data) : null, after: r.after ? (JSON.parse(String(r.after)) as Data) : null }));
-    const seen = this.glimpse(actor, page.map(({ r, ...c }) => ({ ...c, reason: r.reason })), true);
-    const entries = page.flatMap(({ r }, i) => {
-      const part = seen[i];
-      if (!part) return [];
-      const pick = (d: Data | null) => (d ? Object.fromEntries(part.changed.map((n) => [n, d[n] ?? null])) : null);
-      return [{
-        seq: Number(r.seq), tx: r.tx, at: r.at, by: r.actor, ...(r.agent ? { viaAi: true } : {}), ...(r.via ? { via: r.via } : {}),
-        ...(r.approver ? { approvedBy: r.approver } : {}),
-        ...(r.proof ? { proof: r.proof } : {}),
-        op: r.op,
-        ...(part.reason ? { reason: part.reason } : {}),
-        ...(r.collection
-          ? { collection: r.collection, id: r.record, title: part.title, version: r.version, before: pick(part.before), after: pick(part.after) }
-          : { note: part.after }),
-      }];
-    });
-    return { entries, names: this.namesIn(entries, actor), next: rows.length > limit ? Number(page.at(-1)!.r.seq) : null };
-  }
-
-  private lastBy(collection: string, id: string): string {
-    const last = this.db.all("SELECT actor, via FROM journal WHERE collection = ? AND record = ? ORDER BY seq DESC LIMIT 1", collection, id)[0];
-    return last ? `, last changed by ${String(last.actor)}${last.via ? ` through ${String(last.via)}` : ""}` : "";
-  }
-
-  // ---- Undo ----
-
-  undo(actor: Actor, input: Data, options: WriteOptions) {
-    const id = String(input.tx);
-    if (!this.runsWorkspace(actor) && !this.role(actor)?.undo) fail("forbidden", "You may not undo");
-    return this.write(actor, "undo", input, options, (tx) => {
-      const first = this.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0];
-      const own = first?.actor === actor.id;
-      if (!first || (!own && !this.runsWorkspace(actor))) return fail("not_found", `There is no transaction "${id}"`);
-      // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
-      if (!this.isOwner(actor) && first.approver) {
-        // Whoever alone could approve it is the one to ask before it is taken back.
-        const row = this.db.all("SELECT named FROM asks WHERE state = 'approved' AND json_extract(result, '$.tx') = ?", id)[0];
-        for (const by of row?.named ? (JSON.parse(String(row.named)) as (string | null)[]) : [ANY_ROLE]) tx.asks.push({ why: "undoing what a person approved", ...(by === ANY_ROLE ? {} : { by: this.unless(actor, by) }) });
-      }
-      // What people have read does not come back with the records, and they may act on it.
-      const told = this.runsWorkspace(actor) ? this.db.all("SELECT member, title, state FROM notices WHERE tx = ? AND title IS NOT NULL ORDER BY at LIMIT 20", id) : [];
-      if (told.length) tx.more = { alreadyTold: told, aboutTold: "These notices went out with it, or are on their way (waiting), and are not taken back. Tell the person, so that nobody acts on them." };
-      return { ...this.revert(tx, id, input.leaveChanged === true), ...tx.more };
-    });
-  }
-
-  private revert(tx: Tx, id: string, leave = false): Data {
-    const imported = this.db.all("SELECT * FROM imports WHERE tx = ?", id)[0];
-    if (imported) return this.imports.giveBack(tx, imported, leave);
-    if (this.db.all("SELECT 1 FROM journal WHERE tx = ? AND collection IS NULL LIMIT 1", id).length)
-      return fail("refused", "undo does not work on the blueprint or members", "To go back to an earlier blueprint, pass its number as revision to apply.");
-    const changes = this.changesIn(id);
-    // What was released can be corrected and released again.
-    const prepared = this.drafts.takenBack(tx, id);
-    const lost: Data[] = [];
-    for (const { collection: name, record, version, before, after } of changes) {
-      const collection = String(name);
-      if (!this.blueprint.collections[collection]) return fail("refused", `The blueprint no longer has the collection "${collection}"`);
-      const row = this.raw(collection, record);
-      // What changed and was taken back since is as it was.
-      const still = row && alike(row.deletedAt ? null : row.data, after ? JSON.parse(String(after)) : null);
-      if (!row || (row.version !== version && !still))
-        return fail("conflict", `"${record}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
-      this.put(tx, collection, row.id, row, before ? this.restorable(collection, JSON.parse(String(before)) as Data, lost) : null);
-    }
-    return { undone: id, records: changes.length, ...(prepared ? { prepared } : {}), ...(lost.length ? { lost } : {}) };
-  }
-
-  /** What a transaction did to each record, from first to last, the newest first. An import writes in batches, so what one of them wrote another can go on with. */
-  private changesIn(id: string, below = Number.MAX_SAFE_INTEGER, limit = -1): SqlRow[] {
-    return this.db.all(
-      `SELECT j.seq, j.collection, j.record, j.version, j.after, (SELECT f.before FROM journal f WHERE f.collection = j.collection AND f.record = j.record AND f.tx = j.tx ORDER BY f.seq LIMIT 1) AS before
-        FROM journal j WHERE j.tx = ? AND j.seq < ? AND ${LAST_IN_TX} ORDER BY j.seq DESC LIMIT ?`, id, below, limit);
-  }
-
-  /** Earlier content, without files whose content is gone. Everything else comes back, and the answer says what did not. */
-  private restorable(collection: string, data: Data, lost: Data[]): Data {
-    const result = { ...data };
-    for (const [field, def] of Object.entries(this.blueprint.collections[collection]!.fields)) {
-      if (def.type !== "file" || !result[field]) continue;
-      const kept = this.standing(field, result[field], lost);
-      if (def.multiple) result[field] = kept;
-      else if (!kept.length) delete result[field];
-      if (def.required && !kept.length) fail("refused", `The file in ${field} no longer exists, and ${field} cannot be empty`, "Put the other values back with update, and choose another file.");
-    }
-    return result;
-  }
-
-  private standing(field: string, value: unknown, lost: Data[]): string[] {
-    return ([value ?? []].flat() as string[]).filter((id) => {
-      const row = this.db.all("SELECT name, gone, gone_at FROM files WHERE id = ?", id)[0];
-      if (row && !row.gone) return true;
-      lost.push({ field, file: id, ...(row?.name ? { name: row.name } : {}), ...(row?.gone_at ? { deletedAt: row.gone_at } : {}) });
-      return false;
-    });
-  }
-
-  // ---- Versions of a record ----
-
-  /** Every version is in the journal. Whoever may change a record reads its history, in the fields they may read. */
-  history(actor: Actor, input: Data): Data {
-    const { collection, id, version, compare, before } = input as { collection: string; id: string; version?: number; compare?: number; before?: number };
-    const all = this.runsWorkspace(actor);
-    if (!all) this.need(actor, collection, "read");
-    this.collection(collection);
-    const row = this.raw(collection, id);
-    // Nobody sees more records or fields here than they may read now, whatever else their role allows.
-    if (!row || (!all && !this.visible(actor, collection, id))) return fail("not_found", `There is no "${id}" in ${collection}`);
-    if (!all && !this.role(actor)?.journal && !this.mayChange(actor, collection, row))
-      return fail("forbidden", `You may read "${id}", but not its history`, "The history is for whoever may change the record, or read the journal.");
-    const readable = all ? null : this.readable(actor, collection);
-    const pick = (data: Data) => Object.fromEntries(Object.entries(data).filter(([name]) => (readable?.has(name) ?? true) && Object.hasOwn(this.collection(collection).fields, name)));
-    const who = (r: SqlRow, reason = this.glimpse(actor, [change(r)], true)[0]?.reason) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(reason ? { reason } : {}), tx: r.tx });
-
-    if (version === undefined) {
-      if (compare !== undefined) return fail("invalid", "compare goes with version");
-      const limit = Math.min(Math.max(1, Number(input.limit ?? 20)), PAGE_MAX);
-      const rows = this.db.all(`SELECT * FROM journal WHERE collection = ? AND record = ?${before ? " AND version < ?" : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, collection, id, ...(before ? [before] : []));
-      const short = (v: unknown) => (typeof v === "string" && v.length > 100 ? `${v.slice(0, 100)}… (${v.length} characters)` : (v ?? null));
-      const seen = this.glimpse(actor, rows.slice(0, limit).map(change), true);
-      const versions = rows.slice(0, limit).map((r, i) => {
-        // The number of a version goes on also when all that changed is hidden, or the versions would seem to have gaps.
-        const [b, a] = [seen[i]?.before, seen[i]?.after].map((d) => (d ? pick(d) : null));
-        return {
-          version: r.version, ...who(r, seen[i]?.reason), ...(!r.before ? { new: true } : !r.after ? { deleted: true } : {}),
-          ...(a && b ? { changed: Object.fromEntries(differing(b, a).map((n) => [n, { before: short(b[n]), after: short(a[n]) }])) } : {}),
-        };
-      });
-      return { current: row.version, versions, next: rows.length > limit ? rows[limit - 1]!.version : null };
-    }
-    const read = (n: number) => {
-      if (n === 0 || n === row.version) return { data: pick(row.data), about: { version: row.version, current: true } };
-      const { data, entry } = this.versionOf(collection, id, n);
-      return { data: pick(data), about: { version: n, ...who(entry) } };
-    };
-    const one = read(version);
-    if (compare === undefined) {
-      const lost: Data[] = [];
-      for (const [name, def] of Object.entries(this.collection(collection).fields)) if (def.type === "file") this.standing(name, one.data[name], lost);
-      return { ...one.about, record: { id, ...one.data }, ...(lost.length ? { goneFiles: lost } : {}) };
-    }
-    const two = read(compare);
-    return {
-      from: one.about, to: two.about,
-      changed: Object.fromEntries(differing(one.data, two.data).map((name) => {
-        const [a, b] = [one.data[name] ?? null, two.data[name] ?? null];
-        // For a long text, only the lines that differ. The rest would fill the AI's context.
-        return [name, typeof a === "string" && typeof b === "string" && a.length + b.length > 400 ? { lines: lines(a, b).map((l) => `${l.kind} ${l.text}`).join("\n") } : { from: a, to: b }];
-      })),
-    };
-  }
-
-  private versionOf(collection: string, id: string, version: number): { data: Data; entry: SqlRow } {
-    const entry = this.db.all("SELECT * FROM journal WHERE collection = ? AND record = ? AND version = ?", collection, id, version)[0];
-    if (!entry) return fail("not_found", `"${id}" has no version ${version}`, "history lists the versions.");
-    if (!entry.after) return fail("refused", `Version ${version} is where it was deleted`, "Choose the one before it.");
-    return { data: JSON.parse(String(entry.after)) as Data, entry };
-  }
-
-  private mayChange(actor: Actor, collection: string, row: Row): boolean {
-    const grant = this.grant(actor, collection, "update");
-    if (!grant || !grant.where) return !!grant;
-    // Someone's own record stays theirs to look back on, also once it is approved or published.
-    if (row.createdBy === actor.id && this.visible(actor, collection, row.id)) return true;
-    return !row.deletedAt && this.holds(grant.where, this.over(collection, this.clock(), { actor: actorVar(actor) }), { collection, id: row.id });
-  }
-
-  /** Puts a record back to an earlier version, as a new version. Later changes stay in the history, and undo works on it. */
-  restore(actor: Actor, input: Data, options: WriteOptions) {
-    return this.write(actor, "restore", input, options, (tx) => this.bringBack(tx, input));
-  }
-
-  private bringBack(tx: Tx, input: Data): Reply {
-    const { collection, id, version } = input as { collection: string; id: string; version: number };
-    const grant = this.need(tx.actor, collection, "update");
-    if (this.runsWorkspace(tx.actor) && this.raw(collection, id)?.deletedAt) {
-      const last = this.db.all("SELECT tx FROM journal WHERE collection = ? AND record = ? ORDER BY seq DESC LIMIT 1", collection, id)[0];
-      fail("refused", "It is deleted", `Bring it back first, with undo of ${String(last?.tx)}.`);
-    }
-    const row = this.target(tx, collection, id, undefined, grant);
-    const { data } = this.versionOf(collection, id, version);
-    const lost: Data[] = [];
-    const kept: string[] = [];
-    const changes: Data = {};
-    for (const [name, def] of Object.entries(this.collection(collection).fields)) {
-      if (isComputed(def) || alike(data[name], row.data[name])) continue;
-      let value = data[name] ?? null;
-      if (def.type === "file" && value !== null) {
-        const there = this.standing(name, value, lost);
-        // With nothing left of the old one, the file it has now is better than none.
-        if (!there.length) continue;
-        if (def.multiple) value = there;
-      }
-      try {
-        // A state or an approval only changes through its action, also when going back.
-        this.writable(tx.actor, collection, grant, { [name]: value });
-        changes[name] = value;
-      } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
-        kept.push(name);
-      }
-    }
-    if (Object.keys(changes).length) {
-      // They point to records it pointed to before, which this person need not see.
-      this.store(tx, collection, row, changes, { ...this.lookup(tx.actor), record: this.lookup(null).record! });
-      this.enforce(tx, collection, id, "update", grant);
-    }
-    tx.more = {
-      ...(kept.length ? { kept, note: "The fields in kept stay as they are now, because only an action or someone else may change them." } : {}),
-      ...(lost.length ? { lost } : {}),
-    };
-    return () => ({ record: this.after(tx.actor, collection, id), restored: version, changed: Object.keys(changes), ...tx.more });
-  }
-
-  // ---- Changing the blueprint ----
-
-  private notesOn(bp: Blueprint) {
-    const unset = Object.entries(bp.inbox ?? {}).filter(([, i]) => this.post.hasSecret?.(i.secret.slice(1)) === false)
-      .map(([name, i]) => `The inbox ${name} refuses everything until the environment variable ${i.secret.slice(1)} is set on the server. The sender's address for it is ${this.base}/inbox/${name}`);
-    const told = [...new Set(Object.values(bp.actions ?? {}).flatMap((a) => a.steps.flatMap((s) => (s.tell && !isExpression(s.tell) ? [s.tell] : []))))];
-    const silent = told.flatMap((to) => {
-      const people = this.peopleOf(roleOrMember(bp, to));
-      return !people.length ? [`tell names "${to}", but no person has this id or role`] : people.filter((p) => !p.phone).slice(0, 20).map((p) => this.phones.noPhone(p.id));
-    });
-    const lost = Object.entries({ ...bp.collections, ...bp.actions }).flatMap(([name, { approver }]) =>
-      approver && !isExpression(approver) && !this.peopleOf(roleOrMember(bp, approver)).length ? [`The approver of ${name} is "${approver}", but no person has this id or role, so only the owner can approve`] : []);
-    return [...askNotes(bp), ...unset, ...lost, ...silentTells(bp), ...new Set(silent), ...active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
-  }
-
-  private next(input: Data): Blueprint {
-    if (input.revision !== undefined) {
-      const row = this.db.all("SELECT body FROM blueprints WHERE rev = ?", Number(input.revision))[0];
-      if (!row) return fail("not_found", `There is no revision ${String(input.revision)} of the blueprint`);
-      return validate(JSON.parse(String(row.body)), this.plugins);
-    }
-    if (!input.blueprint === !input.patch) return fail("invalid", "Send either blueprint (all of it) or patch (what changes)");
-    if (this.rev && typeof input.blueprint === "object" && !("name" in input.blueprint!))
-      return fail("invalid", "blueprint is all of it, and this has no name, so it looks like a part", "Send what changes in patch. On the command line: --patch @file.json");
-    const base = this.renamed(this.blueprint, (input.rename as Record<string, string> | undefined) ?? {});
-    return validate(input.blueprint ?? mergePatch(base, input.patch), this.plugins);
-  }
-
-  /** Renames fields in the current blueprint first, so that patch can use the new names. */
-  private renamed(bp: Blueprint, rename: Record<string, string>): Blueprint {
-    const out = structuredClone(bp);
-    for (const [from, to] of Object.entries(rename)) {
-      const [collection, field] = from.split(".") as [string, string];
-      const fields = out.collections[collection]?.fields;
-      if (!fields?.[field] || !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(to) || fields[to])
-        return fail("invalid", `Cannot rename "${from}" to "${to}"`, 'Write a field that exists and a name that does not, like {"customers.tel": "phone"}.');
-      out.collections[collection]!.fields = Object.fromEntries(
-        Object.entries(fields).map(([n, f]) => [n === field ? to : n, f]));
-    }
-    return out;
-  }
-
-  private changesTo(next: Blueprint, rename: Record<string, string>): Change[] {
-    return [
-      ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: holdsBack(this.blueprint, from) })),
-      ...diff(this.renamed(this.blueprint, rename), next, this.plugins, new Set(this.db.all("SELECT DISTINCT role FROM members").map((r) => String(r.role)))),
-    ];
-  }
-
-  /** How many records do not fit the blueprint that was just installed: values of another kind, and rules that refuse their next change. Neither stops the new blueprint. */
-  private misfits(tx: Tx, old: Blueprint): Data[] {
-    return Object.entries(this.blueprint.collections).flatMap(([collection, c]) => {
-      if (!old.collections[collection] || alike(old.collections[collection], c)) return [];
-      const stored = Object.fromEntries(Object.entries(c.fields).filter(([, f]) => !isComputed(f)));
-      const found = new Map<string, { count: number; example: string }>();
-      const note = (problem: string, example: string) => found.set(problem, { example, ...found.get(problem), count: (found.get(problem)?.count ?? 0) + 1 });
-      // The newest are the ones people still work with.
-      const rows = this.db.all(`SELECT id, version, data FROM ${table(collection)} WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ${SURVEY_MAX + 1}`);
-      for (const row of rows.slice(0, SURVEY_MAX)) {
-        const [id, data] = [String(row.id), JSON.parse(String(row.data)) as Data];
-        const problems: Problem[] = [];
-        const held = Object.fromEntries(Object.entries(data).filter(([name]) => Object.hasOwn(stored, name)));
-        const kept = checkRecord(stored, held, { zone: this.zone }, problems);
-        // Writing it would tidy it. Until then no condition finds it and no sum counts it.
-        for (const name of Object.keys(held))
-          if (!problems.some((p) => p.field === name) && !alike(held[name], kept[name])) problems.push({ field: name, message: `is kept in another form than ${stored[name]!.type} is, so conditions and sums miss it. Writing the same value again with update puts it right` });
-        for (const p of problems) note(`${p.field}: ${p.message}`, id);
-        try {
-          const as = { collection, record: id, version: Number(row.version), before: null, after: data };
-          // Closed days are not counted: what was booked before them may stay.
-          this.judge({ ...tx, op: "undo", entries: new Map([[`${collection}/${id}`, as]]) }, collection, id, data, true);
-        } catch (e) {
-          if (!(e instanceof BantoError)) throw e;
-          note(e.message, id);
-        }
-      }
-      const only = rows.length > SURVEY_MAX ? { lookedAt: `the newest ${SURVEY_MAX} records` } : {};
-      return [...found].map(([problem, hit]) => ({ collection, problem, ...hit, ...only }));
-    });
-  }
-
-  /** A default is for new records. Those that exist stay empty, and sums and conditions would quietly leave them out. */
-  private unfilled(changes: Change[], next: Blueprint): string[] {
-    const touched = [...new Set(changes.map((c) => c.path.split(".")).filter(([part]) => part === "collections").map(([, name]) => name!))];
-    const open = touched.flatMap((name) => (next.collections[name]?.noOverlap ?? []).filter((r) => !next.collections[name]!.fields[r.from]!.required && !new RegExp(`\\b${r.from}\\b`).test(r.where ?? ""))
-      .map((r) => `A record of ${name} without ${r.from} takes no time, so noOverlap does not hold it. Make ${r.from} required if it should always.`));
-    return [...open, ...changes.flatMap(({ kind, path }) => {
-      const [, collection, field] = /^collections\.(\w+)\.fields\.(\w+)$/.exec(path) ?? [];
-      if (kind !== "add" || !field || next.collections[collection!]!.fields[field]!.default === undefined || !this.blueprint.collections[collection!]) return [];
-      const { locked } = next.collections[collection!]!.fields[field]!;
-      // A field that was there before and was taken out still has what it held.
-      const count = Number(this.db.all(`SELECT count(*) n FROM ${table(collection!)} WHERE deleted_at IS NULL AND data->>'$.${field}' IS NULL`)[0]!.n);
-      return count ? [`The default of ${collection}.${field} is only for new records. ${count} that exist are empty there. If they should have a value, ${locked ? "an action has to set it, because the field is locked" : "fill them with update"}.`] : [];
-    })];
-  }
-
-  plan(actor: Actor, input: Data) {
-    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");
-    // The same code as apply, taken back, so that it cannot promise anything else.
-    return this.peek(() => {
-      const { rev } = this;
-      const tx = this.begin(actor, "apply", null, null);
-      const { revision: _, ...found } = this.install(tx, input);
-      return { revision: rev, ...found, needsApproval: tx.asks.length > 0 };
-    });
-  }
-
-  /**
-   * While a workspace is being set up there is nothing to protect, and nobody could answer: no record was ever written, and no device
-   * is registered. Until then the blueprint changes freely, except for how a person confirms, which someone asked for.
-   */
-  private needsOwner(changes: Change[]) {
-    if (this.rev === 0 || !changes.some((c) => c.careful)) return false;
-    return this.used() || loosensProof(changes);
-  }
-
-  private used = () => this.db.all("SELECT 1 FROM journal WHERE collection IS NOT NULL LIMIT 1").length > 0 || this.db.all("SELECT 1 FROM passkeys LIMIT 1").length > 0;
-
-  apply(actor: Actor, input: Data, options: WriteOptions) {
-    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");
-    return this.write(actor, "apply", input, options, (tx) => {
-      const base = input.baseRevision;
-      if (base !== undefined && base !== this.rev)
-        fail("conflict", `The blueprint is already at revision ${this.rev}`, "Read it again with blueprint.");
-      return this.install(tx, input);
-    });
-  }
-
-  private install(tx: Tx, input: Data): Data {
-    const next = this.next(input);
-    const rename = (input.rename as Record<string, string> | undefined) ?? {};
-    const changes = this.changesTo(next, rename);
-    const notes = [...newlySeen(changes, next), ...this.unfilled(changes, next), ...this.notesOn(next)];
-    if (!changes.length) return { revision: this.rev, changes, misfits: [], ...(notes.length ? { notes } : {}) };
-    const old = this.renamed(this.blueprint, rename);
-    if (!this.isOwner(tx.actor) && !tx.approver && this.needsOwner(changes))
-      tx.asks.push(...changes.filter((c) => c.careful).map((c) => ({ why: `blueprint: ${c.kind} ${c.path}` })));
-    for (const [from, to] of Object.entries(rename)) {
-      const [collection, field] = from.split(".") as [string, string];
-      const move = (col: string) =>
-        `json_remove(json_set(${col},'$.${to}',json(${col}->'$.${field}')),'$.${field}')`;
-      const has = (col: string) => `json_type(${col},'$.${field}') IS NOT NULL`;
-      this.db.all(`UPDATE ${table(collection)} SET data = ${move("data")} WHERE ${has("data")}`);
-      for (const col of ["before", "after"])
-        this.db.all(`UPDATE journal SET ${col} = ${move(col)} WHERE collection = ? AND ${has(col)}`, collection);
-      this.db.all("UPDATE links SET field = ? WHERE collection = ? AND field = ?", to, collection, field);
-      this.db.all("UPDATE OR IGNORE links SET field = ? WHERE collection = ? AND field = ?", `~${to}`, collection, `~${field}`);
-    }
-    const rev = this.rev + 1;
-    const body = JSON.stringify(next);
-    if (Buffer.byteLength(body) > 1_500_000) fail("too_large", "The blueprint can be at most 1.5 MB, pages included", "Upload pictures and large parts as files and use them as /files/<id>.");
-    this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", rev, tx.now.toISOString(), tx.actor.id, tx.reason, body);
-    createCollections(this.db, next, this.names(next));
-    this.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
-    this.jobs.plan(next, tx.now);
-    this.forget();
-    this.shelf.useBlueprint(tx.now.toISOString());
-    if (changes.some((c) => c.path.endsWith("keepFiles"))) this.shelf.weighFree(tx.now.toISOString());
-    const misfits = this.misfits(tx, old);
-    notes.push(...this.shortcuts.broken((id) => this.people.member(id)));
-    tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
-    return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
-  }
-
-  readBlueprint(actor: Actor, input: Data) {
-    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not read the blueprint");
-    if (typeof input.path === "string") {
-      const from = input.revision === undefined ? this.blueprint : this.revision(Number(input.revision));
-      // A name can contain "." (/feed.xml). If all the rest is a name, use it.
-      let value: unknown = from;
-      for (let rest = input.path; rest && value !== undefined; ) {
-        const own = (key: string) => value !== null && typeof value === "object" && Object.hasOwn(value, key);
-        const key = own(rest) ? rest : rest.split(".")[0]!;
-        value = own(key) ? (value as Data)[key] : undefined;
-        rest = rest.slice(key.length + 1);
-      }
-      if (value === undefined) return fail("not_found", `The blueprint has no ${input.path}`);
-      return { revision: input.revision ?? this.rev, path: input.path, value };
-    }
-    if (input.revision === undefined) {
-      const history = this.db.all("SELECT rev, at, by, reason FROM blueprints ORDER BY rev DESC LIMIT 20");
-      return { revision: this.rev, blueprint: this.blueprint, history };
-    }
-    return { revision: Number(input.revision), blueprint: this.revision(Number(input.revision)) };
-  }
-
-  private revision(rev: number): Blueprint {
-    const row = this.db.all("SELECT body FROM blueprints WHERE rev = ?", rev)[0];
-    if (!row) return fail("not_found", `There is no revision ${rev} of the blueprint`);
-    return JSON.parse(String(row.body)) as Blueprint;
   }
 
   // ---- Members and keys ----
@@ -2875,13 +2457,14 @@ export class Workspace {
     // Nothing here is urgent, so it does not run every few seconds.
     if (now.getTime() < this.tidied + TIDY_MS && now.getTime() >= this.tidied) return;
     this.tidied = now.getTime();
-    const old = new Date(now.getTime() - KEEP_REQUESTS_MS).toISOString();
+    const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
+    const old = ago(KEEP_REQUESTS_MS);
     this.db.all("DELETE FROM requests WHERE at < ?", old);
     this.db.all("DELETE FROM outbox WHERE state != 'waiting' AND at < ?", old);
     this.db.all("DELETE FROM oauth WHERE expires_at < ?", now.toISOString());
     // The history itself ends after 30 days.
-    this.db.all("DELETE FROM marks WHERE seq IN (SELECT seq FROM (SELECT seq, at FROM marks ORDER BY seq LIMIT 1000) WHERE at < ?)", new Date(now.getTime() - 31 * DAY).toISOString());
-    this.db.all("DELETE FROM sessions WHERE proven_at < ?", new Date(now.getTime() - 7 * DAY).toISOString());
+    this.db.all("DELETE FROM marks WHERE seq IN (SELECT seq FROM (SELECT seq, at FROM marks ORDER BY seq LIMIT 1000) WHERE at < ?)", ago(31 * DAY));
+    this.db.all("DELETE FROM sessions WHERE proven_at < ?", ago(7 * DAY));
     this.db.all("DELETE FROM rates WHERE since < ?", now.getTime() - DAY);
     // That something was told stays, so that it is never told twice.
     this.db.all("DELETE FROM notices WHERE at < ? AND title IS NOT NULL AND (once IS NULL OR substr(once, 1, 1) = '+')", old);
@@ -2889,11 +2472,11 @@ export class Workspace {
     this.db.all("DELETE FROM notes WHERE done_at < ?1 OR (text IS NULL AND held_until < ?1)", old);
     this.db.all("DELETE FROM prepared WHERE done_at < ?", old);
     // What did not fit was shown with its content, and nobody needs that for long.
-    this.db.all("UPDATE imports SET problems = '[]' WHERE finished_at < ? AND problems != '[]'", new Date(now.getTime() - 7 * DAY).toISOString());
+    this.db.all("UPDATE imports SET problems = '[]' WHERE finished_at < ? AND problems != '[]'", ago(7 * DAY));
     this.db.all("DELETE FROM imports WHERE state != 'done' AND at < ?", old);
     // Long enough to know a copy that comes late. Stripe sends again for 30 days.
-    for (const what of ["inbox WHERE next_at IS NULL AND", "proofs WHERE"]) this.db.all(`DELETE FROM ${what} at < ?`, new Date(now.getTime() - 90 * DAY).toISOString());
-    this.db.all("DELETE FROM seen WHERE at < ?", new Date(now.getTime() - 90 * DAY).toISOString());
+    for (const what of ["inbox WHERE next_at IS NULL AND", "proofs WHERE"]) this.db.all(`DELETE FROM ${what} at < ?`, ago(90 * DAY));
+    this.db.all("DELETE FROM seen WHERE at < ?", ago(90 * DAY));
     this.shelf.sweep(now);
   }
 
