@@ -193,9 +193,9 @@ export function openLocal(folder: string, create = false, plugins: readonly AnyP
   if (!workspace.isOpen) writeFileSync(join(home, "keys.json"), `${JSON.stringify(workspace.open(), null, 2)}\n`, { mode: 0o600 });
   const found = places(fileBlobs(join(home, "files")), process.env);
   if (found.problem) console.error(`${found.problem}. Files stay in ${join(home, "files")} until this is right.`);
-  workspace.useStores(found);
+  workspace.shelf.useStores(found);
   // The settings may just have been corrected, so do not wait to try them again.
-  if (workspace.unproven) workspace.restFiles(null);
+  if (workspace.shelf.unproven) workspace.shelf.rest(null);
   return { folder, workspace, ...found, blobs: found.blobs!, created, close: () => db.close() };
 }
 

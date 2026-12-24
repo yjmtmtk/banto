@@ -90,7 +90,7 @@ function op(
 /** Undoing an import takes a while. Any other undo is done at once. */
 const finishedIfImport = (workspace: Workspace, actor: Actor, result: Data) => (result.import && !result.preview ? finished(workspace, actor, result, PATIENCE) : result);
 /** Whoever may send files and create or change records may bring them in as a file. */
-const imports = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && workspace.canUpload(actor) && verb("create", "update")(workspace, actor);
+const imports = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && workspace.shelf.canUpload(actor) && verb("create", "update")(workspace, actor);
 /** Looking into a file comes first, before there is a collection for it. */
 const looks = (workspace: Workspace, actor: Actor) => imports(workspace, actor) || keeper(workspace, actor);
 const FORMAT = {
@@ -214,17 +214,17 @@ export const STANDARD: Op[] = [
     {}, [], (_, actor) => actor.kind !== "public", (workspace, actor, _, options) => (options.preview ? { preview: true } : workspace.endSession(actor))),
 
   op("file_link", "Show a file to a person", "Makes a link to a file that a person can open in a browser for 15 minutes, or 4 hours for video and sound.", "read", { id: text("id of the file") }, ["id"],
-    (_, actor) => actor.kind !== "public", (workspace, actor, input) => workspace.fileLink(actor, String(input.id))),
+    (_, actor) => actor.kind !== "public", (workspace, actor, input) => workspace.shelf.link(actor, String(input.id))),
 
   op("upload_link", "Let a person send files", "Makes a link to a page where a person chooses files on their phone or computer, of any size. For when a file cannot come through the conversation. Good for 24 hours.", "read", {}, [],
-    (workspace, actor) => actor.kind !== "public" && workspace.canUpload(actor), (workspace, actor) => workspace.uploadLink(actor)),
+    (workspace, actor) => actor.kind !== "public" && workspace.shelf.canUpload(actor), (workspace, actor) => workspace.shelf.uploadLink(actor)),
 
   op("files", "See files", "Returns stored files, newest first, where each is used, when an unused one will be deleted, and how much space all take. Those who do not run the workspace see what they sent.", "read",
     { unused: flag("true returns only files that nothing uses"), largest: flag("true puts the largest first"), limit: number("How many. 20 if left out", 1), before: text("next from the last answer") }, [],
-    (workspace, actor) => actor.kind !== "public" && workspace.canUpload(actor), (workspace, actor, input) => workspace.files(actor, input)),
+    (workspace, actor) => actor.kind !== "public" && workspace.shelf.canUpload(actor), (workspace, actor, input) => workspace.shelf.list(actor, input)),
 
   op("delete_file", "Delete a file for good", "Deletes the content of a file at once, also from earlier versions of records. Cannot be undone. A record that uses it goes on without it. For files sent by mistake. An unused file needs no deleting, because it goes by itself.", "danger",
-    { id: text("id of the file") }, ["id"], (workspace, actor) => actor.kind !== "public" && workspace.canUpload(actor), (workspace, actor, input, options) => workspace.deleteFile(actor, input, options), { args: ["id"] }),
+    { id: text("id of the file") }, ["id"], (workspace, actor) => actor.kind !== "public" && workspace.shelf.canUpload(actor), (workspace, actor, input, options) => workspace.deleteFile(actor, input, options), { args: ["id"] }),
 
   op("read_csv", "Look into a CSV file", "Returns the headings, the first rows and the number of rows of a CSV file that was uploaded, and the choices in columns with few different values. With collection, also suggests which column goes to which field. The first step of an import. The rows stay out of the conversation.", "read",
     { file: text("id of the file"), collection: text("Where the rows should go"), ...FORMAT }, ["file"], looks, (workspace, actor, input) => readCsv(workspace, actor, input), { args: ["file", "collection"] }),

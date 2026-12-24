@@ -53,10 +53,10 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
   });
   for (const id of ["me", "colleague", "boss"]) s.member(id, "staff");
   const kept = new Map<string, Uint8Array>();
-  s.workspace.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
+  s.workspace.shelf.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
   const file = (id: string, name: string, by = owner, content = "x") => {
     kept.set(id, new TextEncoder().encode(content));
-    s.workspace.addFile(by, { id, name, type: "text/csv", size: content.length }, "own");
+    s.workspace.shelf.add(by, { id, name, type: "text/csv", size: content.length }, "own");
     return id;
   };
   const go = (actor: typeof me, op: string, input: Data = {}) => callAndWait(s.workspace, actor, op, input) as Promise<any>;

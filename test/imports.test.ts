@@ -34,7 +34,7 @@ function setup(more: Data = {}) {
   const s = open({ ...blueprint, ...more });
   const kept = new Map<string, Uint8Array>();
   const blobs = { name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs;
-  const attach = (workspace: Workspace) => ((workspace.places = [blobs]), workspace);
+  const attach = (workspace: Workspace) => ((workspace.shelf.places = [blobs]), workspace);
   attach(s.workspace);
   let n = 0;
   return {
@@ -45,7 +45,7 @@ function setup(more: Data = {}) {
       const id = `file_t${++n}`;
       const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
       kept.set(id, bytes);
-      s.workspace.addFile(by, { id, name, type: "text/csv", size: bytes.byteLength }, "own");
+      s.workspace.shelf.add(by, { id, name, type: "text/csv", size: bytes.byteLength }, "own");
       return id;
     },
     export: async (actor: Actor, input: Data) => {
@@ -356,11 +356,11 @@ test("a trial does not refuse a row for what comes far above it in the file", as
     moves: { fields: { good: { type: "ref", to: "goods" }, n: { type: "number" }, left: { type: "formula", expr: "1" } }, rules: [{ check: "good.stock >= 0", message: "Not enough stock" }] },
   } });
   const kept = new Map<string, Uint8Array>();
-  s.workspace.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
+  s.workspace.shelf.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
   s.do(owner, "create", { collection: "goods", data: { name: "tea" } });
   const go = (file: string, rows: string[], preview: boolean) => {
     const bytes = new TextEncoder().encode(`good,n\n${rows.join("\n")}\n`);
-    if (!kept.has(file)) s.workspace.addFile(banto, { id: file, name: "a.csv", type: "text/csv", size: bytes.byteLength }, "own");
+    if (!kept.has(file)) s.workspace.shelf.add(banto, { id: file, name: "a.csv", type: "text/csv", size: bytes.byteLength }, "own");
     kept.set(file, bytes);
     // biome-ignore lint: tests do not need the exact shape of results
     return callAndWait(s.workspace, banto, "import_csv", { file, collection: "moves", preview }) as Promise<any>;

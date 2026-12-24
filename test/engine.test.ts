@@ -327,7 +327,7 @@ test("requests: do not run if the outcome differs from what was seen; a new day 
   const hana = t.member("hana", "employee");
   const ai = t.member("keiri", "accounting", "agent");
   const file = "file_x";
-  t.workspace.addFile(hana, { id: file, name: "r.pdf", type: "application/pdf", size: 1 });
+  t.workspace.shelf.add(hana, { id: file, name: "r.pdf", type: "application/pdf", size: 1 });
   const make = () => {
     const id = t.do(hana, "create", { collection: "expenses", data: { title: "機材", amount: 80000, receipt: file } }).record.id;
     t.do(hana, "submit", { id });

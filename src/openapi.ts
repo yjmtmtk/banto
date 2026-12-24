@@ -117,7 +117,7 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
     paths["/files/{id}"] = reading("Read a file", "file", [inPath("id", "id of the file")]);
     paths["/files/{collection}/{id}/{field}"] = reading("Read the file a field holds now", "file_of", [inPath("collection", "Name of the collection"), inPath("id", "id of the record"), inPath("field", "Name of the field")]);
   }
-  if (workspace.canUpload(actor)) {
+  if (workspace.shelf.canUpload(actor)) {
     const file = object({ id: string, name: string, type: string, size: { type: "integer" } });
     const state = object({ upload: { type: "string", description: "This will be the id of the file" }, partSize: { type: "integer" }, parts: { type: "integer" }, have: list({ type: "integer" }) });
     paths["/api/files"] = { ...paths["/api/files"], post: {

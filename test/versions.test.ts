@@ -205,13 +205,13 @@ test("who sees prepared changes, and that a prepared file stays", async () => {
     plugins: { site: { pages: { "/": { html: "<ul data-banto='items'><template><li>{name}<img src='{photo|file}'></li></template></ul>" } } } },
   });
   const [a, b, c, d] = [s.member("a", "staff"), s.member("b", "staff"), s.member("c", "partner"), s.member("d", "partner")];
-  s.workspace.addFile(a, { id: "file_pic", name: "p.png", type: "image/png", size: 3 });
+  s.workspace.shelf.add(a, { id: "file_pic", name: "p.png", type: "image/png", size: 3 });
   const { prepared } = s.do(a, "prepare", { changes: [{ op: "create", collection: "items", data: { name: "新", photo: "file_pic", openAt: "2027-01-10" } }] });
   s.advance(30 * 86_400_000);
   s.workspace.tick();
   assert.equal(s.db.all("SELECT gone FROM files")[0]!.gone, 0);
   assert.equal(s.do(b, "prepared", {}).prepared.length, 1, "a colleague sees it");
-  assert.equal(s.workspace.canOpen(b, "file_pic"), true);
+  assert.equal(s.workspace.shelf.canOpen(b, "file_pic"), true);
   assert.equal(s.do(c, "prepared", {}).prepared.length, 0);
   refuses("not_found", () => s.do(c, "release", { id: prepared }));
   const own = s.do(c, "prepare", { changes: [{ op: "create", collection: "items", data: { name: "x", who: "c" } }] }).prepared;

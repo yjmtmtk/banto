@@ -100,7 +100,7 @@ let made = 0;
 function studio(blobs: Blobs = fileBlobs(join(folder, `s${made++}`)), others: Blobs[] = []) {
   const s = open(media);
   const backend: Backend = { workspace: s.workspace, blobs, others };
-  s.workspace.stores = [blobs, ...others].map((b) => b.name);
+  s.workspace.shelf.stores = [blobs, ...others].map((b) => b.name);
   call(s.workspace, owner, "save_member", { id: "ed", role: "editor" });
   call(s.workspace, owner, "save_member", { id: "boss", role: "banto", kind: "agent" });
   const keys = { ed: s.workspace.newKey("ed", "t", "all", null).key, boss: s.workspace.newKey("boss", "t", "all", null).key };
@@ -212,7 +212,7 @@ test("a file stays while anything uses it, then for 90 days, and coming back int
   };
   // A mention in plain text keeps the file, but does not show it to those who read the text.
   const guest = s.member("g", "guest");
-  refuses("not_found", () => s.workspace.file(guest, plain));
+  refuses("not_found", () => s.workspace.shelf.get(guest, plain));
   await pass(8);
   assert.deepEqual([await s.has(never), await s.has(plain), await s.has(page)], [false, true, true]);
   s.do(owner, "delete", { collection: "cuts", id: a });
@@ -237,7 +237,7 @@ test("a file stays while anything uses it, then for 90 days, and coming back int
   // The rest of the earlier version comes back, and the answer says which file did not.
   const back = s.do(owner, "undo", { tx: change });
   assert.deepEqual([back.lost[0].file, back.lost[0].name, typeof back.lost[0].deletedAt], [twice, "twice", "string"]);
-  assert.match(refuses("not_found", () => s.workspace.file(owner, twice)).message, /was deleted on 2027-/);
+  assert.match(refuses("not_found", () => s.workspace.shelf.get(owner, twice)).message, /was deleted on 2027-/);
   assert.ok(await s.has(paper), "contracts keep their files forever");
   assert.ok(s.do(banto, "apply", { patch: { collections: { contracts: { keepFiles: "30d" } } } }).asked, "keeping files for less asks");
   s.do(owner, "apply", { patch: { collections: { contracts: { keepFiles: "30d" } } } });
@@ -295,7 +295,7 @@ test("what was only half sent is cleared, and nothing else in the bucket is touc
   const begun = (await s.start("film.mp4", film.length)).json;
   await s.http("PUT", `/api/uploads/${begun.upload}/1`, "boss", cut(1, PART));
   // The content arrived, but the process ended before it was on record.
-  s.workspace.beginUpload(owner, { id: "file_lost", name: "lost", type: "a/b", size: 1, partSize: 1, token: "", store: place.name, kind: "new", mark: "" });
+  s.workspace.shelf.beginUpload(owner, { id: "file_lost", name: "lost", type: "a/b", size: 1, partSize: 1, token: "", store: place.name, kind: "new", mark: "" });
   await place.put("file_lost", Buffer.from("x"), "a/b", 1);
   s.advance(5 * DAY);
   await s.tidy();
@@ -387,7 +387,7 @@ test("CLI: a large file goes in and out, through an export too", () => {
   assert.equal(JSON.parse(run(to, "import", out)).files, 1);
   const next = openLocal(to);
   try {
-    assert.equal(next.workspace.file(owner, file.id).store, "own");
+    assert.equal(next.workspace.shelf.get(owner, file.id).store, "own");
   } finally {
     next.close();
   }

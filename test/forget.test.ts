@@ -35,10 +35,10 @@ test("a purge leaves the words of a record nowhere", async () => {
   });
   inUse(s.workspace);
   const kept = new Map<string, Uint8Array>();
-  s.workspace.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
+  s.workspace.shelf.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
   const file = (id: string, name: string, content: string) => {
     kept.set(id, new TextEncoder().encode(content));
-    s.workspace.addFile(owner, { id, name, type: "text/csv", size: content.length }, "own");
+    s.workspace.shelf.add(owner, { id, name, type: "text/csv", size: content.length }, "own");
     return id;
   };
   const go = (op: string, input: Data, who = banto) => callAndWait(s.workspace, who, op, input) as Promise<any>;

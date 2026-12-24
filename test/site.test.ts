@@ -98,20 +98,20 @@ test("pages: only a page with ask is confirmed when it changes", () => {
 
 test("files: pictures in published text are public; unused ones go after 7 days", () => {
   const t = open(preset("news"));
-  const add = (id: string, by = owner) => t.workspace.addFile(by, { id, name: `${id}.png`, type: "image/png", size: 3 });
+  const add = (id: string, by = owner) => t.workspace.shelf.add(by, { id, name: `${id}.png`, type: "image/png", size: 3 });
   ["file_a", "file_b", "file_c", "file_d", "file_e"].forEach((id) => add(id));
   const id = write(t, { title: "a", body: "![写真](/files/file_a)", image: "file_b" });
   t.do(owner, "apply", { patch: { plugins: { site: { pages: { "/": { html: "<img src='/files/file_c'>" } } } } } });
   const visitor = { id: "public", name: "", role: "public", kind: "public" as const };
-  refuses("not_found", () => t.workspace.file(visitor, "file_a"));
+  refuses("not_found", () => t.workspace.shelf.get(visitor, "file_a"));
   t.do(owner, "publish", { id });
-  for (const f of ["file_a", "file_b", "file_c"]) assert.equal(t.workspace.file(visitor, f).id, f);
+  for (const f of ["file_a", "file_b", "file_c"]) assert.equal(t.workspace.shelf.get(visitor, f).id, f);
   const writer = t.member("w", "writer");
   t.do(writer, "create", { collection: "news", data: { title: "x", body: "/files/file_d" } });
-  refuses("not_found", () => t.workspace.file(writer, "file_d"));
+  refuses("not_found", () => t.workspace.shelf.get(writer, "file_d"));
   t.do(owner, "delete", { collection: "news", id });
   assert.ok(t.workspace.nextWake()! > t.clock.now.getTime());
-  const gone = () => t.workspace.goneFiles().map((f) => f.id);
+  const gone = () => t.workspace.shelf.gone().map((f) => f.id);
   t.advance(8 * 86_400_000);
   t.workspace.tick();
   assert.deepEqual(gone(), ["file_e"], "never used");

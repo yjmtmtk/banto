@@ -103,9 +103,9 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     const given = (input.input ?? {}) as Data;
     if (typeof given !== "object" || Array.isArray(given)) return fail("invalid", "input is an object");
     if (typeof input.load === "string") return workspace.shortcuts.ask(person, card, input.load, given) as unknown as Data;
-    if (typeof input.file === "string") return { url: url.origin + workspace.fileLink(person, input.file).path };
+    if (typeof input.file === "string") return { url: url.origin + workspace.shelf.link(person, input.file).path };
     if (input.send === true && trying) return fail("refused", "A trial sends no files", undefined, undefined, { entry: "dashboardTryFile" });
-    if (input.send === true) return { key: workspace.uploadLink(person).path.split("#")[1] };
+    if (input.send === true) return { key: workspace.shelf.uploadLink(person).path.split("#")[1] };
     if (typeof input.do !== "string") return fail("invalid", "Send load, do, file or send");
     const write = Shortcuts.write(card, input.do, given);
     const worker = { ...asAgent(person), app: title };

@@ -194,10 +194,10 @@ test("a CSV file goes in with a few questions for a batch, not for a row", async
   } } });
   s.do(owner, "create", { collection: "customers", records: Array.from({ length: 50 }, (_, i) => ({ code: `c${i}`, name: `${i}` })) });
   const content = new Map<string, Uint8Array>();
-  s.workspace.places = [{ name: "own", get: async (id: string) => content.get(id) ?? null } as unknown as Blobs];
+  s.workspace.shelf.places = [{ name: "own", get: async (id: string) => content.get(id) ?? null } as unknown as Blobs];
   const file = (id: string, text: string) => {
     content.set(id, new TextEncoder().encode(text));
-    s.workspace.addFile(banto, { id, name: "a.csv", type: "text/csv", size: content.get(id)!.length }, "own");
+    s.workspace.shelf.add(banto, { id, name: "a.csv", type: "text/csv", size: content.get(id)!.length }, "own");
     return { file: id, collection: "sales", key: "no", columns: { no: "no", customer: "customer.code", amount: "amount" } };
   };
   const rows = (n: number, more = 0) => `no,customer,amount\n${Array.from({ length: n }, (_, i) => `${i},c${i % 50},${i + more}`).join("\n")}`;

@@ -92,9 +92,9 @@ interface Opened {
 }
 
 async function openCsv(workspace: Workspace, actor: Actor, input: Data): Promise<Opened> {
-  const info = workspace.file(actor, String(input.file));
+  const info = workspace.shelf.get(actor, String(input.file));
   if (info.size > FILE_MAX) fail("too_large", `A CSV file can have at most ${FILE_MAX / 1024 / 1024} MB`, "Split it into several files.");
-  const content = async () => pieces(info.size ? await workspace.content(info) : new Uint8Array());
+  const content = async () => pieces(info.size ? await workspace.shelf.content(info) : new Uint8Array());
   const encoding = (input.encoding as Encoding | undefined) ?? (await encodingOf(await content()));
   const header = Number(input.header ?? 1);
   let delimiter = input.delimiter as string | undefined;

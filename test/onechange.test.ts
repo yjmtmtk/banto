@@ -69,8 +69,8 @@ test("an import with hooks can be taken back with all it set off, also what seve
   const s = open({ ...shop, when: { a: { on: "notes.create", run: "mark" }, b: { on: "notes.create", run: "count" } } });
   const counter = s.do(owner, "create", { collection: "counters", data: {} }).record.id as string;
   const bytes = new TextEncoder().encode(`text\n${Array.from({ length: 450 }, (_, i) => `n${i}`).join("\n")}`);
-  s.workspace.places = [{ name: "own", get: async () => bytes } as unknown as Blobs];
-  s.workspace.addFile(banto, { id: "file_1", name: "a.csv", type: "text/csv", size: bytes.byteLength }, "own");
+  s.workspace.shelf.places = [{ name: "own", get: async () => bytes } as unknown as Blobs];
+  s.workspace.shelf.add(banto, { id: "file_1", name: "a.csv", type: "text/csv", size: bytes.byteLength }, "own");
   const go = (op: string, input: Data) => callAndWait(s.workspace, banto, op, input) as Promise<Data>;
   const count = () => s.do(owner, "get", { collection: "counters", id: counter }).record.n;
   const done = await go("import_csv", { file: "file_1", collection: "notes", hooks: true });

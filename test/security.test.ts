@@ -202,9 +202,9 @@ test("a file somebody cannot open does not open through a record that others cha
   });
   const writer = t.member("sato", "writer");
   const file = "file_1mag35600v670qbe27mbw";
-  t.workspace.addFile(owner, { id: file, name: "private.pdf", type: "application/pdf", size: 1 }, "own");
+  t.workspace.shelf.add(owner, { id: file, name: "private.pdf", type: "application/pdf", size: 1 }, "own");
   t.do(owner, "create", { collection: "notes", data: { title: "private", file } });
-  const shown = () => t.workspace.canOpen(PUBLIC, file);
+  const shown = () => t.workspace.shelf.canOpen(PUBLIC, file);
   const made1 = t.do(writer, "create", { collection: "posts", data: { title: "a", body: `![](/files/${file})` } });
   const id = made1.record.id;
   assert.equal(shown(), false);
@@ -218,7 +218,7 @@ test("a file somebody cannot open does not open through a record that others cha
   assert.equal(shown(), false, "after going back to an earlier version");
   t.do(banto, "update", { collection: "posts", id, data: { body: "" } });
   const plan = t.do(writer, "prepare", { name: "p", changes: [{ op: "update", collection: "posts", id, data: { body: `/files/${file}` } }] });
-  assert.equal(t.workspace.canOpen(writer, file), false, "naming it in prepared changes opens nothing either");
+  assert.equal(t.workspace.shelf.canOpen(writer, file), false, "naming it in prepared changes opens nothing either");
   t.do(owner, "release", { id: plan.prepared });
   assert.equal(shown(), false, "after somebody else released it");
   t.do(owner, "update", { collection: "posts", id, data: { body: "" } });
@@ -393,7 +393,7 @@ test("a default may point to what its writer cannot see, and what they send may 
   const staff = { id: "s", name: "s", role: "staff", kind: "person" as const };
   const series = t.do(owner, "create", { collection: "series", data: { name: "A" } }).record.id;
   const photo = "0".repeat(32);
-  t.workspace.addFile(owner, { id: photo, name: "a.png", type: "image/png", size: 1 }, "own");
+  t.workspace.shelf.add(owner, { id: photo, name: "a.png", type: "image/png", size: 1 }, "own");
   const p = t.do(owner, "create", { collection: "people", data: { name: "P", sec: series, photo } }).record.id;
   const id = t.do(staff, "create", { collection: "req", data: { p } }).record.id;
   t.do(staff, "file", { p });

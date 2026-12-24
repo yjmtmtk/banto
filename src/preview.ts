@@ -37,9 +37,9 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
     if (look.list) return changes(workspace.comparison(look) as unknown as Slip, look, speak, pages);
     const file = /^\/files\/(?:([\w-]+)|([a-z][a-z0-9_]*)\/([\w-]+)\/([A-Za-z]\w*))$/.exec(rest ?? "");
     if (file) {
-      const info = workspace.inside(look, () => (file[1] ? workspace.file(visitor, file[1]) : workspace.fileAt(visitor, file[2]!, file[3]!, file[4]!)));
+      const info = workspace.inside(look, () => (file[1] ? workspace.shelf.get(visitor, file[1]) : workspace.shelf.at(visitor, file[2]!, file[3]!, file[4]!)));
       // Whether they may see it is decided. The content goes out the usual way, ranges included.
-      const to = new URL(workspace.fileLink(look.actor, info.id).path, url.origin);
+      const to = new URL(workspace.shelf.link(look.actor, info.id).path, url.origin);
       return await handleFiles(request, to, backend, visitor, read, json, true);
     }
     const answer = await visit(request, new URL(`${rest ?? "/"}${url.search}`, url.origin), backend, visitor, look);

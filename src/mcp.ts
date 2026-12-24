@@ -158,7 +158,7 @@ function tools(workspace: Workspace, actor: Actor, extras: Extras) {
           openWorldHint: false,
         },
       })),
-    ...(extras.upload && workspace.canUpload(actor) ? [UPLOAD] : []),
+    ...(extras.upload && workspace.shelf.canUpload(actor) ? [UPLOAD] : []),
   ];
 }
 
@@ -233,7 +233,7 @@ export async function handleMcp(workspace: Workspace, who: Actor, message: unkno
           const shown = extras.base === undefined ? done : linked(done, extras.base);
           return ok({ content: [{ type: "text", text: JSON.stringify(shown) }], structuredContent: shown, ...(done.error ? { isError: true } : {}) });
         }
-        const result = (name === "upload" && extras.upload && workspace.canUpload(actor)
+        const result = (name === "upload" && extras.upload && workspace.shelf.canUpload(actor)
           ? await extras.upload(actor, input)
           : await callAndWait(workspace, actor, name, input, true)) as Data;
         // An AI starts here, so this is where it hears from the others.

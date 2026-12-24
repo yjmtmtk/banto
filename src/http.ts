@@ -138,14 +138,14 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
 function settled(backend: Backend): Backend {
   const { workspace, blobs, others = [] } = backend;
   const own = others.find((b) => b.name === OWN);
-  return blobs && own && workspace.unproven === blobs.name ? { ...backend, blobs: own, others: [blobs, ...others.filter((b) => b !== own)] } : backend;
+  return blobs && own && workspace.shelf.unproven === blobs.name ? { ...backend, blobs: own, others: [blobs, ...others.filter((b) => b !== own)] } : backend;
 }
 
 async function route(request: Request, url: URL, given: Backend): Promise<Response> {
   const backend = settled(given);
   const { workspace, blobs, origin, setup, recover, pages = PAGES } = backend;
   const path = url.pathname;
-  workspace.places = [blobs, ...(backend.others ?? [])].filter((b) => b !== null);
+  workspace.shelf.places = [blobs, ...(backend.others ?? [])].filter((b) => b !== null);
   const lang = request.headers.get("Accept-Language");
   const visitor: Actor = { ...PUBLIC, visit: { seconds: 0 }, ...(origin ? { origin } : {}), ...(lang ? { lang } : {}) };
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -159,7 +159,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (path === "/" && request.method === "GET")
     return new Response(`${workspace.blueprint.name}\n\nThis is a Banto workspace. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   // Whoever sets the workspace up can see here whether their file store works. Nothing about it that is secret.
-  if (path === "/health") return json({ ok: true, version: VERSION, format: FORMAT, ...(workspace.unproven || workspace.filesError ? { files: workspace.filesError ?? "checking the store" } : {}) });
+  if (path === "/health") return json({ ok: true, version: VERSION, format: FORMAT, ...(workspace.shelf.unproven || workspace.shelf.problem ? { files: workspace.shelf.problem ?? "checking the store" } : {}) });
   const preview = await handlePreview(request, url, backend, visitor, () => readJson(request, JSON_MAX), json);
   if (preview) return preview;
 
@@ -181,8 +181,8 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const files = (actor: Actor, open: boolean) => handleFiles(request, url, backend, actor, () => readJson(request, 64 * 1024), json, open);
   // A link for sending files opens nothing else.
   if (key?.startsWith("up_")) {
-    const actor = workspace.uploader(key);
-    if (path === "/api/uploads" && request.method === "GET") return json({ workspace: workspace.blueprint.name, max: workspace.uploadMax(actor) });
+    const actor = workspace.shelf.uploader(key);
+    if (path === "/api/uploads" && request.method === "GET") return json({ workspace: workspace.blueprint.name, max: workspace.shelf.uploadMax(actor) });
     return (/^\/api\/(files$|uploads(\/|$))/.test(path) ? await files(actor, false) : null) ?? fail("forbidden", "This link is only for sending files");
   }
   const known = key ? workspace.authenticate(key) : null;

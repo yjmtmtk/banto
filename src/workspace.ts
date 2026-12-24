@@ -22,8 +22,6 @@ import {
   liftAsks,
   sorted,
   listOf,
-  fileSize,
-  keepMs,
   parseLimit,
   validate,
   wellNamed,
@@ -45,7 +43,7 @@ import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
 import { type Kept, putBack } from "./rewind.ts";
-import { type Blobs, type Content, OWN } from "./store.ts";
+import { type Keeper, mentions, Shelf, showSize } from "./shelf.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
@@ -253,30 +251,12 @@ const ROUNDS_MAX = 10;
 const TRIES_MAX = 100;
 /** When a notice that was refused is tried again: seven hours in all. */
 const RETRY_MS = [60_000, 600_000, 3_600_000, 6 * 3_600_000];
-const UNUSED_FILE_MS = 7 * 86_400_000;
 const PUBLIC_LIMIT = "30/minute";
 /** How far back the first look of a connection goes. */
 const FIRST_LOOK_MS = 3 * 86_400_000;
 /** Lines and notes in one catch-up. It has to stay short, because it uses up the AI's context. */
 const NEWS_MAX = 15;
 const NOTE_MAX = 600;
-/** Visitors send small files unless the role says otherwise, and what no record uses may not pile up. */
-const PUBLIC_FILE = 20 * 1024 * 1024;
-const PUBLIC_UNUSED = 1024 ** 3;
-const UPLOAD_MS = 6 * 86_400_000;
-const showSize = (bytes: number) => {
-  const step = Math.min(4, Math.floor(Math.log2(Math.max(bytes, 1)) / 10));
-  return `${Math.round((bytes / 1024 ** step) * 10) / 10} ${["B", "KB", "MB", "GB", "TB"][step]}`;
-};
-interface Use {
-  field: string;
-  file: string;
-  kind: "field" | "text" | "mention";
-}
-const mentions = (value: unknown): string[] => {
-  const text = typeof value === "string" ? value : value && typeof value === "object" ? JSON.stringify(value) : "";
-  return text.includes("file_") ? [...new Set(text.match(/\bfile_\w+/g) ?? [])] : [];
-};
 /** Messages sent at the same time. */
 const MESSAGE_BATCH = 20;
 const TIDY_MS = 10 * 60_000;
@@ -345,29 +325,10 @@ export class Workspace {
       if (next)
         this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", this.rev + 1, at, "system", "Moved confirmations from roles to actions, so that they apply to banto too", JSON.stringify(next));
       this.forget();
-      if (this.db.all("SELECT 1 FROM files LIMIT 1").length) {
-        // Links used to cover less. Files that nothing uses start their time now, not in the past.
-        for (const collection of Object.keys(this.blueprint.collections))
-          for (const row of this.db.all(`SELECT id, data FROM ${table(collection)} WHERE deleted_at IS NULL AND instr(data, 'file_') > 0`)) {
-            const id = String(row.id);
-            for (const { field, file, kind } of this.filesIn(collection, JSON.parse(String(row.data)) as Data))
-              if (kind === "mention" || !this.db.all("SELECT 1 FROM links WHERE collection = ? AND record = ? AND field = ? AND file = ?", collection, id, field, file).length)
-                this.db.all("INSERT OR IGNORE INTO links(collection,record,field,file) VALUES(?,?,?,?)", collection, id, kind === "text" ? `~${field}` : field, file);
-          }
-        for (const row of this.db.all("SELECT collection, record, before, after FROM journal WHERE collection IS NOT NULL AND (instr(after, 'file_') OR instr(before, 'file_'))"))
-          for (const file of mentions([row.before, row.after]))
-            this.db.all("INSERT OR IGNORE INTO file_uses(file,collection,record) VALUES(?,?,?)", file, row.collection!, row.record!);
-        this.useBlueprint(at);
-        this.db.all("UPDATE files SET used = 1 WHERE EXISTS(SELECT 1 FROM file_uses WHERE file = files.id)");
-        for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0")) this.weigh(String(id), at);
-      }
+      this.shelf.relink(at);
       remember(this.db, "format", String(FORMAT));
     });
     this.forget();
-  }
-
-  private useBlueprint(at: string) {
-    this.useFiles("", "blueprint", mentions(this.blueprint).map((file) => ({ field: "~", file, kind: "mention" })), at, null);
   }
 
   // ---- Blueprint ----
@@ -587,6 +548,20 @@ export class Workspace {
     holds: (...given) => on.holds(...given),
     over: (...given) => on.over(...given),
   }) satisfies Reader)(this));
+  readonly shelf = new Shelf(((on: Workspace) => ({
+    get db() { return on.db; },
+    get blueprint() { return on.blueprint; },
+    time: () => on.time(),
+    member: (id) => on.member(id),
+    role: (actor) => on.role(actor),
+    runsWorkspace: (actor) => on.runsWorkspace(actor),
+    readable: (actor, collection) => on.readable(actor, collection),
+    visible: (actor, collection, id) => on.visible(actor, collection, id),
+    sharesPrepared: (actor, id) => on.db.all("SELECT * FROM prepared WHERE id = ?", id).some((row) => on.sharesPrepared(actor, on.readPrepared(row))),
+    shows: (file) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file)),
+    countWrite: (actor) => on.countWrite(actor),
+    sign: (text) => on.sign(text),
+  }) satisfies Keeper)(this));
   readonly phones = new Phones(((on: Workspace) => ({
     get db() { return on.db; },
     get name() { return on.blueprint.name; },
@@ -1238,9 +1213,9 @@ export class Workspace {
     const known = tx.entries.get(key);
     const at = tx.now.toISOString();
     tx.subjects.add(collection);
-    const uses = after ? this.filesIn(collection, after) : [];
+    const uses = after ? this.shelf.usedIn(collection, after) : [];
     const use = () => {
-      if (before || uses.length) this.useFiles(collection, id, uses, at, { by: tx.author ? [tx.actor, tx.author] : [tx.actor], again: tx.op === "undo" || tx.op === "restore" });
+      if (before || uses.length) this.shelf.use(collection, id, uses, at, { by: tx.author ? [tx.actor, tx.author] : [tx.actor], again: tx.op === "undo" || tx.op === "restore" });
     };
     if (!known && before && live && after && !isChange({ before: live, after })) {
       use();
@@ -1259,53 +1234,6 @@ export class Workspace {
     tx.fresh.add(key);
     use();
     return version;
-  }
-
-  /** The files a record uses. A field of type file and /files/<id> in Markdown also show the file to whoever may read the field; any other mention only keeps it. */
-  private filesIn(collection: string, data: Data): Use[] {
-    const fields = this.blueprint.collections[collection]?.fields ?? {};
-    return Object.entries(data).flatMap(([field, value]): Use[] => {
-      const type = fields[field]?.type;
-      if (type === "file") return ([value ?? []].flat() as unknown[]).map((file) => ({ field, file: String(file), kind: "field" }));
-      const shown = type === "markdown" && typeof value === "string" ? [...value.matchAll(/\/files\/(file_\w+)/g)].map((m) => m[1]!) : [];
-      return [...shown.map((file): Use => ({ field, file, kind: "text" })), ...mentions(value).filter((f) => !shown.includes(f)).map((file): Use => ({ field: `~${field}`, file, kind: "mention" }))];
-    });
-  }
-
-  /** Records what uses which file. A file nothing uses starts its way out at that moment; using it again calls it back. */
-  private useFiles(collection: string, record: string, uses: Use[], at: string, writers: { by: Actor[]; again: boolean } | null) {
-    const old = this.db.all("DELETE FROM links WHERE collection = ? AND record = ? RETURNING field, file", collection, record);
-    const linked = new Set(old.map((l) => `${l.field}/${l.file}`));
-    for (const { field, file, kind } of uses) {
-      // Writing an id into a text must not publish a file the writer cannot see. It counts as a mention, and stays one when
-      // somebody else changes the record or brings the text back, until someone who may open the file writes it in anew.
-      const mark = [file, `~${collection}`, `${record}/${field}`] as const;
-      const hidden = kind === "text" && writers !== null && !linked.has(`${field}/${file}`) && (linked.has(`~${field}/${file}`)
-        || (writers.again && this.db.all("SELECT 1 FROM file_uses WHERE file = ? AND collection = ? AND record = ?", ...mark).length > 0)
-        || !this.db.all("SELECT 1 FROM files WHERE id = ?", file).length || !writers.by.every((actor) => this.canOpen(actor, file)));
-      if (hidden) this.db.all("INSERT OR IGNORE INTO file_uses(file,collection,record) VALUES(?,?,?)", ...mark);
-      else if (kind === "text" && writers) this.db.all("DELETE FROM file_uses WHERE file = ? AND collection = ? AND record = ?", ...mark);
-      this.db.all("INSERT OR IGNORE INTO links(collection,record,field,file) VALUES(?,?,?,?)", collection, record, hidden ? `~${field}` : field, file);
-      // Also what earlier versions used, so that nothing ever has to search the journal for it.
-      this.db.all("INSERT OR IGNORE INTO file_uses(file,collection,record) VALUES(?,?,?)", file, collection, record);
-    }
-    for (const file of new Set([...uses.map((u) => u.file), ...old.map((l) => String(l.file))])) this.weigh(file, at);
-  }
-
-  /** Decides until when a file stays. */
-  private weigh(id: string, at: string) {
-    const row = this.db.all("SELECT used, free_at FROM files WHERE id = ? AND gone = 0", id)[0];
-    if (!row) return;
-    if (this.db.all("SELECT 1 FROM links WHERE file = ? LIMIT 1", id).length) {
-      this.db.all("UPDATE files SET used = 1, free_at = NULL, due_at = NULL WHERE id = ?", id);
-      return;
-    }
-    const free = String(row.free_at ?? at);
-    // With several collections, the one that keeps files longest decides.
-    const { keepFiles, collections } = this.blueprint;
-    const users = this.db.all("SELECT DISTINCT collection FROM file_uses WHERE file = ? AND collection != '' AND collection NOT LIKE '~%'", id).map((r) => keepMs(collections[String(r.collection)]?.keepFiles ?? keepFiles));
-    const keep = !row.used ? UNUSED_FILE_MS : users.length ? Math.max(...users) : keepMs(keepFiles);
-    this.db.all("UPDATE files SET free_at = ?, due_at = ? WHERE id = ?", free, keep === Infinity ? null : new Date(Date.parse(free) + keep).toISOString(), id);
   }
 
   private lookup(actor: Actor | null): Lookup {
@@ -1327,7 +1255,7 @@ export class Workspace {
       member: (id) => exists("SELECT 1 FROM members WHERE id = ?", id),
       file: (id, accept) => {
         const file = this.db.all("SELECT type, name, by FROM files WHERE id = ? AND gone = 0", id)[0];
-        if (!file || (actor && !this.canOpen(actor, id))) return speak.t("noFile", { id });
+        if (!file || (actor && !this.shelf.canOpen(actor, id))) return speak.t("noFile", { id });
         const type = String(file.type);
         const ok = !accept?.length || accept.some((a) =>
           a.startsWith(".") ? String(file.name).toLowerCase().endsWith(a.toLowerCase())
@@ -3046,11 +2974,9 @@ export class Workspace {
     return p.releaseAt && Date.parse(p.releaseAt) > this.clock().getTime() ? new Date(p.releaseAt) : undefined;
   }
 
-  /** Files that only a prepared change uses must stay as well. */
   private holdFiles(id: string, changes: Planned[], at: string) {
-    // Those who share the changes may open the files in them, but only what one of those who wrote them could open.
-    const open = (file: string) => changes.some((c) => mentions(c).includes(file) && this.canOpen(this.asNow(c.who) ?? PUBLIC, file));
-    this.useFiles("", id, [...new Set(mentions(changes))].map((file) => ({ field: open(file) ? "changes" : "~changes", file, kind: "mention" })), at, null);
+    // Only what one of those who wrote them could open.
+    this.shelf.usePrepared(id, changes, (file) => changes.some((c) => mentions(c).includes(file) && this.shelf.canOpen(this.asNow(c.who) ?? PUBLIC, file)), at);
   }
 
   /** Puts changes aside, to be looked at and released together. They are tried at once, so mistakes show now and not at the release. */
@@ -3281,7 +3207,7 @@ export class Workspace {
   }
 
   private dropFile(tx: Tx, id: string): Data {
-    this.fileInfo(id);
+    this.shelf.info(id);
     const links = this.db.all("SELECT DISTINCT collection, record FROM links WHERE file = ? AND collection != ''", id);
     let removed = 0;
     for (const { collection: c, record } of links) {
@@ -3342,7 +3268,7 @@ export class Workspace {
       const at = this.clock().toISOString();
       if (this.rev && kept.rev > this.rev) this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) SELECT ?,?,'system',?,body FROM blueprints WHERE rev = ?", kept.rev + 1, at, `As it was at ${kept.to}`, this.rev);
       this.forget();
-      for (const file of kept.files) this.weigh(String(file.id), at);
+      for (const file of kept.files) this.shelf.weigh(String(file.id), at);
       if (this.rev) this.planJobs(this.blueprint, this.clock());
       const tx = this.begin(SYSTEM_ACTOR, "rewind", `The workspace went back to ${kept.to}`);
       tx.silent = true;
@@ -3419,6 +3345,19 @@ export class Workspace {
   }
 
   // ---- Changing the blueprint ----
+
+  private notesOn(bp: Blueprint) {
+    const unset = Object.entries(bp.inbox ?? {}).filter(([, i]) => this.hasSecret?.(i.secret.slice(1)) === false)
+      .map(([name, i]) => `The inbox ${name} refuses everything until the environment variable ${i.secret.slice(1)} is set on the server. The sender's address for it is ${this.base}/inbox/${name}`);
+    const told = [...new Set(Object.values(bp.actions ?? {}).flatMap((a) => a.steps.flatMap((s) => (s.tell && !isExpression(s.tell) ? [s.tell] : []))))];
+    const silent = told.flatMap((to) => {
+      const people = this.peopleOf(roleOrMember(bp, to));
+      return !people.length ? [`tell names "${to}", but no person has this id or role`] : people.filter((p) => !p.phone).slice(0, 20).map((p) => this.phones.noPhone(p.id));
+    });
+    const lost = Object.entries({ ...bp.collections, ...bp.actions }).flatMap(([name, { approver }]) =>
+      approver && !isExpression(approver) && !this.peopleOf(roleOrMember(bp, approver)).length ? [`The approver of ${name} is "${approver}", but no person has this id or role, so only the owner can approve`] : []);
+    return [...askNotes(bp), ...unset, ...lost, ...silentTells(bp), ...new Set(silent), ...active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
+  }
 
   private next(input: Data): Blueprint {
     if (input.revision !== undefined) {
@@ -3561,9 +3500,8 @@ export class Workspace {
     this.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
     this.planJobs(next, tx.now);
     this.forget();
-    this.useBlueprint(tx.now.toISOString());
-    if (changes.some((c) => c.path.endsWith("keepFiles")))
-      for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0 AND free_at IS NOT NULL")) this.weigh(String(id), tx.now.toISOString());
+    this.shelf.useBlueprint(tx.now.toISOString());
+    if (changes.some((c) => c.path.endsWith("keepFiles"))) this.shelf.weighFree(tx.now.toISOString());
     const misfits = this.misfits(tx, old);
     notes.push(...this.shortcuts.broken((id) => this.member(id)));
     tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
@@ -3901,287 +3839,6 @@ export class Workspace {
 
   get isOpen() {
     return this.db.all("SELECT 1 FROM members LIMIT 1").length > 0;
-  }
-
-  // ---- Files ----
-
-  canUpload(actor: Actor) {
-    return this.uploadMax(actor) !== 0;
-  }
-
-  /** The largest file this actor may send. 0 is none, null has no limit. */
-  uploadMax(actor: Actor): number | null {
-    if (this.runsWorkspace(actor)) return null;
-    const may = this.role(actor)?.upload;
-    if (!may) return 0;
-    return may === true ? (actor.kind === "public" ? PUBLIC_FILE : null) : fileSize(may);
-  }
-
-  private mayNotUpload = (): never => fail("forbidden", "You may not upload files", "The role needs upload: true in the blueprint, or the largest file, such as \"50mb\".");
-
-  assertUpload(actor: Actor, size: number) {
-    const max = this.uploadMax(actor);
-    if (max === 0) this.mayNotUpload();
-    if (max !== null && size > max) fail("too_large", voiceOf(actor).t("fileTooLarge", { size: showSize(max) }), undefined, undefined, { entry: "fileTooLarge", values: { size: showSize(max) } });
-    if (actor.kind === "public") {
-      const waiting = this.db.all("SELECT (SELECT coalesce(sum(size), 0) FROM files WHERE by = 'public' AND used IS NULL AND gone = 0) + (SELECT coalesce(sum(size), 0) FROM uploads WHERE by = 'public') n")[0]!.n;
-      if (Number(waiting) + size > PUBLIC_UNUSED) fail("too_many", voice(actor.lang).t("filesFull"), "Uploads by visitors that no record uses are cleared after 7 days.", undefined, { entry: "filesFull" });
-    }
-    this.countWrite(actor);
-  }
-
-  addFile(actor: Actor, file: { id: string; name: string; type: string; size: number }, store = OWN) {
-    this.db.all("INSERT INTO files(id,name,type,size,by,at,store) VALUES(?,?,?,?,?,?,?)", file.id, file.name, file.type, file.size, sender(actor), this.clock().toISOString(), store);
-    this.weigh(file.id, this.clock().toISOString());
-    return { file: { id: file.id, name: file.name, type: file.type, size: file.size } };
-  }
-
-  /** An upload in parts that has not ended, by its id or by what is being sent. */
-  upload(actor: Actor, which: string | { file: { name: string; type: string; size: number }; mark: string }) {
-    const by = sender(actor);
-    // Visitors all look the same, so they can only go on with an id.
-    if (typeof which !== "string" && (!which.mark || by === "public")) return null;
-    return this.uploadOf(typeof which === "string"
-      ? this.db.all("SELECT * FROM uploads WHERE id = ? AND by = ? AND kind != 'move'", which, by)[0]
-      : this.db.all("SELECT * FROM uploads WHERE by = ? AND name = ? AND type = ? AND size = ? AND mark = ? AND kind = 'new'", by, which.file.name, which.file.type, which.file.size, which.mark)[0]);
-  }
-
-  /** A file on its way from one store to another. */
-  moving = (id: string) => this.uploadOf(this.db.all("SELECT * FROM uploads WHERE id = ? AND kind = 'move'", id)[0]);
-
-  private uploadOf(r: SqlRow | undefined) {
-    if (!r) return null;
-    const parts = new Map(this.db.all("SELECT n, tag FROM upload_parts WHERE upload = ?", r.id!).map((p) => [Number(p.n), String(p.tag)]));
-    return { id: String(r.id), size: Number(r.size), partSize: Number(r.part_size), token: String(r.token), store: String(r.store), parts };
-  }
-
-  beginUpload(actor: Actor | null, u: { id: string; name: string; type: string; size: number; partSize: number; token: string; store: string; kind: "new" | "restore" | "move"; mark: string }) {
-    this.db.all("INSERT OR REPLACE INTO uploads(id,name,type,size,by,at,part_size,token,store,kind,mark) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-      u.id, u.name, u.type, u.size, actor ? sender(actor) : "", this.clock().toISOString(), u.partSize, u.token, u.store, u.kind, u.mark);
-    this.db.all("DELETE FROM upload_parts WHERE upload = ?", u.id);
-  }
-
-  addPart(id: string, n: number, tag: string) {
-    this.db.all("INSERT OR REPLACE INTO upload_parts(upload,n,tag) SELECT id, ?, ? FROM uploads WHERE id = ?", n, tag, id);
-  }
-
-  endUpload(id: string) {
-    this.db.all("DELETE FROM uploads WHERE id = ?", id);
-    this.db.all("DELETE FROM upload_parts WHERE upload = ?", id);
-  }
-
-  finishUpload(actor: Actor, id: string): Data {
-    return this.db.tx(() => {
-      const row = this.db.all("SELECT * FROM uploads WHERE id = ?", id)[0];
-      // Two answers to the same last request: the first one did the work.
-      if (!row) return { file: this.fileInfo(id) };
-      this.endUpload(id);
-      if (row.kind === "restore") {
-        this.placed(id, String(row.store));
-        return { file: this.fileInfo(id), stored: true };
-      }
-      return this.addFile(actor, { id, name: String(row.name), type: String(row.type), size: Number(row.size) }, String(row.store));
-    });
-  }
-
-  owns(actor: Actor, id: string) {
-    return this.db.all("SELECT 1 FROM files WHERE id = ? AND by = ? AND gone = 0", id, sender(actor)).length > 0;
-  }
-
-  /** A link with which someone sends files from any browser, for a day. What arrives belongs to the one who made the link. */
-  uploadLink(actor: Actor) {
-    if (!this.canUpload(actor)) this.mayNotUpload();
-    const until = this.clock().getTime() + 86_400_000;
-    return {
-      path: `/upload#up_${actor.id}.${until}.${this.uploadSign(actor.id, until)}`, hours: 24,
-      message: "Give this link to the person. They choose files there. When they say it is done, call files to get the ids.",
-    };
-  }
-
-  private uploadSign = (member: string, until: number) => this.sign(`upload:${member}:${until}`);
-
-  uploader(link: string): Actor {
-    const [, id = "", until = "", sign = ""] = /^up_([\w-]+)\.(\d+)\.([\w-]+)$/.exec(link) ?? [];
-    const actor = Number(until) > this.clock().getTime() && same(this.uploadSign(id, Number(until)), sign) ? this.member(id) : null;
-    return actor ?? failTo("linkEnded", "unauthorized", "This link no longer works");
-  }
-
-  /** What is stored: everything for those who run the workspace, their own uploads for others. */
-  files(actor: Actor, input: Data): Data {
-    const all = this.runsWorkspace(actor);
-    if (!all && !this.canUpload(actor)) this.mayNotUpload();
-    const limit = Math.min(Number(input.limit ?? 20), PAGE_MAX);
-    const mine = all ? "" : " AND by = ?1";
-    const who = all ? [] : [sender(actor)];
-    const free = "NOT EXISTS(SELECT 1 FROM links WHERE file = files.id)";
-    const rows = this.db.all(
-      `SELECT * FROM files WHERE gone = 0${mine}${input.unused ? ` AND ${free}` : ""}${input.before ? ` AND id < ?${who.length + 1}` : ""} ORDER BY ${input.largest ? "size DESC, id DESC" : "id DESC"} LIMIT ${limit + 1}`,
-      ...who, ...(input.before ? [String(input.before)] : []));
-    const total = this.db.all(`SELECT count(*) n, coalesce(sum(size), 0) bytes, coalesce(sum(CASE WHEN ${free} THEN size END), 0) unused FROM files WHERE gone = 0${mine}`, ...who)[0]!;
-    const left = all && this.stores.length ? this.db.all(`SELECT count(*) n, coalesce(sum(size), 0) bytes FROM files WHERE gone = 0 AND ${this.elsewhere}`)[0]! : null;
-    return {
-      files: rows.slice(0, limit).map((r) => ({
-        id: r.id, name: r.name, type: r.type, size: r.size, at: r.at, by: r.by, ...(r.due_at ? { deletedAfter: r.due_at } : {}),
-        usedIn: this.db.all("SELECT collection, record, field FROM links WHERE file = ? LIMIT 5", r.id!).filter((l) => all || (l.collection && this.visible(actor, String(l.collection), String(l.record)))).map((l) => (l.collection ? { collection: l.collection, id: l.record, field: String(l.field).replace("~", "") } : l.record === "blueprint" ? { blueprint: true } : { prepared: l.record })),
-      })),
-      ...(rows.length > limit && !input.largest ? { next: rows[limit - 1]!.id } : {}),
-      total: { count: total.n, bytes: total.bytes, unusedBytes: total.unused },
-      ...(left && Number(left.n) ? { moving: { count: left.n, bytes: left.bytes, } } : {}),
-      ...(all && this.filesError ? { problem: this.filesError } : {}),
-    };
-  }
-
-  /** A file is visible to whoever can read the field that uses it, and to the one who uploaded it. */
-  canOpen(actor: Actor, id: string): boolean {
-    if (this.runsWorkspace(actor)) return true;
-    const own = this.db.all("SELECT by, at FROM files WHERE id = ?", id)[0];
-    if (this.shown(id)) return true;
-    const links = this.db.all("SELECT collection, record, field FROM links WHERE file = ?", id);
-    if (own?.by === actor.id && (actor.kind !== "public" || !links.length)) return true;
-    return links.some((l) => {
-      const collection = String(l.collection);
-      if (!collection && String(l.record).startsWith("prep_")) {
-        if (l.field !== "changes") return false;
-        const row = this.db.all("SELECT * FROM prepared WHERE id = ?", l.record!)[0];
-        return !!row && this.sharesPrepared(actor, this.readPrepared(row));
-      }
-      return this.blueprint.collections[collection] !== undefined &&
-        this.readable(actor, collection).has(String(l.field)) && this.visible(actor, collection, String(l.record)) !== null;
-    });
-  }
-
-  /** Files a plugin shows to everyone, such as pictures on a page of the site. */
-  private shown(id: string) {
-    return active(this.plugins, this.blueprint).some(({ plugin, config }) => plugin.shows?.(config, id));
-  }
-
-  private notesOn(bp: Blueprint) {
-    const unset = Object.entries(bp.inbox ?? {}).filter(([, i]) => this.hasSecret?.(i.secret.slice(1)) === false)
-      .map(([name, i]) => `The inbox ${name} refuses everything until the environment variable ${i.secret.slice(1)} is set on the server. The sender's address for it is ${this.base}/inbox/${name}`);
-    const told = [...new Set(Object.values(bp.actions ?? {}).flatMap((a) => a.steps.flatMap((s) => (s.tell && !isExpression(s.tell) ? [s.tell] : []))))];
-    const silent = told.flatMap((to) => {
-      const people = this.peopleOf(roleOrMember(bp, to));
-      return !people.length ? [`tell names "${to}", but no person has this id or role`] : people.filter((p) => !p.phone).slice(0, 20).map((p) => this.phones.noPhone(p.id));
-    });
-    const lost = Object.entries({ ...bp.collections, ...bp.actions }).flatMap(([name, { approver }]) =>
-      approver && !isExpression(approver) && !this.peopleOf(roleOrMember(bp, approver)).length ? [`The approver of ${name} is "${approver}", but no person has this id or role, so only the owner can approve`] : []);
-    return [...askNotes(bp), ...unset, ...lost, ...silentTells(bp), ...new Set(silent), ...active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
-  }
-
-  private fileInfo(id: string) {
-    const r = this.db.all("SELECT * FROM files WHERE id = ?", id)[0];
-    if (r?.gone) return fail("not_found", `The file "${id}" was deleted${r.gone_at ? ` on ${String(r.gone_at).slice(0, 10)}` : ""}`);
-    return r ? { id, name: String(r.name), type: String(r.type), size: Number(r.size), store: String(r.store ?? OWN) } : fail("not_found", `There is no file "${id}"`);
-  }
-
-  file(actor: Actor, id: string) {
-    if (!this.db.all("SELECT 1 FROM files WHERE id = ?", id).length || !this.canOpen(actor, id)) return fail("not_found", `There is no file "${id}"`);
-    return this.fileInfo(id);
-  }
-
-  /** The file a field holds now. The address stays when the file is replaced, and undo brings the old one back. */
-  fileAt(actor: Actor, collection: string, record: string, field: string) {
-    const def = Object.hasOwn(this.blueprint.collections, collection) ? this.blueprint.collections[collection]!.fields[field] : undefined;
-    const row = def?.type === "file" && this.readable(actor, collection).has(field) ? this.visible(actor, collection, record) : null;
-    const id = [row?.[field] ?? []].flat()[0];
-    return id ? this.fileInfo(String(id)) : fail("not_found", "There is no file here");
-  }
-
-  /** A link for a person. A browser without a key can open this one file. Long enough to watch a film, short enough to forget. */
-  fileLink(actor: Actor, id: string) {
-    const { name, type } = this.file(actor, id);
-    const minutes = /^(audio|video)\//.test(type) ? 240 : 15;
-    const until = this.clock().getTime() + minutes * 60_000;
-    return { name, type, path: `/files/${id}?until=${until}&sign=${this.fileSign(id, until)}`, minutes };
-  }
-
-  private fileSign = (id: string, until: number) => this.sign(`file:${id}:${until}`);
-
-  linkedFile(id: string, until: number, sign: string) {
-    if (!(until > this.clock().getTime()) || !same(this.fileSign(id, until), sign)) return fail("not_found", "This link no longer works");
-    return this.file(SYSTEM_ACTOR, id);
-  }
-
-  /** Clears what nothing has used for its whole time. A request still waiting for an answer keeps its files a little longer. */
-  private sweepFiles(now: Date) {
-    for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0 AND due_at <= ? LIMIT 50", now.toISOString()))
-      if (this.db.all("SELECT 1 FROM asks WHERE state = 'waiting' AND (instr(input, ?1) OR instr(basis, ?1)) LIMIT 1", id!).length)
-        this.db.all("UPDATE files SET due_at = ? WHERE id = ?", new Date(now.getTime() + 86_400_000).toISOString(), id!);
-      else this.db.all("UPDATE files SET gone = 1 WHERE id = ?", id!);
-  }
-
-  // Where contents are. The one in use comes first. Set by whoever runs the workspace, never by the blueprint.
-  stores: string[] = [];
-  /** What is wrong with the settings of the file store. */
-  storeProblem: string | null = null;
-  /** A store that has a check, and has not passed it yet. Until then files stay where they were going. */
-  unproven: string | null = null;
-
-  /** Says where files go. The workspace itself never talks to a store. */
-  useStores({ blobs, others = [], problem }: { blobs: Blobs | null; others?: Blobs[]; problem?: string }) {
-    this.places = [blobs, ...others].filter((b) => b !== null);
-    this.stores = [blobs, ...others].filter((b) => b !== null).map((b) => b.name);
-    this.storeProblem = problem ?? null;
-    this.unproven = blobs?.check && recall(this.db, "files_store") !== blobs.name ? blobs.name : null;
-  }
-  /** Where the contents of files are, for work that reads them. */
-  places: Blobs[] = [];
-  async content({ id, store }: { id: string; store: string }): Promise<Content> {
-    const body = await this.places.find((p) => p.name === store)?.get(id);
-    return body ?? fail("not_found", "The content of the file is missing");
-  }
-  proven(name: string) {
-    remember(this.db, "files_store", name);
-    this.unproven = null;
-  }
-
-
-  private get elsewhere() {
-    return `coalesce(store, '${OWN}') IN (${this.stores.slice(1).map((n) => `'${n.replace(/'/g, "''")}'`).join(",") || "NULL"})`;
-  }
-  private get reachable() {
-    return `coalesce(store, '${OWN}') IN ('',${this.stores.map((n) => `'${n.replace(/'/g, "''")}'`).join(",") || `'${OWN}'`})`;
-  }
-
-  goneFiles() {
-    return this.db.all(`SELECT id, coalesce(store, '${OWN}') store FROM files WHERE gone = 1 AND ${this.reachable} LIMIT 100`).map((r) => ({ id: String(r.id), store: String(r.store) }));
-  }
-
-  forgetFile(id: string) {
-    this.db.all("UPDATE files SET gone = 2, due_at = NULL, gone_at = ? WHERE id = ? AND gone = 1", this.clock().toISOString(), id);
-  }
-
-  /** Stores drop unfinished uploads after 7 days, so forget them a little earlier. */
-  staleUploads() {
-    return this.db.all("SELECT id, store, token FROM uploads WHERE at < ? AND kind != 'move' LIMIT 100", new Date(this.clock().getTime() - UPLOAD_MS).toISOString())
-      .map((r) => ({ id: String(r.id), store: String(r.store), token: String(r.token) }));
-  }
-
-  misplaced() {
-    if (this.stores.length < 2) return null;
-    const r = this.db.all(`SELECT *, coalesce(store, '${OWN}') place FROM files WHERE gone = 0 AND ${this.elsewhere} LIMIT 1`)[0];
-    return r ? { id: String(r.id), name: String(r.name), type: String(r.type), size: Number(r.size), store: String(r.place) } : null;
-  }
-
-  /** Records where the content is now. false when the file is gone. */
-  placed(id: string, store: string) {
-    return this.db.all("UPDATE files SET store = ? WHERE id = ? AND gone = 0 RETURNING id", store, id).length > 0;
-  }
-
-  // After a store fails, wait ten minutes instead of trying every few seconds.
-  private get filesMeta() {
-    const text = recall(this.db, "files_rest");
-    return text ? (JSON.parse(text) as { until: number; problem: string }) : null;
-  }
-  get filesError() {
-    return this.storeProblem ?? this.filesMeta?.problem ?? null;
-  }
-  filesRest() {
-    return (this.filesMeta?.until ?? 0) > this.clock().getTime();
-  }
-  restFiles(problem: string | null) {
-    if (problem === null) this.db.all("DELETE FROM meta WHERE key = 'files_rest'");
-    else remember(this.db, "files_rest", JSON.stringify({ until: this.clock().getTime() + 600_000, problem }));
   }
 
   // ---- Messages and jobs ----
@@ -4565,7 +4222,7 @@ export class Workspace {
     // Long enough to know a copy that comes late. Stripe sends again for 30 days.
     for (const what of ["inbox WHERE next_at IS NULL AND", "proofs WHERE"]) this.db.all(`DELETE FROM ${what} at < ?`, new Date(now.getTime() - 90 * 86_400_000).toISOString());
     this.db.all("DELETE FROM seen WHERE at < ?", new Date(now.getTime() - 90 * 86_400_000).toISOString());
-    this.sweepFiles(now);
+    this.shelf.sweep(now);
   }
 
   private tidied = 0;
@@ -4589,10 +4246,7 @@ export class Workspace {
     const row = this.db.all(
       "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(release_at) FROM prepared WHERE done_at IS NULL UNION ALL SELECT min(next_at) FROM imports WHERE next_at IS NOT NULL UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL)",
     )[0];
-    const due = this.db.all("SELECT min(due_at) at FROM files WHERE gone = 0")[0]?.at;
-    const parts = this.db.all("SELECT min(at) at FROM uploads WHERE kind != 'move'")[0]?.at;
-    const files = this.goneFiles().length > 0 || this.misplaced() !== null || this.unproven !== null;
-    const times = [...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(files ? [Math.max(this.clock().getTime(), this.filesMeta?.until ?? 0)] : []), ...(parts ? [Date.parse(String(parts)) + UPLOAD_MS + 1000] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...(due ? [Date.parse(String(due)) + 1000] : [])];
+    const times = [...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake()];
     return times.length ? Math.min(...times) : null;
   }
 
@@ -4658,7 +4312,7 @@ export class Workspace {
     if (key !== undefined && key !== "id" && !(Object.hasOwn(fields, key) && fields[key]!.unique))
       fail("invalid", `key must be id or a field with unique: true${Object.hasOwn(fields, key) ? `, and ${key} is not unique` : ""}`, `You can use: ${["id", ...Object.entries(fields).filter(([, f]) => f.unique).map(([n]) => n)].join(", ")}`);
     if (columns && key && !Object.values(columns).includes(key)) fail("invalid", `No column goes to the key ${key}`);
-    const { name } = this.file(actor, String(input.file));
+    const { name } = this.shelf.get(actor, String(input.file));
     const preview = options.preview === true;
     const { preview: _, requestId, ...rest } = options;
     // A trial leaves nothing behind that a second call with the same mark could mistake for the real one.
@@ -5162,7 +4816,7 @@ export class Workspace {
   /** Whether to accept a file that is on record but whose content has not arrived yet. */
   awaits(actor: Actor, id: string, size?: number) {
     this.onlyOwner(actor);
-    const { store, ...info } = this.fileInfo(id);
+    const { store, ...info } = this.shelf.info(id);
     if (size !== undefined && info.size !== size) fail("invalid", `The file size differs from the record (${info.size} on record, ${size} received)`);
     return { ...info, missing: store === "" };
   }
