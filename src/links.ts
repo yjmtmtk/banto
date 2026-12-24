@@ -2,6 +2,7 @@ import { changesOf, differing, type Entry, isChange, type Tx } from "./change.ts
 import { fail } from "./errors.ts";
 import { column, columnsOf, compile, condition, type Hop, holdsSeveral, type Node, parse, pathsOf, type Scope, scope, table, type Way } from "./expr.ts";
 import { fromSql } from "./fields.ts";
+import { alike } from "./json.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
 import { type Blueprint, type Data, type Field, isComputed, isFound, isSystemField } from "./types.ts";
 
@@ -196,9 +197,12 @@ export function apart(bp: Blueprint, collection: string, data: Data): { own: Dat
 /** Whether nothing but links moved. */
 export const onlyMoved = (bp: Blueprint, { collection, before, after }: Pick<Entry, "collection" | "before" | "after">) =>
   !!before && !!after && isChange({ before, after }) && differing(before, after).every((n) => isFound(bp.collections[collection]?.fields[n]));
-/** The changes that somebody made, or something they ran. What only followed asks for no right and no confirmation. */
+/** The changes that somebody made, or something they ran. What only followed asks for no right and no confirmation, and neither does what a link made, as it made it. */
 export const writtenIn = (bp: Blueprint, tx: Tx): Entry[] =>
-  changesOf(tx).filter((e) => !(tx.made.has(`${e.collection}/${e.record}`) && !e.before) && !onlyMoved(bp, e));
+  changesOf(tx).filter((e) => {
+    const made = e.before ? undefined : tx.made.get(`${e.collection}/${e.record}`);
+    return made && e.after ? !alike(apart(bp, e.collection, made).own, apart(bp, e.collection, e.after).own) : !onlyMoved(bp, e);
+  });
 
 /** What this needs of the workspace. */
 export interface Ties {
@@ -267,15 +271,16 @@ export class Links {
     if (all.size > MOVED_MAX) fail("too_large", `This would look for ${name} again in ${all.size} records at once`, `At most ${MOVED_MAX} can follow one change. Narrow what match compares.`);
     const hits = parts([...all], AT_ONCE).flatMap((ids) => this.where(link, byIds(link, ids)));
     if (link.def.make) {
-      const missing = hits.filter((h) => !h.now && own.has(h.id));
+      // Deleting what would be made again is refused, because something refers to it. One that no longer fits is left to whom it fits.
+      const deleted = new Set((changed.get(link.def.to) ?? []).filter((c) => !c.after).map((c) => c.id));
+      for (const h of hits) if (!h.now && !own.has(h.id) && h.was && deleted.has(h.was)) h.now = h.was;
+      const missing = hits.filter((h) => !h.now);
       const made = missing.length ? this.make(tx, link, byIds(link, missing.map((h) => h.id))) : [];
       if (made.length) {
         const now = new Map(this.where(link, byIds(link, missing.map((h) => h.id))).map((h) => [h.id, h.now]));
         for (const h of missing) h.now = now.get(h.id) ?? null;
         assertUsed(link, made, new Set(now.values()));
       }
-      // Deleting what would be made again is refused, because something refers to it.
-      for (const h of hits) if (!h.now && !own.has(h.id)) h.now = h.was;
     }
     const moves = hits.filter((h) => h.now !== h.was).map((h) => ({ id: h.id, to: h.now }));
     if (moves.length) this.home.repoint(tx, link.collection, link.field, moves);
@@ -347,7 +352,7 @@ export class Links {
       if (done.has(same)) fail("refused", `${nameOf(link)} would make the same record of ${link.def.to} twice`, "Two values that match tells apart are stored as one. Bring them into one form in match, such as lower(this.code) or date(this.at).");
       done.add(same);
       made.push(id);
-      tx.made.add(key);
+      tx.made.set(key, after);
       tx.loose.at(-1)!.by = nameOf(link);
     }
     return made;

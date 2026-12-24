@@ -107,14 +107,15 @@ test("random workspaces: every link is where a count without the engine puts it,
       rates: () => ({ room: some("rooms"), region: some("regions"), since: d.chance(0.95) ? day() : null, kind: d.one(["x", "y"]), low: d.upTo(8), price: d.upTo(9) }),
       specials: () => ({ rate: some("rates") }), lines: () => ({ trip: some("trips"), qty: d.upTo(5) }),
       trips: () => ({ customer: some("customers"), room: some("rooms"), day: d.chance(0.95) ? day() : null, at: d.chance(0.9) ? `${day()}T1${d.upTo(9)}:00:00Z` : null, n: d.upTo(9) }),
+      sheets: () => ({ customer: some("customers"), month: day().slice(0, 7) }), years: () => ({ customer: some("customers"), year: d.one(["2026", "2027"]) }),
     };
-    const kinds = ["trips", "trips", "trips", "rates", "rates", "lines", "customers", "specials", "regions", "rooms"];
+    const kinds = () => ["trips", "trips", "trips", "trips", "trips", "rates", "rates", "lines", "customers", "specials", "regions", "rooms", ...(more.sheets ? ["sheets", "years"] : [])];
     for (const c of ["regions", "regions", "rooms", "rooms", "customers", "customers", "rates"]) go("create", { collection: c, data: make[c]!() });
     const txs: string[] = [];
     const undos = new Set<unknown>();
     for (let i = 0; i < 45; i++) {
       if (d.chance(0.6)) clock.now = new Date(clock.now.getTime() + 1000);
-      const c = d.one(kinds);
+      const c = d.one(kinds());
       const id = some(c);
       const part = () => { const all = make[c]!(); const keys = Object.keys(all).filter(() => d.chance(0.5)); return Object.fromEntries(keys.map((k) => [k, all[k]])); };
       const [op, input] = d.one<() => [string, Data]>([
@@ -133,6 +134,8 @@ test("random workspaces: every link is where a count without the engine puts it,
         assert.equal(JSON.stringify([...Object.entries(books())].map(([n, m]) => [n, [...m.values()]])), before);
         const { tx } = go(op, input);
         if (typeof tx === "string" && op !== "apply") txs.push(tx);
+        // Somebody who writes them can bring in what is there already.
+        if (input.collection === "sheets") again = true;
         if (op === "undo") again ||= undos.has(input.tx), undos.add(tx);
       } catch (e) {
         if (!(e instanceof BantoError) || e.code === "internal") throw e;
@@ -280,6 +283,25 @@ test("what only follows asks nobody, needs no right, and stops at no record that
   assert.deepEqual(asked.why, ["update in stays"]);
   s.go("decide", { id: asked.id, approve: true });
   assert.equal(s.get("bills", s.get("stays", stay).bill).number, "Ann/2027-06");
+});
+
+test("what somebody writes into a record that a link made asks like any other, and one that no longer fits is left", () => {
+  const bills = { ask: { create: true }, fields: { ...(rent().collections as any).bills.fields, discount: { type: "number" }, customer: { type: "ref", to: "customers" } } };
+  const steps = [{ create: "stays", set: { room: "=input.room", customer: "=input.customer", day: "=input.day" }, as: "stay" }];
+  const input = { room: { type: "ref", to: "rooms" }, customer: { type: "ref", to: "customers" }, day: { type: "date" } };
+  const s = inn({ collections: { bills }, actions: { plain: { input, steps }, cheap: { input, steps: [...steps, { update: "bills", where: "id == stay.bill", set: { discount: 50 } }] } } });
+  const given = { room: s.a, customer: s.ann, day: "2027-03-05" };
+  assert.equal(s.go("plain", { ...given, day: "2027-02-05" }, banto).asked, undefined);
+  assert.deepEqual(s.go("cheap", given, banto).asked.why, ["create in bills"]);
+
+  const { made } = s.go("plain", given);
+  const { bill } = s.get("stays", made.stay.id);
+  const { tx } = s.go("update", { collection: "bills", id: bill, data: { customer: s.add("customers", { name: "Bob" }) } });
+  const next = s.get("stays", made.stay.id).bill;
+  assert.notEqual(next, bill);
+  assert.deepEqual([s.get("bills", next).customer, s.get("bills", next).month, s.get("bills", bill).total], [s.ann, "2027-03", 0]);
+  s.go("undo", { tx });
+  assert.equal(s.get("bills", s.get("stays", made.stay.id).bill).total, 100);
 });
 
 test("a new match finds the links of what is there, a changed one moves them, and plan says how many", () => {

@@ -1,8 +1,8 @@
 import type { Imports } from "./batches.ts";
-import { ANY_ROLE, change, differing, type Glimpse, LAST_IN_TX, type Tx, type WriteOptions } from "./change.ts";
+import { ANY_ROLE, change, changesOf, differing, type Glimpse, LAST_IN_TX, type Tx, type WriteOptions } from "./change.ts";
 import type { Drafts } from "./drafts.ts";
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, type Scope, type Var } from "./expr.ts";
+import { actorVar, type Scope, table, type Var } from "./expr.ts";
 import type { Lookup } from "./fields.ts";
 import { alike } from "./json.ts";
 import { lines } from "./lines.ts";
@@ -163,6 +163,23 @@ export class Past {
     if (!row || (row.version !== r.version && !alike(own(row.deletedAt ? null : row.data), own(after)))) return "changed";
     this.home.put(tx, collection, id, row, before && { ...this.restorable(collection, own(before)!, lost), ...apart(bp, collection, row.data).links });
     return "done";
+  }
+
+  /** What comes back may refer to something that was deleted since. Whoever writes otherwise is told at once, and whoever deletes, that it is in use. */
+  assertThere(tx: Tx) {
+    if (tx.op !== "undo") return;
+    const wanted = new Map<string, Map<string, string>>();
+    for (const { collection, record, before, after } of changesOf(tx))
+      for (const [name, def] of Object.entries((after && this.home.blueprint.collections[collection]?.fields) ?? {})) {
+        if (def.type !== "ref" || alike(before?.[name], after![name])) continue;
+        const there = wanted.get(def.to) ?? new Map<string, string>();
+        for (const id of [after![name] ?? []].flat() as string[]) there.set(id, `"${record}" in ${collection}`);
+        wanted.set(def.to, there);
+      }
+    for (const [to, ids] of wanted) {
+      const gone = this.home.db.all(`SELECT value AS id FROM json_each(?) j WHERE NOT EXISTS (SELECT 1 FROM ${table(to)} r WHERE r.id = j.value AND r.deleted_at IS NULL) LIMIT 1`, JSON.stringify([...ids.keys()]))[0];
+      if (gone) fail("conflict", `${ids.get(String(gone.id))} refers to "${String(gone.id)}" in ${to}, which was deleted since`, "Undo that deletion first.");
+    }
   }
 
   /** What a transaction did to each record, from first to last, the newest first. An import writes in batches, so what one of them wrote another can go on with. */

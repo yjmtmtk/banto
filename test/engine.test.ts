@@ -269,6 +269,21 @@ test("delete: not while in use; can be undone; purge leaves no trace", () => {
     assert.equal(JSON.stringify(t.db.all(`SELECT * FROM ${table}`)).includes("個人の名前"), false, table);
 });
 
+test("undo brings back no reference to what was deleted since", () => {
+  const { do: go } = open({ name: "T", collections: { rooms: { fields: { name: { type: "text" } } }, tags: { fields: { name: { type: "text" } } }, stays: { fields: { room: { type: "ref", to: "rooms" }, tags: { type: "ref", to: "tags", multiple: true } } } } });
+  const add = (collection: string, data = {}) => go(owner, "create", { collection, data }).record.id;
+  const [room, tag] = [add("rooms"), add("tags")];
+  for (const [collection, id, data] of [["rooms", room, { room }], ["tags", tag, { tags: [tag] }]] as const) {
+    const stay = add("stays", data);
+    const { tx } = go(owner, "delete", { collection: "stays", id: stay });
+    const gone = go(owner, "delete", { collection, id });
+    refuses("conflict", () => go(owner, "undo", { tx }), /deleted since/);
+    go(owner, "undo", { tx: gone.tx });
+    go(owner, "undo", { tx });
+    assert.deepEqual(go(owner, "get", { collection: "stays", id: stay }).record[Object.keys(data)[0]!], Object.values(data)[0]);
+  }
+});
+
 test("undo: reverses one whole call, and stops if something changed since", () => {
   const t = open(preset("stock"));
   const id = t.do(owner, "create", { collection: "products", data: { code: "A", name: "a", price: 1 } }).record.id;
