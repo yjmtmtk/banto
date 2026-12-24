@@ -15,12 +15,14 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 - Fix causes, not places. When something is wrong, look for the same cause elsewhere, repair it where it is decided, and add a test that would find the next one by itself.
 - Some things are decided in one place, and only there:
   - What a change is: `tx.entries`, one per record, from what it was to what it is. The preview, the journal, undo, hooks, `when` and requests read it. Never work out "the change" again.
-  - What counts as a change: `isChange()`. What came and went, or ends as it was, is none, so nobody is asked and no version is made.
+  - What counts as a change: `isChange()` in src/change.ts. What came and went, or ends as it was, is none, so nobody is asked and no version is made.
   - That nothing is saved over an open confirmation: `commit()`. Work that goes on in batches has to ask before it begins.
   - What a visitor hears of a refusal: `call()` in src/ops.ts.
   - What a record is called: `titlesOf()`.
   - What a reader sees of a change: `glimpse()`.
-  - Which fields reach someone who may not read them: `reaches()` in src/blueprint.ts. Whatever new comes out to people, or leaves the workspace, is added there.
+  - What a role may do with a collection, and whether it runs an action: `grantOf()` and `runOf()` in src/rights.ts. Never read `can` or `run` of a role elsewhere.
+  - Whether two values say the same: `alike()` in src/json.ts.
+  - Which fields reach someone who may not read them: `reaches()` in src/reach.ts. Whatever new comes out to people, or leaves the workspace, is added there.
   - What an expression depends on, the fields and the time zone: compiling says so (`Scope.reads`, `Scope.zoned`). Never look for words in its text.
   - How long a question may take: `limitWork()` in src/workspace.ts. What one of a visitor took: `asked()` there.
   - What may be sent to several visitors: `shared()` and `reusable()` in src/reuse.ts.
@@ -30,7 +32,8 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - What kind of value an expression gives (a day, a moment, yes or no): `kindOf()` in src/expr.ts. How a number comes out: `tidy()` there.
   - What `plan` says: it is `apply`, taken back.
   - What SQLite computes once and what stays below the limits of a Durable Object: `Frame` in src/expr.ts. A value needed twice, or too high, becomes a column of a row below; `computeAll()` shares them between several values of a record. Names go by how deep they stand, so what computes the same reads the same. Never write a long piece of SQL out twice yourself. test/helpers.ts holds every statement of every test to those limits.
-- src/overlap.ts and src/phones.ts are parts of the workspace that say in an interface what they need of it. Do the same when another part can stand alone.
+- src/workspace.ts holds what cannot be taken apart: permissions, reading, the transaction, requests. Everything else is a part in a file of its own (the list is under "Shape" in docs/design.md). A part says in an interface what it needs of the workspace, and gets it from `own` in src/workspace.ts. Do the same with what is new.
+- What people type on the command line: src/args.ts. How it reaches a workspace: src/connect.ts. A new command is one function and one entry in a table of src/cli.ts.
 - These tests look for faults nobody thought of. Run them longer after a change to what they cover: `RANDOM=2000 node --test test/random.test.ts` (made-up workspaces), `REACH=100000 … test/reach.test.ts` (hidden fields through every operation), `ZONES=all … test/zones.test.ts` (clocks); `DEEP=2000 … test/deep.test.ts` (computed fields on computed fields); test/forget.test.ts looks for what a purge leaves behind.
 - Check with `npm run check` and `npm test`.
 

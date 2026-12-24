@@ -188,9 +188,16 @@ HTTP    MCP    CLI
   └──────┴──────┘
         ops.ts        操作の表。どの入口も、ここを通る
           │
-        workspace.ts       権限、取引、決まり、伺い、帳簿
-          │                overlap.ts  時間の重なり
-          │                phones.ts   スマホへの知らせ
+        workspace.ts       権限、読み取り、取引、決まり、伺い
+          │   部品。どれも、ワークスペースの何を使うかを自分で書いている
+          │     design.ts   設計図とその変更      past.ts      帳簿、取り消し、版
+          │     drafts.ts   準備した変更と下見    eraser.ts    跡形なく消す
+          │     people.ts   メンバー、鍵、端末    team.ts      同時に働く
+          │     shelf.ts    ファイルの記録        shortcuts.ts ダッシュボードのカード
+          │     jobs.ts     決まった時刻の仕事    post.ts      外への知らせと受け口
+          │     batches.ts  取り込み（小分け）    phones.ts    スマホへの知らせ
+          │     overlap.ts  時間の重なり
+   blueprint.ts → 書いてよいこと ・ rights.ts → 誰がしてよいか ・ reach.ts → 誰に何が出ていくか
    expr.ts → SQL      式の変換
           │
    SQLite（node:sqlite か、Cloudflare の Durable Object）

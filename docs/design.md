@@ -188,9 +188,16 @@ HTTP    MCP    CLI
   └──────┴──────┘
         ops.ts        the table of operations; every entrance goes through it
           │
-        workspace.ts       permissions, transactions, rules, requests, journal
-          │                overlap.ts  taking the same time
-          │                phones.ts   notices on the phone
+        workspace.ts       permissions, reading, transactions, rules, requests
+          │   its parts, each saying what it needs of the workspace:
+          │     design.ts   the blueprint and its changes    past.ts      journal, undo, versions
+          │     drafts.ts   prepared changes and previews    eraser.ts    erasing for good
+          │     people.ts   members, keys, devices           team.ts      working at the same time
+          │     shelf.ts    files on record                  shortcuts.ts cards of the dashboard
+          │     jobs.ts     scheduled work                   post.ts      messages and the inbox
+          │     batches.ts  imports, batch by batch          phones.ts    notices on the phone
+          │     overlap.ts  taking the same time
+   blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
    expr.ts → SQL      expressions
           │
    SQLite (node:sqlite, or a Durable Object on Cloudflare)
