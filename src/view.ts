@@ -1,9 +1,9 @@
-import { canonical } from "./blueprint.ts";
+import { alike } from "./json.ts";
 import type { Messages, Voice } from "./messages.ts";
-import type { Workspace } from "./workspace.ts";
 import type { Offer } from "./shortcuts.ts";
 import type { Data } from "./types.ts";
 import { inWords, type Named, namesAt } from "./words.ts";
+import type { Workspace } from "./workspace.ts";
 
 /**
  * One request, in words a person can read. The page, the confirmation inside a conversation,
@@ -72,7 +72,7 @@ function row(name: string, def: Def | undefined, before: Data | null, after: Dat
 
 /** The places where two JSON values differ, at the finest grain. */
 function leaves(a: unknown, b: unknown, path = ""): [string, unknown, unknown][] {
-  if (canonical(a ?? null) === canonical(b ?? null)) return [];
+  if (alike(a, b)) return [];
   const [x, y] = [a ?? (map(b) ? {} : a), b ?? (map(a) ? {} : b)];
   const open = (v: unknown): v is Data => !!v && typeof v === "object" && !Array.isArray(v);
   if (!open(x) || !open(y)) return [[path, a, b]];
@@ -96,7 +96,7 @@ function blueprint(changes: { path: string; kind: string; careful: boolean; befo
     return inWords(source, (p) => {
       const [x, y] = [a?.(p) ?? null, b?.(p) ?? null];
       // A field renamed or relabelled in the same change would make the two sides read differently.
-      return x && y && canonical(x) !== canonical(y) ? null : (y ?? x);
+      return x && y && !alike(x, y) ? null : (y ?? x);
     }, speak, show);
   };
   const raw = (path: string[], v: unknown) => {

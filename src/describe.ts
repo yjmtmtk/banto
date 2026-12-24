@@ -1,7 +1,7 @@
-import { askNotes } from "./blueprint.ts";
 import { fail } from "./errors.ts";
 import { FUNCTIONS } from "./expr.ts";
 import { active } from "./plugin.ts";
+import { askNotes } from "./reach.ts";
 import type { Actor, Data, Field, Grant } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 

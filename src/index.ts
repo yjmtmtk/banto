@@ -1,4 +1,6 @@
-export { diff, mergePatch, validate } from "./blueprint.ts";
+export { validate } from "./blueprint.ts";
+export { diff } from "./diff.ts";
+export { mergePatch } from "./json.ts";
 export { BantoError, type ErrorCode } from "./errors.ts";
 export { type Backend, handle, work } from "./http.ts";
 export { handleMcp } from "./mcp.ts";

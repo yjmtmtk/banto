@@ -1,8 +1,8 @@
 import { SYSTEM_ACTOR } from "./actors.ts";
-import { canonical } from "./blueprint.ts";
 import { KEEP_REQUESTS_MS, type WriteOptions } from "./change.ts";
 import { BantoError } from "./errors.ts";
 import { condition, type Scope, scope, table, type Var } from "./expr.ts";
+import { alike, canonical } from "./json.ts";
 import type { Subject } from "./overlap.ts";
 import { nextRun, noticed, passed, RETRY_MS } from "./schedule.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
@@ -119,7 +119,7 @@ export class Jobs {
     for (const { id, updated_at } of found) {
       try {
         const { input } = this.home.handed(job, make, id === null ? undefined : { collection: on!, id: String(id) });
-        const same = held.length && held.some((h) => h.id === id && canonical(JSON.parse(String(h.input ?? "{}"))) === canonical(input) && (h.state === "waiting" || (id !== null && String(h.decided_at) > String(updated_at))));
+        const same = held.length && held.some((h) => h.id === id && alike(JSON.parse(String(h.input ?? "{}")), input) && (h.state === "waiting" || (id !== null && String(h.decided_at) > String(updated_at))));
         if (same) continue;
         const requestId = `job:${name}:${at}:${String(id ?? "")}`;
         // Done in an earlier try.

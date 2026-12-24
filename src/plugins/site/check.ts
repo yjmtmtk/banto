@@ -1,7 +1,8 @@
-import { canonical, normalizePermission } from "../../blueprint.ts";
 import { BantoError } from "../../errors.ts";
 import { actorVar, compile, scope } from "../../expr.ts";
+import { alike } from "../../json.ts";
 import { CORE_PATH, type PluginChange } from "../../plugin.ts";
+import { grantOf, runOf } from "../../rights.ts";
 import { Params } from "../../sql.ts";
 import { type Blueprint, type Field, isComputed, isSystemField } from "../../types.ts";
 import { attr, type Element, expands, holes, lists, type Node, parseHtml, QUOTED, STYLES, template, walk as elements } from "./template.ts";
@@ -138,25 +139,18 @@ function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | n
   });
 }
 
-const granted = (bp: Blueprint, collection: string, verb: "read" | "create") => {
-  const role = bp.roles?.public;
-  const can = role?.can?.[collection] ?? role?.can?.["*"];
-  return typeof can === "object" ? normalizePermission(can[verb]) : can === true || (can === "read" && verb === "read") ? {} : null;
-};
-
 /** The fields addresses go by: those in the paths of pages, and for other sites whatever only one record can have. */
 export function names({ pages = {} }: Site, bp: Blueprint): { collection: string; field: string }[] {
   const used = new Set(Object.entries(pages).flatMap(([route, { of }]) => (of ? [`${of}.${/\{(\w+)\}/.exec(route)?.[1]}`] : [])));
-  return Object.entries(bp.collections).flatMap(([collection, { fields }]) => granted(bp, collection, "read")
+  return Object.entries(bp.collections).flatMap(([collection, { fields }]) => grantOf(bp.roles?.public, collection, "read")
     ? Object.entries(fields).filter(([field, f]) => f.type === "text" && (f.unique || used.has(`${collection}.${field}`))).map(([field]) => ({ collection, field })) : []);
 }
 
 /** What visitors would miss. Collects sentences, each about one route. */
 function visitors(bp: Blueprint, found: Set<string>) {
   const role = bp.roles?.public;
-  const grant = (collection: string, verb: "read" | "create") => granted(bp, collection, verb);
   const look = (route: string, collection: string, nodes: Node[]) => {
-    const seen = grant(collection, "read");
+    const seen = grantOf(role, collection, "read");
     if (!seen) return void found.add(`${route}: visitors (public) cannot read ${collection}, so nothing shows`);
     for (const { path, style, as, test } of holes(nodes)) {
       const name = path.split(".")[0]!;
@@ -170,10 +164,10 @@ function visitors(bp: Blueprint, found: Set<string>) {
     const action = run === undefined ? undefined : bp.actions?.[run];
     const what = run ?? create!;
     if (run !== undefined ? !action : !bp.collections[what]) return void found.add(`${route}: the form names ${what}, and there is no such ${run === undefined ? "collection" : "action"}`);
-    const may = run === undefined ? grant(what, "create") : role?.run?.[what] || role?.run?.["*"];
+    const may = run === undefined ? grantOf(role, what, "create") : runOf(role, what);
     if (!may) found.add(`${route}: visitors (public) may not ${run === undefined ? "create in" : "run"} ${what}, so the form is refused`);
     const fields = action ? { ...(action.input ?? {}), ...(action.on && !bp.collections[action.on]?.single ? { id: { type: "text", required: true } as Field } : {}) } : bp.collections[what]!.fields;
-    const allowed = typeof may === "object" && may && "fields" in may ? (may.fields as string[] | undefined) : undefined;
+    const allowed = may?.fields;
     const names = new Set<string>();
     elements(e.children, (i) => {
       const name = ["input", "select", "textarea", "button"].includes(i.name) ? attr(i, "name") : undefined;
@@ -251,7 +245,7 @@ export function inspect(_: Site, bp: Blueprint, html: string, of?: string): { pr
 /** A page can go back to an earlier version, so changing it does not ask. Only pages marked with ask do. */
 export function changes(before: Site | null, after: Site | null): PluginChange[] {
   const [a, b] = [before?.pages ?? {}, after?.pages ?? {}];
-  const found = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((route) => canonical(a[route]) !== canonical(b[route])).map((route): PluginChange => {
+  const found = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((route) => !alike(a[route], b[route])).map((route): PluginChange => {
     const careful = a[route]?.ask === true;
     return { path: `pages.${route}`, kind: !a[route] ? "add" : !b[route] ? "remove" : "change", careful, ...(careful ? { before: a[route], after: b[route] ?? null } : {}) };
   });

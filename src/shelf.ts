@@ -1,9 +1,10 @@
 import { sender, SYSTEM_ACTOR, voiceOf } from "./actors.ts";
-import { keepMs, fileSize } from "./blueprint.ts";
+import { keepMs } from "./blueprint.ts";
 import { fail, failTo } from "./errors.ts";
 import { table } from "./expr.ts";
 import { same } from "./ids.ts";
 import { voice } from "./messages.ts";
+import { fileSize } from "./rights.ts";
 import { type Db, PAGE_MAX, recall, remember, type SqlRow } from "./sql.ts";
 import { type Blobs, type Content, OWN } from "./store.ts";
 import { DAY } from "./time.ts";

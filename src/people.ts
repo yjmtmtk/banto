@@ -1,9 +1,10 @@
 import { appName, PUBLIC } from "./actors.ts";
-import { normalizePermission, SESSION, SESSION_MAX, VERBS } from "./blueprint.ts";
+import { SESSION, SESSION_MAX } from "./blueprint.ts";
 import type { Tx } from "./change.ts";
 import { fail, failTo } from "./errors.ts";
 import { column, table } from "./expr.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
+import { grantOf, runOf, VERBS } from "./rights.ts";
 import { type Db, recall, remember } from "./sql.ts";
 import { DAY, duration } from "./time.ts";
 import type { Actor, Blueprint, Data, Kind, Role } from "./types.ts";
@@ -65,10 +66,10 @@ export class People {
    */
   unnamed(id: string): { attention?: string[] } {
     const { collections } = this.home.blueprint;
-    const { can = {}, run = {} } = this.home.role(this.member(id) ?? PUBLIC) ?? {};
+    const role = this.home.role(this.member(id) ?? PUBLIC);
     const wheres = [
-      ...Object.entries(can).flatMap(([c, g]) => (typeof g === "object" ? VERBS.map((v) => [c, normalizePermission(g[v])?.where] as const) : [])),
-      ...Object.entries(run).map(([a, p]) => [this.home.blueprint.actions?.[a]?.on ?? "", normalizePermission(p)?.where] as const),
+      ...Object.keys(role?.can ?? {}).flatMap((c) => VERBS.map((v) => [c, grantOf(role, c, v)?.where] as const)),
+      ...Object.keys(role?.run ?? {}).map((a) => [this.home.blueprint.actions?.[a]?.on ?? "", runOf(role, a)?.where] as const),
     ];
     const missing = new Set<string>();
     for (const [from, where] of wheres)

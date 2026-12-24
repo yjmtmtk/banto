@@ -1,6 +1,6 @@
-import { canonical } from "./blueprint.ts";
 import { refuse } from "./errors.ts";
 import { closedUntil, column, compile, condition, pathsOf, type Scope, table, type Var } from "./expr.ts";
+import { alike } from "./json.ts";
 import { busiest, type Gap, gaps, type Span, timeOf } from "./spans.ts";
 import { Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { DAY, localTime, normalizeDateTime } from "./time.ts";
@@ -90,7 +90,7 @@ export class Overlaps {
     const last = isComputed(fields[rule.to]!) ? (this.on.evaluate([rule.to], make, then)[0] ?? null) : (old[rule.to] ?? null);
     const amount = (d: Data) => (rule.amount ? Number(d[rule.amount] ?? 1) : 1);
     if (!(amount(data) > 0 && amount(data) <= amount(old))) return false;
-    return (rule.by ?? []).every((name) => canonical(old[name] ?? null) === canonical(data[name] ?? null))
+    return (rule.by ?? []).every((name) => alike(old[name], data[name]))
       && String(start) >= String(old[rule.from]) && (last === null || (end !== null && String(end) <= String(last)));
   }
 

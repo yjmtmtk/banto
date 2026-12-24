@@ -1,0 +1,220 @@
+import { expressions, isExpression } from "./blueprint.ts";
+import type { Change } from "./diff.ts";
+import { asksFree, grantOf, readable, runOf, writes } from "./rights.ts";
+import { type Action, type Blueprint, isComputed, type Role } from "./types.ts";
+
+/** What an expression at a place depends on. How is told in Scope.reads. */
+interface Use { at: string; collection: string; field: string; how: "own" | "other" | "used"; asked: boolean }
+
+/** What all expressions of a blueprint depend on: the fields, and the places where the time zone matters. */
+export function usesOf(bp: Blueprint) {
+  const fields: Use[] = [];
+  const zoned = new Set<string>();
+  const given = new Set<string>();
+  const places = new Set<string>();
+  const silent: string[] = [];
+  expressions(bp, (at, why) => at.endsWith(".tell") && silent.push(`${at} reaches nobody: ${why}`), (at) => {
+    places.add(at);
+    const chosen = /^actions\.\w+\.(require|steps\[\d+\]\.(if|where)$)|^collections\.\w+\.(rules|noOverlap)/.test(at);
+    return { chosen, reads: (collection, field, how, asked) => fields.push({ at, collection, field, how, asked }), zoned: () => zoned.add(at), given: () => given.add(at) };
+  });
+  return { fields, zoned, given, places, silent };
+}
+
+type Uses = ReturnType<typeof usesOf>;
+
+/** What comes out to someone at one place of the blueprint: the stored fields they may not read, and the computed ones those come through. */
+interface Reach { hidden: Set<string>; between: { place: string; fields: Set<string> }[] }
+
+/**
+ * The stored fields that reach people who may not read them. Expressions of a blueprint are computed with its own rights, so what comes out of them
+ * can hold more than the one it comes out to may see. A condition tells of a value too: enough of them give all of it. Everyone something comes out
+ * to is listed here, and nowhere else: each role, with the computed fields it reads and the answers of the actions it runs, those a notice goes to,
+ * and the receiver of a hook. A refusal is an answer where the one who gets it chooses what the field is compared with: a few tries give the value.
+ *
+ * What is not here: a refusal that compares nothing of theirs, because it says one thing, and an ask at each new rule would only be in the way. And
+ * what an action writes into a field that others read, because that is a change like any other, in the journal, and can be undone.
+ */
+function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<string, Map<string, Reach>> {
+  const at = new Map<string, Use[]>();
+  for (const use of uses.fields) {
+    if (use.how === "used" || !bp.collections[use.collection]?.fields[use.field]) continue;
+    at.set(use.at, [...(at.get(use.at) ?? []), use]);
+  }
+  const found = new Map<string, Map<string, Reach>>();
+  const comes = (to: string, place: string, people: readonly Role[]) => {
+    if (!found.has(to)) found.set(to, new Map());
+    // The first of two rules is not the same one once another stands before it.
+    const name = place.replace(/\[\d+\]/g, "");
+    const reach: Reach = found.get(to)!.get(name) ?? { hidden: new Set(), between: [] };
+    for (const { collection, field, how, asked } of at.get(place) ?? []) {
+      const own = `${collection}.${field}`;
+      if (isComputed(bp.collections[collection]!.fields[field]!)) {
+        const inner = `collections.${collection}.fields.${field}`;
+        reach.between.push({ place: inner, fields: new Set(at.get(inner)?.map((u) => `${u.collection}.${u.field}`)) });
+        continue;
+      }
+      const may = people.map((role) => readable(role, collection, field));
+      const others = may.length > 0 && !may.includes(null);
+      if (!others || (how === "other" && may.includes("some"))) reach.hidden.add(`${own}${others ? " of others" : ""}${asked ? " in a condition" : ""}`);
+    }
+    if (reach.hidden.size) found.get(to)!.set(name, reach);
+  };
+  const actions = Object.entries(bp.actions ?? {});
+  /** The fields that an action fills with something handed in, and which actions do. */
+  const filled = new Map<string, string[]>();
+  for (const [a, action] of actions)
+    action.steps.forEach((step, i) => {
+      for (const f of Object.keys(step.set ?? {}))
+        if (uses.given.has(`actions.${a}.steps[${i}].set.${f}`)) {
+          const field = `${step.create ?? step.update ?? action.on}.${f}`;
+          filled.set(field, [...(filled.get(field) ?? []), a]);
+        }
+    });
+  /** Whether they choose what is compared there: what they hand in, or a field they write, themselves or through an action. */
+  const chooses = (place: string, role: Role) => uses.given.has(place)
+    || !!at.get(place)?.some((u) => writes(bp, role, u.collection, u.field) || filled.get(`${u.collection}.${u.field}`)?.some((a) => runOf(role, a)));
+  for (const [name, role] of Object.entries(roles)) {
+    const to = `role ${name}`;
+    found.set(to, new Map());
+    for (const [c, { fields }] of Object.entries(bp.collections))
+      for (const f of Object.keys(fields)) if (isComputed(fields[f]!) && readable(role, c, f)) comes(to, `collections.${c}.fields.${f}`, [role]);
+    for (const [a, action] of actions) {
+      if (!runOf(role, a)) continue;
+      for (const key of Object.keys(action.answer ?? {})) comes(to, `actions.${a}.answer.${key}`, [role]);
+      const refuses = (place: string) => { if (action.answer || chooses(place, role)) comes(to, place, [role]); };
+      action.require?.forEach((_, i) => refuses(`actions.${a}.require[${i}].check`));
+      action.steps.forEach((_, i) => { for (const key of ["if", "where", "each.where"]) refuses(`actions.${a}.steps[${i}].${key}`); });
+    }
+    for (const [c, { rules, noOverlap }] of Object.entries(bp.collections)) {
+      rules?.forEach((_, i) => { if (chooses(`collections.${c}.rules[${i}].check`, role)) comes(to, `collections.${c}.rules[${i}].check`, [role]); });
+      if (asksFree(role, c)) noOverlap?.forEach((_, i) => { for (const key of ["from", "to", "where", "max"]) comes(to, `collections.${c}.noOverlap[${i}].${key}`, [role]); });
+    }
+  }
+  for (const [a, action] of actions)
+    action.steps.forEach((step, i) => {
+      if (!step.tell || step.tell === "owner") return;
+      const to = Object.hasOwn(roles, step.tell) ? [roles[step.tell]!] : Object.values(roles);
+      for (const key of ["if", "title", "text", "each.where", "list.where", "list.line"]) comes(`notice to ${step.tell}`, `actions.${a}.steps[${i}].${key}`, to);
+    });
+  for (const name of Object.keys(bp.hooks ?? {})) comes(`hook ${name}`, `hooks.${name}.body`, []);
+  return found;
+}
+
+/**
+ * Which stored fields newly come out somewhere, and through which computed ones. New is a field that did not come out at this place, or only stood in
+ * a condition there. Other numbers in a condition are not: prices and points change every day.
+ */
+export function newlyReached(before: Blueprint, was: Uses, after: Blueprint) {
+  const roles = before.roles ?? {};
+  // With the same roles on both sides, because more rights for a role ask by themselves. So do a new hook and a new notice.
+  const old = reaches(before, was, roles);
+  const fields = new Set<string>();
+  const through = new Set<string>();
+  for (const [to, places] of reaches(after, usesOf(after), roles))
+    for (const [place, { hidden, between }] of old.has(to) ? places : []) {
+      const known = old.get(to)!.get(place)?.hidden;
+      const fresh = [...hidden].filter((f) => !known?.has(f) && !known?.has(f.replace(" in a condition", ""))).map((f) => f.split(" ")[0]!);
+      if (!fresh.length) continue;
+      through.add(place);
+      for (const f of fresh) fields.add(f);
+      for (const inner of between) if (fresh.some((f) => inner.fields.has(f))) through.add(inner.place);
+    }
+  return {
+    through: (collection: string, field: string) => fields.has(`${collection}.${field}`) || through.has(`collections.${collection}.fields.${field}`),
+    under: (path: string) => [...through].some((place) => place.startsWith(`${path}.`)),
+    any: fields.size > 0,
+  };
+}
+
+/** Actions that ask a person, and the fields they write. If these could change freely, confirmations would be full of ways around. */
+export function guarded(bp: Blueprint, uses: Uses) {
+  const actions = new Set(
+    Object.entries(bp.actions ?? {})
+      .filter(([name, a]) => a.ask || Object.values(bp.roles ?? {}).some((r) => {
+        const p = r.run?.[name];
+        return p === "ask" || (typeof p === "object" && !!p.ask);
+      }))
+      .map(([name]) => name),
+  );
+  const written = (action: Action) =>
+    action.steps.flatMap((s) => Object.keys(s.set ?? {}).map((f) => `${s.create ?? s.update ?? action.on}.${f}`));
+  for (const [name, a] of Object.entries(bp.actions ?? {})) if (a.faceId) actions.add(name);
+  // What a confirmation or a condition of a role is computed from decides as much as the condition itself.
+  const asks = new Set<string>();
+  const shows = new Set<string>();
+  const [asked, shown] = [/^(collections|actions)\.\w+\.(ask|approver)\b|^roles\..*\.ask$/, /^roles\..*\.where$/];
+  for (const { at, collection, field } of uses.fields)
+    if (asked.test(at)) asks.add(`${collection}.${field}`);
+    else if (shown.test(at)) shows.add(`${collection}.${field}`);
+  // What day it is there decides whatever looks at the date, and what was stored by it.
+  const dated = uses.zoned.size > 0 && [...uses.places].some((at) => asked.test(at) || shown.test(at));
+  return { actions, written, asks, shows, dated, fields: new Set([...actions].flatMap((name) => written(bp.actions![name]!))) };
+}
+
+/** Whether renaming this field could free its name for one that no longer stops anyone. */
+export function holdsBack(bp: Blueprint, path: string): boolean {
+  const { asks, shows, fields } = guarded(bp, usesOf(bp));
+  const [collection, name] = path.split(".") as [string, string];
+  const seen = !!bp.collections[collection]?.ask || [...asks, ...fields].some((f) => f.startsWith(`${collection}.`));
+  // Without a label, the page shows the name itself.
+  return asks.has(path) || shows.has(path) || (seen && !bp.collections[collection]?.fields[name]?.label) || (fields.has(path) && !!bp.collections[collection]?.fields[name]?.locked);
+}
+
+/** Approvers that whoever asks can choose, by what they hand in or by a field they write. A confirmation somebody can send to a friend is none. */
+function chosenApprovers(bp: Blueprint): string[] {
+  const named = Object.values({ ...bp.actions, ...bp.collections }).some((d) => isExpression(d.approver));
+  if (!named) return [];
+  const uses = usesOf(bp);
+  const place = /^(collections|actions)\.(\w+)\.approver$/;
+  const handed = [...uses.given].filter((at) => place.test(at)).map((at) => `${at} names whom the one who asks chooses, so they could pick anyone. Take it from a record they cannot change.`);
+  const roles = Object.entries(bp.roles ?? {});
+  /** The actions that put something handed in into this field. */
+  const fills = (field: string) => Object.entries(bp.actions ?? {}).filter(([a, action]) =>
+    action.steps.some((s, i) => Object.keys(s.set ?? {}).some((f) => `${s.create ?? s.update ?? action.on}.${f}` === field && uses.given.has(`actions.${a}.steps[${i}].set.${f}`)))).map(([a]) => a);
+  const written = uses.fields.flatMap(({ at, collection, field }) => {
+    const [, part, name] = place.exec(at) ?? [];
+    if (!part) return [];
+    return roles.filter(([, role]) => part === "collections" || runOf(role, name!)).flatMap(([who, role]) => {
+      const by = writes(bp, role, collection, field) ? "can write" : fills(`${collection}.${field}`).filter((a) => runOf(role, a)).map((a) => `can fill with ${a}`)[0];
+      return by ? [`${at} reads ${field} of ${collection}, which the role ${who} ${by}, so whoever has it could choose who approves. Take it from a record they cannot change.`] : [];
+    });
+  });
+  return [...new Set([...handed, ...written])];
+}
+
+/** Notices that no member can ever get. */
+export const silentTells = (bp: Blueprint): string[] =>
+  Object.values(bp.actions ?? {}).some((a) => a.steps.some((s) => isExpression(s.tell))) ? usesOf(bp).silent : [];
+
+/** What is easy to get wrong with confirmations: one set only on a role does not apply to banto, and an approver can be one that the asker chooses. */
+export function askNotes(bp: Blueprint): string[] {
+  const notes = chosenApprovers(bp);
+  for (const [name, role] of Object.entries(bp.roles ?? {})) {
+    const who = role.label ?? name;
+    for (const [action, p] of Object.entries(role.run ?? {}))
+      if (typeof p === "object" && typeof p.ask === "string" && !bp.actions?.[action]?.ask)
+        notes.push(`The confirmation of "${bp.actions?.[action]?.label ?? action}" (${p.ask}) applies only to "${who}", not to banto. To make banto ask too, put it in actions.${action}.ask.`);
+    for (const [collection, can] of Object.entries(role.can ?? {}))
+      if (typeof can === "object")
+        for (const verb of ["create", "update", "delete"] as const) {
+          const p = can[verb];
+          if (typeof p === "object" && typeof p.ask === "string" && !bp.collections[collection]?.ask?.[verb])
+            notes.push(`The confirmation of ${verb} in ${collection} (${p.ask}) applies only to "${who}", not to banto. To make banto ask too, put it in collections.${collection}.ask.${verb}.`);
+        }
+  }
+  return notes;
+}
+
+/** Who sees new fields because their role does not say which fields it reads. Someone who may read only some of the records rarely should. */
+export function newlySeen(changes: Change[], bp: Blueprint): string[] {
+  return changes.flatMap(({ kind, path }) => {
+    const [, collection, field] = /^collections\.(\w+)\.fields\.(\w+)$/.exec(path) ?? [];
+    if (kind !== "add" || !field) return [];
+    const who = Object.entries(bp.roles ?? {}).filter(([name, role]) => {
+      const read = grantOf(role, collection!, "read");
+      return read && !read.fields && (read.where || name === "public");
+    });
+    return who.length ? [`${who.map(([name, role]) => role.label ?? name).join(", ")} will see the new field ${collection}.${field}, because can.${collection}.read names no fields. To keep it from them, list there the fields they may see.`] : [];
+  });
+}

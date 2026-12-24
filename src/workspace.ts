@@ -1,39 +1,16 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { PUBLIC, SYSTEM_ACTOR, sender, voiceOf, workOf } from "./actors.ts";
 import { type Books, Imports } from "./batches.ts";
-import {
-  canonical,
-  DAY_FIELDS,
-  type Change,
-  diff,
-  EMPTY,
-  isExpression,
-  mergePatch,
-  normalizePermission,
-  AGENT_LIMIT,
-  askNotes,
-  silentTells,
-  newlySeen,
-  holdsBack,
-  loosensProof,
-  beforeVar,
-  liftAsks,
-  sorted,
-  listOf,
-  parseLimit,
-  validate,
-  wellNamed,
-  asksFree,
-  BUILTIN_ROLES,
-  grantOf,
-} from "./blueprint.ts";
+import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, validate, wellNamed } from "./blueprint.ts";
 import { type Entry, change, changesOf, differing, distinct, type Glimpse, isChange, KEEP_REQUESTS_MS, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { type Change, diff, liftAsks, loosensProof } from "./diff.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
 import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
 import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
+import { alike, canonical, mergePatch } from "./json.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
 import { type Messages, voice } from "./messages.ts";
@@ -42,7 +19,9 @@ import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import { Post, type Sender } from "./post.ts";
+import { askNotes, holdsBack, newlySeen, silentTells } from "./reach.ts";
 import { type Kept, putBack } from "./rewind.ts";
+import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf } from "./rights.ts";
 import { COPIES, createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { type Keeper, mentions, Shelf, showSize } from "./shelf.ts";
@@ -414,15 +393,13 @@ export class Workspace {
   private runsWorkspace = (actor: Actor) => this.isOwner(actor) || actor.role === "banto";
 
   grant(actor: Actor, collection: string, verb: Verb): Grant | null {
-    if (this.isOwner(actor)) return {};
-    if (actor.role === "banto") return {};
+    if (this.runsWorkspace(actor)) return {};
     return grantOf(this.role(actor), collection, verb);
   }
 
   runGrant(actor: Actor, action: string): Grant | null {
     if (this.runsWorkspace(actor)) return {};
-    const run = this.role(actor)?.run ?? {};
-    return normalizePermission(Object.hasOwn(run, action) ? run[action] : run["*"]);
+    return runOf(this.role(actor), action);
   }
 
   private need(actor: Actor, collection: string, verb: Verb): Grant {
@@ -980,7 +957,7 @@ export class Workspace {
     const before = this.totalsOf(actor, around.places);
     const computed = around.places.flatMap(({ collection, id }) => {
       const [old, now] = [before.get(`${collection}/${id}`), around.after.get(`${collection}/${id}`)];
-      const names = Object.keys(now ?? {}).filter((n) => canonical(old?.[n] ?? null) !== canonical(now![n] ?? null));
+      const names = Object.keys(now ?? {}).filter((n) => !alike(old?.[n], now![n]));
       const pick = (d: Data) => Object.fromEntries(names.map((n) => [n, d[n] ?? null]));
       return names.length ? [{ collection, record: id, before: old ? pick(old) : null, after: pick(now!) }] : [];
     });
@@ -2056,7 +2033,7 @@ export class Workspace {
     const seen = full || this.runsWorkspace({ ...by, role: ask.actor.role }) ? preview : this.previewFor(by, preview);
     const bp = this.blueprint;
     const words = this.wordsFor(preview);
-    const hidden = !full && (ask.op === "purge" || canonical(seen) !== canonical(preview));
+    const hidden = !full && (ask.op === "purge" || !alike(seen, preview));
     return {
       id: ask.id, state: ask.state, at: ask.at, reason: ask.reason,
       ...(ask.op.startsWith("run.") ? { action: this.opName(ask.op) } : {}),
@@ -2252,7 +2229,7 @@ export class Workspace {
     // The person approved this role as it was then.
     if ((ask.op === "invite" || ask.op === "save_member") && ask.basis.rev !== this.rev)
       for (const { role } of (input.people as Data[] | undefined) ?? [input])
-        if (typeof role === "string" && canonical((ask.basis.rev ? this.revision(ask.basis.rev).roles?.[role] : null) ?? null) !== canonical(this.blueprint.roles?.[role] ?? null))
+        if (typeof role === "string" && !alike((ask.basis.rev ? this.revision(ask.basis.rev).roles?.[role] : null) ?? null, this.blueprint.roles?.[role]))
           return fail("conflict", `What the role "${role}" may do changed after this was asked`);
     if (ask.op.startsWith("run.") || ["create", "update", "delete"].includes(ask.op)) return this.redo(tx, ask.op, input);
     switch (ask.op) {
@@ -2421,7 +2398,7 @@ export class Workspace {
       if (!this.blueprint.collections[collection]) return fail("refused", `The blueprint no longer has the collection "${collection}"`);
       const row = this.raw(collection, record);
       // What changed and was taken back since is as it was.
-      const still = row && canonical(row.deletedAt ? null : row.data) === canonical(after ? JSON.parse(String(after)) : null);
+      const still = row && alike(row.deletedAt ? null : row.data, after ? JSON.parse(String(after)) : null);
       if (!row || (row.version !== version && !still))
         return fail("conflict", `"${record}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
       this.put(tx, collection, row.id, row, before ? this.restorable(collection, JSON.parse(String(before)) as Data, lost) : null);
@@ -2546,7 +2523,7 @@ export class Workspace {
     const kept: string[] = [];
     const changes: Data = {};
     for (const [name, def] of Object.entries(this.collection(collection).fields)) {
-      if (isComputed(def) || canonical(data[name] ?? null) === canonical(row.data[name] ?? null)) continue;
+      if (isComputed(def) || alike(data[name], row.data[name])) continue;
       let value = data[name] ?? null;
       if (def.type === "file" && value !== null) {
         const there = this.standing(name, value, lost);
@@ -2613,7 +2590,7 @@ export class Workspace {
           if (c.op === "delete") c.version = row.version;
           else for (const name of fresh) c.was![name] = row.data[name] ?? null;
         }
-        const clash = !row ? [] : c.op === "delete" ? (row.version === c.version ? [] : ["the record"]) : Object.keys(c.was!).filter((n) => canonical(row.data[n] ?? null) !== canonical(c.was![n] ?? null));
+        const clash = !row ? [] : c.op === "delete" ? (row.version === c.version ? [] : ["the record"]) : Object.keys(c.was!).filter((n) => !alike(row.data[n], c.was![n]));
         if (clash.length) {
           const text = `${clash.join(", ")} of "${row!.id}" changed after this was prepared${this.lastBy(collection, row!.id)}`;
           if (!how.clashes) fail("conflict", text, "Look at both with prepared, then prepare those fields again with the value you want, or drop the change.");
@@ -2966,7 +2943,7 @@ export class Workspace {
         if (rest.length) data[name] = rest;
         else delete data[name];
       }
-      if (row && canonical(data) !== canonical(row.data)) {
+      if (row && !alike(data, row.data)) {
         this.put(tx, collection, row.id, row, data);
         removed++;
       }
@@ -3140,7 +3117,7 @@ export class Workspace {
   /** How many records do not fit the blueprint that was just installed: values of another kind, and rules that refuse their next change. Neither stops the new blueprint. */
   private misfits(tx: Tx, old: Blueprint): Data[] {
     return Object.entries(this.blueprint.collections).flatMap(([collection, c]) => {
-      if (!old.collections[collection] || canonical(old.collections[collection]) === canonical(c)) return [];
+      if (!old.collections[collection] || alike(old.collections[collection], c)) return [];
       const stored = Object.fromEntries(Object.entries(c.fields).filter(([, f]) => !isComputed(f)));
       const found = new Map<string, { count: number; example: string }>();
       const note = (problem: string, example: string) => found.set(problem, { example, ...found.get(problem), count: (found.get(problem)?.count ?? 0) + 1 });
@@ -3153,7 +3130,7 @@ export class Workspace {
         const kept = checkRecord(stored, held, { zone: this.zone }, problems);
         // Writing it would tidy it. Until then no condition finds it and no sum counts it.
         for (const name of Object.keys(held))
-          if (!problems.some((p) => p.field === name) && canonical(held[name] ?? null) !== canonical(kept[name] ?? null)) problems.push({ field: name, message: `is kept in another form than ${stored[name]!.type} is, so conditions and sums miss it. Writing the same value again with update puts it right` });
+          if (!problems.some((p) => p.field === name) && !alike(held[name], kept[name])) problems.push({ field: name, message: `is kept in another form than ${stored[name]!.type} is, so conditions and sums miss it. Writing the same value again with update puts it right` });
         for (const p of problems) note(`${p.field}: ${p.message}`, id);
         try {
           const as = { collection, record: id, version: Number(row.version), before: null, after: data };

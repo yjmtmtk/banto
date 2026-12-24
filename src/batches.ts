@@ -1,5 +1,4 @@
 import { workOf } from "./actors.ts";
-import { canonical } from "./blueprint.ts";
 import { changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { cellText, plain } from "./csv.ts";
 import { BantoError, fail } from "./errors.ts";
@@ -7,6 +6,7 @@ import { actorVar, column, compile, type Scope, table, type Var } from "./expr.t
 import type { Lookup } from "./fields.ts";
 import { newId, sha256 } from "./ids.ts";
 import { assertShape, BATCH, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
+import { alike, canonical } from "./json.ts";
 import { rowOf } from "./schema.ts";
 import { type Db, PAGE_MAX, type Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Actor, type Blueprint, type Collection, type Data, type Field, type Grant, isComputed, type Row, type Verb } from "./types.ts";
@@ -300,7 +300,7 @@ export class Imports {
       }
       const clean = this.home.cleaned(collection, { ...constants, ...row.data, ...(clear ? Object.fromEntries(row.blank.map((n) => [n, null])) : {}) }, look);
       // A file shows less than the record holds, such as seconds and spaces. What reads the same in a file is no change.
-      const changed = Object.entries(clean).filter(([n, v]) => canonical(v ?? null) !== canonical(old.data[n] ?? null) && plain(cellText(def.fields[n], v, this.home.zone)) !== plain(cellText(def.fields[n], old.data[n], this.home.zone)));
+      const changed = Object.entries(clean).filter(([n, v]) => !alike(v, old.data[n]) && plain(cellText(def.fields[n], v, this.home.zone)) !== plain(cellText(def.fields[n], old.data[n], this.home.zone)));
       if (!changed.length) return "same";
       this.home.put(tx, collection, old.id, old, { ...old.data, ...Object.fromEntries(changed) });
       this.home.enforce(tx, collection, old.id, "update", grant);
@@ -442,7 +442,7 @@ export class Imports {
     const actor = this.actorOf(job);
     if (counts.misfits && !input.skip) return this.close(id, "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
     if (input.preview) return this.close(id, "checked", { counts, problems, input: { ...input, ...(unsure.length ? { unsure } : {}), ...(asks.length ? { asks: reasons(asks) } : {}) } });
-    if (job.approver && (canonical(input.tried) !== canonical(counts) || input.content !== content || input.design !== this.home.rev)) return this.close(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
+    if (job.approver && (!alike(input.tried, counts) || input.content !== content || input.design !== this.home.rev)) return this.close(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
     if (!counts.created && !counts.updated) return this.close(id, "done", { counts, problems });
     this.db.tx(() => {
       if (asks.length && !job.approver) {

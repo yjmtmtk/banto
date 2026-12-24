@@ -1,4 +1,4 @@
-import { canonical } from "./blueprint.ts";
+import { alike, canonical } from "./json.ts";
 import type { SqlRow } from "./sql.ts";
 import { DAY } from "./time.ts";
 import type { Actor, Data, Row } from "./types.ts";
@@ -83,7 +83,7 @@ export interface WriteOptions {
 
 /** The fields in which two states of a record differ. */
 export const differing = (a: Data | null | undefined, b: Data | null | undefined) =>
-  [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].filter((n) => canonical(a?.[n] ?? null) !== canonical(b?.[n] ?? null));
+  [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].filter((n) => !alike(a?.[n], b?.[n]));
 /** A row of the journal, as a change. */
 export const change = (r: SqlRow): Data => ({ collection: r.collection, record: r.record, before: r.before ? JSON.parse(String(r.before)) : null, after: r.after ? JSON.parse(String(r.after)) : null, reason: r.reason });
 /** Of several rows of the journal about one record in one transaction, the last. */

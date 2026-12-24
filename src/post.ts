@@ -1,10 +1,11 @@
 import { SYSTEM_ACTOR } from "./actors.ts";
-import { ASK, canonical, isExpression } from "./blueprint.ts";
+import { ASK, isExpression } from "./blueprint.ts";
 import type { Tx, WriteOptions } from "./change.ts";
 import { BantoError, fail } from "./errors.ts";
 import { actorVar, type Scope, scope, sentVar, type Var } from "./expr.ts";
 import { newId, sha256 } from "./ids.ts";
 import { type Mark, wayOf } from "./inbox.ts";
+import { canonical } from "./json.ts";
 import type { Subject } from "./overlap.ts";
 import type { Phones } from "./phones.ts";
 import { RETRY_MS } from "./schedule.ts";
