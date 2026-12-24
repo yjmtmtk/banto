@@ -152,25 +152,25 @@ test("the same key or unique value twice is found however far apart", async () =
 test("an import goes on where it was after a stop, and is taken back when it cannot end", async () => {
   const s = setup();
   const file = s.file(`code,name\n${Array.from({ length: 1000 }, (_, i) => `${i},客${i}`).join("\n")}\n`);
-  const begin = () => (s.workspace.importCsv(banto, { file, collection: "customers", key: "code" }, {}) as { import: string }).import;
+  const begin = () => (s.workspace.imports.start(banto, { file, collection: "customers", key: "code" }, {}) as { import: string }).import;
   const id = begin();
   const states: string[] = [];
-  for (let i = 0; i < 40 && s.workspace.importStatus(owner, id).unfinished; i++) {
+  for (let i = 0; i < 40 && s.workspace.imports.status(owner, id).unfinished; i++) {
     // No time at all: one batch, then stop. Another process takes over while it is written.
-    const running = s.workspace.importStatus(owner, id).state === "running";
+    const running = s.workspace.imports.status(owner, id).state === "running";
     const next = running ? s.attach(new Workspace(s.db, () => s.clock.now, s.workspace.plugins)) : s.workspace;
     await runImports(next, 0);
-    states.push(`${String(s.workspace.importStatus(owner, id).state)} ${s.count("customers")}`);
+    states.push(`${String(s.workspace.imports.status(owner, id).state)} ${s.count("customers")}`);
   }
   assert.ok(states.includes("running 400") && states.at(-1) === "done 1000", states.join());
-  await s.go(banto, "undo", { tx: s.workspace.importStatus(owner, id).tx });
+  await s.go(banto, "undo", { tx: s.workspace.imports.status(owner, id).tx });
 
   const broken = begin();
   while (s.count("customers") < 400) await runImports(s.workspace, 0);
   s.do(owner, "create", { collection: "customers", data: { code: "999", name: "先に入った人" } });
   s.do(owner, "apply", { patch: { collections: { customers: { rules: [{ check: "code != '777'", message: "777 は使えません" }] } } } });
-  while (s.workspace.importStatus(owner, broken).unfinished) await runImports(s.workspace, 0);
-  const end = s.workspace.importStatus(owner, broken);
+  while (s.workspace.imports.status(owner, broken).unfinished) await runImports(s.workspace, 0);
+  const end = s.workspace.imports.status(owner, broken);
   assert.equal(end.state, "failed");
   assert.match(String(end.because), /Line 779 .*777 は使えません/);
   assert.equal(s.count("customers"), 1);
@@ -395,8 +395,8 @@ test("the preview of taking back an import says what the undo then does", async 
     const { asked } = await s.go(banto, "undo", { tx, leaveChanged: true });
     if (asked) assert.deepEqual((s.workspace.slip(asked.id, owner).changes as Data[])[0]!.imported, trial, "a person is told the same");
     const id = asked ? s.do(owner, "decide", { id: asked.id, approve: true }).import : s.db.all("SELECT id FROM imports ORDER BY id DESC LIMIT 1")[0]!.id as string;
-    while (s.workspace.importStatus(owner, id).unfinished) await runImports(s.workspace, 0);
-    const end = s.workspace.importStatus(owner, id);
+    while (s.workspace.imports.status(owner, id).unfinished) await runImports(s.workspace, 0);
+    const end = s.workspace.imports.status(owner, id);
     assert.deepEqual([end.records, end.left ?? 0, end.problems], [returned, left, trial.problems]);
     assert.equal(before - s.count("a"), gone);
   };

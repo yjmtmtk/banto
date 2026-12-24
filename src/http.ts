@@ -305,7 +305,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
     }),
   );
   await runImports(workspace);
-  workspace.busy ||= workspace.nextImport() !== null;
+  workspace.busy ||= workspace.imports.next() !== null;
   await tidy(backend);
 }
 

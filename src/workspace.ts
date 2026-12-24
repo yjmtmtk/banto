@@ -32,11 +32,11 @@ import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { type Messages, voice } from "./messages.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
-import { cellText, plain } from "./csv.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
-import { BATCH, assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
+import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
+import { type Books, Imports } from "./batches.ts";
 import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
 import { type Kept, putBack } from "./rewind.ts";
@@ -44,7 +44,7 @@ import { type Keeper, mentions, Shelf, showSize } from "./shelf.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
-import { COPIES, createCollections, createSystem, formerly, stagesOf, SYSTEM_TABLES } from "./schema.ts";
+import { COPIES, createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { DAY, lengthOf, openHours, timeOf } from "./spans.ts";
 import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
@@ -131,46 +131,6 @@ interface AskRow {
   say: Say | undefined;
 }
 
-/** One CSV import, or one undo of it, and how far it is. */
-export interface Importing {
-  id: string;
-  at: string;
-  kind: "import" | "undo";
-  actor: Actor;
-  collection: string;
-  /** What was asked for, and what was found out about the file. */
-  input: Data;
-  reason: string | null;
-  /** checking, waiting (for a person), running, returning (taking back); then checked, misfits, done or failed. */
-  state: string;
-  total: number | null;
-  done: number;
-  counts: Counts;
-  problems: Misfit[];
-  tx: string;
-  /** The transaction an undo takes back, or the one that takes back an import that broke off. */
-  other: string | null;
-  cursor: number | null;
-  ask: string | null;
-  approver: string | null;
-  proof: Proof | null;
-  error: string | null;
-  tries: number;
-  finishedAt: string | null;
-}
-const IMPORT_TRIES = 20;
-
-const rowOf = (r: SqlRow): Row => ({
-  id: String(r.id),
-  version: Number(r.version),
-  createdAt: String(r.created_at),
-  createdBy: String(r.created_by),
-  updatedAt: String(r.updated_at),
-  updatedBy: String(r.updated_by),
-  deletedAt: r.deleted_at === null ? null : String(r.deleted_at),
-  data: JSON.parse(String(r.data)) as Data,
-});
-
 class Rollback extends Error {
   readonly tx: Tx;
   constructor(tx: Tx) {
@@ -178,9 +138,6 @@ class Rollback extends Error {
     this.tx = tx;
   }
 }
-
-/** The first records that could not go back, and why. */
-const whyLeft = (left: Misfit[]) => left.slice(0, 100).map(({ record, problem }) => ({ record, problem }));
 
 /** One thing summarize computes, such as sum(price * qty). */
 const MEASURE = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/;
@@ -199,8 +156,6 @@ const ROLE = "role:";
 /** What a name in the blueprint stands for: a role where there is one of this name, else the id of a member. An expression gives an id. */
 const roleOrMember = (bp: Blueprint, name: string) => (Object.hasOwn(bp.roles ?? {}, name) || BUILTIN_ROLES.includes(name) ? `${ROLE}${name}` : name);
 
-/** Records of an import that are tried before it is taken back. A trial is one step, and nobody else can be served during it. */
-const TRY_BACK = 5000;
 /** From this many records on that have the value looked for, a page is found sooner along the order of the list. */
 const FEW = 5000;
 /** How many records around a tried change show what it does to their computed fields. */
@@ -579,6 +534,49 @@ export class Workspace {
     tell: (about, text) => on.tell(about, text),
     settled: (about) => on.settled(about),
   }) satisfies Works)(this));
+  readonly imports = new Imports(((on: Workspace) => ({
+    get db() { return on.db; },
+    get blueprint() { return on.blueprint; },
+    get rev() { return on.rev; },
+    get zone() { return on.zone; },
+    time: () => on.time(),
+    wake: () => on.wake?.(),
+    forget: () => on.forget(),
+    file: (...given) => on.shelf.get(...given),
+    asNow: (who) => on.asNow(who),
+    askOf: (id) => {
+      const ask = on.readAsk(id);
+      return ask && { ...ask, who: { ...on.namedIn((ask.named ?? []).flatMap((by) => (by === ANY_ROLE ? [] : [{ why: "", by }]))), ...on.notYours(ask.actor, ask) } };
+    },
+    isOwner: (actor) => on.isOwner(actor),
+    runsWorkspace: (actor) => on.runsWorkspace(actor),
+    grant: (...given) => on.grant(...given),
+    need: (...given) => on.need(...given),
+    readable: (...given) => on.readable(...given),
+    writable: (...given) => on.writable(...given),
+    exempt: (...given) => on.exempt(...given),
+    countWrite: (...given) => on.countWrite(...given),
+    collection: (name) => on.collection(name),
+    used: () => on.used(),
+    raw: (...given) => on.raw(...given),
+    select: (...given) => on.select(...given),
+    over: (...given) => on.over(...given),
+    holds: (...given) => on.holds(...given),
+    changesIn: (...given) => on.changesIn(...given),
+    restorable: (...given) => on.restorable(...given),
+    write: (...given) => on.write(...given),
+    begin: (...given) => on.begin(...given),
+    lookup: (actor) => on.lookup(actor),
+    checked: (...given) => on.checked(...given),
+    cleaned: (...given) => on.cleaned(...given),
+    createOne: (...given) => on.createOne(...given),
+    put: (...given) => on.put(...given),
+    enforce: (...given) => on.enforce(...given),
+    settle: (tx) => on.settle(tx),
+    commit: (tx) => on.commit(tx),
+    previewOf: (tx) => on.previewOf(tx),
+    peek: (fn) => on.peek(fn),
+  }) satisfies Books)(this));
   readonly phones = new Phones(((on: Workspace) => ({
     get db() { return on.db; },
     get name() { return on.blueprint.name; },
@@ -2294,7 +2292,7 @@ export class Workspace {
       case "undo":
         return this.revert(tx, input.tx as string, input.leaveChanged === true);
       case "import_csv":
-        return this.approvedImport(tx, String(input.import));
+        return this.imports.approved(tx, String(input.import));
       case "purge":
         return this.eraseAll(tx, input);
       case "delete_file":
@@ -2475,7 +2473,7 @@ export class Workspace {
     }
     // An import may have written a hundred thousand records. It is one line.
     for (const r of this.db.all("SELECT * FROM imports WHERE finished_at > ? AND state = 'done' AND json_extract(actor,'$.work') IS NOT ? ORDER BY finished_at DESC LIMIT 20", from, work)) {
-      const job = this.readImport(r);
+      const job = this.imports.read(r);
       const grant = this.blueprint.collections[job.collection] ? this.grant(actor, job.collection, "read") : null;
       if (!grant || grant.where) continue;
       lines.set(job.id, { at: job.finishedAt, by: job.actor.id, ...(job.actor.app ? { via: job.actor.app } : {}), op: job.kind === "undo" ? "undo" : "import_csv", ...(job.reason && keeper ? { reason: job.reason } : {}), collection: job.collection, records: [], count: job.counts.created + job.counts.updated });
@@ -2622,7 +2620,7 @@ export class Workspace {
 
   private revert(tx: Tx, id: string, leave = false): Data {
     const imported = this.db.all("SELECT * FROM imports WHERE tx = ?", id)[0];
-    if (imported) return this.returnImport(tx, imported, leave);
+    if (imported) return this.imports.giveBack(tx, imported, leave);
     if (this.db.all("SELECT 1 FROM journal WHERE tx = ? AND collection IS NULL LIMIT 1", id).length)
       return fail("refused", "undo does not work on the blueprint or members", "To go back to an earlier blueprint, pass its number as revision to apply.");
     const changes = this.changesIn(id);
@@ -3666,6 +3664,9 @@ export class Workspace {
   }
 
   private tidied = 0;
+  /** Set where nothing looks for work by itself, so that an import goes on even if whoever began it hangs up. */
+  wake?: () => void;
+
   /** true while more is due than one round takes: an index, jobs, messages, an import. Call work again soon. */
   busy = false;
 
@@ -3678,534 +3679,7 @@ export class Workspace {
     return times.length ? Math.min(...times) : null;
   }
 
-  // ---- CSV ----
-
-  private readImport(r: SqlRow): Importing {
-    const json = (v: SqlValue | undefined) => JSON.parse(String(v));
-    return {
-      id: String(r.id), at: String(r.at), kind: r.kind as Importing["kind"], actor: json(r.actor), collection: String(r.collection), input: json(r.input),
-      reason: r.reason as string | null, state: String(r.state), total: r.total === null ? null : Number(r.total), done: Number(r.done), counts: json(r.counts), problems: json(r.problems),
-      tx: String(r.tx), other: r.other as string | null, cursor: r.cursor === null ? null : Number(r.cursor), ask: r.ask as string | null, approver: r.approver as string | null, proof: r.proof as Proof | null,
-      error: r.error as string | null, tries: Number(r.tries), finishedAt: r.finished_at as string | null,
-    };
-  }
-
-  private importing(id: string): Importing {
-    const row = this.db.all("SELECT * FROM imports WHERE id = ?", id)[0];
-    return row ? this.readImport(row) : fail("not_found", `There is no import "${id}"`);
-  }
-
-  /** What is due next. next_at is empty for what is finished or waits for a person. */
-  nextImport(): Importing | null {
-    const row = this.db.all("SELECT * FROM imports WHERE next_at <= ? ORDER BY next_at LIMIT 1", this.clock().toISOString())[0];
-    return row ? this.readImport(row) : null;
-  }
-
-  private setImport(id: string, values: Record<string, SqlValue | object>) {
-    const names = Object.keys(values);
-    this.db.all(`UPDATE imports SET ${names.map((n) => `${n} = ?`).join(", ")} WHERE id = ?`, ...names.map((n) => (values[n] !== null && typeof values[n] === "object" ? JSON.stringify(values[n]) : (values[n] as SqlValue))), id);
-  }
-
-  private closeImport(id: string, state: string, more: Record<string, SqlValue | object> = {}) {
-    this.setImport(id, { state, next_at: null, finished_at: this.clock().toISOString(), ...more });
-  }
-
-  private addImport(tx: Tx, kind: Importing["kind"], collection: string, input: Data, state: string, more: Record<string, SqlValue> = {}): string {
-    const { origin: _, ...who } = tx.actor;
-    const id = newId("imp", tx.now.getTime());
-    const at = tx.now.toISOString();
-    this.db.all(
-      "INSERT INTO imports(id,at,kind,actor,collection,input,reason,state,counts,problems,tx,next_at) VALUES(?,?,?,?,?,?,?,?,?,'[]',?,?)",
-      id, at, kind, JSON.stringify({ ...who, work: workOf(tx.actor) }), collection, JSON.stringify(input), tx.reason, state, JSON.stringify({ created: 0, updated: 0, same: 0, misfits: 0 }), tx.id, at);
-    this.setImport(id, more.approver === undefined ? { ...more, approver: tx.approver, proof: tx.proof ?? null } : more);
-    this.wake?.();
-    return id;
-  }
-  /** Set where nothing looks for work by itself, so that an import goes on even if whoever began it hangs up. */
-  wake?: () => void;
-
-  /** Whether they may import into it at all. Every row is checked again when it is written. */
-  assertImport(actor: Actor, collection: string, key?: string, create = true) {
-    if (!key || create) this.need(actor, collection, "create");
-    if (key) this.need(actor, collection, "update");
-    this.collection(collection);
-  }
-
-  /** Puts an import in line. The rows are read outside of any transaction, because reading a file takes time. */
-  importCsv(actor: Actor, input: Data, options: WriteOptions): Data {
-    const { collection, columns, key, data } = input as { collection: string; columns?: Data; key?: string; data?: Data };
-    assertShape(input);
-    this.assertImport(actor, collection, key, input.create !== false);
-    const { fields } = this.collection(collection);
-    if (key !== undefined && key !== "id" && !(Object.hasOwn(fields, key) && fields[key]!.unique))
-      fail("invalid", `key must be id or a field with unique: true${Object.hasOwn(fields, key) ? `, and ${key} is not unique` : ""}`, `You can use: ${["id", ...Object.entries(fields).filter(([, f]) => f.unique).map(([n]) => n)].join(", ")}`);
-    if (columns && key && !Object.values(columns).includes(key)) fail("invalid", `No column goes to the key ${key}`);
-    const { name } = this.shelf.get(actor, String(input.file));
-    const preview = options.preview === true;
-    const { preview: _, requestId, ...rest } = options;
-    // A trial leaves nothing behind that a second call with the same mark could mistake for the real one.
-    return this.write(actor, "import_csv", input, preview || !requestId ? rest : { ...rest, requestId }, (tx) => {
-      if (data) this.checked(Object.fromEntries(Object.keys(data).filter((n) => Object.hasOwn(fields, n)).map((n) => [n, fields[n]!])), data, this.lookup(actor), "badInput");
-      return { import: this.addImport(tx, "import", collection, { ...input, name, ...(preview ? { preview } : {}) }, "checking") };
-    });
-  }
-
-  importer(job: Importing): Actor {
-    return this.asNow(job.actor) ?? fail("refused", "The one who asked is no longer a member of this workspace");
-  }
-
-  /** Counted and understood. From here on only rows can be wrong. */
-  beginImport(id: string, actor: Actor, targets: Target[], found: { total: number } & Data): Importing {
-    const { total, ...more } = found;
-    const { collection, input } = this.importing(id);
-    const given = [...targets.map((t) => t.name).filter((n) => n !== "id"), ...Object.keys((input.data as Data | undefined) ?? {})];
-    const { key } = input as { key?: string };
-    if (targets.some((t) => t.name === "id") && key !== "id") fail("invalid", "Records get their id here. A column of ids only works with key: id, to change records that exist", "Leave it out of columns.");
-    if (key && !targets.some((t) => t.name === key)) fail("invalid", `No column goes to the key ${key}`);
-    const fields = this.collection(collection).fields;
-    for (const name of given) if (Object.hasOwn(fields, name) && isComputed(fields[name]!)) fail("invalid", `${name} is computed and cannot be imported`, "Leave it out of columns.");
-    // Records from before Banto come with their states and settled amounts. After that, only actions change those.
-    const fills = this.runsWorkspace(actor) ? given.filter((n) => Object.hasOwn(fields, n) && fields[n]!.locked) : [];
-    if (fills.length && key) fail("forbidden", `${fills.join(", ")} can only be filled in new records`, "Only actions change it later. Leave it out of columns, or leave out key when every row is a new record.");
-    for (const verb of [...(!key || input.create !== false ? ["create" as const] : []), ...(key ? ["update" as const] : [])])
-      this.writable(actor, collection, this.need(actor, collection, verb), Object.fromEntries(given.filter((n) => !fills.includes(n)).map((n) => [n, null])));
-    if (!key || input.create !== false) {
-      const missing = Object.entries(fields).filter(([n, f]) => f.required && f.default === undefined && !given.includes(n)).map(([n]) => n);
-      if (missing.length && !key) fail("invalid", `Every new record needs ${missing.join(", ")}, and no column goes there`, "Add it to columns, or give every row the same value with data.");
-    }
-    this.setImport(id, { total, input: { ...input, ...more, ...(fills.length ? { fills, ...(this.isOwner(actor) || !this.used() ? {} : { fillsAsk: true }) } : {}) } });
-    return this.importing(id);
-  }
-
-  importProgress(id: string, done: number) {
-    this.setImport(id, { done });
-  }
-
-  /** The unique field people know a record by, for a reference in a file. null when there is none they can read. */
-  handle(actor: Actor, collection: string): string | null {
-    const readable = this.readable(actor, collection);
-    return Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([n, f]) => f.unique && f.type === "text" && readable.has(n))?.[0] ?? null;
-  }
-
-  /** A field that can find one record among many. Without unique: true there is no index, so only in a small collection. */
-  findable(actor: Actor, collection: string, name: string): Field {
-    const { fields } = this.collection(collection);
-    const field = Object.hasOwn(fields, name) && this.readable(actor, collection).has(name) ? fields[name]! : fail("invalid", `There is no field "${name}" in ${collection}`);
-    if (isComputed(field) || !["text", "number", "date", "select"].includes(field.type)) fail("invalid", `${collection}.${name} cannot find a record`, "Use a text, number, date or select field.");
-    if (!field.unique && this.db.all(`SELECT 1 FROM ${table(collection)} LIMIT 1 OFFSET 10000`).length) fail("invalid", `${collection} is too large to look through ${name}, which is not unique`, "Give the field unique: true, or use another one.");
-    return field;
-  }
-
-  /** Looks up everything a batch refers to with one query for each column, whatever the number of rows. */
-  private findRefs(actor: Actor, targets: Target[], rows: ImportRow[], known: Memory["refs"]) {
-    for (const { name, heading, field, via } of targets) {
-      if (!via) continue;
-      const many = !!field && "multiple" in field && field.multiple;
-      const as = (v: unknown) => `${name}:${JSON.stringify(v)}`;
-      const wanted = [...new Set(rows.flatMap((r) => (r.refs[name] ?? []).filter((v) => !known.has(as(v)))))];
-      if (wanted.length) {
-        for (const v of wanted) known.set(as(v), null);
-        const met = new Set<string>();
-        for (const found of this.select(actor, via.collection, (p, s) => ({ where: `${compile(via.name, s)} IN (SELECT value FROM ${p.each(wanted)})` }))) {
-          const at = as(found[via.name]);
-          known.set(at, met.has(at) ? "" : found.id);
-          met.add(at);
-        }
-      }
-      for (const row of rows) {
-        const values = row.refs[name];
-        if (!values) continue;
-        const ids = values.map((v) => {
-          const id = known.get(as(v));
-          if (!id) row.problems.push({ line: row.line, column: heading, value: String(v).slice(0, 60), problem: id === "" ? `is the ${via.name} of several records in ${via.collection}` : `is not the ${via.name} of any record in ${via.collection}` });
-          return id;
-        });
-        row.data[name] = many ? ids : ids[0];
-      }
-    }
-  }
-
-  /**
-   * Tries or writes one batch. done is null for a trial, which is always taken back.
-   * A batch goes in as one. Only when something in it is refused, it goes row by row to find out which.
-   */
-  importRows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: Need[]; shown: Data[]; go: boolean; content: string; unsure: Misfit[] } {
-    const { collection, input } = job;
-    const def = this.collection(collection);
-    const { key, create = true, clear = false } = input as { key?: string; create?: boolean; clear?: boolean };
-    const constants = (input.data as Data | undefined) ?? {};
-    const headings = new Map(targets.map((t) => [t.name, t.heading]));
-    const creates = this.grant(actor, collection, "create");
-    this.findRefs(actor, targets, rows, memory.refs);
-    const found = new Map<unknown, Row>();
-    if (key) {
-      const keys = rows.map((r) => r.key).filter((k) => k !== undefined) as SqlValue[];
-      for (const r of this.db.all(`SELECT r.* FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${key === "id" ? "r.id" : column("r", key)} IN (SELECT value FROM json_each(?))`, JSON.stringify(keys))) {
-        const row = rowOf(r);
-        found.set(key === "id" ? row.id : row.data[key], row);
-      }
-    }
-    const grant = key ? this.need(actor, collection, "update") : {};
-    // A number the workspace gives itself, such as the next one of a series, starts again with every batch of a trial, since each is taken back.
-    const given = new Set([...targets.map((t) => t.name), ...Object.keys(constants)]);
-    const uniques = done === null ? [...Object.entries(def.fields).filter(([, f]) => f.unique).map(([n]) => [n]), ...(def.unique ?? []).flatMap((u) => (Array.isArray(u) ? [u] : u.where ? [] : [u.fields]))].filter((set) => set.some((n) => given.has(n))) : [];
-
-    const one = (tx: Tx, row: ImportRow, look: Lookup): "created" | "updated" | "same" => {
-      const old = key ? found.get(row.key) : undefined;
-      if (key && row.key === undefined) return fail("invalid", `${headings.get(key)} is empty, and it is the key`);
-      if (!old) {
-        if (key === "id") return fail("not_found", `There is no "${String(row.key)}" in ${collection}`);
-        if (key && (!create || !creates)) return fail("not_found", `There is no record with this ${headings.get(key)}`);
-        this.createOne(tx, collection, { ...constants, ...row.data }, look);
-        return "created";
-      }
-      if (grant.where) {
-        const make = this.over(collection, tx.now, { actor: actorVar(actor) });
-        if (!this.holds(grant.where, make, { collection, id: old.id })) return fail("forbidden", `You may not change the record with this ${headings.get(key!)}`);
-      }
-      const clean = this.cleaned(collection, { ...constants, ...row.data, ...(clear ? Object.fromEntries(row.blank.map((n) => [n, null])) : {}) }, look);
-      // A file shows less than the record holds, such as seconds and spaces. What reads the same in a file is no change.
-      const changed = Object.entries(clean).filter(([n, v]) => canonical(v ?? null) !== canonical(old.data[n] ?? null) && plain(cellText(def.fields[n], v, this.zone)) !== plain(cellText(def.fields[n], old.data[n], this.zone)));
-      if (!changed.length) return "same";
-      this.put(tx, collection, old.id, old, { ...old.data, ...Object.fromEntries(changed) });
-      this.enforce(tx, collection, old.id, "update", grant);
-      return "updated";
-    };
-
-    const problems = rows.flatMap((r) => r.problems);
-    const good = rows.filter((r) => !r.problems.length);
-    // Both trials, the one before a person is asked and the one after, count from the same moment, so they only differ when something changed.
-    const trial = done === null;
-    const attempt = (careful: boolean) => {
-      const tx: Tx = { ...this.begin(actor, "import_csv", job.reason, job.approver), id: job.tx, ...(trial ? { now: new Date(job.at) } : {}), ...(job.proof ? { proof: job.proof } : {}), quiet: !input.hooks, silent: !input.hooks, fills: (input.fills as string[] | undefined) ?? [] };
-      if (input.fillsAsk && !job.approver) tx.asks.push({ why: `fills ${tx.fills!.join(", ")} in ${collection}, which only actions change otherwise` });
-      const look = this.lookup(actor);
-      const counts: Counts = { created: 0, updated: 0, same: 0, misfits: 0 };
-      const misfits: Misfit[] = [];
-      const met: [string, number][] = [];
-      const unsure: Misfit[] = [];
-      const fresh = (part: Tx, line: number) => {
-        for (const { after } of part.entries.values())
-          for (const names of after ? uniques : []) {
-            const values = names.map((n) => after![n] ?? null);
-            if (values.some((v) => v === null || v === "")) continue;
-            const mark = JSON.stringify([names, values]);
-            const before = memory.seen.get(mark);
-            if (before !== undefined) fail("refused", `The same ${names.map((n) => headings.get(n) ?? n).join(" and ")} is on line ${before}, and it must be unique`);
-            met.push([mark, line]);
-          }
-      };
-      for (const row of good) {
-        const part = this.partOf(tx);
-        const count = met.length;
-        try {
-          const kind = careful
-            ? this.db.tx(() => {
-                const kind = one(part, row, look);
-                fresh(part, row.line);
-                this.settle(part);
-                return kind;
-              })
-            : one(part, row, look);
-          if (!careful) fresh(part, row.line);
-          counts[kind]++;
-          this.join(tx, part);
-        } catch (e) {
-          if (!careful || !(e instanceof BantoError)) throw e;
-          met.length = count;
-          // Such as stock that a batch before this one would have brought in. The import itself sees it.
-          if (trial && memory.position && e.tables?.includes(table(collection))) {
-            unsure.push(...this.misfit(e, row, targets));
-            counts[key && found.has(row.key) ? "updated" : "created"]++;
-            continue;
-          }
-          misfits.push(...this.misfit(e, row, targets));
-          counts.misfits++;
-        }
-      }
-      if (!careful) this.settle(tx);
-      return { tx, counts, misfits, met, unsure, content: trial ? this.contentOf(changesOf(tx)) : "" };
-    };
-    const run = (slow: boolean): ReturnType<typeof attempt> => {
-      let out!: ReturnType<typeof attempt>;
-      try {
-        this.db.tx(() => {
-          out = attempt(slow);
-          if (trial) throw new Undone();
-          if (job.approver && input.design !== this.rev) fail("conflict", "The blueprint changed while this ran, so the result would differ from what was approved");
-          const { tx, counts } = out;
-          if (tx.asks.length) fail("conflict", "The data changed after the trial, and now a person has to approve this");
-          counts.misfits += rows.length - good.length;
-          if (counts.misfits && !input.skip) throw new Undone();
-          this.commit(tx);
-          const before = this.importing(job.id).counts;
-          this.setImport(job.id, { done, tries: 0, counts: Object.fromEntries(Object.entries(before).map(([n, v]) => [n, v + counts[n as keyof Counts]])) });
-        });
-      } catch (e) {
-        this.forget();
-        if (!(e instanceof Undone)) throw e;
-      }
-      return out;
-    };
-    const out = this.orSlowly(run);
-    const { tx, counts, misfits, met } = out;
-    if (trial) counts.misfits += rows.length - good.length;
-    for (const [mark, line] of met) memory.seen.set(mark, line);
-    const all = [...problems, ...misfits].sort((a, b) => a.line - b.line);
-    const go = trial || !counts.misfits || !!input.skip;
-    const { content } = out;
-    if (!go) this.breakImport(job.id, `Line ${all[0]!.line} does not fit: ${all[0]!.problem}`);
-    return { counts, problems: all, asks: tx.asks, shown: trial ? this.previewOf({ ...tx, entries: new Map([...tx.entries].slice(0, 5)) }) : [], go, content, unsure: out.unsure };
-  }
-
-  /** What a batch would write, in short, to compare it with what a person approved. Only the ids of new records differ each time. */
-  private contentOf(entries: Entry[]): string {
-    return sha256(canonical(entries.map((e) => [e.before ? e.record : null, e.after])));
-  }
-
-  /** One line of many, which can be taken back without the others. */
-  private partOf = (tx: Tx): Tx => ({ ...tx, entries: new Map(), fresh: new Set(), events: [], last: [] });
-
-  private join(tx: Tx, part: Tx) {
-    for (const [key, e] of part.entries) {
-      const known = tx.entries.get(key);
-      tx.entries.set(key, known ? { ...e, before: known.before } : e);
-      if (part.fresh.has(key)) tx.fresh.add(key);
-    }
-    tx.events.push(...part.events);
-    tx.last.push(...part.last);
-  }
-
-  /** All at once, or one by one when something is refused. */
-  private orSlowly<T>(run: (slow: boolean) => T): T {
-    try {
-      return run(false);
-    } catch (e) {
-      if (!(e instanceof BantoError) || e.code === "internal") throw e;
-      return run(true);
-    }
-  }
-
-  /** What a refusal says about one line, with the headings of the file instead of the names of the fields. */
-  private misfit(e: BantoError, row: ImportRow, targets: Target[]): Misfit[] {
-    const details = Array.isArray(e.details) ? (e.details as { field?: string; message?: string }[]).filter((d) => d?.field && d.message) : [];
-    if (!details.length) return [{ line: row.line, problem: e.message }];
-    return details.map(({ field, message }) => {
-      const name = field!.replace(/[[.].*$/, "");
-      const value = row.data[name];
-      const target = targets.find((t) => t.name === name);
-      // Names stand in a file more often than ids.
-      const byId = target?.field?.type === "ref" && !target.via && value ? `. This column is read as ids. To find the record by one of its fields, map it to ${name}.<field>` : "";
-      return { line: row.line, column: target?.heading ?? name, ...(value === undefined || value === null ? {} : { value: String(value).slice(0, 60) }), problem: `${message!}${byId}` };
-    });
-  }
-
-  /** The trial is over. Decides whether anything is written, and whether a person has to say yes first. */
-  triedImport(id: string, { counts, problems, unsure, asks, shown, content }: { counts: Counts; problems: Misfit[]; unsure: Misfit[]; asks: Need[]; shown: Data[]; content: string }, stopped: boolean) {
-    const job = this.importing(id);
-    const { input } = job;
-    const actor = this.importer(job);
-    if (counts.misfits && !input.skip) return this.closeImport(id, "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
-    if (input.preview) return this.closeImport(id, "checked", { counts, problems, input: { ...input, ...(unsure.length ? { unsure } : {}), ...(asks.length ? { asks: reasons(asks) } : {}) } });
-    if (job.approver && (canonical(input.tried) !== canonical(counts) || input.content !== content || input.design !== this.rev)) return this.closeImport(id, "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
-    if (!counts.created && !counts.updated) return this.closeImport(id, "done", { counts, problems });
-    this.db.tx(() => {
-      if (asks.length && !job.approver) {
-        const { columns, key, data, file, name } = input;
-        const { asked } = this.write(actor, "import_csv", { import: id, file, collection: job.collection, columns, key, data }, job.reason ? { reason: job.reason } : {}, (tx) => {
-          tx.asks.push(...asks);
-          tx.subjects.add(job.collection);
-          tx.shown.push({ imported: { file: name, collection: job.collection, ...counts, ...(input.fills ? { locked: input.fills } : {}) } }, ...shown);
-          return {};
-        }) as { asked: { id: string } };
-        return this.setImport(id, { state: "waiting", next_at: null, ask: asked.id, counts, problems, input: { ...input, tried: counts, content, design: this.rev } });
-      }
-      // The call itself was the first.
-      const writes = Math.ceil(job.total! / PAGE_MAX) - 1;
-      if (writes && !job.approver) this.countWrite(actor, "import_csv", writes);
-      this.setImport(id, { state: "running", done: 0, problems, input: { ...input, tried: counts, design: this.rev }, counts: { created: 0, updated: 0, same: 0, misfits: 0 } });
-    });
-  }
-
-  private approvedImport(tx: Tx, id: string): Data {
-    const job = this.importing(id);
-    if (job.state !== "waiting") return fail("conflict", "This import is no longer waiting");
-    this.setImport(id, { state: "checking", done: 0, approver: tx.approver, proof: tx.proof ?? null, next_at: tx.now.toISOString() });
-    this.wake?.();
-    tx.id = job.tx;
-    return { import: id, message: "It runs now. Call import_status to hear how it ends." };
-  }
-
-  endImport(id: string) {
-    this.closeImport(id, "done");
-  }
-
-  /** Stops, and takes back what was already written. */
-  private breakImport(id: string, error: string) {
-    const { done } = this.importing(id);
-    if (!done) return this.closeImport(id, "failed", { error });
-    this.setImport(id, { state: "returning", error, other: newId("tx", this.clock().getTime()), next_at: this.clock().toISOString() });
-  }
-
-  /** A refusal ends an import. Anything else, such as a store that does not answer, is tried again for a while. */
-  troubledImport(id: string, e: unknown) {
-    this.forget();
-    const { state, tries } = this.importing(id);
-    const refused = e instanceof BantoError && e.code !== "internal";
-    const error = refused ? [e.message, e.hint].filter(Boolean).join(". ") : "Something went wrong inside Banto";
-    if (!refused && tries < IMPORT_TRIES) return this.setImport(id, { tries: tries + 1, next_at: new Date(this.clock().getTime() + Math.min(60, 2 ** tries) * 1000).toISOString() });
-    if (state === "running") this.breakImport(id, error);
-    else this.closeImport(id, "failed", { error });
-  }
-
-  /** Undoing an import takes as long as the import, so it goes the same way, a batch at a time. */
-  private returnImport(tx: Tx, row: SqlRow, leave: boolean): Data {
-    const job = this.readImport(row);
-    if (job.state !== "done") return fail("conflict", "This import has not ended yet", "Wait for it with import_status, then undo it.");
-    if (!this.blueprint.collections[job.collection]) return fail("refused", `The blueprint no longer has the collection "${job.collection}"`);
-    const total = Number(this.db.all(`SELECT count(*) n FROM journal j WHERE j.tx = ? AND ${LAST_IN_TX}`, job.tx)[0]!.n);
-    if (!total) return fail("not_found", "This import changed nothing");
-    const changed = Number(this.db.all(`SELECT count(*) n FROM journal j JOIN ${table(job.collection)} r ON r.id = j.record WHERE j.tx = ? AND j.collection = '${job.collection}' AND ${LAST_IN_TX} AND r.version != j.version`, job.tx)[0]!.n);
-    if (changed === total) return fail("conflict", "Every record has changed since, or it was undone already");
-    if (changed && !leave) return fail("conflict", `${changed} of ${total} records have changed since`, "Undo the newer transactions first, or pass leaveChanged: true to take back all the others.");
-    tx.subjects.add(job.collection);
-    if (!tx.approver) {
-      const { asks, ...trial } = this.tryBack(tx, job.tx, total);
-      tx.asks.push(...asks);
-      tx.shown.push({ imported: { file: job.input.name, collection: job.collection, ...trial } });
-    }
-    return { import: this.addImport(tx, "undo", job.collection, { name: job.input.name }, "returning", { other: job.tx, total }) };
-  }
-
-  /**
-   * What taking back an import would do and what a person has to say first. It happens in batches later, when nobody can be asked any more,
-   * so the same batches run now and are thrown away. Of a very long import only the newest records are tried, and the rest asks wherever a confirmation could apply.
-   */
-  private tryBack(tx: Tx, imported: string, total: number): Data & { asks: Need[] } {
-    const asks: Need[] = [];
-    const left: Misfit[] = [];
-    let [tried, below] = [0, Number.MAX_SAFE_INTEGER];
-    this.peek(() => {
-      while (tried < Math.min(total, TRY_BACK)) {
-        const rows = this.changesIn(imported, below, BATCH);
-        this.orSlowly((slow) => this.db.tx(() => {
-          const trial: Tx = { ...this.partOf(tx), asks: [], was: new Map(), id: newId("tx", tx.now.getTime()) };
-          left.push(...this.takeBack(trial, rows, slow, false));
-          asks.push(...trial.asks);
-        }));
-        tried += rows.length;
-        below = Number(rows.at(-1)!.seq);
-      }
-    });
-    return {
-      returned: tried - left.length, ...(tried < total ? { tried, of: total } : {}), ...(left.length ? { left: left.length, problems: whyLeft(left) } : {}),
-      asks: distinct([...asks, ...(tried < total ? this.asksPossible(tx.actor, imported) : [])]),
-    };
-  }
-
-  /** Every confirmation that taking this back could need. */
-  private asksPossible(actor: Actor, imported: string): Need[] {
-    const verbs = this.db.all(`SELECT DISTINCT collection, CASE WHEN before IS NULL THEN 'delete' WHEN after IS NULL THEN 'create' ELSE 'update' END AS verb FROM journal WHERE tx = ?`, imported);
-    return verbs.flatMap((r) => {
-      const [collection, verb] = [String(r.collection), String(r.verb) as Verb & "create"];
-      const ask = this.blueprint.collections[collection]?.ask?.[verb];
-      const approver = this.blueprint.collections[collection]?.approver;
-      // Whoever would decide each of them is not looked up for so many.
-      return !ask || this.exempt(actor, collection, approver) ? [] : [{ why: `${verb} in ${collection}${typeof ask === "string" ? ` (${ask})` : ""}`, ...(approver ? { by: null } : {}) }];
-    });
-  }
-
-  /** Puts back what these rows of the journal changed. slow goes one by one and leaves what cannot go back. answered refuses what a person would have to be asked about now. */
-  private takeBack(tx: Tx, rows: SqlRow[], slow: boolean, answered: boolean): Misfit[] {
-    const left: Misfit[] = [];
-    const back = (part: Tx, r: SqlRow) => {
-      const collection = String(r.collection);
-      const row = this.raw(collection, r.record!);
-      if (!row || row.version !== r.version) return fail("conflict", "It has changed since");
-      this.put(part, collection, row.id, row, r.before ? this.restorable(collection, JSON.parse(String(r.before)) as Data, []) : null);
-    };
-    if (!slow) {
-      for (const r of rows) back(tx, r);
-      this.settle(tx);
-      return left;
-    }
-    for (const r of rows) {
-      const part = { ...this.partOf(tx), asks: [] as Need[] };
-      try {
-        this.db.tx(() => {
-          back(part, r);
-          this.settle(part);
-          if (answered && part.asks.length) fail("refused", `A person has to approve this now: ${reasons(part.asks).join(", ")}`);
-        });
-        this.join(tx, part);
-        tx.asks.push(...part.asks);
-      } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
-        left.push({ line: 0, record: String(r.record), problem: e.message });
-      }
-    }
-    return left;
-  }
-
-  /** Takes back one batch, the newest first. true while there is more. What others have used or changed since stays, and is listed. */
-  takeBackImport(id: string): boolean {
-    const job = this.importing(id);
-    if (job.state !== "returning") return false;
-    const undo = job.kind === "undo";
-    const [from, as] = undo ? [job.other!, job.tx] : [job.tx, job.other!];
-    const rows = this.changesIn(from, job.cursor ?? undefined, BATCH);
-    if (!rows.length) {
-      this.closeImport(id, undo ? "done" : "failed");
-      return false;
-    }
-    const actor = this.importer(job);
-    this.orSlowly((slow) => this.db.tx(() => {
-      const tx: Tx = { ...this.begin(actor, "undo", undo ? job.reason : "The import broke off", job.approver), id: as, ...(job.proof ? { proof: job.proof } : {}) };
-      const left = this.takeBack(tx, rows, slow, undo && !job.approver);
-      tx.silent = true;
-      // What broke off was never whole. Nobody is asked whether it may go.
-      if (!undo) tx.asks.length = 0;
-      this.commit(tx);
-      const { counts, problems } = job;
-      this.setImport(id, {
-        cursor: Number(rows.at(-1)!.seq), done: undo ? job.done + rows.length : job.done, tries: 0,
-        ...(undo ? { counts: { ...counts, updated: counts.updated + tx.entries.size, misfits: counts.misfits + left.length } } : {}), problems: [...problems, ...left].slice(0, 100),
-      });
-    }));
-    return true;
-  }
-
-  /** How far it is, and what became of it. unfinished is true while it goes on by itself. */
-  importStatus(actor: Actor, id: string): Data & { unfinished: boolean } {
-    const job = this.importing(id);
-    if (job.actor.id !== actor.id && !this.runsWorkspace(actor)) return fail("not_found", `There is no import "${id}"`);
-    const { state, counts, input, total, done, error, problems, collection, kind } = job;
-    const ask = state === "waiting" ? this.readAsk(job.ask!) : null;
-    const base = { import: id, collection, ...(input.name ? { file: input.name } : {}) };
-    const unfinished = ["checking", "running", "returning"].includes(state);
-    if (kind === "undo") {
-      const { updated: returned, misfits: left } = counts;
-      return { ...base, unfinished, state: unfinished ? "undoing" : state, undone: job.other, records: returned, ...(unfinished ? { of: total } : {}), ...(left ? { left, problems: whyLeft(problems) } : {}), ...(state === "done" ? { tx: job.tx } : {}), ...(error ? { because: error } : {}) };
-    }
-    // An import sets nothing off unless told to. Whoever counts on it, such as for a bill with every order, has to hear that.
-    const silent = input.hooks ? [] : Object.entries(this.blueprint.when ?? {}).filter(([, { on }]) => [on].flat().some((event) => (event === `${collection}.create` && counts.created) || (event === `${collection}.update` && counts.updated))).map(([name]) => name);
-    const seen = {
-      ...(silent.length ? { notRun: silent, aboutNotRun: `These entries of when do not run for what is imported. If they should, ${["done", "undone"].includes(state) ? "take the import back and send it again" : "send it again"} with hooks: true, which also sends the messages of hooks.` } : {}),
-      ...(state === "checking" ? {} : { created: counts.created, updated: counts.updated, ...(counts.same ? { unchanged: counts.same } : {}), ...(counts.misfits ? { misfits: counts.misfits } : {}) }),
-      ...(problems.length ? { problems } : {}),
-      ...((input.ignored as string[] | undefined)?.length ? { ignoredColumns: input.ignored } : {}),
-      ...(Object.keys((input.locked as Data | undefined) ?? {}).length ? { lockedColumns: input.locked, about: "Usually only actions write the fields in lockedColumns, so those columns were left out. To bring them into new records, name every column in columns. A person then approves it once." } : {}),
-      ...(state === "checked" && input.unsure ? { unsure: input.unsure, aboutUnsure: "These rows break a rule only without the rows far above them, which a trial does not keep. The import itself checks them in order, and takes everything back if one does not fit." } : {}),
-      ...(input.used ? { columns: input.used } : {}),
-    };
-    if (unfinished) return { ...base, unfinished, state: state === "returning" ? "taking back" : state, rows: total, done, ...(error ? { because: error } : {}) };
-    if (ask?.state === "waiting") return { ...base, unfinished, state, asked: { id: ask.id, why: ask.why, ...this.namedIn((ask.named ?? []).flatMap((by) => (by === ANY_ROLE ? [] : [{ why: "", by }]))), ...this.notYours(ask.actor, ask) }, ...seen, message: "Every row was tried and nothing has changed yet. This waits for a person to approve it, and then runs." };
-    if (ask) return { ...base, unfinished, state: ask.state, ...(ask.note ? { note: ask.note } : {}), message: "Nothing changed." };
-    if (state === "failed") return { ...base, unfinished, state, because: error, ...(problems.length ? { problems } : {}), message: "Nothing is left of it." };
-    if (state === "misfits") return { ...base, unfinished, state, rows: total, misfits: counts.misfits, ...(error ? { stopped: error } : {}), ...seen, message: "Nothing was saved. Correct the file, columns or the settings and try again, or pass skip: true to bring in the rows that fit." };
-    if (state === "checked") return { ...base, unfinished, preview: true, rows: total, ...seen, ...(input.asks ? { needsApproval: input.asks } : {}), message: "Nothing has changed. This is what it would do." };
-    return { ...base, unfinished, state, rows: total, ...seen, ...(counts.created + counts.updated ? { tx: job.tx } : {}) };
-  }
+  // ---- Writing a CSV file ----
 
   /** A link to a file made at the moment it is opened, with what the caller may read then. */
   exportCsv(actor: Actor, input: Data): Data {

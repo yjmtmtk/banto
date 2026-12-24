@@ -241,7 +241,7 @@ export const STANDARD: Op[] = [
     decimal: text('"," when 1.200,50 means one thousand two hundred and a half'),
     hooks: flag("true sends the messages of hooks and runs what when sets off, for every record. Otherwise an import does neither"),
     ...FORMAT,
-  }, ["file", "collection"], imports, (workspace, actor, input, options) => finished(workspace, actor, workspace.importCsv(actor, input, options), PATIENCE), { args: ["file", "collection"] }),
+  }, ["file", "collection"], imports, (workspace, actor, input, options) => finished(workspace, actor, workspace.imports.start(actor, input, options), PATIENCE), { args: ["file", "collection"] }),
 
   op("import_status", "See how an import goes", "Returns how far an import, or the undo of one, has come and how it ended. Waits up to 45 seconds for the end.", "read",
     { id: text("import from the answer of import_csv or undo"), wait: number(`Seconds to wait. ${WAIT_MAX} at most, 20 unless set`) }, ["id"], imports,

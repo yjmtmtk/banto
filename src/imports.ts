@@ -3,7 +3,8 @@ import { cellText, cellValue, csvLine, type CsvRow, delimiterOf, DELIMITERS, enc
 import { BantoError, fail } from "./errors.ts";
 import type { Actor, Collection, Data, Field } from "./types.ts";
 import { distinct, type Need } from "./change.ts";
-import type { Importing, Workspace } from "./workspace.ts";
+import type { Importing } from "./batches.ts";
+import type { Workspace } from "./workspace.ts";
 
 /**
  * Brings the rows of a CSV file into a collection, and writes one from it.
@@ -146,7 +147,7 @@ function suggest(workspace: Workspace, actor: Actor, collection: string, heading
   const { fields } = workspace.blueprint.collections[collection]!;
   for (const [name, field] of [...Object.entries(fields)].reverse()) {
     if (field.type === "formula" || field.type === "rollup" || !!field.locked !== locked) continue;
-    const through = field.type === "ref" ? workspace.handle(actor, field.to) : null;
+    const through = field.type === "ref" ? workspace.imports.handle(actor, field.to) : null;
     for (const label of [field.label, name]) if (label) names.set(alike(label), through ? `${name}.${through}` : name);
   }
   if (!locked) names.set("id", "id");
@@ -163,7 +164,7 @@ function suggest(workspace: Workspace, actor: Actor, collection: string, heading
 export async function readCsv(workspace: Workspace, actor: Actor, input: Data): Promise<Data> {
   assertShape(input);
   const { collection } = input as { collection?: string };
-  if (collection) workspace.assertImport(actor, collection);
+  if (collection) workspace.imports.assert(actor, collection);
   const { name, encoding, delimiter, headings, rows } = await openCsv(workspace, actor, input);
   const sample: string[][] = [];
   const values = headings.map(() => new Set<string>());
@@ -219,7 +220,7 @@ function plan(workspace: Workspace, actor: Actor, job: Pick<Importing, "input" |
     const field = Object.hasOwn(fields, name) ? fields[name]! : fail("invalid", `There is no field "${name}" in ${job.collection}`, `Fields: ${Object.keys(fields).join(", ")}`);
     if (through === undefined) return { heading, at, name, field };
     if (field.type !== "ref" || more.length) return fail("invalid", `"${to}" cannot be used. Only a reference can be found through one of its fields, such as customer.code`);
-    return { heading, at, name, field, via: { collection: field.to, name: through, field: workspace.findable(actor, field.to, through) } };
+    return { heading, at, name, field, via: { collection: field.to, name: through, field: workspace.imports.findable(actor, field.to, through) } };
   });
   const twice = targets.find((t, i) => targets.some((u, j) => j < i && u.name === t.name));
   if (twice) fail("invalid", `Two columns go to ${twice.name}`);
@@ -267,15 +268,15 @@ const runners = new WeakMap<Workspace, Map<string, Runner>>();
 export function runImports(workspace: Workspace, budget = 10_000): Promise<void> {
   const known = running.get(workspace);
   if (known) return known;
-  if (!workspace.nextImport()) return Promise.resolve();
+  if (!workspace.imports.next()) return Promise.resolve();
   const work = (async () => {
     const until = Date.now() + budget;
-    for (let job = workspace.nextImport(); job; job = workspace.nextImport()) {
+    for (let job = workspace.imports.next(); job; job = workspace.imports.next()) {
       try {
         await step(workspace, job, until);
       } catch (e) {
         if (!(e instanceof BantoError)) console.error(e);
-        workspace.troubledImport(job.id, e);
+        workspace.imports.troubled(job.id, e);
       }
       if (Date.now() >= until) return;
     }
@@ -293,7 +294,7 @@ export async function finished(workspace: Workspace, actor: Actor, result: unkno
   if (typeof id !== "string" || (result as Data).preview) return result;
   const until = Date.now() + seconds * 1000;
   for (;;) {
-    const status = workspace.importStatus(actor, id);
+    const status = workspace.imports.status(actor, id);
     if (!status.unfinished || Date.now() >= until) {
       const { unfinished, ...rest } = status;
       return unfinished ? { ...rest, message: "Still running. It goes on by itself. Call import_status with this id to hear how it ends." } : rest;
@@ -305,7 +306,7 @@ export async function finished(workspace: Workspace, actor: Actor, result: unkno
 
 async function step(workspace: Workspace, job: Importing, until: number) {
   if (job.state === "returning") {
-    while (workspace.takeBackImport(job.id) && Date.now() < until) await breathe();
+    while (workspace.imports.goBack(job.id) && Date.now() < until) await breathe();
     return;
   }
   const mine = runners.get(workspace) ?? new Map<string, Runner>();
@@ -313,7 +314,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
   const phase = `${job.state}${job.approver ? "+" : ""}`;
   const runner = mine.get(job.id)?.state === phase ? mine.get(job.id)! : fresh(phase);
   mine.set(job.id, runner);
-  const actor = workspace.importer(job);
+  const actor = workspace.imports.actorOf(job);
   const { input } = job;
   const opened = await openCsv(workspace, actor, input);
   const targets = plan(workspace, actor, job, opened.headings);
@@ -324,7 +325,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
     if (!total) fail("invalid", "The file has headings but no rows");
     if (total > ROWS_MAX) fail("too_large", `The file has ${total} rows. One import takes at most ${ROWS_MAX}`, "Split it into several files.");
     // It may fill locked fields, which the batches have to know.
-    job = workspace.beginImport(job.id, actor, targets, {
+    job = workspace.imports.counted(job.id, actor, targets, {
       ...(input.columns ? {} : { used: Object.fromEntries(targets.map((t) => [t.heading, t.via ? `${t.name}.${t.via.name}` : t.name])) }), total, encoding: opened.encoding, delimiter: opened.delimiter, ignored: opened.headings.filter((_, i) => !targets.some((t) => t.at === i)),
       ...(input.columns ? {} : { locked: suggest(workspace, actor, job.collection, opened.headings, true) }),
     });
@@ -338,7 +339,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
   let batch: ImportRow[] = [];
   const flush = (): boolean => {
     if (!batch.length) return true;
-    const result = workspace.importRows(job, actor, targets, batch, runner, write ? position : null);
+    const result = workspace.imports.rows(job, actor, targets, batch, runner, write ? position : null);
     batch = [];
     runner.position = position;
     for (const name of ["created", "updated", "same", "misfits"] as const) runner.counts[name] += result.counts[name];
@@ -347,7 +348,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
     runner.asks = distinct([...runner.asks, ...result.asks]);
     if (runner.shown.length < SAMPLE) runner.shown.push(...result.shown.slice(0, SAMPLE - runner.shown.length));
     runner.content = sha256(runner.content + result.content);
-    if (!write && position % (BATCH * 10) < BATCH) workspace.importProgress(job.id, position);
+    if (!write && position % (BATCH * 10) < BATCH) workspace.imports.progress(job.id, position);
     return write ? result.go : runner.counts.misfits < MISFITS_MAX || input.skip === true;
   };
   for await (const rows of opened.rows()) {
@@ -364,15 +365,15 @@ async function step(workspace: Workspace, job: Importing, until: number) {
       if (position <= start) continue;
       batch.push(item);
       if (batch.length < BATCH) continue;
-      if (!flush()) return void (write || workspace.triedImport(job.id, runner, true), mine.delete(job.id));
+      if (!flush()) return void (write || workspace.imports.tried(job.id, runner, true), mine.delete(job.id));
       await breathe();
       if (Date.now() >= until) return;
     }
   }
   const on = flush();
   mine.delete(job.id);
-  if (!write) workspace.triedImport(job.id, runner, !on);
-  else if (on) workspace.endImport(job.id);
+  if (!write) workspace.imports.tried(job.id, runner, !on);
+  else if (on) workspace.imports.end(job.id);
 }
 
 // ---- Writing a file ----
@@ -406,7 +407,7 @@ function everything(workspace: Workspace, actor: Actor, fields: Collection["fiel
   const out: Record<string, string> = { id: "id" };
   for (const [name, field] of Object.entries(fields)) {
     if (!readable.has(name)) continue;
-    const through = field.type === "ref" ? workspace.handle(actor, field.to) : null;
+    const through = field.type === "ref" ? workspace.imports.handle(actor, field.to) : null;
     out[field.label && !(field.label in out) ? field.label : name] = through ? `${name}.${through}` : name;
   }
   return out;

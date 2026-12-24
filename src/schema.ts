@@ -1,7 +1,7 @@
 import { prepareSearch } from "./search.ts";
-import { type Db, Params } from "./sql.ts";
+import { type Db, Params, type SqlRow } from "./sql.ts";
 import { closedUntil, compile, holdsSeveral, scope, table, valuesOf } from "./expr.ts";
-import { type Blueprint, isSystemField, SYSTEM_FIELDS } from "./types.ts";
+import { type Blueprint, type Data, isSystemField, type Row, SYSTEM_FIELDS } from "./types.ts";
 
 const SYSTEM = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -270,3 +270,15 @@ export function createCollections(db: Db, bp: Blueprint, names: { collection: st
   createValues(db, bp);
   prepareSearch(db, bp);
 }
+
+/** A record as it stands in the table of its collection. */
+export const rowOf = (r: SqlRow): Row => ({
+  id: String(r.id),
+  version: Number(r.version),
+  createdAt: String(r.created_at),
+  createdBy: String(r.created_by),
+  updatedAt: String(r.updated_at),
+  updatedBy: String(r.updated_by),
+  deletedAt: r.deleted_at === null ? null : String(r.deleted_at),
+  data: JSON.parse(String(r.data)) as Data,
+});
