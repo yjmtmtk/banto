@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.16.0
+
+2026-12-25
+
+- Looking through many records is two to three times faster: SQLite keeps the fields of a record in columns of their own beside its JSON. With 100,000 records, a sum by month went from 146 ms to 45 ms, and a search for words in no index from 117 ms to 48 ms. Blueprints, answers, exports and backups stay as they are.
+- `summarize` by a reference is as fast again as before 0.15.0: how much of one product from 67 ms to 4 ms, how much of each from 106 ms to 10 ms, with 100,000 records.
+- The first opening after the upgrade writes the records into tables with columns, once: about a second for 100,000. Tables with more than 300,000 records keep the way they had. The database gets about 10% larger.
+- Going back to 0.15 works, and coming here again too. The earlier version is slower with these tables, because it does not find their indexes.
+
 ## 0.15.0
 
 2026-12-25
