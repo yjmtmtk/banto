@@ -4,6 +4,18 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.23.1
+
+2026-12-25
+
+- A change planned for a time that nobody approved by then ends as a question at that moment: it is prepared again, a note says so, and the page no longer offers to approve it. Before, the yes was accepted and lost.
+- Everybody finds in `changes` what they did themselves, also without `journal`.
+- Giving a prepared change another name neither takes it off its time nor takes the question back.
+- The steps of a prepared change say what an action was given.
+- `apply` and `plan` take `rename` or `show` by themselves, without a `patch`.
+- `changes` of one collection is fast also where that collection has very many records.
+- On the command line, whatever is only true or false needs no value, such as `--compare`.
+
 ## 0.23.0
 
 2026-12-25
