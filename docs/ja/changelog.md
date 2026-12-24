@@ -4,6 +4,14 @@
 
 `banto upgrade` を動かすと、ここにある新しい点が表示され、Banto が最新になります。
 
+## 0.18.0
+
+2026-12-25
+
+- `ref` が、相手を自分で見つけられるようになりました。`"match": "room == this.room and since <= this.day", "sort": "-since"` と書けば、その日の値段を指します。`"match": "customer == this.customer and month == month(this.day)", "make": true` と書けば、その月の請求書を指し、なければ作ります。もとになるものがどちらの側で変わっても、`when` を書かずに、Banto が正しく保ちます。docs/ja/blueprint.md の「相手を自分で見つける参照」にあります。
+- `plan` と `apply` は、`match` を足したり変えたりした参照のうち、いくつが相手を見つけたかを `links` で答えます。
+- `match` を使わない設計図は、これまでどおり動き、0.17 に戻すこともできます。0.17 は参照を見つけ直さないので、戻す前に `match` を外してください。
+
 ## 0.17.0
 
 2026-12-25

@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.18.0
+
+2026-12-25
+
+- A `ref` can find its record by itself: `"match": "room == this.room and since <= this.day", "sort": "-since"` is the price of that day, and `"match": "customer == this.customer and month == month(this.day)", "make": true` the bill of that month, made when there is none. Banto keeps it right when anything it hangs on changes, on either side, without a `when`. See "A reference that finds its record by itself" in docs/blueprint.md.
+- `plan` and `apply` say under `links` how many references with a new or changed `match` find a record.
+- Blueprints without `match` work as before, and going back to 0.17 works for them. 0.17 does not follow links, so take `match` out before going back.
+
 ## 0.17.0
 
 2026-12-25
