@@ -93,12 +93,14 @@ export class Design {
   }
 
   private written(input: Data): Blueprint {
-    if (!input.blueprint === !input.patch) return fail("invalid", "Send either blueprint (all of it) or patch (what changes)");
+    // rename and show say enough by themselves.
+    const patch = input.patch ?? (!input.blueprint && (input.rename || input.show) ? {} : undefined);
+    if (!input.blueprint === !patch) return fail("invalid", "Send either blueprint (all of it) or patch (what changes)");
     if (this.home.rev && typeof input.blueprint === "object" && !("name" in input.blueprint!))
       return fail("invalid", "blueprint is all of it, and this has no name, so it looks like a part", "Send what changes in patch. On the command line: --patch @file.json");
     const rename = (input.rename as Record<string, string> | undefined) ?? {};
     const base = this.renamed(this.home.blueprint, rename);
-    return validate(this.withoutGone((input.blueprint ?? mergePatch(base, input.patch)) as Blueprint, rename), this.home.plugins);
+    return validate(this.withoutGone((input.blueprint ?? mergePatch(base, patch)) as Blueprint, rename), this.home.plugins);
   }
 
   /** What was removed goes out of what the roles read, too. What was never there is a mistake, and stays for validate() to name. */

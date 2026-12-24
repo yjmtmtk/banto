@@ -55,7 +55,7 @@ test("a new field shows only to whom it is given", () => {
   assert.ok(sees(staff!).includes("room") && go("describe", { collection: "cases" }, staff).collections.cases.fields.room);
   go("update", { collection: "cases", id, data: { room: "blue" } }, staff);
   go("create", { collection: "wishes", data: { text: "b", phone: "1" } }, PUBLIC);
-  assert.equal(go("apply", { patch: {}, show: { "cases.offerings": ["staff"] } }, banto).state, "waiting");
+  assert.equal(go("apply", { show: { "cases.offerings": ["staff"] } }, banto).state, "waiting");
   assert.equal(go("plan", { patch: { roles: { staff: { can: { cases: true } } } } }, banto).needsApproval, true);
   // What was hidden does not come back shown under its old name.
   go("apply", { patch: { collections: { cases: { fields: { offerings: null } } } } }, banto);
@@ -67,7 +67,7 @@ test("a new field shows only to whom it is given", () => {
   assert.ok(!roles().staff.can.cases.read.fields.includes("room"));
   assert.equal(go("undo", { change: gone.change }, banto).state, undefined);
   assert.equal(go("get", { collection: "cases", id }, staff).record.room, "blue");
-  go("apply", { rename: { "cases.room": "hall" }, patch: {} }, banto);
+  go("apply", { rename: { "cases.room": "hall" } }, banto);
   assert.equal(go("get", { collection: "cases", id }, staff).record.hall, "blue");
   refuses("invalid", () => go("plan", { patch: {}, show: { "cases.nothing": ["staff"] } }));
   refuses("invalid", () => go("plan", { patch: {}, show: { "cases.hall": ["nobody"] } }));
