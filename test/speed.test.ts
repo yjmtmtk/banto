@@ -48,6 +48,9 @@ function workspace() {
         // The limits of one row inside expressions say nothing about how much is read.
         const stops = / LIMIT /.test(text.replace(/ LIMIT -?1\)/g, ")"));
         for (const { detail, parent } of plan) {
+          // To give one page in order it would read everything that matches first, however many there are.
+          // Not so for what a list of ids has narrowed down already, or where all of them are counted anyway.
+          if (stops && /^USE TEMP B-TREE FOR .*ORDER BY$/.test(String(detail)) && /FROM "c_/.test(text) && !/r\.id IN \(|OVER \(\)/.test(text)) assert.fail(`${what} sorts all that match: ${text}`);
           const read = /^SCAN (.*)$/.exec(String(detail))?.[1];
           // Rows computed just before, whose own reading has its place in the plan.
           if (plan.some((p) => p.parent === parent && /^(CO-ROUTINE|MATERIALIZE) /.test(String(p.detail)) && String(p.detail).split(" ")[1] === read)) continue;
@@ -251,4 +254,22 @@ test("a filter and an order together are found by one index, without sorting", (
   run("apply", { patch: { collections: { parts: { index: null } } } });
   assert.match(plan({ collection: "parts", where: "group == 'g1'", sort: "code" }), /TEMP B-TREE/);
   assert.throws(() => run("apply", { patch: { collections: { parts: { index: [["nope"]] } } } }), /mistake/);
+});
+
+test("the page of what belongs to one record, or is in one state, comes without sorting, whatever else the field serves", () => {
+  for (const name of ["approval", "booking", "news", "stock"]) {
+    const blueprint = preset(name);
+    const db = openDb(":memory:");
+    let last = "";
+    const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx }, undefined, PLUGINS);
+    made.people.open();
+    call(made, owner, "apply", { blueprint });
+    for (const [collection, { fields }] of Object.entries(blueprint.collections))
+      for (const [field, def] of Object.entries(fields)) {
+        if (!["ref", "select", "member"].includes(def.type) || ("multiple" in def && def.multiple)) continue;
+        call(made, owner, "find", { collection, where: `${field} == 'x'` });
+        const plan = db.all(`EXPLAIN QUERY PLAN ${last}`).map((r) => String(r.detail)).join(" / ");
+        assert.doesNotMatch(plan, /TEMP B-TREE/, `${name}: ${collection} by ${field}`);
+      }
+  }
 });

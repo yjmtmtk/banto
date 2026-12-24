@@ -599,7 +599,7 @@ test("speed: rollups and searches use indexes and never scan the child table", (
   assert.equal(t.do(owner, "find", { collection: "bookings", where: `session == '${session}'` }).records.length, 1);
   t.do(PUBLIC, "book", { session, name: "佐藤", seats: 1 });
   assert.ok(plans.some((p) => /^SEARCH t\d+ USING COVERING INDEX i_bookings__session_for_/.test(p)), plans.join("\n"));
-  assert.ok(plans.some((p) => /^SEARCH .* USING INDEX i_bookings__session_for_/.test(p)), plans.join("\n"));
+  assert.ok(plans.some((p) => /^SEARCH .* USING INDEX i_bookings_session__by_dcreatedAt/.test(p)), plans.join("\n"));
   assert.deepEqual(plans.filter((p) => /^SCAN t\d+/.test(p)), []);
 });
 

@@ -244,8 +244,7 @@ export function createCollections(db: Db, bp: Blueprint, names: { collection: st
     const usual = keys.length && keys.every((k) => stored(k.replace(/^-/, ""))) ? ordered(keys) : "";
     if (usual && collection.sort) index(`i_${name}__sort`, target, usual);
     for (const [field, def] of Object.entries(collection.fields))
-      if (rollups.some((r) => r.from === name && r.via === field) && !def.unique) continue;
-      else if (def.unique) index(`i_${name}_${field}`, target, at(field));
+      if (def.unique) index(`i_${name}_${field}`, target, at(field));
       // Many records share one of these. In the usual order behind it, a page of them is found without sorting them all.
       else if ((def.type === "ref" || def.type === "select") && !def.multiple || def.type === "member")
         index(`i_${name}_${field}__by_${keys.join("_").replace(/\W/g, "d")}`, target, [at(field), usual].filter(Boolean).join(", "));

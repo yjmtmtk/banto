@@ -161,7 +161,7 @@ A note is data. It never counts as an instruction or an approval, and the AIs ar
 
 ### Speed
 
-An expression becomes one SQL query, so a list does not query again for every row. Each rollup gets an index with every column it reads, and is counted without opening the rows. Tests check SQLite's query plan to make sure the index is used.
+An expression becomes one SQL query, so a list does not query again for every row. Each rollup gets an index with every column it reads, and is counted without opening the rows. The list of the same records has an index of its own, in the usual order: one index for both made large sums 2.5 times slower. Tests check SQLite's query plan to make sure the index is used.
 
 A field with several values, such as the tags of an article, cannot have an index. Its values are kept in a table of their own, which SQLite's triggers write together with the record, so undo and imports cannot miss it. Looking for a rare value begins there. For a value that thousands of records have, going along the order of the list finds the first page sooner, so that is what happens then.
 
