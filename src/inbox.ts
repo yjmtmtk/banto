@@ -1,6 +1,6 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { fail } from "./errors.ts";
-import { sha256 } from "./ids.ts";
+import { same, sha256 } from "./ids.ts";
 import type { Data, Inbox, Signature } from "./types.ts";
 
 /** What other services send in. Who sent it is proven before anything in it is looked at. */
@@ -30,11 +30,6 @@ export const wayOf = (inbox: Inbox): Known => {
 
 /** An old notice could have been listened to and sent again. */
 const LATE = 5 * 60_000;
-
-const same = (a: string, b: string) => {
-  const [x, y] = [Buffer.from(a), Buffer.from(b)];
-  return x.length === y.length && timingSafeEqual(x, y);
-};
 
 /** The id of a notice. When the signature says nothing about the id, anyone could send a copy under another one, so proof is what the signature is of. */
 export interface Mark { id: string | null; proof: string | null }

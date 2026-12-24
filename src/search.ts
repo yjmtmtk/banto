@@ -1,4 +1,4 @@
-import type { Db } from "./sql.ts";
+import { type Db, recall, remember } from "./sql.ts";
 import type { Blueprint, Collection, Data } from "./types.ts";
 
 /**
@@ -50,11 +50,11 @@ function condition(needle: string): string {
 
 const textOf = (fields: string[], data: Data | null) => (data ? fields.map((f) => [data[f] ?? ""].flat().join("\n")).join("\n") : "");
 const state = (db: Db, name: string) => {
-  const row = db.all("SELECT value FROM meta WHERE key = ?", `search:${name}`)[0];
-  return row ? (JSON.parse(String(row.value)) as { fields: string[]; after: string | null }) : null;
+  const text = recall(db, `search:${name}`);
+  return text ? (JSON.parse(text) as { fields: string[]; after: string | null }) : null;
 };
 const keep = (db: Db, name: string, value: { fields: string[]; after: string | null }) =>
-  db.all("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", `search:${name}`, JSON.stringify(value));
+  remember(db, `search:${name}`, JSON.stringify(value));
 
 /** Makes and drops indexes to fit the blueprint. Records already there are read in later, by build. */
 export function prepareSearch(db: Db, bp: Blueprint) {

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import {
   ASK,
   canonical,
@@ -37,7 +37,7 @@ import { actorVar, column, compile, condition, daysOf, isCondition, isLong, list
 import { type Messages, voice } from "./messages.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { cellText, plain } from "./csv.ts";
-import { newId, newSecret, sha256 } from "./ids.ts";
+import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { BATCH, assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
@@ -48,7 +48,7 @@ import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { COPIES, createCollections, createSystem, formerly, stagesOf, SYSTEM_TABLES } from "./schema.ts";
-import { type Db, Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
+import { type Db, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { DAY, lengthOf, openHours, timeOf } from "./spans.ts";
 import { nextRun, noticed, passed } from "./schedule.ts";
 import { type Mark, wayOf } from "./inbox.ts";
@@ -441,7 +441,7 @@ export class Workspace {
 
   /** Brings a workspace from an earlier version up to date, once. A confirmation the owner decided on must not silently stop working. */
   private upgrade() {
-    const format = Number(this.db.all("SELECT value FROM meta WHERE key = 'format'")[0]?.value ?? 1);
+    const format = Number(recall(this.db, "format") ?? 1);
     if (format > FORMAT) fail("refused", "This workspace was last used with a newer version of Banto", "Bring this copy up to date: banto upgrade");
     if (format === FORMAT) return;
     this.db.tx(() => {
@@ -466,7 +466,7 @@ export class Workspace {
         this.db.all("UPDATE files SET used = 1 WHERE EXISTS(SELECT 1 FROM file_uses WHERE file = files.id)");
         for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0")) this.weigh(String(id), at);
       }
-      this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('format',?)", String(FORMAT));
+      remember(this.db, "format", String(FORMAT));
     });
     this.forget();
   }
@@ -3340,13 +3340,12 @@ export class Workspace {
     return { look: this.look(`${body}.${this.lookSign(body)}`), until: new Date(until).toISOString() };
   }
 
-  private lookSign = (body: string) => createHmac("sha256", this.hookSecret).update(`look:${body}`).digest("base64url").slice(0, 32);
+  private lookSign = (body: string) => this.sign(`look:${body}`).slice(0, 32);
 
   /** Reads a preview link. It ends with its time, with the release, and when whoever made it leaves. */
   look(token: string): Look {
     const [, body = "", kind, set, member = "", until = "", at = ""] = /^(p([vc])_(-|prep_\w+)\.([\w-]+)\.([0-9a-z]+)\.([0-9a-z]+))\./.exec(token) ?? [];
-    const [right, given] = [Buffer.from(this.lookSign(body)), Buffer.from(token.slice(body.length + 1))];
-    const actor = body && right.length === given.length && timingSafeEqual(right, given) && Number.parseInt(until, 36) > this.clock().getTime() ? this.member(member) : null;
+    const actor = body && same(this.lookSign(body), token.slice(body.length + 1)) && Number.parseInt(until, 36) > this.clock().getTime() ? this.member(member) : null;
     const row = set?.startsWith("prep_") ? this.db.all("SELECT * FROM prepared WHERE id = ? AND done_at IS NULL", set)[0] : null;
     if (!actor || (set !== "-" && !row)) return failTo("previewEnded", "not_found", "This preview has ended");
     const planned = row && this.seesAhead(actor) ? this.releaseTime(this.readPrepared(row)) : undefined;
@@ -3460,7 +3459,7 @@ export class Workspace {
       }
       this.db.scrub?.();
       this.commit(tx);
-      this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('rewound',?)", JSON.stringify({ token: kept.token, at: kept.at, to: kept.to, undo: kept.undo, last }));
+      remember(this.db, "rewound", JSON.stringify({ token: kept.token, at: kept.at, to: kept.to, undo: kept.undo, last }));
     });
     this.forget();
   }
@@ -3953,11 +3952,11 @@ export class Workspace {
 
   /** Whoever runs the server can let the owner back in, by setting a secret there. Each secret works once. */
   recovering(secret: string): Actor {
-    if (this.db.all("SELECT 1 FROM meta WHERE key = 'recovered' AND value = ?", sha256(secret)).length) failTo("recovered", "unauthorized", "This recovery secret was already used");
+    if (recall(this.db, "recovered") === sha256(secret)) failTo("recovered", "unauthorized", "This recovery secret was already used");
     return this.head();
   }
   recovered(secret: string) {
-    this.db.all("INSERT INTO meta(key,value) VALUES('recovered',?1) ON CONFLICT(key) DO UPDATE SET value = ?1", sha256(secret));
+    remember(this.db, "recovered", sha256(secret));
   }
 
   hasPasskeys(site: string) {
@@ -3979,12 +3978,12 @@ export class Workspace {
 
   /** Where the workspace is. Remembers the URL used by someone we know, to put links in messages. */
   get base(): string {
-    return String(this.db.all("SELECT value FROM meta WHERE key = 'base'")[0]?.value ?? "");
+    return recall(this.db, "base") ?? "";
   }
   set base(url: string) {
     if (url === this.lastBase) return;
     this.lastBase = url;
-    if (url !== this.base) this.db.all("INSERT INTO meta(key,value) VALUES('base',?1) ON CONFLICT(key) DO UPDATE SET value = ?1", url);
+    if (url !== this.base) remember(this.db, "base", url);
   }
 
   /** The key decides who it is. What a request says about itself does not count. */
@@ -4104,12 +4103,11 @@ export class Workspace {
     };
   }
 
-  private uploadSign = (member: string, until: number) => createHmac("sha256", this.hookSecret).update(`upload:${member}:${until}`).digest("base64url");
+  private uploadSign = (member: string, until: number) => this.sign(`upload:${member}:${until}`);
 
   uploader(link: string): Actor {
     const [, id = "", until = "", sign = ""] = /^up_([\w-]+)\.(\d+)\.([\w-]+)$/.exec(link) ?? [];
-    const [right, given] = [Buffer.from(this.uploadSign(id, Number(until))), Buffer.from(sign)];
-    const actor = Number(until) > this.clock().getTime() && right.length === given.length && timingSafeEqual(right, given) ? this.member(id) : null;
+    const actor = Number(until) > this.clock().getTime() && same(this.uploadSign(id, Number(until)), sign) ? this.member(id) : null;
     return actor ?? failTo("linkEnded", "unauthorized", "This link no longer works");
   }
 
@@ -4202,13 +4200,10 @@ export class Workspace {
     return { name, type, path: `/files/${id}?until=${until}&sign=${this.fileSign(id, until)}`, minutes };
   }
 
-  private fileSign = (id: string, until: number) => createHmac("sha256", this.hookSecret).update(`file:${id}:${until}`).digest("base64url");
+  private fileSign = (id: string, until: number) => this.sign(`file:${id}:${until}`);
 
   linkedFile(id: string, until: number, sign: string) {
-    const right = Buffer.from(this.fileSign(id, until));
-    const given = Buffer.from(sign);
-    if (!(until > this.clock().getTime()) || right.length !== given.length || !timingSafeEqual(right, given))
-      return fail("not_found", "This link no longer works");
+    if (!(until > this.clock().getTime()) || !same(this.fileSign(id, until), sign)) return fail("not_found", "This link no longer works");
     return this.file(SYSTEM_ACTOR, id);
   }
 
@@ -4232,7 +4227,7 @@ export class Workspace {
     this.places = [blobs, ...others].filter((b) => b !== null);
     this.stores = [blobs, ...others].filter((b) => b !== null).map((b) => b.name);
     this.storeProblem = problem ?? null;
-    this.unproven = blobs?.check && this.db.all("SELECT value FROM meta WHERE key = 'files_store'")[0]?.value !== blobs.name ? blobs.name : null;
+    this.unproven = blobs?.check && recall(this.db, "files_store") !== blobs.name ? blobs.name : null;
   }
   /** Where the contents of files are, for work that reads them. */
   places: Blobs[] = [];
@@ -4241,7 +4236,7 @@ export class Workspace {
     return body ?? fail("not_found", "The content of the file is missing");
   }
   proven(name: string) {
-    this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('files_store',?)", name);
+    remember(this.db, "files_store", name);
     this.unproven = null;
   }
 
@@ -4280,8 +4275,8 @@ export class Workspace {
 
   // After a store fails, wait ten minutes instead of trying every few seconds.
   private get filesMeta() {
-    const row = this.db.all("SELECT value FROM meta WHERE key = 'files_rest'")[0];
-    return row ? (JSON.parse(String(row.value)) as { until: number; problem: string }) : null;
+    const text = recall(this.db, "files_rest");
+    return text ? (JSON.parse(text) as { until: number; problem: string }) : null;
   }
   get filesError() {
     return this.storeProblem ?? this.filesMeta?.problem ?? null;
@@ -4291,7 +4286,7 @@ export class Workspace {
   }
   restFiles(problem: string | null) {
     if (problem === null) this.db.all("DELETE FROM meta WHERE key = 'files_rest'");
-    else this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('files_rest',?)", JSON.stringify({ until: this.clock().getTime() + 600_000, problem }));
+    else remember(this.db, "files_rest", JSON.stringify({ until: this.clock().getTime() + 600_000, problem }));
   }
 
   // ---- Messages and jobs ----
@@ -4329,17 +4324,19 @@ export class Workspace {
 
   /** What the receiver of one hook checks signatures with. Knowing it says nothing about the others, or about what the workspace signs for itself. */
   secretOf(hook: string): string {
-    return `whs_${createHmac("sha256", this.hookSecret).update(`hook:${hook}`).digest("base64url")}`;
+    return `whs_${this.sign(`hook:${hook}`)}`;
   }
 
   /** Signs everything of this workspace: links, confirmations, uploads. Never leaves it. */
-  get hookSecret(): string {
-    const known = this.db.all("SELECT value FROM meta WHERE key = 'hook_secret'")[0];
-    if (known) return String(known.value);
+  private get hookSecret(): string {
+    const known = recall(this.db, "hook_secret");
+    if (known) return known;
     const secret = newSecret("whs");
-    this.db.all("INSERT INTO meta(key,value) VALUES('hook_secret',?)", secret);
+    remember(this.db, "hook_secret", secret);
     return secret;
   }
+
+  sign = (text: string) => signed(this.hookSecret, text);
 
   dueMessages() {
     // The next attempt is set when a message is taken, so delivery goes on after 2 minutes even if we stop halfway.
@@ -5251,15 +5248,14 @@ export class Workspace {
     return { ...(rows === undefined ? {} : { rows }), headings: names.map((c) => c.heading), path: `/files/csv/${body}.${this.exportSign(body)}/${encodeURIComponent(file)}`, minutes };
   }
 
-  private exportSign = (body: string) => createHmac("sha256", this.hookSecret).update(`csv:${body}`).digest("base64url");
+  private exportSign = (body: string) => this.sign(`csv:${body}`);
 
   /** Reads a link to a CSV file. Whoever made it must still be a member, and gets what they may read now. */
   exported(token: string): { actor: Actor; query: Data } {
     const [body = "", sign = ""] = token.split(".");
-    const [right, given] = [Buffer.from(this.exportSign(body)), Buffer.from(sign)];
-    const signed = right.length === given.length && timingSafeEqual(right, given) ? (JSON.parse(Buffer.from(body, "base64url").toString()) as { who: Actor; query: Data; until: number }) : null;
-    const actor = signed && signed.until > this.clock().getTime() ? this.asNow(signed.who) : null;
-    return actor ? { actor, query: signed!.query } : failTo("linkEnded", "not_found", "This link no longer works");
+    const sent = same(this.exportSign(body), sign) ? (JSON.parse(Buffer.from(body, "base64url").toString()) as { who: Actor; query: Data; until: number }) : null;
+    const actor = sent && sent.until > this.clock().getTime() ? this.asNow(sent.who) : null;
+    return actor ? { actor, query: sent!.query } : failTo("linkEnded", "not_found", "This link no longer works");
   }
 
   exportPage(actor: Actor, query: Data) {

@@ -1,7 +1,7 @@
-import { createHash, createHmac, createPublicKey, createVerify, timingSafeEqual } from "node:crypto";
+import { createHash, createPublicKey, createVerify } from "node:crypto";
 import { CONFIRM, NOTIFY, PERSON } from "./assets.gen.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
-import { newSecret, sha256 } from "./ids.ts";
+import { newSecret, same, sha256 } from "./ids.ts";
 import { heard, lasting, spoken, type Voice, voice } from "./messages.ts";
 import { linked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
@@ -22,7 +22,7 @@ const decode = (text: unknown) => Buffer.from(String(text ?? ""), "base64url");
 const digest = (data: Uint8Array | string) => createHash("sha256").update(data).digest();
 
 const seal = (workspace: Workspace, purpose: string, nonce: string, until: string) =>
-  createHmac("sha256", workspace.hookSecret).update(`prove:${purpose}:${nonce}:${until}`).digest("base64url");
+  workspace.sign(`prove:${purpose}:${nonce}:${until}`);
 
 /** A challenge tied to its purpose (which request, which answer), good for 15 minutes. Nothing is stored until it is used. */
 export function challenge(workspace: Workspace, purpose: string): string {
@@ -33,9 +33,7 @@ export function challenge(workspace: Workspace, purpose: string): string {
 
 function spend(workspace: Workspace, purpose: string, text: string) {
   const [nonce = "", until = "", sign = ""] = text.split(".");
-  const right = Buffer.from(seal(workspace, purpose, nonce, until));
-  const given = Buffer.from(sign);
-  if (right.length !== given.length || !timingSafeEqual(right, given) || !(Number(until) > Date.now()))
+  if (!same(seal(workspace, purpose, nonce, until), sign) || !(Number(until) > Date.now()))
     failTo("expired", "unauthorized", "The challenge is not valid or has expired");
   const id = sha256(nonce);
   if (workspace.db.all("SELECT 1 FROM oauth WHERE id = ?", id).length) failTo("used", "unauthorized", "The challenge has already been used");

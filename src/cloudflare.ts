@@ -9,7 +9,7 @@ import { after, aim, type Kept, keep, moment, pieces, since } from "./rewind.ts"
 import { answerFor, reusable, shared } from "./reuse.ts";
 import { sha256 } from "./ids.ts";
 import { Workspace } from "./workspace.ts";
-import type { Db, SqlRow } from "./sql.ts";
+import { type Db, recall, remember, type SqlRow } from "./sql.ts";
 import { type Blobs, type Content, OWN, type Places, places, type Sized } from "./store.ts";
 
 useMarkdown(md2html);
@@ -178,7 +178,7 @@ export class BantoShop extends DurableObject<Env> {
       const input = (await request.json()) as { to?: string; back?: boolean; token?: string };
       if (this.leaving) return Response.json({ leaving: true });
       if (!this.db.all("SELECT 1 FROM sqlite_master WHERE name = 'meta'").length) fail("refused", "There is no workspace here yet");
-      const last = () => JSON.parse(String(this.db.all("SELECT value FROM meta WHERE key = 'rewound'")[0]?.value ?? "null")) as (Pick<Kept, "token" | "at" | "to" | "undo"> & { last: string | null }) | null;
+      const last = () => JSON.parse(recall(this.db, "rewound") ?? "null") as (Pick<Kept, "token" | "at" | "to" | "undo"> & { last: string | null }) | null;
       if (!input.back && input.to === undefined) {
         await this.open();
         return Response.json({ last: last() });
@@ -196,7 +196,7 @@ export class BantoShop extends DurableObject<Env> {
 
       this.leaving = true;
       try {
-        this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('rewinding',?)", input.token);
+        remember(this.db, "rewinding", input.token);
         await storage.sync();
         const undo = unfinished?.undo ?? (await storage.getCurrentBookmark());
         const kept = keep(this.db, { token: input.token, at: now.toISOString(), to, undo });

@@ -1,7 +1,7 @@
 import { newId, newSecret, sha256 } from "./ids.ts";
 import { type Messages, voice } from "./messages.ts";
 import type { Device } from "./push.ts";
-import type { Db } from "./sql.ts";
+import { type Db, recall } from "./sql.ts";
 import type { Actor, Data } from "./types.ts";
 
 /** A notice: its length, the lines of a list in it, and how many ring one person's phone in an hour. */
@@ -122,7 +122,7 @@ export class Phones {
   /** The key for push services. Given one, keeps it unless there is one already. */
   pushKey(made?: string): string | null {
     if (made) this.home.db.all("INSERT OR IGNORE INTO meta(key,value) VALUES('push_key',?)", made);
-    return (this.home.db.all("SELECT value FROM meta WHERE key = 'push_key'")[0]?.value as string | undefined) ?? null;
+    return recall(this.home.db, "push_key");
   }
 
   /** The person proved it is them on this device. secret is known to the device alone, and shows it its own notices. */

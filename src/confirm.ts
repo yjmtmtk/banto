@@ -1,6 +1,5 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { canonical } from "./blueprint.ts";
-import { newSecret } from "./ids.ts";
+import { newSecret, same } from "./ids.ts";
 import type { Voice } from "./messages.ts";
 import type { Workspace } from "./workspace.ts";
 import { type Row, view } from "./view.ts";
@@ -47,7 +46,7 @@ export function question(slip: ReturnType<Workspace["slip"]>, speak: Voice): str
 export type Mode = "form" | "url";
 /** Ties an answer to one request, one connection and one call. If any differs, it does not count. */
 const seal = (workspace: Workspace, parts: string[], call: unknown) =>
-  createHmac("sha256", workspace.hookSecret).update(`confirm:${parts.join(":")}:${canonical(call)}`).digest("base64url");
+  workspace.sign(`confirm:${parts.join(":")}:${canonical(call)}`);
 
 export function issue(workspace: Workspace, ask: string, mode: Mode, connection: string, call: unknown): string {
   const parts = [ask, mode, String(Date.now()), newSecret("n")];
@@ -56,8 +55,7 @@ export function issue(workspace: Workspace, ask: string, mode: Mode, connection:
 
 export function redeem(workspace: Workspace, state: unknown, connection: string, call: unknown): { ask: string; mode: Mode; fast: boolean; expired: boolean } | null {
   const [ask = "", mode = "", at = "", nonce = "", sign = ""] = String(state).split(".");
-  const [right, given] = [Buffer.from(seal(workspace, [ask, mode, at, nonce, connection], call)), Buffer.from(sign)];
-  if (right.length !== given.length || !timingSafeEqual(right, given)) return null;
+  if (!same(seal(workspace, [ask, mode, at, nonce, connection], call), sign)) return null;
   const age = Date.now() - Number(at);
   return { ask, mode: mode as Mode, fast: age < TOO_FAST_MS, expired: age > LIVE_MS };
 }

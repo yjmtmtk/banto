@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 
 const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 
@@ -20,3 +20,11 @@ export const newCode = () => Array.from({ length: 9 }, (_, i) => (i === 4 ? "-" 
 
 export const newSecret = (prefix: string) => `${prefix}_${randomBytes(32).toString("base64url")}`;
 export const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** What only whoever knows the secret can write under a text. */
+export const signed = (secret: string, text: string) => createHmac("sha256", secret).update(text).digest("base64url");
+/** Whether two secrets are the same, without telling by the time it takes how much of them is. */
+export function same(a: string, b: string): boolean {
+  const [x, y] = [Buffer.from(a), Buffer.from(b)];
+  return x.length === y.length && timingSafeEqual(x, y);
+}

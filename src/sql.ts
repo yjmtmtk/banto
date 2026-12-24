@@ -42,5 +42,9 @@ export class Params {
   }
 }
 
+/** One thing the workspace remembers about itself, by name. */
+export const recall = (db: Db, key: string): string | null => (db.all("SELECT value FROM meta WHERE key = ?", key)[0]?.value as string | undefined) ?? null;
+export const remember = (db: Db, key: string, value: string) => void db.all("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value = ?2", key, value);
+
 /** A value as it stands in a column. */
 export const sqlScalar = (value: unknown) => (typeof value === "boolean" ? Number(value) : typeof value === "object" ? JSON.stringify(value) : value);
