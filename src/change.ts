@@ -103,3 +103,6 @@ export const changesOf = (tx: Tx) => [...tx.entries.values()].filter(isChange);
 
 /** Ends a transaction that was only to look. */
 export class Undone extends Error {}
+
+/** A change as one reader sees it. */
+export interface Glimpse { before: Data | null; after: Data | null; changed: string[]; /** Something else changed too, which this reader may not read. */ partly: boolean; title: string; reason: string | null }

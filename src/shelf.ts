@@ -41,7 +41,7 @@ export interface Keeper {
   sharesPrepared(actor: Actor, id: string): boolean;
   /** Whether a plugin shows the file to everyone, such as a picture on a page of the site. */
   shows(file: string): boolean;
-  countWrite(actor: Actor): void;
+  countWrite(actor: Actor, op?: string, count?: number): void;
   sign(text: string): string;
 }
 

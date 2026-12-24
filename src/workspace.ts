@@ -26,7 +26,7 @@ import {
   grantOf,
 } from "./blueprint.ts";
 import { PUBLIC, SYSTEM_ACTOR, sender, voiceOf, workOf } from "./actors.ts";
-import { type Entry, change, changesOf, differing, distinct, isChange, KEEP_REQUESTS_MS, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { type Entry, change, changesOf, differing, distinct, type Glimpse, isChange, KEEP_REQUESTS_MS, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
@@ -40,6 +40,7 @@ import { type Books, Imports } from "./batches.ts";
 import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
 import { type Kept, putBack } from "./rewind.ts";
+import { NOTE_MAX, type Room, Team } from "./team.ts";
 import { type Keeper, mentions, Shelf, showSize } from "./shelf.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
@@ -49,7 +50,7 @@ import { type Db, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, ty
 import { DAY, lengthOf, openHours, timeOf } from "./spans.ts";
 import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
 import { Post, type Sender } from "./post.ts";
-import { clockChanges, duration, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
+import { clockChanges, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
   type Action,
   type Actor,
@@ -188,16 +189,10 @@ const FREE_CHOICES = 100;
 /** How often changes can set off further changes, one after the other. */
 const ROUNDS_MAX = 10;
 const PUBLIC_LIMIT = "30/minute";
-/** How far back the first look of a connection goes. */
-const FIRST_LOOK_MS = 3 * 86_400_000;
-/** Lines and notes in one catch-up. It has to stay short, because it uses up the AI's context. */
-const NEWS_MAX = 15;
-const NOTE_MAX = 600;
 const TIDY_MS = 10 * 60_000;
-const HOLD_MAX_MS = 8 * 3_600_000;
+
 /** What a write answers. Where records are shown, it is worked out once the change is complete. */
 type Reply = Data | (() => Data);
-interface Glimpse { before: Data | null; after: Data | null; changed: string[]; /** Something else changed too, which this reader may not read. */ partly: boolean; title: string; reason: string | null }
 
 
 /** The keys of an order, and the id last, so that records alike in the rest always stand the same way: the newest first when it goes down. */
@@ -263,6 +258,103 @@ export class Workspace {
     });
     this.forget();
   }
+
+  // ---- Its parts ----
+
+  /** What the parts may ask of the workspace. Each says in an interface which of it, so that it can be read without the rest. */
+  private readonly own = ((on: Workspace) => ({
+    get db() { return on.db; },
+    get name() { return on.blueprint.name; },
+    get blueprint() { return on.blueprint; },
+    get rev() { return on.rev; },
+    get zone() { return on.zone; },
+    get base() { return on.base; },
+    get phones() { return on.phones; },
+    time: () => on.clock(),
+    sign: (text) => on.sign(text),
+    wake: () => on.wake?.(),
+    more: () => { on.busy = true; },
+    forget: () => on.forget(),
+    used: () => on.used(),
+
+    member: (id) => on.people.member(id),
+    personOf: (actor) => on.people.personOf(actor),
+    speaks: (member) => on.people.speaks(member),
+    asNow: (who) => on.asNow(who),
+    role: (actor) => on.role(actor),
+    isOwner: (actor) => on.isOwner(actor),
+    runsWorkspace: (actor) => on.runsWorkspace(actor),
+    grant: (...given) => on.grant(...given),
+    runGrant: (...given) => on.runGrant(...given),
+    need: (...given) => on.need(...given),
+    readable: (...given) => on.readable(...given),
+    writable: (...given) => on.writable(...given),
+    exempt: (...given) => on.exempt(...given),
+    mayDecide: (...given) => on.mayDecide(...given),
+    countWrite: (...given) => on.countWrite(...given),
+
+    query: (...given) => on.query(...given),
+    evaluate: (...given) => on.evaluate(...given),
+    holds: (...given) => on.holds(...given),
+    over: (...given) => on.over(...given),
+    few: (...given) => on.few(...given),
+    collection: (name) => on.collection(name),
+    action: (name) => on.action(name),
+    find: (actor, input, vars) => on.find(actor, input, undefined, vars),
+    summarize: (...given) => on.summarize(...given),
+    select: (...given) => on.select(...given),
+    visible: (actor, collection, id) => on.visible(actor, collection, id),
+    raw: (...given) => on.raw(...given),
+    rowsFor: (...given) => on.rowsFor(...given),
+    titlesOf: (...given) => on.titlesOf(...given),
+    glimpse: (...given) => on.glimpse(...given),
+    changesIn: (...given) => on.changesIn(...given),
+    restorable: (...given) => on.restorable(...given),
+    file: (...given) => on.shelf.get(...given),
+    shows: (file) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file)),
+
+    write: (...given) => on.write(...given),
+    begin: (...given) => on.begin(...given),
+    lookup: (actor) => on.lookup(actor),
+    valid: (actor, fields, input) => on.checked(fields, input, on.lookup(actor), "badInput"),
+    cleaned: (...given) => on.cleaned(...given),
+    createOne: (...given) => on.createOne(...given),
+    put: (...given) => on.put(...given),
+    enforce: (...given) => on.enforce(...given),
+    settle: (tx) => on.settle(tx),
+    commit: (tx) => on.commit(tx),
+    previewOf: (tx) => on.previewOf(tx),
+    peek: (fn) => on.peek(fn),
+    handed: (...given) => on.handed(...given),
+    run: (...given) => on.run(...given),
+
+    opName: (op) => on.opName(op),
+    askOf: (id) => {
+      const ask = on.readAsk(id);
+      return ask && { ...ask, who: { ...on.namedIn((ask.named ?? []).flatMap((by) => (by === ANY_ROLE ? [] : [{ why: "", by }]))), ...on.notYours(ask.actor, ask) } };
+    },
+    decidedSince: (...given) => on.decidedSince(...given),
+    waitingFor: (...given) => on.waitingFor(...given),
+    awaited: (shortcut) => on.db.all("SELECT preview FROM asks WHERE state = 'waiting' AND op = 'share_shortcut'")
+      .flatMap((r) => (JSON.parse(String(r.preview)) as { shortcut?: Offer }[]).flatMap(({ shortcut: s }) => (s?.source === shortcut ? [s.version] : []))),
+    prepared: (actor) => on.prepared(actor).prepared as Data[],
+    sharesPrepared: (actor, id) => on.db.all("SELECT * FROM prepared WHERE id = ?", id).some((row) => on.sharesPrepared(actor, on.readPrepared(row))),
+    importsSince: (...given) => on.imports.since(...given),
+    tell: (...given) => on.team.tell(...given),
+    settled: (about) => on.team.settled(about),
+    settleMessage: (...given) => on.post.settle(...given),
+    retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
+  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room)(this);
+
+  readonly people = new People(this.own);
+  readonly shelf = new Shelf(this.own);
+  readonly shortcuts = new Shortcuts(this.own);
+  readonly phones = new Phones(this.own);
+  readonly post = new Post(this.own);
+  readonly jobs = new Jobs(this.own);
+  readonly imports = new Imports(this.own);
+  readonly team = new Team(this.own);
+  private readonly overlaps = new Overlaps(this.own);
 
   // ---- Blueprint ----
 
@@ -473,140 +565,6 @@ export class Workspace {
   }
 
   private readonly zones = new Set<string>();
-  private readonly overlaps = new Overlaps(((on: Workspace) => ({
-    get blueprint() { return on.blueprint; },
-    get zone() { return on.zone; },
-    query: (sql, params) => on.query(sql, params),
-    evaluate: (...given) => on.evaluate(...given),
-    holds: (...given) => on.holds(...given),
-    over: (...given) => on.over(...given),
-  }) satisfies Reader)(this));
-  readonly people = new People(((on: Workspace) => ({
-    get db() { return on.db; },
-    get blueprint() { return on.blueprint; },
-    time: () => on.time(),
-    role: (actor) => on.role(actor),
-    runsWorkspace: (actor) => on.runsWorkspace(actor),
-  }) satisfies House)(this));
-  readonly shelf = new Shelf(((on: Workspace) => ({
-    get db() { return on.db; },
-    get blueprint() { return on.blueprint; },
-    time: () => on.time(),
-    member: (id) => on.people.member(id),
-    role: (actor) => on.role(actor),
-    runsWorkspace: (actor) => on.runsWorkspace(actor),
-    readable: (actor, collection) => on.readable(actor, collection),
-    visible: (actor, collection, id) => on.visible(actor, collection, id),
-    sharesPrepared: (actor, id) => on.db.all("SELECT * FROM prepared WHERE id = ?", id).some((row) => on.sharesPrepared(actor, on.readPrepared(row))),
-    shows: (file) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file)),
-    countWrite: (actor) => on.countWrite(actor),
-    sign: (text) => on.sign(text),
-  }) satisfies Keeper)(this));
-  readonly post = new Post(((on: Workspace) => ({
-    get db() { return on.db; },
-    get blueprint() { return on.blueprint; },
-    get base() { return on.base; },
-    get phones() { return on.phones; },
-    time: () => on.time(),
-    runsWorkspace: (actor) => on.runsWorkspace(actor),
-    sign: (text) => on.sign(text),
-    evaluate: (...given) => on.evaluate(...given),
-    holds: (...given) => on.holds(...given),
-    handed: (...given) => on.handed(...given),
-    run: (...given) => on.run(...given),
-    rowsFor: (...given) => on.rowsFor(...given),
-    titlesOf: (...given) => on.titlesOf(...given),
-    tell: (about, text) => on.tell(about, text),
-    settled: (about) => on.settled(about),
-    retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-    more: () => { on.busy = true; },
-  }) satisfies Sender)(this));
-  readonly jobs = new Jobs(((on: Workspace) => ({
-    get db() { return on.db; },
-    get blueprint() { return on.blueprint; },
-    get zone() { return on.zone; },
-    time: () => on.time(),
-    few: (...given) => on.few(...given),
-    action: (name) => on.action(name),
-    query: (sql, params) => on.query(sql, params),
-    handed: (...given) => on.handed(...given),
-    run: (...given) => on.run(...given),
-    tell: (about, text) => on.tell(about, text),
-    settled: (about) => on.settled(about),
-  }) satisfies Works)(this));
-  readonly imports = new Imports(((on: Workspace) => ({
-    get db() { return on.db; },
-    get blueprint() { return on.blueprint; },
-    get rev() { return on.rev; },
-    get zone() { return on.zone; },
-    time: () => on.time(),
-    wake: () => on.wake?.(),
-    forget: () => on.forget(),
-    file: (...given) => on.shelf.get(...given),
-    asNow: (who) => on.asNow(who),
-    askOf: (id) => {
-      const ask = on.readAsk(id);
-      return ask && { ...ask, who: { ...on.namedIn((ask.named ?? []).flatMap((by) => (by === ANY_ROLE ? [] : [{ why: "", by }]))), ...on.notYours(ask.actor, ask) } };
-    },
-    isOwner: (actor) => on.isOwner(actor),
-    runsWorkspace: (actor) => on.runsWorkspace(actor),
-    grant: (...given) => on.grant(...given),
-    need: (...given) => on.need(...given),
-    readable: (...given) => on.readable(...given),
-    writable: (...given) => on.writable(...given),
-    exempt: (...given) => on.exempt(...given),
-    countWrite: (...given) => on.countWrite(...given),
-    collection: (name) => on.collection(name),
-    used: () => on.used(),
-    raw: (...given) => on.raw(...given),
-    select: (...given) => on.select(...given),
-    over: (...given) => on.over(...given),
-    holds: (...given) => on.holds(...given),
-    changesIn: (...given) => on.changesIn(...given),
-    restorable: (...given) => on.restorable(...given),
-    write: (...given) => on.write(...given),
-    begin: (...given) => on.begin(...given),
-    lookup: (actor) => on.lookup(actor),
-    checked: (...given) => on.checked(...given),
-    cleaned: (...given) => on.cleaned(...given),
-    createOne: (...given) => on.createOne(...given),
-    put: (...given) => on.put(...given),
-    enforce: (...given) => on.enforce(...given),
-    settle: (tx) => on.settle(tx),
-    commit: (tx) => on.commit(tx),
-    previewOf: (tx) => on.previewOf(tx),
-    peek: (fn) => on.peek(fn),
-  }) satisfies Books)(this));
-  readonly phones = new Phones(((on: Workspace) => ({
-    get db() { return on.db; },
-    get name() { return on.blueprint.name; },
-    get base() { return on.base; },
-    time: () => on.time(),
-    member: (id) => on.people.member(id),
-    speaks: (member) => on.people.speaks(member),
-    mayDecide: (person, ask) => on.mayDecide(person, ask),
-    opName: (op) => on.opName(op),
-    tell: (about, text) => on.tell(about, text),
-    settled: (about) => on.settled(about),
-    settleMessage: (id, attempts, error) => on.post.settle(id, attempts, error),
-  }) satisfies Home)(this));
-
-  readonly shortcuts = new Shortcuts(((on: Workspace) => ({
-    get db() { return on.db; },
-    get blueprint() { return on.blueprint; },
-    time: () => on.time(),
-    member: (id) => on.people.member(id),
-    role: (actor) => on.role(actor),
-    personOf: (actor) => on.people.personOf(actor),
-    grant: (...given) => on.grant(...given),
-    runGrant: (...given) => on.runGrant(...given),
-    find: (actor, input, vars) => on.find(actor, input, undefined, vars),
-    summarize: (actor, input, vars) => on.summarize(actor, input, vars),
-    checked: (actor, fields, input) => on.checked(fields, input, on.lookup(actor), "badInput"),
-    awaited: (id) => on.db.all("SELECT preview FROM asks WHERE state = 'waiting' AND op = 'share_shortcut'")
-      .flatMap((r) => (JSON.parse(String(r.preview)) as { shortcut?: Offer }[]).flatMap(({ shortcut }) => (shortcut?.source === id ? [shortcut.version] : []))),
-  }) satisfies Desk)(this));
-
   /** When the clocks of a zone change, for the expressions. Governments change their minds, so it is made anew every year. */
   private keepOffsets(zone: string) {
     const year = this.clock().getUTCFullYear();
@@ -1811,7 +1769,7 @@ export class Workspace {
   private settle(tx: Tx): { collection: string; id: string }[] {
     this.setOff(tx);
     for (const act of tx.last.splice(0)) act();
-    this.assertFree(tx);
+    this.team.assertFree(tx);
     const all = this.blueprint.collections;
     const seen = new Set<string>();
     const queue: { collection: string; id: string }[] = [];
@@ -2182,6 +2140,21 @@ export class Workspace {
     return { asks };
   }
 
+  /** What was decided about the requests of a connection, but for what the person answered in its conversation. */
+  private decidedSince(from: string, connection: string): Data[] {
+    return this.db.all("SELECT id FROM asks WHERE decided_at > ? AND json_extract(actor,'$.connection') = ? AND proof IS NOT 'chat' ORDER BY id DESC LIMIT 5", from, connection)
+      .map((r) => this.readAsk(String(r.id))!)
+      .map((ask) => ({ id: ask.id, request: this.opName(ask.op), state: ask.state, ...(ask.note ? { note: ask.note } : {}) }));
+  }
+
+  /** What waits for the person this AI works for, but what it asked them itself. */
+  private waitingFor(actor: Actor, connection: string): Data[] {
+    if (actor.kind !== "agent") return [];
+    return this.db.all("SELECT id FROM asks WHERE state = 'waiting' ORDER BY id DESC LIMIT 200")
+      .map((r) => this.readAsk(String(r.id))!).filter((ask) => ask.actor.connection !== connection && this.forPerson(actor, ask))
+      .map((ask) => ({ id: ask.id, request: this.opName(ask.op), by: ask.actor.name, at: ask.at, ...this.handOver(ask) }));
+  }
+
   /** What an AI needs to pass a request on to its person. */
   private handOver = ({ id, state }: { id: string; state: string }) => (state === "waiting" ? { yourPersonCanDecide: true, url: `${this.base}/ask/${id}` } : {});
 
@@ -2411,192 +2384,7 @@ export class Workspace {
     return last ? `, last changed by ${String(last.actor)}${last.via ? ` through ${String(last.via)}` : ""}` : "";
   }
 
-  // ---- Working together ----
-
-  /**
-   * What others did since this connection last looked, short enough to read at the start of any work.
-   * The workspace keeps the place, so an AI has nothing to remember.
-   */
-  catchUp(actor: Actor): Data {
-    const now = this.clock();
-    const work = workOf(actor) ?? actor.id;
-    const connection = actor.connection ?? work;
-    // A new conversation goes on from where the last one on this connection looked.
-    const last = this.db.all("SELECT seq, at FROM seen WHERE work = ?1 OR connection = ?2 ORDER BY work = ?1 DESC, seq DESC LIMIT 1", work, connection)[0];
-    const from = String(last?.at ?? new Date(now.getTime() - FIRST_LOOK_MS).toISOString());
-    const seq = last ? Number(last.seq) : Number(this.db.all("SELECT seq n FROM journal WHERE at < ? ORDER BY seq DESC LIMIT 1", from)[0]?.n ?? 0);
-    const end = Number(this.db.all("SELECT max(seq) n FROM journal")[0]?.n ?? 0);
-    const rows = this.db.all(
-      `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session')
-        AND tx NOT IN (SELECT tx FROM imports UNION SELECT other FROM imports WHERE other IS NOT NULL) ORDER BY seq DESC LIMIT ${PAGE_MAX}`, seq, end, work);
-    const keeper = this.runsWorkspace(actor);
-    const lines = new Map<string, Data & { records?: Data[]; seen?: Map<unknown, Data> }>();
-    let setup = false;
-    const told = this.glimpse(actor, rows.map(change), true);
-    // What came and went meanwhile is no news. The rows come newest first.
-    const lives = new Map<unknown, { gone: boolean; born: boolean }>();
-    for (const [i, r] of rows.entries()) {
-      const part = told[i];
-      if (part) lives.set(r.record, { gone: lives.get(r.record)?.gone ?? !part.after, born: !part.before });
-    }
-    for (const [i, r] of rows.entries()) {
-      const collection = r.collection as string | null;
-      const { by, via, op } = { by: r.actor, via: r.via, op: r.op };
-      if (!collection) {
-        setup ||= op === "apply";
-        if (keeper) lines.set(String(r.seq), { at: r.at, by, ...(via ? { via } : {}), op, ...(r.reason ? { reason: r.reason } : {}) });
-        continue;
-      }
-      if (!this.blueprint.collections[collection]) continue;
-      const part = told[i];
-      if (!part || (part.before && part.after && !part.changed.length)) continue;
-      const life = lives.get(r.record)!;
-      if (life.gone && life.born) continue;
-      const { before: b, after: a, changed: fields, title: name } = part;
-      const reason = keeper || this.role(actor)?.journal ? part.reason : null;
-      const key = JSON.stringify([by, via, op, collection, reason]);
-      const line = lines.get(key) ?? { at: r.at, by, ...(via ? { via } : {}), op, ...(reason ? { reason: String(reason).slice(0, 200) } : {}), collection, records: [], seen: new Map<unknown, Data>() };
-      const known = line.seen!.get(r.record);
-      if (!known) {
-        const entry = { id: r.record, ...(name ? { title: name } : {}), ...(!b ? { new: true } : !a ? { deleted: true } : { fields }) };
-        line.seen!.set(r.record, entry);
-        if (line.records!.length < 3) line.records!.push(entry);
-      } else if (known.fields) {
-        // An action can go on with a record that was just made or changed. The rows come newest first.
-        if (b) known.fields = [...new Set([...fields, ...(known.fields as string[])])];
-        else {
-          delete known.fields;
-          known.new = true;
-        }
-      }
-      lines.set(key, line);
-    }
-    // An import may have written a hundred thousand records. It is one line.
-    for (const r of this.db.all("SELECT * FROM imports WHERE finished_at > ? AND state = 'done' AND json_extract(actor,'$.work') IS NOT ? ORDER BY finished_at DESC LIMIT 20", from, work)) {
-      const job = this.imports.read(r);
-      const grant = this.blueprint.collections[job.collection] ? this.grant(actor, job.collection, "read") : null;
-      if (!grant || grant.where) continue;
-      lines.set(job.id, { at: job.finishedAt, by: job.actor.id, ...(job.actor.app ? { via: job.actor.app } : {}), op: job.kind === "undo" ? "undo" : "import_csv", ...(job.reason && keeper ? { reason: job.reason } : {}), collection: job.collection, records: [], count: job.counts.created + job.counts.updated });
-    }
-    const all = [...lines.values()].map(({ seen, ...line }) => ({ ...line, ...(seen && seen.size > line.records!.length ? { count: seen.size } : {}) }));
-    const decided = this.db.all("SELECT id FROM asks WHERE decided_at > ? AND json_extract(actor,'$.connection') = ? AND proof IS NOT 'chat' ORDER BY id DESC LIMIT 5", from, connection)
-      .map((r) => this.readAsk(String(r.id))!)
-      .map((ask) => ({ id: ask.id, request: this.opName(ask.op), state: ask.state, ...(ask.note ? { note: ask.note } : {}) }));
-    // What waits for the person this AI works for, but what it asked them itself.
-    const waiting = actor.kind !== "agent" ? [] : this.db.all("SELECT id FROM asks WHERE state = 'waiting' ORDER BY id DESC LIMIT 200")
-      .map((r) => this.readAsk(String(r.id))!).filter((ask) => ask.actor.connection !== connection && this.forPerson(actor, ask));
-    const notes = this.openNotes(actor);
-    const { prepared } = this.prepared(actor) as { prepared: Data[] };
-    this.db.all("INSERT INTO seen(work,connection,seq,at) VALUES(?1,?2,?3,?4) ON CONFLICT(work) DO UPDATE SET seq = ?3, at = ?4", work, connection, end, now.toISOString());
-    return {
-      since: from,
-      ...(all.length ? { changes: all.slice(0, NEWS_MAX) } : {}),
-      ...(all.length > NEWS_MAX || rows.length === PAGE_MAX ? { more: "There are older changes too." } : {}),
-      ...(setup ? { blueprint: "The blueprint changed. Fields and actions may differ from what you read before." } : {}),
-      ...(decided.length ? { decided } : {}),
-      ...(waiting.length ? { waiting: waiting.slice(0, NEWS_MAX).map((ask) => ({ id: ask.id, request: this.opName(ask.op), by: ask.actor.name, at: ask.at, ...this.handOver(ask) })) } : {}),
-      ...(waiting.length > NEWS_MAX ? { moreWaiting: waiting.length - NEWS_MAX } : {}),
-      ...(prepared.length ? { prepared: prepared.slice(0, NEWS_MAX).map(({ id, name, by, releaseAt, failed }) => ({ id, ...(name ? { name } : {}), by, ...(releaseAt ? { releaseAt } : {}), ...(failed ? { failed } : {}) })) } : {}),
-      ...(notes.length ? { notes: notes.slice(0, NEWS_MAX) } : {}),
-      ...(notes.length > NEWS_MAX ? { moreNotes: notes.length - NEWS_MAX } : {}),
-    };
-  }
-
-  /** Whoever may read a record reads its notes. A note on nothing in particular stays with the writer's role and those who run the workspace. */
-  private openNotes(actor: Actor, only?: { collection: string; record: string }): Data[] {
-    const now = this.clock().toISOString();
-    const rows = this.db.all(
-      `SELECT * FROM notes WHERE done_at IS NULL AND (text IS NOT NULL OR held_until > ?1)${only ? " AND collection = ?2 AND record = ?3" : ""} ORDER BY id DESC LIMIT 200`,
-      now, ...(only ? [only.collection, only.record] : []));
-    return rows.filter((r) => this.seesNote(actor, r)).map((r) => {
-      const collection = r.collection as string | null;
-      const row = collection && this.blueprint.collections[collection] ? this.raw(collection, r.record) : null;
-      const [title] = row ? this.titlesOf(actor, [{ collection: collection!, data: row.data }]) : [];
-      const held = r.held_until && String(r.held_until) > now;
-      return {
-        note: r.id, at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.text ? { text: r.text } : {}),
-        ...(collection ? { collection, id: r.record, ...(title ? { title } : {}) } : {}),
-        ...(held ? { taken: { by: r.holder === workOf(actor) ? "you" : r.holder_name, until: r.held_until } } : {}),
-      };
-    });
-  }
-
-  private seesNote(actor: Actor, row: SqlRow): boolean {
-    if (this.runsWorkspace(actor)) return true;
-    if (!row.collection) return row.role === actor.role;
-    return !!this.blueprint.collections[String(row.collection)] && this.visible(actor, String(row.collection), String(row.record)) !== null;
-  }
-
-  /** Leaves a note, takes work so that nobody else does it too, or closes either. One row is both the note and the hold. */
-  note(actor: Actor, input: Data, options: WriteOptions): Data {
-    const { text, collection, id, note, take, done, over } = input as { text?: string; collection?: string; id?: string; note?: string; take?: string; done?: boolean; over?: boolean };
-    const hold = take === undefined ? null : duration(take);
-    if (take !== undefined && (hold === null || hold < 0 || hold > HOLD_MAX_MS)) fail("invalid", "take is written like 30m, from 0m to 8h");
-    if (text !== undefined && (!text.trim() || text.length > NOTE_MAX)) fail("invalid", `text needs 1 to ${NOTE_MAX} characters`, "Put longer content in a record and point to it.");
-    if (!collection !== !id) fail("invalid", "Send collection and id together");
-    if (note && collection) fail("invalid", "Send either note, or collection and id");
-    if (!note && text === undefined && take === undefined && !done) fail("invalid", "Send text to leave a note, take to take work, or done to finish");
-    return this.write(actor, "note", input, options, (tx) => {
-      const now = tx.now.toISOString();
-      const me = workOf(actor) ?? actor.id;
-      const name = `${actor.id}${actor.kind === "agent" && actor.app ? ` through ${actor.app}` : ""}`;
-      const until = hold ? new Date(tx.now.getTime() + hold).toISOString() : null;
-      if (collection && (!this.need(actor, collection, "read") || !this.visible(actor, collection, id!))) return fail("not_found", `There is no "${id}" in ${collection}`);
-      const find = (): SqlRow | undefined => {
-        if (note) return this.db.all("SELECT * FROM notes WHERE id = ? AND done_at IS NULL", note)[0];
-        if (!collection || (take === undefined && !done)) return undefined;
-        return this.db.all("SELECT * FROM notes WHERE collection = ? AND record = ? AND done_at IS NULL AND held_until > ? LIMIT 1", collection, id!, now)[0];
-      };
-      const row = find();
-      if (note && (!row || !this.seesNote(actor, row))) return fail("not_found", `There is no open note "${note}"`);
-      if (!row && (done || hold === 0)) return fail("not_found", "Nothing here is taken", "Pass the id of the note to close it.");
-      const held = row?.held_until && String(row.held_until) > now ? row : null;
-      // Work can also be taken through the record a note is about.
-      const other = held && held.holder !== me ? held : row?.collection && hold ? this.heldBy(String(row.collection), String(row.record), me) : null;
-      if (other && !over && (take !== undefined || done))
-        fail("conflict", `This is taken by ${String(other.holder_name)} until ${String(other.held_until)}${other.text ? `: ${String(other.text)}` : ""}`, "Do something else, or ask the person. Pass over: true only when they tell you to take it over.");
-      if (other && over) {
-        tx.notes.push({ takenOver: other.id, from: other.holder_name });
-        if (other.id !== row?.id) this.db.all("UPDATE notes SET held_until = NULL WHERE id = ?", other.id!);
-      }
-      const key = row ? String(row.id) : newId("note", tx.now.getTime());
-      if (!row)
-        this.db.all("INSERT INTO notes(id,at,actor,role,via,text,collection,record) VALUES(?,?,?,?,?,?,?,?)",
-          key, now, actor.id, actor.role, actor.kind === "agent" ? (actor.app ?? null) : null, text ?? null, collection ?? null, id ?? null);
-      else if (text !== undefined)
-        this.db.all("UPDATE notes SET text = ?, actor = ?, role = ?, via = ?, at = ? WHERE id = ?", text, actor.id, actor.role, actor.kind === "agent" ? (actor.app ?? null) : null, now, key);
-      if (take !== undefined) this.db.all("UPDATE notes SET holder = ?, holder_name = ?, held_until = ? WHERE id = ?", hold ? me : null, hold ? name : null, until, key);
-      // Letting go of work that never had a note leaves nothing to read.
-      if (done || (hold === 0 && !row!.text && text === undefined)) {
-        this.db.all("UPDATE notes SET done_at = ?, held_until = NULL WHERE id = ?", now, key);
-        return { note: key, done: true };
-      }
-      const about = row?.collection ? { collection: String(row.collection), record: String(row.record) } : collection ? { collection, record: id! } : null;
-      const also = hold && about ? this.openNotes(actor, about).filter((n) => n.note !== key) : [];
-      return {
-        note: key,
-        ...(until ? { takenUntil: until } : {}),
-        ...(until && held?.holder === me && !note ? { already: `This connection already had it, since ${String(held.at)}. If that was not you in this conversation, another conversation is on it: leave it alone.` } : {}),
-        ...(also.length ? { notes: also } : {}),
-      };
-    });
-  }
-
-  private heldBy(collection: string, record: string, me: string | null): SqlRow | null {
-    return this.db.all("SELECT * FROM notes WHERE collection = ? AND record = ? AND done_at IS NULL AND held_until > ? AND holder IS NOT ? LIMIT 1", collection, record, this.clock().toISOString(), me)[0] ?? null;
-  }
-
-  /** An AI cannot write to a record that another AI has taken. People, visitors and jobs are never held up. */
-  private assertFree(tx: Tx) {
-    if (tx.actor.kind !== "agent" || tx.approver || tx.due || !tx.entries.size) return;
-    const taken = this.db.all("SELECT * FROM notes WHERE done_at IS NULL AND held_until > ? AND holder IS NOT ?", this.clock().toISOString(), workOf(tx.actor) ?? tx.actor.id);
-    if (!taken.length) return;
-    for (const { collection, record } of tx.entries.values()) {
-      const held = taken.find((n) => n.collection === collection && n.record === record);
-      if (held)
-        fail("conflict", `"${record}" in ${collection} is taken by ${String(held.holder_name)} until ${String(held.held_until)}`, "Do something else, or ask the person. If they tell you to go on, call note with take and over: true.");
-    }
-  }
+  // ---- Undo ----
 
   undo(actor: Actor, input: Data, options: WriteOptions) {
     const id = String(input.tx);
@@ -2668,16 +2456,6 @@ export class Workspace {
       lost.push({ field, file: id, ...(row?.name ? { name: row.name } : {}), ...(row?.gone_at ? { deletedAt: row.gone_at } : {}) });
       return false;
     });
-  }
-
-  /** Leaves word for the next one who works here. One matter is one note, however often it comes up. */
-  private tell(about: string, text: string) {
-    const now = this.clock().toISOString();
-    this.db.all("INSERT INTO notes(id,at,actor,role,text) VALUES(?1,?2,'system','system',?3) ON CONFLICT(id) DO UPDATE SET at = ?2, text = ?3, done_at = NULL", `note_${about}`, now, text.slice(0, NOTE_MAX));
-  }
-
-  private settled(about: string) {
-    this.db.all("UPDATE notes SET done_at = ? WHERE id = ? AND done_at IS NULL", this.clock().toISOString(), `note_${about}`);
   }
 
   // ---- Versions of a record ----

@@ -266,7 +266,7 @@ test("every 500 rows count as one write, sending a call again does not import tw
   s.advance(3_600_000);
   assert.equal((await s.go(banto, "import_csv", input)).import, first.import);
   assert.equal(s.count("customers"), 1000);
-  const news = s.workspace.catchUp({ ...banto, connection: "other", work: "other" }) as { changes: Data[] };
+  const news = s.workspace.team.catchUp({ ...banto, connection: "other", work: "other" }) as { changes: Data[] };
   assert.deepEqual(news.changes.filter((c) => c.op === "import_csv").map((c) => c.count), [1000]);
 });
 

@@ -172,16 +172,16 @@ test("the AI of whoever decides knows what waits for its person", () => {
   const { asked } = run(ai(ann), "settle", { id: run(owner, "file", { n: 5, by }).made.it.id });
   const [seen] = run(ai(sato), "asks").asks;
   assert.deepEqual([seen.id, seen.youCanDecide, seen.yourPersonCanDecide, seen.url], [asked.id, false, true, `https://w.example/ask/${asked.id}`]);
-  assert.deepEqual((workspace.catchUp(ai(sato)).waiting as Data[]).map((w: Data) => [w.id, w.by, w.url]), [[asked.id, "ann", seen.url]]);
+  assert.deepEqual((workspace.team.catchUp(ai(sato)).waiting as Data[]).map((w: Data) => [w.id, w.by, w.url]), [[asked.id, "ann", seen.url]]);
   assert.deepEqual(run(ai(ito), "asks").asks, [], "not the other head");
   assert.equal(workspace.slip(asked.id, sato).session, undefined, "it is the conversation of somebody else");
   assert.equal(workspace.slip(asked.id, null).session, undefined, "nor before anyone showed who they are");
-  assert.equal(workspace.catchUp(ai(ito)).waiting, undefined);
-  assert.equal(workspace.catchUp(ai(ann)).waiting, undefined, "nor the one who asked");
-  assert.equal((workspace.catchUp({ ...ai(owner), role: "banto" }).waiting as Data[]).length, 1);
+  assert.equal(workspace.team.catchUp(ai(ito)).waiting, undefined);
+  assert.equal(workspace.team.catchUp(ai(ann)).waiting, undefined, "nor the one who asked");
+  assert.equal((workspace.team.catchUp({ ...ai(owner), role: "banto" }).waiting as Data[]).length, 1);
   refuses("forbidden", () => run(ai(sato), "decide", { id: asked.id, approve: true }));
   run(sato, "decide", { id: asked.id, approve: true });
-  assert.equal(workspace.catchUp(ai(sato)).waiting, undefined);
+  assert.equal(workspace.team.catchUp(ai(sato)).waiting, undefined);
 });
 
 test("whoever asks hears who decides, and that their AI has nothing to wait for", () => {

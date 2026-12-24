@@ -27,7 +27,7 @@ export interface Sender {
   evaluate(sources: string[], make: Make, record?: Subject): SqlValue[];
   holds(condition: string, make: Make, record?: Subject): boolean;
   /** The record and the input an entry of the blueprint calls its action with. */
-  handed(trigger: Trigger & { id?: string }, make: Make): { id?: string; input: Data };
+  handed(trigger: Trigger & { id?: string }, make: Make, row?: Subject): { id?: string; input: Data };
   run(actor: Actor, input: Data, options: WriteOptions): Data;
   rowsFor(limited: Actor | null, collection: string, ids: string[]): { id: string; data: Data }[];
   titlesOf(reader: Actor | null, list: { collection: string; data: Data }[]): string[];

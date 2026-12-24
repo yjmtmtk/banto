@@ -376,11 +376,11 @@ test("a planned change is called by the whole record, and names nothing the read
 test("what came and went meanwhile is no news", () => {
   const t = open({ name: "x", collections: { people: { fields: { name: { type: "text" } } } }, roles: {} });
   const ai = { ...as("banto", "owner", "agent"), connection: "a", work: "a" };
-  t.workspace.catchUp(ai);
+  t.workspace.team.catchUp(ai);
   const make = () => t.do(owner, "create", { collection: "people", data: { name: "Tom" } });
   const first = make();
   t.do(owner, "undo", { tx: first.tx });
   const second = make();
-  const { changes } = t.workspace.catchUp(ai) as { changes: Data[] };
+  const { changes } = t.workspace.team.catchUp(ai) as { changes: Data[] };
   assert.deepEqual(changes.map((c) => [c.op, (c.records as Data[]).map((r) => r.id)]), [["create", [second.record.id]]]);
 });

@@ -283,12 +283,12 @@ export const STANDARD: Op[] = [
   }, ["id"], writes, (workspace, actor, input, options) => workspace.release(actor, input, options)),
 
   op("catch_up", "See what others did", "Returns what other AIs and people changed since this connection last looked, what was decided about its requests, open notes, and work that is taken. The workspace remembers the place. describe includes the same at the start.", "read",
-    {}, [], (_, actor) => actor.kind !== "public", (workspace, actor) => workspace.catchUp(actor)),
+    {}, [], (_, actor) => actor.kind !== "public", (workspace, actor) => workspace.team.catchUp(actor)),
 
   op("note", "Leave a note or take work", "For working with other AIs. text leaves a note for whoever works here next, about a record or in general. take marks a record or a note as yours for a while, so that no other AI changes it. done closes it. Whoever can read the record can read its notes; a note without a record goes to your role and to those who run the workspace.", "write", {
     text: text("What is done, what is left, what to watch for. 600 characters at most"), collection, id, note: text("id of an open note, to take, change or close it"),
     take: text("How long you need, such as 30m. 8h at most. 0m lets go"), done: flag("true when the work is finished"), over: flag("true takes it over from another AI. Only when a person tells you to"),
-  }, [], (_, actor) => actor.kind !== "public", (workspace, actor, input, options) => workspace.note(actor, input, options), { args: ["text"] }),
+  }, [], (_, actor) => actor.kind !== "public", (workspace, actor, input, options) => workspace.team.note(actor, input, options), { args: ["text"] }),
 
   op("shortcuts", "See the shortcuts", "Returns the shortcuts this person has on their dashboard: small pages made by an AI, for work done over and over, which people then use without one. With id, returns everything in one. With guide: true, returns how to write one. Read that before the first.", "read", {
     id: text("id of the shortcut"), version: number("With id, an earlier version", 1), as: text("With id, for the owner and banto: also what the card reads for this member"), guide: flag("Return the guide"),

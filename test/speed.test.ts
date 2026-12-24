@@ -212,7 +212,7 @@ test("a CSV file goes in with a few questions for a batch, not for a row", async
   assert.ok(same <= 140, `${same} statements when nothing changes`);
   await s.watch("import_csv that updates", run("import_csv", file("f3", rows(400, 1))));
   await s.watch("undo of an import", run("undo", { tx: last.tx }));
-  await s.watch("catch_up after it", () => s.workspace.catchUp({ ...banto, connection: "z", work: "z" }));
+  await s.watch("catch_up after it", () => s.workspace.team.catchUp({ ...banto, connection: "z", work: "z" }));
   await s.watch("export", async () => {
     const { path } = s.do(banto, "export_csv", { collection: "sales" });
     const { actor, query } = s.workspace.exported(path.split("/")[3]);

@@ -238,7 +238,7 @@ export async function handleMcp(workspace: Workspace, who: Actor, message: unkno
           : await callAndWait(workspace, actor, name, input, true)) as Data;
         // An AI starts here, so this is where it hears from the others.
         if (name === "describe" && input.collection === undefined) {
-          const { since, ...news } = workspace.catchUp(actor);
+          const { since, ...news } = workspace.team.catchUp(actor);
           if (Object.keys(news).length) result.news = { since, ...news };
         }
         const asked = (result.asked as Data | undefined)?.id;

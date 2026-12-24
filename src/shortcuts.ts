@@ -18,7 +18,7 @@ export interface Desk {
   find(actor: Actor, input: Data, vars: Record<string, Var>): { records: Data[]; next: unknown };
   summarize(actor: Actor, input: Data, vars: Record<string, Var>): { rows: Data[] };
   /** Checks what someone typed against the types of the fields. */
-  checked(actor: Actor, fields: Record<string, Field>, input: Data): Data;
+  valid(actor: Actor, fields: Record<string, Field>, input: Data): Data;
   /** The versions of one that somebody still has to agree to. */
   awaited(id: string): number[];
 }
@@ -294,7 +294,7 @@ export class Shortcuts {
   private run(actor: Actor, q: Question, given: Data, dry = false): { rows: Data[]; more: boolean } {
     const fields = Object.fromEntries(Object.entries(q.input ?? {}).map(([n, f]) => [n, { ...f, required: false } as Field]));
     const known = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null && v !== undefined && v !== ""));
-    const value = this.on.checked(actor, fields, { ...Object.fromEntries(Object.entries(fields).flatMap(([n, f]) => ("default" in f && f.default !== undefined ? [[n, f.default]] : []))), ...known });
+    const value = this.on.valid(actor, fields, { ...Object.fromEntries(Object.entries(fields).flatMap(([n, f]) => ("default" in f && f.default !== undefined ? [[n, f.default]] : []))), ...known });
     const vars: Record<string, Var> = { input: { kind: "value", value, fields } };
     // Tried without a record, a question is still read in full.
     const where = dry ? { where: `false and (${q.where ?? "true"})` } : q.where ? { where: q.where } : {};

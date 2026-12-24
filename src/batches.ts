@@ -71,7 +71,7 @@ export interface Books {
   readable(actor: Actor, collection: string): Set<string>;
   writable(actor: Actor, collection: string, grant: Grant, data: Data): void;
   exempt(actor: Actor, subject: string, approver: string | undefined): boolean;
-  countWrite(actor: Actor, op: string, count: number): void;
+  countWrite(actor: Actor, op?: string, count?: number): void;
 
   // Reading.
   collection(name: string): Collection;
@@ -79,7 +79,7 @@ export interface Books {
   used(): boolean;
   raw(collection: string, id: unknown): Row | null;
   select(actor: Actor, collection: string, clause: (params: Params, scope: Scope) => { where: string }): ({ id: string } & Data)[];
-  over(collection: string, now: Date, vars: Record<string, Var>): (params: Params) => Scope;
+  over(collection: string, now: Date, vars?: Record<string, Var>, alias?: string): (params: Params) => Scope;
   holds(condition: string, make: (params: Params) => Scope, record: { collection: string; id: string }): boolean;
   changesIn(tx: string, below: number | undefined, limit: number): SqlRow[];
   /** What a record was, as it can be again now. */
@@ -89,7 +89,8 @@ export interface Books {
   write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data): Data;
   begin(actor: Actor, op: string, reason: string | null, approver: string | null): Tx;
   lookup(actor: Actor): Lookup;
-  checked(fields: Record<string, Field>, data: Data, look: Lookup, what: "badInput"): Data;
+  /** What was given for these fields, as they take it, or a refusal. */
+  valid(actor: Actor, fields: Record<string, Field>, input: Data): Data;
   cleaned(collection: string, changes: Data, look: Lookup): Data;
   createOne(tx: Tx, collection: string, data: Data, look: Lookup): string;
   put(tx: Tx, collection: string, id: string, before: Row | null, after: Data | null): number;
@@ -111,7 +112,7 @@ export class Imports {
     return this.home.db;
   }
 
-  read(r: SqlRow): Importing {
+  private read(r: SqlRow): Importing {
     const json = (v: SqlValue | undefined) => JSON.parse(String(v));
     return {
       id: String(r.id), at: String(r.at), kind: r.kind as Importing["kind"], actor: json(r.actor), collection: String(r.collection), input: json(r.input),
@@ -119,6 +120,11 @@ export class Imports {
       tx: String(r.tx), other: r.other as string | null, cursor: r.cursor === null ? null : Number(r.cursor), ask: r.ask as string | null, approver: r.approver as string | null, proof: r.proof as Proof | null,
       error: r.error as string | null, tries: Number(r.tries), finishedAt: r.finished_at as string | null,
     };
+  }
+
+  /** What ended since, but for what this conversation did itself. */
+  since(from: string, work: string): Importing[] {
+    return this.db.all("SELECT * FROM imports WHERE finished_at > ? AND state = 'done' AND json_extract(actor,'$.work') IS NOT ? ORDER BY finished_at DESC LIMIT 20", from, work).map((r) => this.read(r));
   }
 
   private one(id: string): Importing {
@@ -174,7 +180,7 @@ export class Imports {
     const { preview: _, requestId, ...rest } = options;
     // A trial leaves nothing behind that a second call with the same mark could mistake for the real one.
     return this.home.write(actor, "import_csv", input, preview || !requestId ? rest : { ...rest, requestId }, (tx) => {
-      if (data) this.home.checked(Object.fromEntries(Object.keys(data).filter((n) => Object.hasOwn(fields, n)).map((n) => [n, fields[n]!])), data, this.home.lookup(actor), "badInput");
+      if (data) this.home.valid(actor, Object.fromEntries(Object.keys(data).filter((n) => Object.hasOwn(fields, n)).map((n) => [n, fields[n]!])), data);
       return { import: this.add(tx, "import", collection, { ...input, name, ...(preview ? { preview } : {}) }, "checking") };
     });
   }
