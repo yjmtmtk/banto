@@ -83,7 +83,7 @@ export class People {
         const field = place === undefined ? undefined : collections[place]?.fields[last];
         // A task may have nobody yet. Someone's own record is what is looked for: it is reached through a reference, or there is one for each.
         if (field?.type !== "member" || !(steps.length || field.unique)) continue;
-        if (!this.db.all(`SELECT 1 FROM ${table(place!)} r WHERE r.deleted_at IS NULL AND ${column("r", last)} = ? LIMIT 1`, id).length) missing.add(`${place}.${last}`);
+        if (!this.db.all(`SELECT 1 FROM ${table(place!)} r WHERE r.deleted_at IS NULL AND ${column(this.home.blueprint, place!, "r", last)} = ? LIMIT 1`, id).length) missing.add(`${place}.${last}`);
       }
     return missing.size ? { attention: [...missing].map((at) => `The role of "${id}" depends on ${at}, and no record there names "${id}" yet, so they will not see what is theirs. Create that record, or set ${at} to "${id}" on the one that is them.`) } : {};
   }

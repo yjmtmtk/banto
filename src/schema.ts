@@ -1,8 +1,9 @@
-import { closedUntil, compile, holdsSeveral, keptOf, scope, table, totalsOf, valuesOf } from "./expr.ts";
+import { closedUntil, column, compile, holdsSeveral, keptOf, scope, table, totalsOf, valuesOf } from "./expr.ts";
 import { prepareSearch } from "./search.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
+import { createTables } from "./tables.ts";
 import { createTotals } from "./totals.ts";
-import { type Blueprint, type Data, isSystemField, type Row, SYSTEM_FIELDS } from "./types.ts";
+import { type Blueprint, type Data, isSystemField, type Row } from "./types.ts";
 
 const SYSTEM = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -155,15 +156,15 @@ function summaries(bp: Blueprint) {
   for (const [name, collection] of Object.entries(bp.collections))
     for (const [field, def] of Object.entries(collection.fields)) {
       if (def.type !== "rollup" || holdsSeveral(bp.collections[def.from]!.fields[def.via])) continue;
-      // One that is kept needs them only to find the next when the largest or smallest goes.
+      // One that is kept is still asked for by itself: how much of this, how much of each. And the next largest is looked for when one goes.
       const kept = keptOf(bp).has(`${name}.${field}`);
-      if (kept && (def.op === "sum" || def.op === "count")) continue;
+      if (kept && def.op === "count" && !def.where) continue;
       const s = scope({ blueprint: bp, params: new Params(), now: new Date(0), row: { collection: name, alias: "r" } });
       const sql = compile(field, kept ? { ...s, totals: (at, total) => (at === name && total === field ? null : totalsOf(at)) } : s);
       const child = "t1";
-      const used = [...sql.matchAll(new RegExp(`json_extract\\(${child}\\.data,'\\$\\.(\\w+)'\\)|\\b${child}\\.(\\w+)`, "g"))];
-      const columns = [...new Set(used.map((m) => (m[1] ? `json_extract(data,'$.${m[1]}')` : m[2]!)))]
-        .filter((c) => c !== "data" && c !== "deleted_at" && c !== `json_extract(data,'$.${def.via}')`)
+      const used = [...sql.matchAll(new RegExp(`json_extract\\(${child}\\.data,'\\$\\.(\\w+)'\\)|\\b${child}\\.(?:"f:(\\w+)"|(\\w+))`, "g"))];
+      const columns = [...new Set(used.map((m) => m[3] ?? column(bp, def.from, "", m[1] ?? m[2]!)))]
+        .filter((c) => c !== "data" && c !== "deleted_at" && c !== column(bp, def.from, "", def.via))
         .sort();
       found.set([def.from, def.via, ...columns].join(), { from: def.from, via: def.via, columns });
     }
@@ -224,20 +225,23 @@ export const stagesOf = (field: string) => `SELECT at, before FROM journal WHERE
  * The table of a collection removed from the blueprint stays. Put it back and the records are back.
  */
 export function createCollections(db: Db, bp: Blueprint, names: { collection: string; field: string }[] = []) {
+  createTables(db, bp);
   const wanted = new Set<string>();
+  const known = new Map(db.all("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name LIKE 'i!_%' ESCAPE '!'").map((r) => [String(r.name), String(r.sql)]));
   const rollups = summaries(bp);
   const index = (name: string, target: string, columns: string) => {
     wanted.add(name);
-    db.all(`CREATE INDEX IF NOT EXISTS "${name}" ON ${target}${columns && `(${columns})`}`);
+    const sql = `CREATE INDEX "${name}" ON ${target}${columns && `(${columns})`}`;
+    if (known.get(name) === sql) return;
+    // An earlier version wrote it differently, or a field has a column now.
+    if (known.has(name)) db.all(`DROP INDEX "${name}"`);
+    db.all(sql);
+    known.set(name, sql);
   };
   for (const [name, collection] of Object.entries(bp.collections)) {
     const target = table(name);
-    db.all(
-      `CREATE TABLE IF NOT EXISTS ${target} (id TEXT PRIMARY KEY, version INTEGER NOT NULL, created_at TEXT NOT NULL,` +
-        ` created_by TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, deleted_at TEXT, data TEXT NOT NULL)`,
-    );
     index(`i_${name}__recent`, target, "created_at DESC, id DESC");
-    const at = (field: string) => (isSystemField(field) ? SYSTEM_FIELDS[field] : `json_extract(data,'$.${field}')`);
+    const at = (field: string) => column(bp, name, "", field);
     const stored = (key: string) => !["rollup", "formula"].includes(collection.fields[key]?.type ?? (isSystemField(key) ? "text" : "formula"));
     /** Columns in the order find sorts by. It puts the id last, so that every order is certain. */
     const ordered = (keys: string[]) => {
@@ -264,13 +268,12 @@ export function createCollections(db: Db, bp: Blueprint, names: { collection: st
   for (const { closed } of Object.values(bp.collections).flatMap((c) => c.noOverlap ?? []))
     if (closed) index(`i_${closed.in}__until_${closed.to ?? closed.from}`, table(closed.in), closedUntil(bp, closed));
   for (const { from, via, columns } of rollups) {
-    const names = columns.map((c) => c.replace(/.*\$\.(\w+).*/, "$1"));
-    index(`i_${from}__${via}_for_${names.join("_")}`, table(from), [`json_extract(data,'$.${via}')`, "deleted_at", ...columns].join(","));
+    const names = columns.map((c) => c.replace(/.*(?:\$\.|"f:)(\w+).*/, "$1"));
+    index(`i_${from}__${via}_for_${names.join("_")}`, table(from), [column(bp, from, "", via), "deleted_at", ...columns].join(","));
   }
   // Few records ever change their name, so this stays small, and it holds nothing the journal does not.
   for (const { collection, field } of names) index(`i_journal__was_${collection}.${field}`, `journal(${was(field)}) WHERE ${renamed(collection, field)}`, "");
-  for (const row of db.all(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'i!_%' ESCAPE '!'`))
-    if (!wanted.has(String(row.name))) db.all(`DROP INDEX IF EXISTS "${row.name}"`);
+  for (const name of known.keys()) if (!wanted.has(name)) db.all(`DROP INDEX "${name}"`);
   createValues(db, bp);
   createTotals(db, bp);
   prepareSearch(db, bp);

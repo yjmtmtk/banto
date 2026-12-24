@@ -103,6 +103,15 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     for (const [mark, count] of [["hot", 1], ["new", 0]]) assert.equal((await post("find", { collection: "articles", where: `has(marks, '${mark}')` }, keys.banto)).body.records.length, count);
     const shown = (await post("summarize", { collection: "articles", measures: { a: "max(round(94 * 8.25 / 100, 2))", b: "max(add('2026-12-31', 2, 'months'))", c: "max('' & round(7, 0))" } }, keys.banto)).body;
     assert.deepEqual(shown.rows, [{ a: 7.76, b: "2027-02-28", c: "7" }], JSON.stringify(shown));
+    // More fields than a table or a row takes there, and values that are worked out from many of them.
+    const wide = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`f${i}`, { type: "number" }]));
+    const worked = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`s${i}`, { type: "formula", expr: `if(f${i} > 3, f${i} * 2, f${i + 1}) + round(f${i} / 3, 2) + f149` }]));
+    assert.equal((await post("apply", { patch: { collections: { wide: { fields: { ...wide, ...worked } } } } }, keys.owner)).status, 200);
+    await post("create", { collection: "wide", data: Object.fromEntries(Object.keys(wide).map((name, i) => [name, i])) }, keys.banto);
+    const all = (await post("find", { collection: "wide", where: "f149 == 149 and s3 > 1", sort: "-f59,f148" }, keys.banto)).body;
+    assert.deepEqual([all.records?.[0].f149, all.records?.[0].s3], [149, 154], JSON.stringify(all).slice(0, 500));
+    const added = (await post("summarize", { collection: "wide", group: ["f148"], measures: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`m${i}`, `sum(s${i + 20})`])) }, keys.banto)).body;
+    assert.equal(added.rows?.[0].m0, 195.67, JSON.stringify(added));
     // Large files go to R2 in parts and play from the middle.
     const film = new Uint8Array(16 * 1024 * 1024 + 5).map((_, i) => i % 251);
     const files = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>

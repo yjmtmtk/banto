@@ -2,7 +2,7 @@ import { workOf } from "./actors.ts";
 import { changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { cellText, plain } from "./csv.ts";
 import { BantoError, fail } from "./errors.ts";
-import { actorVar, column, compile, type Scope, table, type Var } from "./expr.ts";
+import { actorVar, column, compile, needsOf, type Scope, table, type Var } from "./expr.ts";
 import type { Lookup } from "./fields.ts";
 import { newId, sha256 } from "./ids.ts";
 import { assertShape, BATCH, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
@@ -275,7 +275,7 @@ export class Imports {
     const found = new Map<unknown, Row>();
     if (key) {
       const keys = rows.map((r) => r.key).filter((k) => k !== undefined) as SqlValue[];
-      for (const r of this.db.all(`SELECT r.* FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${key === "id" ? "r.id" : column("r", key)} IN (SELECT value FROM json_each(?))`, JSON.stringify(keys))) {
+      for (const r of this.db.all(`SELECT ${needsOf([])} FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${key === "id" ? "r.id" : column(this.home.blueprint, collection, "r", key)} IN (SELECT value FROM json_each(?))`, JSON.stringify(keys))) {
         const row = rowOf(r);
         found.set(key === "id" ? row.id : row.data[key], row);
       }

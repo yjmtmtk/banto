@@ -123,13 +123,22 @@ function assemble(frame: Frame, sql: string): string {
   return single(top, layers.reduce((under, layer, i) => `(SELECT ${i ? "*, " : ""}${layer.join(", ")}${i ? ` FROM ${under}` : ""} LIMIT 1)`, ""));
 }
 
-/** Several values of the same rows, with everything they share computed once. from turns a source of rows called r into one that has it all. */
-export function computeAll(sources: string[], s: Scope): { values: string[]; from: (rows: string) => string } {
+/**
+ * Several values of the same rows, with everything they share computed once. from turns a source of rows called r into one that has it all;
+ * needs is what that source has to have.
+ */
+export function computeAll(sources: string[], s: Scope): { values: string[]; needs: string; from: (rows: string) => string } {
   const frame: Frame = { columns: [], known: new Map() };
+  const state = { ...s.state };
   const { tops, layers } = settle(frame, sources.map((source) => compile(source, { ...s, frame })));
   const length = [...tops, ...layers.flat()].reduce((sum, sql) => sum + sql.length, 0);
   if (s.strict && length > MAX_COMPUTED) broken(sources.join(", ").slice(0, 80), "together they are too large to compute", "The formulas they use count too. Make them shorter, or keep a part in a stored field that an action sets.");
-  return { values: tops, from: (rows) => layers.reduce((under, layer) => `(SELECT r.*, ${layer.join(", ")} FROM ${under} r LIMIT -1)`, rows) };
+  const fields = columnsIn([...tops, ...layers.flat()]);
+  if (!s.bare && fields.length && SYSTEM_COLUMNS.length + fields.length + layers.flat().length > COLUMNS_MAX) {
+    Object.assign(s.state, state);
+    return computeAll(sources, { ...s, bare: "r" });
+  }
+  return { values: tops, needs: needsOf([...tops, ...layers.flat()]), from: (rows) => layers.reduce((under, layer) => `(SELECT r.*, ${layer.join(", ")} FROM ${under} r LIMIT -1)`, rows) };
 }
 
 const broken = (source: string, why: string, hint?: string) =>
@@ -279,6 +288,8 @@ export interface Scope {
   params: Params;
   now: Date;
   row?: { collection: string; alias: string };
+  /** The alias of a row that has only data and no columns for its fields, because nothing stored it yet or no longer does. */
+  bare?: string;
   /** What another service sent, whose fields go without a prefix. */
   sent?: Var & { kind: "sent" };
   vars: Record<string, Var>;
@@ -347,21 +358,55 @@ export const table = (collection: string) => `"c_${collection}"`;
 export const valuesOf = (collection: string, field: string) => `"m:${collection}:${field}"`;
 /** When a closure ends, as an index has it: a day without an end is that day, a time without one goes on. */
 export const closedUntil = (bp: Blueprint, { in: name, from, to }: NonNullable<NoOverlap["closed"]>, alias = "") => {
-  const at = (field: string) => `json_extract(${alias && `${alias}.`}data,'$.${field}')`;
+  const at = (field: string) => column(bp, name, alias, field);
   return !to ? at(from) : `coalesce(${at(to)},${bp.collections[name]!.fields[from]!.type === "date" ? at(from) : "'9999'"})`;
 };
 export const holdsSeveral = (field: Field | undefined) => (field?.type === "ref" || field?.type === "select") && field.multiple === true;
-export const column = (alias: string, field: string) =>
-  isSystemField(field)
-    ? `${alias}.${SYSTEM_FIELDS[field]}`
-    : `json_extract(${alias}.data,'$.${field}')`;
+
+/** A Durable Object takes 100 columns in a table and in a row that comes out. The rest is for what is computed beside them. */
+const COLUMNS_MAX = 90;
+const FIELDS_MAX = 60;
+/** What a table has before its fields. data holds the whole record as it was written, and is what everything else is made of. */
+export const SYSTEM_COLUMNS = ["id", "version", "created_at", "created_by", "updated_at", "updated_by", "deleted_at", "data"];
+const stands = new WeakMap<Blueprint, Map<string, Set<string>>>();
+/**
+ * Which fields also stand in a column of their own, where SQLite finds them without reading through the JSON. One value each, and none that may be long,
+ * because it is stored twice. When there are too many, those that are counted and compared go first.
+ */
+export function columnsOf(bp: Blueprint, collection: string): Set<string> {
+  const known = stands.get(bp) ?? new Map<string, Set<string>>();
+  stands.set(bp, known);
+  const there = known.get(collection);
+  if (there) return there;
+  const short = Object.entries(bp.collections[collection]?.fields ?? {}).filter(([, f]) =>
+    !isComputed(f) && f.type !== "list" && f.type !== "markdown" && !("multiple" in f && f.multiple) && !(f.type === "text" && (f.maxLength ?? 0) > LONG_TEXT));
+  const found = new Map<string, string>();
+  // To SQLite, a and A are the same column.
+  for (const [name] of [...short.filter(([, f]) => f.type !== "text" && f.type !== "file"), ...short.filter(([, f]) => f.type === "text" || f.type === "file")])
+    if (found.size < FIELDS_MAX && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), name);
+  const names = new Set(found.values());
+  known.set(collection, names);
+  return names;
+}
+/** What text may have when the blueprint does not say. */
+const LONG_TEXT = 2000;
+export const inData = (alias: string, field: string) => `json_extract(${alias && `${alias}.`}data,'$.${field}')`;
+/** Where a field that is not computed is read. The only place that knows. */
+export const column = (bp: Blueprint, collection: string, alias: string, field: string) =>
+  isSystemField(field) ? `${alias && `${alias}.`}${SYSTEM_FIELDS[field]}`
+    : columnsOf(bp, collection).has(field) ? `${alias && `${alias}.`}"f:${field}"`
+    : inData(alias, field);
+/** The columns of fields that pieces of SQL read from r. */
+const columnsIn = (sqls: string[]) => [...new Set(sqls.flatMap((sql) => [...sql.matchAll(/\br\.("f:\w+")/g)].map((m) => m[1]!)))];
+/** What rows called r need so that these pieces can be computed from them. */
+export const needsOf = (sqls: string[]) => [...SYSTEM_COLUMNS, ...columnsIn(sqls)].map((c) => `r.${c}`).join(", ");
 
 /**
- * An index on a field (json_extract) is not used against a TEXT column, because SQLite first turns the field into text.
+ * An index on a field is not used against a TEXT column, because SQLite first turns the field into text.
  * A + on the column drops its type and the index works. The larger the child table, the more it helps.
  */
-const isField = (sql: string) => /^json_extract\(\w+\.data,'\$\.\w+'\)$/.test(sql);
-const plain = (sql: string, other: string) => (isField(other) && !sql.startsWith("json_extract(") ? `+${sql}` : sql);
+const isField = (sql: string) => /^(json_extract\(\w+\.data,'\$\.\w+'\)|\w+\."f:\w+")$/.test(sql);
+const plain = (sql: string, other: string) => (isField(other) && !isField(sql) && !sql.startsWith("json_extract(") ? `+${sql}` : sql);
 
 const YES_NO = new Set(["empty", "contains", "startsWith", "has"]);
 const CONDITIONS = new Set(["==", "!=", "<", "<=", ">", ">=", "in", "and", "or"]);
@@ -485,7 +530,7 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
     if (several && field.op === "count" && !where) return `(SELECT count(*) FROM ${valuesOf(field.from, field.via)} WHERE value = +${alias}.id)`;
     const from = several
       ? `${valuesOf(field.from, field.via)} l${child} CROSS JOIN ${table(field.from)} ${child} ON ${child}.id = l${child}.id WHERE l${child}.value = +${alias}.id${where}`
-      : `${table(field.from)} ${child} WHERE ${column(child, field.via)} IS +${alias}.id AND ${child}.deleted_at IS NULL${where}`;
+      : `${table(field.from)} ${child} WHERE ${column(s.blueprint, field.from, child, field.via)} IS +${alias}.id AND ${child}.deleted_at IS NULL${where}`;
     if (field.op === "sum") return `(SELECT "#0" FROM (SELECT coalesce(sum(iif(abs(v)<${TOO_LARGE},${before("v")},abs(v)*9e999))+sum(${behind("v")})/1e8,0) AS "#0" FROM (SELECT ${value} AS v FROM ${from} LIMIT -1)))`;
     return single(field.op === "count" ? "count(*)" : `${field.op}(${value})`, from);
   }
@@ -499,7 +544,7 @@ export function compile(source: string, s: Scope, within = false, chooses = fals
       return unknown(`${collection} has no field ${name}`, Object.keys(fields));
     s.guard?.(collection, name);
     s.reads?.(collection, name, rest.length ? "used" : /^t\d/.test(alias) ? "other" : "own", asked);
-    const value = field && isComputed(field) ? computed(collection, alias, name, field, within) : column(alias, name);
+    const value = field && isComputed(field) ? computed(collection, alias, name, field, within) : alias === s.bare && !isSystemField(name) ? inData(alias, name) : column(s.blueprint, collection, alias, name);
     if (!rest.length) return value;
     if (field?.type !== "ref" || field.multiple)
       return broken(source, `${name} does not refer to one record, so ${rest.join(".")} cannot be followed`);

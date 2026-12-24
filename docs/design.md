@@ -200,13 +200,13 @@ HTTP    MCP    CLI
           │     batches.ts  imports, batch by batch          phones.ts    notices on the phone
           │     overlap.ts  taking the same time
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
-   expr.ts → SQL      expressions · schema.ts, totals.ts → tables, indexes and the totals kept beside them
+   expr.ts → SQL      expressions · schema.ts, tables.ts, totals.ts → tables, indexes and the totals kept beside them
           │
    SQLite (node:sqlite, or a Durable Object on Cloudflare)
 ```
 
 - **One workspace is one database.** Writes go one after another in synchronous transactions, and nothing comes in between. The writes of one workspace cannot be spread out. For the work of a small business we chose being right.
-- **A record is one JSON column.** Adding a field does not rebuild a table.
+- **A record is one JSON column, and SQLite reads the fields out of it once.** What is written is `data`, a record as it is. Beside it each field with one short value has a column that SQLite makes from `data` itself (src/tables.ts), so looking through 100,000 records does not read through 100,000 pieces of JSON: two to three times faster. The two cannot differ, and nothing has to be moved when a field comes, goes or gets another type. In a table with more than 1,000 records a new field is read from `data` each time instead, so adding one writes nothing. Lists, fields with several values, long text and what is beyond 60 fields stay in `data` alone.
 - **Pages for everyone do not reach the workspace each time.** One database answers one question after the other, so a rush of visitors must not become a rush of questions. On Cloudflare an entry of its own, `Pages`, stands before the workspace, and the cache of Workers keeps only what comes through it: never the API, files, previews, the dashboard or a request with a key. On Node the same is kept in memory, until the next change. See src/reuse.ts.
 - **An old address is found in the journal.** It knows every earlier value anyway, so a small index over the entries that changed such a field is enough. Nothing is stored twice, and `purge` forgets it too. A visitor hears of the new address only when they may read the record as it is now. What it was called while they could not see it stays unsaid, since a working title can be a secret.
 - **Going back as a whole is not an operation.** `banto rewind` takes the database back with the point in time recovery of Cloudflare. It undoes the work of everyone, so it belongs to whoever runs the installation, and it has to work when the workspace does not open and no passkey can be checked. The command puts a secret on the Worker, which only the holder of the account can do, and takes it away again. What must not come alive again (who may come in, what was erased, what was sent) is written down in a second object before, and applied when the database opens there, before anything else happens. See src/rewind.ts.

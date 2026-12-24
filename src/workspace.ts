@@ -8,7 +8,7 @@ import { type Change, liftAsks, loosensProof } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
 import { Eraser, type Ground } from "./eraser.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
-import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
+import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, pathsOf, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
@@ -487,7 +487,7 @@ export class Workspace {
     Number(this.db.all(`SELECT count(*) n FROM (SELECT 1 FROM ${valuesOf(collection, field)} WHERE value = ? LIMIT ${FEW + 1})`, value)[0]!.n) <= FEW;
 
   private policy(
-    actor: Actor, collection: string, verb: Verb, alias: string, params: Params, now: Date, state?: Scope["state"], few?: Scope["few"],
+    actor: Actor, collection: string, verb: Verb, alias: string, params: Params, now: Date, state?: Scope["state"], few?: Scope["few"], bare = false,
   ): string | null {
     const grant = this.grant(actor, collection, verb);
     if (!grant) return "0";
@@ -502,6 +502,7 @@ export class Workspace {
         vars: { actor: actorVar(actor) },
         ...(state ? { state } : {}),
         ...(few ? { few } : {}),
+        ...(bare ? { bare: alias } : {}),
       }),
     );
   }
@@ -542,10 +543,10 @@ export class Workspace {
   private evaluate(sources: string[], make: (params: Params) => Scope, record?: Subject): SqlValue[] {
     if (!sources.length) return [];
     const params = new Params();
-    const s = make(params);
-    const { values, from } = computeAll(sources, s);
+    const stored = record && "id" in record && !record.was;
+    const { values, needs, from } = computeAll(sources, { ...make(params), ...(stored ? {} : { bare: "r" }) });
     const rows = !record ? "(SELECT 1)" : "id" in record
-      ? `(SELECT ${record.was ? `id, version, created_at, created_by, updated_at, updated_by, deleted_at, ${params.add(JSON.stringify(record.was))} AS data` : "*"} FROM ${table(record.collection)} WHERE id = ${params.add(record.id)} LIMIT 1)`
+      ? `(SELECT ${record.was ? `id, version, created_at, created_by, updated_at, updated_by, deleted_at, ${params.add(JSON.stringify(record.was))} AS data` : needs} FROM ${table(record.collection)} r WHERE id = ${params.add(record.id)} LIMIT 1)`
       : `(SELECT NULL AS id, 1 AS version, ${params.add(record.at)} AS created_at, ${params.add(record.by)} AS created_by, ${params.add(record.at)} AS updated_at, ${params.add(record.by)} AS updated_by, NULL AS deleted_at, ${params.add(JSON.stringify(record.data))} AS data LIMIT 1)`;
     const row = this.query(`SELECT ${values.map((value, i) => `${value} AS v${i}`).join(", ")} FROM ${from(rows)} r`, params)[0];
     return sources.map((_, i) => row?.[`v${i}`] ?? null);
@@ -555,7 +556,7 @@ export class Workspace {
   private holds = (condition: string, ...rest: [make: (params: Params) => Scope, record?: Subject]) => this.evaluate([condition], ...rest)[0] === 1;
 
   private raw(collection: string, id: unknown): Row | null {
-    const r = this.db.all(`SELECT * FROM ${table(collection)} WHERE id = ?`, String(id))[0];
+    const r = this.db.all(`SELECT ${needsOf([])} FROM ${table(collection)} r WHERE id = ?`, String(id))[0];
     return r ? rowOf(r) : null;
   }
 
@@ -578,15 +579,15 @@ export class Workspace {
     // The limit is for what a caller writes. The computed fields are the workspace's own, and a record always has to be readable.
     const { guard: _, ...own } = s;
     const computed = visible.filter(([, f]) => isComputed(f)).map(([name]) => name);
-    const { values, from } = computeAll(computed, own);
+    const { values, needs, from } = computeAll(computed, own);
     Object.assign(s.state, { lookups: 0, size: 0, length: 0, steps: 0, walks: 0 });
     const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
     const { where, extra = "", order = "" } = clause(params, s);
     const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr, this.blueprint, collection)).map(([name]) => name));
     // The rows are chosen and put in order first. Only for those that come out is anything computed.
-    const chosen = `(SELECT r.*${extra} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order || " LIMIT -1"})`;
+    const chosen = `(SELECT ${needs}${extra} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order || " LIMIT -1"})`;
     const sorts = [...extra.matchAll(/ AS ("\$s\d+")/g)].map((m) => m[1]!);
-    const columns = [...system.map((f) => `${column("r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), 'r.data AS "$data"', ...sorts];
+    const columns = [...system.map((f) => `${column(this.blueprint, collection, "r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), 'r.data AS "$data"', ...sorts];
     const sql = `SELECT ${columns.join(", ")} FROM ${from(chosen)} r`;
     const rows = this.asked(actor, collection, sql, params);
     return rows.map((row) => {
@@ -666,7 +667,7 @@ export class Workspace {
             s.weighs?.(s.state);
           }
           const needle = `lower(${p.add(search)})`;
-          conditions.push(`(${texts.map(([name]) => `instr(lower(${column("r", name)}),${needle}) > 0`).join(" OR ") || "0"})`);
+          conditions.push(`(${texts.map(([name]) => `instr(lower(${column(this.blueprint, collection, "r", name)}),${needle}) > 0`).join(" OR ") || "0"})`);
         }
         if (after) {
           const clauses = keys.map((key, i) => {
@@ -813,7 +814,7 @@ export class Workspace {
     // How many have one tag: the table of values knows, and nobody who asks is kept from some of the records.
     const quick = where && !policy && !groups.length && columns.every((c) => c.startsWith("count(*)")) ? listed(where, s) : null;
     const chosen = ` WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}`;
-    const source = shared.length ? `(SELECT r.*, ${shared.map((sql, i) => `${sql} AS "$m${i}"`).join(", ")} FROM ${table(collection)} r${chosen} LIMIT -1) r` : `${table(collection)} r`;
+    const source = shared.length ? `(SELECT ${needsOf(columns)}, ${shared.map((sql, i) => `${sql} AS "$m${i}"`).join(", ")} FROM ${table(collection)} r${chosen} LIMIT -1) r` : `${table(collection)} r`;
     const sql =
       `SELECT ${columns.join(", ")} FROM ` + (quick ?? `${source}${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")}${shared.length ? "" : chosen}`) +
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
@@ -986,7 +987,7 @@ export class Workspace {
         const field = fields[name];
         if (field?.type !== "ref") continue;
         for (const { id } of places.filter((p) => p.collection === field.to).slice(0, TOTALS_MAX))
-          for (const row of this.db.all(`SELECT id FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${column("r", name)} = ? LIMIT ${TOTALS_MAX}`, id)) {
+          for (const row of this.db.all(`SELECT id FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${column(this.blueprint, collection, "r", name)} = ? LIMIT ${TOTALS_MAX}`, id)) {
             const key = `${collection}/${String(row.id)}`;
             if (!seen.has(key)) found.push({ collection, id: String(row.id) });
             seen.add(key);
@@ -1139,7 +1140,7 @@ export class Workspace {
         const from = fresh
           ? `(SELECT json_extract(j.value,'$.id') AS id, 1 AS version, ${params.add(at)} AS created_at, ${params.add(by)} AS created_by, ${params.add(at)} AS updated_at, ${params.add(by)} AS updated_by, NULL AS deleted_at, json_extract(j.value,'$.data') AS data FROM ${params.each(some.map((i) => ({ id: changes[i]!.record, data: changes[i]!.after ?? {} })))} j) r WHERE 1`
           : `${table(collection)} r WHERE r.deleted_at IS NULL AND r.id IN (SELECT value FROM ${params.each(some.map((i) => changes[i]!.record))})`;
-        const policy = this.policy(actor, collection, "read", "r", params, now);
+        const policy = this.policy(actor, collection, "read", "r", params, now, undefined, undefined, fresh);
         const found = new Set(this.query(`SELECT r.id AS id FROM ${from}${policy ? ` AND (${policy})` : ""}`, params).map((r) => r.id));
         for (const i of some) if (found.has(String(changes[i]!.record))) seen.add(i);
       }
@@ -1879,7 +1880,7 @@ export class Workspace {
       const make = this.over(collection, tx.now);
       if (only && !this.holds(only, make, { collection, id })) continue;
       const params = new Params();
-      const where = set.map((name, n) => `${column("r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
+      const where = set.map((name, n) => `${column(this.blueprint, collection, "r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
       const clash = this.query(
         `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where || "1"} AND r.id != ${params.add(id)}${only ? ` AND (${condition(only, make(params))})` : ""} LIMIT 1`, params);
       if (clash.length) {
@@ -1900,7 +1901,7 @@ export class Workspace {
     for (const [name, c] of Object.entries(this.blueprint.collections))
       for (const [field, def] of Object.entries(c.fields)) {
         if (def.type !== "ref" || def.to !== collection) continue;
-        const using = def.multiple ? `${valuesOf(name, field)} WHERE value = ?` : `${table(name)} r WHERE r.deleted_at IS NULL AND ${column("r", field)} = ?`;
+        const using = def.multiple ? `${valuesOf(name, field)} WHERE value = ?` : `${table(name)} r WHERE r.deleted_at IS NULL AND ${column(this.blueprint, name, "r", field)} = ?`;
         const count = Number(this.db.all(`SELECT count(*) n FROM ${using}`, id)[0]!.n);
         if (count) fail("refused", `Cannot delete: ${count} in ${name} refer to it`, `Change ${field} in ${name} or delete those first.`, undefined, { entry: "error_inUse" });
       }
@@ -2548,7 +2549,9 @@ export class Workspace {
     if (input.table === undefined) return { tables };
     if (!tables.includes(String(input.table) as never)) return fail("not_found", "There is no such table");
     const offset = Math.max(0, Math.trunc(Number(input.offset ?? 0)));
-    const rows = this.db.all(`SELECT * FROM "${String(input.table)}" ORDER BY rowid LIMIT ${PAGE_MAX} OFFSET ${offset}`);
+    // The columns of fields are made from data, there as here.
+    const columns = String(input.table).startsWith("c_") ? SYSTEM_COLUMNS.join(", ") : "*";
+    const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}" ORDER BY rowid LIMIT ${PAGE_MAX} OFFSET ${offset}`);
     return { table: input.table, rows, next: rows.length === PAGE_MAX ? offset + PAGE_MAX : null };
   }
 

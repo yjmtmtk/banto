@@ -64,13 +64,13 @@ export class Overlaps {
     const params = new Params();
     const conditions = [
       "r.deleted_at IS NULL",
-      ...by.map((name) => `${column("r", name)} IS ${params.add(sqlScalar(data[name]))}`),
-      ...(end === null ? [] : [`${column("r", from)} < ${params.add(sqlScalar(end))}`]),
+      ...by.map((name) => `${column(this.on.blueprint, collection, "r", name)} IS ${params.add(sqlScalar(data[name]))}`),
+      ...(end === null ? [] : [`${column(this.on.blueprint, collection, "r", from)} < ${params.add(sqlScalar(end))}`]),
       ...(where ? [`(${condition(where, make(params))})`] : []),
       `r.id != ${params.add(id)}`,
     ];
     const near = this.on.query(
-      `SELECT r.id AS id, ${column("r", from)} AS start, ${compile(to, make(params))} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column("r", from)} DESC LIMIT 10`, params);
+      `SELECT r.id AS id, ${column(this.on.blueprint, collection, "r", from)} AS start, ${compile(to, make(params))} AS until FROM ${table(collection)} r WHERE ${conditions.join(" AND ")} ORDER BY ${column(this.on.blueprint, collection, "r", from)} DESC LIMIT 10`, params);
     const hit = near.find((n) => n.start !== null && (n.until === null || String(n.until) > String(start)));
     if (hit) refuse(message, `Taken${change.inTheWay(String(hit.id))} from ${this.clockOf(hit.start)} to ${this.clockOf(hit.until)}. Nothing was saved.`);
   }
@@ -112,7 +112,7 @@ export class Overlaps {
     // A day more on both sides, for what the time zone moves. The exact look comes after.
     const rows = this.on.query(
       `SELECT r.id AS id, r.data AS data FROM ${table(closed.in)} r WHERE r.deleted_at IS NULL AND ${closedUntil(this.on.blueprint, closed, "r")} >= ${params.add(text(from, -DAY))}` +
-      `${to === Infinity ? "" : ` AND ${column("r", closed.from)} < ${params.add(text(to, 2 * DAY))}`}`, params);
+      `${to === Infinity ? "" : ` AND ${column(this.on.blueprint, closed.in, "r", closed.from)} < ${params.add(text(to, 2 * DAY))}`}`, params);
     const shared = (rule.by ?? []).filter((n) => Object.hasOwn(fields, n));
     return rows.flatMap((r) => {
       const data = JSON.parse(String(r.data)) as Data;
@@ -136,13 +136,13 @@ export class Overlaps {
     const params = new Params();
     const add = (value: unknown) => params.add(value);
     const shared = [
-      "r.deleted_at IS NULL", ...by(add), `${column("r", rule.from)} IS NOT NULL`,
-      ...(to === null ? [] : [`${column("r", rule.from)} < ${add(to)}`]),
+      "r.deleted_at IS NULL", ...by(add), `${column(this.on.blueprint, collection, "r", rule.from)} IS NOT NULL`,
+      ...(to === null ? [] : [`${column(this.on.blueprint, collection, "r", rule.from)} < ${add(to)}`]),
       ...(rule.where ? [`(${condition(rule.where, this.on.over(collection, now)(params))})`] : []),
       ...(not ? [`r.id != ${add(not)}`] : []),
     ].join(" AND ");
-    const until = column("r", rule.to);
-    const pick = (end: string) => `SELECT r.id AS id, ${column("r", rule.from)} AS start, ${until} AS until, ${rule.amount ? `coalesce(${column("r", rule.amount)},1)` : "1"} AS amount${(rule.by ?? []).map((name, i) => `, ${column("r", name)} AS b${i}`).join("")} FROM ${table(collection)} r WHERE ${end} AND ${shared}`;
+    const until = column(this.on.blueprint, collection, "r", rule.to);
+    const pick = (end: string) => `SELECT r.id AS id, ${column(this.on.blueprint, collection, "r", rule.from)} AS start, ${until} AS until, ${rule.amount ? `coalesce(${column(this.on.blueprint, collection, "r", rule.amount)},1)` : "1"} AS amount${(rule.by ?? []).map((name, i) => `, ${column(this.on.blueprint, collection, "r", name)} AS b${i}`).join("")} FROM ${table(collection)} r WHERE ${end} AND ${shared}`;
     return this.on.query(`${pick(`${until} > ${add(from)}`)} UNION ALL ${pick(`${until} IS NULL`)}`, params);
   }
 
@@ -151,7 +151,7 @@ export class Overlaps {
     if (typeof rule.max !== "string") return sets.map(() => (rule.max as number | undefined) ?? 1);
     const params = new Params();
     const rows = params.each(sets);
-    const value = compile(rule.max, this.on.over(collection, now)(params));
+    const value = compile(rule.max, { ...this.on.over(collection, now)(params), bare: "r" });
     return this.on.query(`SELECT ${value} AS most FROM (SELECT key, NULL AS id, value AS data FROM ${rows}) r ORDER BY r.key`, params).map((r) => (r.most === null ? null : Number(r.most)));
   }
 
@@ -163,7 +163,7 @@ export class Overlaps {
     const mine = amount ? Number(data[amount] ?? 1) : 1;
     if (!(mine > 0)) refuse(message, `${amount} must be more than 0. Nothing was saved.`);
     if (most === null || most === undefined) return refuse(message, `${rule.max} is empty, so nothing fits. Nothing was saved.`);
-    const rows = this.taken(collection, rule, now, (add) => by.map((name) => `${column("r", name)} IS ${add(sqlScalar(data[name]))}`), start, end, id);
+    const rows = this.taken(collection, rule, now, (add) => by.map((name) => `${column(this.on.blueprint, collection, "r", name)} IS ${add(sqlScalar(data[name]))}`), start, end, id);
     const { used, at } = busiest(rows.map((r) => ({ from: timeOf(r.start), to: timeOf(r.until), amount: Number(r.amount) })), timeOf(start), timeOf(end));
     if (used + mine <= most) return;
     const when = start.length === 10 ? new Date(at).toISOString().slice(0, 10) : new Date(at).toISOString();
@@ -188,17 +188,17 @@ export class Overlaps {
     const at = open === undefined ? -1 : rule.by!.indexOf(open);
     if (rule.max !== undefined)
       return this.taken(collection, rule, now, (add) => [
-        ...Object.entries(fixed).map(([n, v]) => `${column("r", n)} IS ${add(sqlScalar(v))}`),
-        ...(open === undefined ? [] : [`${column("r", open)} IN (SELECT value FROM json_each(${add(choices)}))`]),
+        ...Object.entries(fixed).map(([n, v]) => `${column(this.on.blueprint, collection, "r", n)} IS ${add(sqlScalar(v))}`),
+        ...(open === undefined ? [] : [`${column(this.on.blueprint, collection, "r", open)} IN (SELECT value FROM json_each(${add(choices)}))`]),
       ], from, to).map((r) => (at < 0 ? r : { ...r, choice: r[`b${at}`]! }));
     // These are apart from each other, so of all that began before, only the last can still go on.
     const params = new Params();
     const make = (alias: string) => this.on.over(collection, now, {}, alias)(params);
     const own = (alias: string) => [
-      `${alias}.deleted_at IS NULL`, ...Object.entries(fixed).map(([n, v]) => `${column(alias, n)} IS ${params.add(sqlScalar(v))}`),
-      ...(open === undefined ? [] : [`${column(alias, open)} = c.value`]), ...(rule.where ? [`(${condition(rule.where, make(alias))})`] : []),
+      `${alias}.deleted_at IS NULL`, ...Object.entries(fixed).map(([n, v]) => `${column(this.on.blueprint, collection, alias, n)} IS ${params.add(sqlScalar(v))}`),
+      ...(open === undefined ? [] : [`${column(this.on.blueprint, collection, alias, open)} = c.value`]), ...(rule.where ? [`(${condition(rule.where, make(alias))})`] : []),
     ].join(" AND ");
-    const start = (alias: string) => column(alias, rule.from);
+    const start = (alias: string) => column(this.on.blueprint, collection, alias, rule.from);
     const pick = (where: string) => `SELECT c.value AS choice, ${start("r")} AS start, ${compile(rule.to, make("r"))} AS until, 1 AS amount FROM ${params.each(choices)} c CROSS JOIN ${table(collection)} r WHERE ${where}`;
     return this.on.query(
       `${pick(`${own("r")} AND ${start("r")} >= ${params.add(from)} AND ${start("r")} < ${params.add(to)}`)} UNION ALL ` +
