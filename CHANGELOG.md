@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.14.1
+
+2026-12-24
+
+- With banto.js, a list inside a list now shows, and so does a form inside a list work, as they already did in pages of the workspace and through `/draw`.
+- A page whose address holds a slash inside a value, such as `/news/a%2Fb`, opens.
+- What a page was called while visitors could not see it no longer leads to it.
+
 ## 0.14.0
 
 2026-12-24
