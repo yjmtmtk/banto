@@ -46,13 +46,19 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     // Links find their record, and a month that is missing is made.
     await post("apply", { patch: { collections: {
       prices: { fields: { kind: { type: "text" }, since: { type: "date" }, price: { type: "number" } } },
-      months: { fields: { month: { type: "text" }, total: { type: "rollup", from: "sales", via: "month", op: "sum", field: "amount" } } },
+      months: { lock: { when: "sent == true", with: ["sales.month"] }, fields: { sent: { type: "boolean" }, month: { type: "text" }, total: { type: "rollup", from: "sales", via: "month", op: "sum", field: "amount" } } },
       sales: { fields: { kind: { type: "text" }, day: { type: "date" }, price: { type: "ref", to: "prices", match: "kind == this.kind and since <= this.day", sort: "-since" }, amount: { type: "formula", expr: "price.price" }, month: { type: "ref", to: "months", match: "month == month(this.day)", make: true } } },
     } } }, keys.owner);
     const sale = (await post("create", { collection: "sales", records: Array.from({ length: 60 }, (_, i) => ({ kind: "a", day: `2027-0${1 + (i % 2)}-10` })) }, keys.banto)).body.ids[0];
     await post("create", { collection: "prices", records: [{ kind: "a", since: "2026-01-01", price: 1 }, { kind: "a", since: "2027-02-01", price: 2 }] }, keys.banto);
     assert.deepEqual((await post("find", { collection: "months", sort: "month" }, keys.banto)).body.records.map((r: any) => r.total), [30, 60]);
     assert.equal((await post("get", { collection: "sales", id: sale }, keys.banto)).body.record.version, 2);
+    // What is closed keeps what it shows.
+    const january = (await post("find", { collection: "months", sort: "month" }, keys.banto)).body.records[0].id;
+    await post("update", { collection: "months", id: january, data: { sent: true } }, keys.banto);
+    assert.deepEqual((await post("create", { collection: "prices", data: { kind: "a", since: "2027-01-05", price: 9 } }, keys.banto)).body.stayed.map((s: any) => [s.collection, s.records]), [["sales", 30]]);
+    assert.deepEqual((await post("find", { collection: "months", sort: "month" }, keys.banto)).body.records.map((r: any) => r.total), [30, 60]);
+    assert.equal((await post("update", { collection: "sales", id: sale, data: { day: "2027-02-10" } }, keys.banto)).status, 409);
     // The index for search is made of the SQLite that comes with workerd.
     await post("apply", { patch: { collections: { articles: { fields: { title: { type: "text" }, body: { type: "markdown" } } } } } }, keys.owner);
     await post("create", { collection: "articles", records: [{ title: "a", body: "冬の温泉まつり" }, { title: "b", body: "花火" }] }, keys.banto);

@@ -182,6 +182,16 @@ The price of the day and the bill of the month follow from other fields. Before 
 
 A test makes up workspaces and works out by itself, without the engine, where every link has to point after each write, undo and change of the blueprint.
 
+### What is closed stays
+
+A sent bill must not move, and it can in four ways: someone changes it, someone changes an order in it, an order comes or goes, or a price it reads from elsewhere is corrected. Rules catch the first and miss the others. So `lock` says when a record is settled and what belongs to it, and Banto holds all four.
+
+- **It is judged where every change passes,** by how things were before. No operation, action, import or undo has a check of its own, so none can lack one. A test tries every operation against closed records of made-up workspaces, and compares what they show before and after.
+- **What a closed record shows is stored at the moment it closes,** in one column of its row. A computed field takes the stored value first, wherever it is read, so lists, totals and exports cannot differ. Only closed records pay for it. The totals of open ones are kept as always.
+- **What goes on moving is not a list somebody keeps.** Compiling a formula says what it reads: the clock, a field that may still change, or records that do not belong to it. Everything else stays.
+- **Opening is a change of its own.** If one change could open, correct and close again, every action could go around the lock without a trace anybody would look for.
+- **Erasing for good still erases.** The words that came from an erased record go out of what closed ones keep. Numbers stay, because a corrected price would otherwise come into a sent bill by this door.
+
 ### CSV
 
 Every business has a file from Excel, so reading one is part of the core. The AI decides what goes where, and never carries the rows: it would be slow, cost its context, and drop some.
@@ -210,6 +220,7 @@ HTTP    MCP    CLI
           │     jobs.ts     scheduled work                   post.ts      messages and the inbox
           │     batches.ts  imports, batch by batch          phones.ts    notices on the phone
           │     overlap.ts  taking the same time             links.ts     references that find their record
+          │     locks.ts    what is closed
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
    expr.ts → SQL      expressions · schema.ts, tables.ts, totals.ts → tables, indexes and the totals kept beside them
           │

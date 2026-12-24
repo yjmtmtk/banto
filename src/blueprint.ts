@@ -8,6 +8,7 @@ import { scheduleProblems } from "./schedule.ts";
 import { Params } from "./sql.ts";
 import { DAY, duration, offsetMinutes } from "./time.ts";
 import { checkLinks, linkScope } from "./links.ts";
+import { checkLocks } from "./locks.ts";
 import { type Action, type Blueprint, type Collection, type Data, type Field, type Grant, type Inbox, isComputed, isFound, isSystemField, type Job, type Role, type Signature, type Step, type Trigger, type When } from "./types.ts";
 
 export const EMPTY: Blueprint = { name: "New workspace", collections: {} };
@@ -178,7 +179,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", index: "array", single: "boolean", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", index: "array", single: "boolean", lock: "object", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
@@ -186,6 +187,20 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     approverShape(at, c.approver, !!c.ask || Object.values(bp.roles ?? {}).some((r) => Object.values((r?.can?.[name] ?? {}) as Data).some(asksIn)));
     fieldsShape(`${at}.fields`, c.fields, "collection");
     checksShape(`${at}.rules`, c.rules);
+    if (c.lock && shape(`${at}.lock`, c.lock, { when: "string", with: "array", except: "array", message: "string" }, ["when"])) {
+      // What belongs to it may in turn have what belongs to that: the orders of a bill, and the lines of those orders.
+      const inside = new Set([name, ...(c.lock.with ?? []).map((w) => String(w).split(".")[0]!)]);
+      c.lock.with?.forEach((w, i) => {
+        const [from, via, ...more] = String(w).split(".") as [string, string];
+        const other = Object.hasOwn(bp.collections, from) ? bp.collections[from]?.fields : undefined;
+        const field = other && Object.hasOwn(other, via ?? "") ? other[via] : undefined;
+        if (more.length || field?.type !== "ref" || field.multiple || !inside.has(field.to)) bad(`${at}.lock.with[${i}]`, `must be a collection and its ref to ${[...inside].join(" or ")}, such as "orders.bill"`);
+      });
+      c.lock.except?.forEach((f, i) => {
+        const field = Object.hasOwn(c.fields, f) ? c.fields[f] : undefined;
+        if (!field || isComputed(field) || isFound(field)) bad(`${at}.lock.except[${i}]`, field ? "is written by nobody. Name fields that people write" : `there is no field ${f}`);
+      });
+    }
     c.unique?.forEach((entry, i) => {
       if (!Array.isArray(entry) && !shape(`${at}.unique[${i}]`, entry, { fields: "array", where: "string", message: "string" }, ["fields"])) return;
       const set = Array.isArray(entry) ? entry : entry.fields;
@@ -492,6 +507,7 @@ export function expressions(bp: Blueprint, bad: (field: string, message: string)
     // Reading a record computes all of them at once, so together they have to fit too.
     if (!hears && computed.length) trying(`${at}.fields`, () => computeAll(computed, scope({ blueprint: bp, params: new Params(), now, strict: true, ...row(name) })));
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
+    if (c.lock) attempt(`${at}.lock.when`, c.lock.when, row(name));
     c.unique?.forEach((u, i) => { if (!Array.isArray(u) && u.where) attempt(`${at}.unique[${i}].where`, u.where, row(name)); });
     c.noOverlap?.forEach((rule, i) => { 
       if (rule.where) attempt(`${at}.noOverlap[${i}].where`, rule.where, row(name));
@@ -510,6 +526,7 @@ export function expressions(bp: Blueprint, bad: (field: string, message: string)
     if (isExpression(c.approver)) person(`${at}.approver`, c.approver, { actor: someone, before: beforeVar(c, null) }, name);
   }
   if (!hears) checkLinks(bp, bad);
+  if (!hears) checkLocks(bp, bad);
   for (const [name, a] of Object.entries(bp.actions ?? {})) {
     const at = `actions.${name}`;
     const input: Var = { kind: "value", value: {}, fields: a.input ?? {} };

@@ -1,7 +1,8 @@
-import { changesOf, differing, type Entry, isChange, type Tx } from "./change.ts";
+import { add, changesOf, differing, type Entry, isChange, type Places, type Tx } from "./change.ts";
 import { fail } from "./errors.ts";
-import { column, columnsOf, compile, condition, type Hop, holdsSeveral, type Node, parse, pathsOf, type Scope, scope, table, type Way } from "./expr.ts";
+import { belongs, column, columnsOf, compile, condition, type Hop, holdsSeveral, type Node, parse, pathsOf, type Scope, scope, table, type Way } from "./expr.ts";
 import { fromSql } from "./fields.ts";
+import { closes, closing } from "./locks.ts";
 import { alike } from "./json.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
 import { type Blueprint, type Data, type Field, isComputed, isFound, isSystemField } from "./types.ts";
@@ -215,7 +216,23 @@ export interface Ties {
   repoint(tx: Tx, collection: string, field: string, moves: { id: string; to: string | null }[]): void;
 }
 
-interface Hit { id: string; was: string | null; now: string | null }
+/** From records at the end of a way, back along it to those it began at. */
+export function back(db: Db, bp: Blueprint, hops: Hop[], from: string[]): string[] {
+  const given = "IN (SELECT value FROM json_each(?))";
+  let ids = [...new Set(from)];
+  for (const hop of hops.toReversed()) {
+    if (!ids.length) return [];
+    const sql = "ref" in hop ? `SELECT r.id AS id FROM ${table(hop.from)} r WHERE ${column(bp, hop.from, "r", hop.ref)} ${given} AND r.deleted_at IS NULL`
+      : holdsSeveral(bp.collections[hop.of]!.fields[hop.via])
+        ? `SELECT DISTINCT j.value AS id FROM ${table(hop.of)} r, json_each(r.data,'$.${hop.via}') j WHERE r.id ${given} AND r.deleted_at IS NULL`
+        : `SELECT DISTINCT ${column(bp, hop.of, "r", hop.via)} AS id FROM ${table(hop.of)} r WHERE r.id ${given} AND r.deleted_at IS NULL AND ${column(bp, hop.of, "r", hop.via)} IS NOT NULL`;
+    ids = db.all(sql, JSON.stringify(ids)).map((r) => String(r.id));
+  }
+  return ids;
+}
+
+/** Where a link is and where it belongs. A closed record keeps its own, and so does one that is about to be closed with where it is. */
+interface Hit { id: string; was: string | null; now: string | null; closed: number; closing: number }
 /** Records of the collection that has the link. bare stands for one that is not stored yet. */
 interface Source { rows: (params: Params) => string; bare?: boolean }
 
@@ -267,12 +284,24 @@ export class Links {
       if (some.length) for (const id of this.concerned(read, some)) (read.way.base === "r" ? own : others).add(id);
     }
     const all = new Set([...own, ...this.near(link, [...others])]);
-    if (!all.size) return;
+    // Deleting what would be made again is refused, because something refers to it. One that no longer fits is left to whom it fits.
+    if (all.size) this.move(tx, link, all, new Set((changed.get(link.def.to) ?? []).filter((c) => !c.after && !own.has(c.id)).map((c) => c.id)), own);
+  }
+
+  /** Looks for the links of these records again, all of them. */
+  again(tx: Tx, places: Places): void {
+    for (const link of linksOf(this.home.blueprint)) if (places.has(link.collection)) this.move(tx, link, places.get(link.collection)!);
+    this.follow(tx);
+  }
+
+  /** Lets the links of these records go where they belong. */
+  private move(tx: Tx, link: Link, all: Set<string>, deleted: Set<string> = new Set(), own: Set<string> = all) {
+    const name = nameOf(link);
     if (all.size > MOVED_MAX) fail("too_large", `This would look for ${name} again in ${all.size} records at once`, `At most ${MOVED_MAX} can follow one change. Narrow what match compares.`);
-    const hits = parts([...all], AT_ONCE).flatMap((ids) => this.where(link, byIds(link, ids)));
+    const found = parts([...all], AT_ONCE).flatMap((ids) => this.where(link, byIds(link, ids)));
+    add(tx.stayed, link.collection, found.filter((h) => h.closed && h.now !== h.was).map((h) => h.id));
+    const hits = found.filter((h) => !h.closed && !(h.closing && !own.has(h.id)));
     if (link.def.make) {
-      // Deleting what would be made again is refused, because something refers to it. One that no longer fits is left to whom it fits.
-      const deleted = new Set((changed.get(link.def.to) ?? []).filter((c) => !c.after).map((c) => c.id));
       for (const h of hits) if (!h.now && !own.has(h.id) && h.was && deleted.has(h.was)) h.now = h.was;
       const missing = hits.filter((h) => !h.now);
       const made = missing.length ? this.make(tx, link, byIds(link, missing.map((h) => h.id))) : [];
@@ -287,7 +316,7 @@ export class Links {
   }
 
   /** From records that changed, back along the way an expression took to them, to those it was about. */
-  private concerned({ way, collection }: Read, changed: { id: string; before: Data | null; after: Data | null }[]): string[] {
+  private concerned({ way }: Read, changed: { id: string; before: Data | null; after: Data | null }[]): string[] {
     const { blueprint: bp } = this.home;
     const hops = [...way.hops];
     let ids = changed.map((c) => c.id);
@@ -297,16 +326,7 @@ export class Links {
       hops.pop();
       ids = changed.flatMap(({ before, after }) => [before, after].flatMap((d) => [d?.[last.via] ?? []].flat() as string[]));
     }
-    const ask = (sql: string) => [...new Set(ids)].length ? this.home.db.all(sql, JSON.stringify([...new Set(ids)])).map((r) => String(r.id)) : [];
-    const given = "IN (SELECT value FROM json_each(?))";
-    const back = (hop: Hop): string => {
-      if ("ref" in hop) return `SELECT r.id AS id FROM ${table(hop.from)} r WHERE ${column(bp, hop.from, "r", hop.ref)} ${given} AND r.deleted_at IS NULL`;
-      return holdsSeveral(bp.collections[hop.of]!.fields[hop.via])
-        ? `SELECT DISTINCT j.value AS id FROM ${table(hop.of)} r, json_each(r.data,'$.${hop.via}') j WHERE r.id ${given} AND r.deleted_at IS NULL`
-        : `SELECT DISTINCT ${column(bp, hop.of, "r", hop.via)} AS id FROM ${table(hop.of)} r WHERE r.id ${given} AND r.deleted_at IS NULL AND ${column(bp, hop.of, "r", hop.via)} IS NOT NULL`;
-    };
-    for (const hop of hops.reverse()) ids = ask(back(hop));
-    return collection === "" ? [] : ids;
+    return back(this.home.db, bp, hops, ids);
   }
 
   /** The records that are linked to one of these, or that one of these fits now. */
@@ -329,7 +349,8 @@ export class Links {
     const more: Partial<Scope> = source.bare ? { bare: "r" } : {};
     const now = bestOf(this.home.blueprint, link, params, more);
     const was = source.bare ? "NULL" : column(this.home.blueprint, link.collection, "r", link.field);
-    return this.home.query(`SELECT r.id AS id, ${was} AS was, ${now} AS now FROM ${source.rows(params)}`, params) as unknown as Hit[];
+    const closed = !source.bare && closes(this.home.blueprint, link.collection) ? "r.kept IS NOT NULL" : "0";
+    return this.home.query(`SELECT r.id AS id, ${was} AS was, ${now} AS now, ${closed} AS closed, ${source.bare ? "0" : stays(this.home.blueprint, link, params)} AS closing FROM ${source.rows(params)}`, params) as unknown as Hit[];
   }
 
   /** Makes what these records need and does not exist, each once. Where a part is empty, there is nothing to make. */
@@ -374,15 +395,16 @@ export class Links {
   }
 
   /** After a new blueprint: finds the links that are new, or look for something else than before. Like a renamed field, this makes no versions of the records. */
-  renew(tx: Tx, old: Blueprint): Data[] {
+  renew(tx: Tx, old: Blueprint, opened: Places): Data[] {
     const { blueprint: bp } = this.home;
     const before = new Map(linksOf(old).map((l) => [nameOf(l), said(old, l)]));
     const moved: Link[] = [];
     return linksOf(bp).flatMap((link) => {
-      if (before.get(nameOf(link)) === said(bp, link) && !moved.some((other) => hangsOn(link, other))) return [];
+      if (before.get(nameOf(link)) === said(bp, link) && !opened.has(link.collection) && !moved.some((other) => hangsOn(link, other))) return [];
       const own = table(link.collection);
-      const live: Source = { rows: () => `${own} r WHERE r.deleted_at IS NULL` };
-      const lost: Source = { rows: (params) => `${own} r WHERE r.deleted_at IS NULL AND ${bestOf(bp, link, params)} IS NULL` };
+      const open = `${own} r WHERE r.deleted_at IS NULL${closes(bp, link.collection) ? " AND r.kept IS NULL" : ""}`;
+      const live: Source = { rows: (params) => `${open} AND NOT ${stays(bp, link, params)}` };
+      const lost: Source = { rows: (params) => `${live.rows(params)} AND ${bestOf(bp, link, params)} IS NULL` };
       const made = link.def.make ? this.make(tx, link, lost) : [];
       const params = new Params();
       const off = `(SELECT * FROM (SELECT r.id AS id, ${column(bp, link.collection, "r", link.field)} AS was, ${bestOf(bp, link, params)} AS now FROM ${live.rows(params)} LIMIT -1) WHERE was IS NOT now LIMIT -1)`;
@@ -394,6 +416,10 @@ export class Links {
     });
   }
 }
+
+/** Whether r stays where it is linked, because it belongs there and that is being closed. */
+const stays = (bp: Blueprint, link: Link, params: Params) => !belongs(bp).has(nameOf(link)) ? "0"
+  : `EXISTS (SELECT 1 FROM ${table(link.def.to)} p WHERE p.id = ${column(bp, link.collection, "r", link.field)} AND ${closing(bp, link.def.to, "p", params)})`;
 
 /** What was made has to fit those it was made for, or the next change would make it again. */
 function assertUsed(link: Link, made: string[], used: Set<string | null>) {

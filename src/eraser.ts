@@ -4,6 +4,7 @@ import type { Drafts } from "./drafts.ts";
 import { fail } from "./errors.ts";
 import { table } from "./expr.ts";
 import type { Jobs } from "./jobs.ts";
+import type { Locks } from "./locks.ts";
 import { alike } from "./json.ts";
 import { type Kept, putBack } from "./rewind.ts";
 import { COPIES } from "./schema.ts";
@@ -22,6 +23,7 @@ export interface Ground {
   readonly shelf: Shelf;
   readonly drafts: Drafts;
   readonly jobs: Jobs;
+  readonly locks: Locks;
   time(): Date;
   /** Reads the blueprint again. */
   forget(): void;
@@ -181,6 +183,7 @@ export class Eraser {
       },
     };
     for (const name of COPIES) clear[name]();
+    this.home.locks.without(collection, id);
     tx.subjects.add(collection);
     tx.notes.push({ purged: `${collection}/${id}` });
     return id;

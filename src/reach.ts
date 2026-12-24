@@ -15,7 +15,7 @@ export function usesOf(bp: Blueprint) {
   const silent: string[] = [];
   expressions(bp, (at, why) => at.endsWith(".tell") && silent.push(`${at} reaches nobody: ${why}`), (at) => {
     places.add(at);
-    const chosen = /^actions\.\w+\.(require|steps\[\d+\]\.(if|where)$)|^collections\.\w+\.(rules|noOverlap)/.test(at);
+    const chosen = /^actions\.\w+\.(require|steps\[\d+\]\.(if|where)$)|^collections\.\w+\.(rules|noOverlap|lock)/.test(at);
     return { chosen, reads: (collection, field, how, asked) => fields.push({ at, collection, field, how, asked }), zoned: () => zoned.add(at), given: () => given.add(at) };
   });
   return { fields, zoned, given, places, silent };
@@ -95,8 +95,9 @@ function reaches(bp: Blueprint, uses: Uses, roles: Record<string, Role>): Map<st
       action.require?.forEach((_, i) => refuses(`actions.${a}.require[${i}].check`));
       action.steps.forEach((_, i) => { for (const key of ["if", "where", "each.where"]) refuses(`actions.${a}.steps[${i}].${key}`); });
     }
-    for (const [c, { rules, noOverlap }] of Object.entries(bp.collections)) {
+    for (const [c, { rules, noOverlap, lock }] of Object.entries(bp.collections)) {
       rules?.forEach((_, i) => { if (chooses(`collections.${c}.rules[${i}].check`, role)) comes(to, `collections.${c}.rules[${i}].check`, [role]); });
+      if (lock && chooses(`collections.${c}.lock.when`, role)) comes(to, `collections.${c}.lock.when`, [role]);
       if (asksFree(role, c)) noOverlap?.forEach((_, i) => { for (const key of ["from", "to", "where", "max"]) comes(to, `collections.${c}.noOverlap[${i}].${key}`, [role]); });
     }
   }

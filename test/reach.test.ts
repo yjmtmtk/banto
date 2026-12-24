@@ -27,6 +27,7 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
           both: { type: "formula", expr: "note & secret" }, last: { type: "rollup", from: "vault", via: "job", op: "max", field: "name" }, twin: { type: "ref", to: "twins", match: "word == this.secret", make: true },
         },
         rules: [{ check: "note != 'bad'", message: "No" }],
+        lock: { when: "code == 'shut'", with: ["vault.job"], except: ["cost"] },
       },
       people: {
         fields: { name: { type: "text" }, state: { type: "text" }, from: { type: "date" }, to: { type: "date" } },
@@ -68,6 +69,7 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
   const other = add("people", { name: "hushPerson2", state: "out" });
   const job = add("jobs", { title: "hushTitle", secret: "hushSecret", note: "mine", cost: 900, code: "a1", mine: "me", person, doc: file("file_doc", "hushDoc.pdf"), picture: file("file_pic", "ok.png"), lines: [{ what: "hushLine" }] }, owner, "hushReason first");
   const theirs = add("jobs", { title: "hushTitle", secret: "hushSecret", note: hiddenPart, code: own ? "hushCode" : "b", mine: "boss", doc: file("file_doc2", "hushDoc2.pdf") }, owner, "hushReason others");
+  const shut = add("jobs", { title: "hushTitle", secret: "hushSecret3", note: "over", code: "shut", mine: "me", person }, owner, "hushReason shut");
   const lost = add("jobs", { title: "hushTitle", note: own ? "hushMoved" : "c", mine: "me" });
   s.do(owner, "update", { collection: "jobs", id: lost, data: { mine: "boss" } });
   add("vault", { name: "hushVault", job }, owner, "hushReason vault");
@@ -108,7 +110,7 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
   s.do(owner, "share_shortcut", { id: shortcuts[1], for: ["owner"] });
 
   const txs = s.db.all("SELECT DISTINCT tx FROM journal").map((r) => String(r.tx));
-  const records = [alone, job, theirs, lost, gone, person, other];
+  const records = [alone, job, shut, theirs, lost, gone, person, other];
   const files = ["file_doc", "file_pic", "file_doc2", "file_csv", "file_csv2"];
   /** What to try for each argument, by its name. */
   const values: Record<string, unknown[]> = {
@@ -117,11 +119,11 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
     where: ["note != ''", "secret != ''", "mine.name != ''", "person.name != ''"], search: ["mine", "ushTitle", "ushSecret"], sort: ["note", "secret", "count"],
     fields: [["note"], ["secret"], ["both", "last"]], expand: [["person"], ["doc"]], html: [true, "<p>x</p>"], group: [["note"], ["title"], ["person"], ["person.name"]],
     measures: [{ n: "count()" }, { n: "max(title)" }, { n: { op: "max", field: "title" } }, { n: { op: "max", field: "note" } }],
-    data: [{ note: "n" }, { secret: "x" }, { note: "bad" }, { code: own ? "hushcode" : "b" }, { code: "a1" }, { person: "nobody" }, { person }, { doc: "file_doc2" }, { picture: "file_doc" }, { mine: "boss" }, { name: "n", state: "in", from: "2026-01-06", to: "2026-01-07" }, { cost: "many" }, { last: "x" }, { q: { collection: "jobs", where: "secret != ''" } }, { q: { collection: "jobs", fields: ["note"] } }],
+    data: [{ note: "n" }, { secret: "x" }, { note: "bad" }, { code: own ? "hushcode" : "b" }, { code: "a1" }, { code: "shut" }, { person: "nobody" }, { person }, { doc: "file_doc2" }, { picture: "file_doc" }, { mine: "boss" }, { name: "n", state: "in", from: "2026-01-06", to: "2026-01-07" }, { cost: "many" }, { last: "x" }, { q: { collection: "jobs", where: "secret != ''" } }, { q: { collection: "jobs", fields: ["note"] } }],
     records: [[{ note: "n" }, { note: "bad" }], [{ id: job, data: { note: "bad" } }], [{ id: theirs, data: { note: "n" } }]],
     state: ["all", "waiting", "in"], note: ["n", ...s.db.all("SELECT id FROM notes").map((r) => String(r.id))], text: ["words"], take: ["1h"], done: [true], over: [true],
     approve: [true, false], action: ["touch"], words: ["w"], name: ["n"], from: ["2026-01-01"], to: ["2026-01-20"], length: ["2d"], amount: [1], hours: [{ open: "09:00", close: "10:00" }], rule: [1, 2],
-    changes: [[{ op: "update", collection: "jobs", id: job, data: { note: "x" } }], [{ op: "update", collection: "jobs", id: theirs, data: { secret: "x" } }], [{ op: "ring", id: job }], [{ op: "delete", collection: "people", id: person }], [{ op: "update", collection: "people", id: person, data: { name: "x" } }], true, false],
+    changes: [[{ op: "update", collection: "jobs", id: job, data: { note: "x" } }], [{ op: "update", collection: "jobs", id: theirs, data: { secret: "x" } }], [{ op: "ring", id: job }], [{ op: "touch", id: shut, words: "x" }], [{ op: "delete", collection: "people", id: person }], [{ op: "update", collection: "people", id: person, data: { name: "x" } }], true, false],
     drop: [[1]], discard: [true], at: ["2027-01-01T00:00"], cancel: [true], path: ["/", "roles"], days: [2], topic: ["start", "blueprint", "rest"], unused: [true], largest: [true],
     file: files, header: [1], delimiter: [","], encoding: ["utf-8"], columns: [{ code: "code", note: "note" }, { t: "title" }, { note: "note", who: "person.name" }], key: ["code"], skip: [true], create: [false], clear: [true], dates: ["ymd"], decimal: [","], hooks: [true],
     guide: [false], title: ["n"], does: [["touch"], ["update people"]], wide: [true], for: [["staff"], ["owner"]],

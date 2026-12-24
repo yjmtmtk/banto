@@ -18,6 +18,14 @@ export interface Entry {
 }
 /** How we know that a person decided: their device, an answer in the conversation or a press on the page after their device had shown them lately, or a key. */
 export type Proof = "faceId" | "chat" | "page" | "key";
+/** Records of several collections. */
+export type Places = Map<string, Set<string>>;
+export const add = (places: Places, collection: string, ids: Iterable<string>) => {
+  const there = places.get(collection) ?? new Set<string>();
+  for (const id of ids) there.add(id);
+  if (there.size) places.set(collection, there);
+};
+
 export interface Tx {
   id: string;
   now: Date;
@@ -45,6 +53,14 @@ export interface Tx {
   linked: Map<string, number>;
   /** The records that a link made, because there was none, as it made them. */
   made: Map<string, Data>;
+  /** Written since it was last looked whether something closed would change. */
+  unjudged: Set<string>;
+  /** What this opened, with the change that had closed it. */
+  opened: Map<string, string>;
+  /** Closed records that show something this changed elsewhere, and stay as they were. */
+  stayed: Places;
+  /** The change this takes back. */
+  undoes?: string;
   /** What else a preview should say. */
   more?: Data;
   /** Whom it tells what, for a preview. */

@@ -15,6 +15,7 @@ import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
 import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
 import { alike, canonical } from "./json.ts";
 import { Links, type Ties, writtenIn } from "./links.ts";
+import { closes, Locks, type Vault } from "./locks.ts";
 import { toHtml } from "./markdown.ts";
 import { type Messages, voice } from "./messages.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
@@ -99,6 +100,8 @@ const roleOrMember = (bp: Blueprint, name: string) => (Object.hasOwn(bp.roles ??
 const FEW = 5000;
 /** How many records around a tried change show what it does to their computed fields. */
 const TOTALS_MAX = 50;
+/** How many closed records a change names that stay as they were. */
+const STAYED_SHOWN = 20;
 /** Each more makes the query longer for every row, and anyone may ask. */
 const SORT_MAX = 9;
 const GROUP_MAX = 5;
@@ -189,7 +192,7 @@ export class Workspace {
       if (next)
         this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", this.rev + 1, at, "system", "Moved confirmations from roles to actions, so that they apply to banto too", JSON.stringify(next));
       this.forget();
-      this.shelf.relink(at);
+      if (format < 3) this.shelf.relink(at);
       remember(this.db, "format", String(FORMAT));
     });
     this.forget();
@@ -209,6 +212,7 @@ export class Workspace {
     get shelf() { return on.shelf; },
     get jobs() { return on.jobs; },
     get links() { return on.links; },
+    get locks() { return on.locks; },
     get drafts() { return on.drafts; },
     get imports() { return on.imports; },
     get post() { return on.post; },
@@ -305,9 +309,10 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties)(this);
+  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault)(this);
 
   readonly links = new Links(this.own);
+  readonly locks = new Locks(this.own);
   readonly people = new People(this.own);
   readonly shelf = new Shelf(this.own);
   readonly shortcuts = new Shortcuts(this.own);
@@ -958,6 +963,7 @@ export class Workspace {
           ...this.moved(actor, tx),
           ...(tx.answer ? { answer: tx.answer } : {}),
           ...tx.more,
+          ...this.stayedFor(tx),
           ...(tx.told.length && this.runsWorkspace(actor) ? { notices: tx.told.map(({ sent: _, ...n }) => n) } : {}),
         };
       return this.db.tx(() => {
@@ -1033,7 +1039,7 @@ export class Workspace {
 
   private begin(actor: Actor, op: string, reason: string | null = null, approver: string | null = null): Tx {
     const now = this.clock();
-    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), was: new Map(), fresh: new Set(), loose: [], linked: new Map(), made: new Map(), ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
+    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), was: new Map(), fresh: new Set(), loose: [], linked: new Map(), made: new Map(), unjudged: new Set(), opened: new Map(), stayed: new Map(), ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
   }
 
   private countWrite(actor: Actor, op = "", count = 1) {
@@ -1249,6 +1255,7 @@ export class Workspace {
     indexRecord(this.db, this.blueprint.collections[collection], collection, id, live, after);
     tx.entries.set(key, { collection, record: id, version, before: known ? known.before : live, after });
     tx.fresh.add(key);
+    tx.unjudged.add(key);
     tx.loose.push({ key, before: live });
     use();
     return version;
@@ -1271,6 +1278,7 @@ export class Workspace {
       if (row && !tx.was.has(key)) tx.was.set(key, row);
       tx.entries.set(key, { collection, record: id, version, before: known ? known.before : live, after });
       tx.fresh.add(key);
+      tx.unjudged.add(key);
       tx.loose.push({ key, before: live });
       return [id, version, to];
     });
@@ -1497,7 +1505,18 @@ export class Workspace {
   private concluded(tx: Tx, reply: Reply) {
     const around = this.settle(tx);
     const sent = tx.told.filter((n) => n.sent).map(({ member, state }) => ({ member, state }));
-    return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}) } as Data, around };
+    return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}), ...this.stayedFor(tx) } as Data, around };
+  }
+
+  /** Closed records that show something this changed, for those who may read them. They stay as they were, and whoever corrects a price may not expect it. */
+  private stayedFor(tx: Tx): Data {
+    const stayed = [...tx.stayed].flatMap(([collection, all]) => {
+      if (tx.op === "undo" || !this.grant(tx.actor, collection, "read")) return [];
+      const some = [...all].slice(0, PAGE_MAX);
+      const ids = this.select(tx.actor, collection, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(some)})` }), { only: [] }).map((r) => r.id);
+      return ids.length ? [{ collection, records: this.runsWorkspace(tx.actor) ? all.size : ids.length, ids: ids.slice(0, STAYED_SHOWN) }] : [];
+    });
+    return stayed.length ? { stayed, aboutStayed: "These are closed, so they go on showing what they showed." } : {};
   }
 
   create(actor: Actor, input: Data, options: WriteOptions) {
@@ -1810,7 +1829,7 @@ export class Workspace {
     const all = Object.entries(this.blueprint.when ?? {});
     if (!all.length || tx.quiet || tx.op === "undo" || tx.op === "restore") return;
     const { ran } = tx;
-    for (let round = 0; tx.fresh.size; this.links.follow(tx), round++) {
+    for (let round = 0; tx.fresh.size; this.along(tx), round++) {
       // Only new records can go on without end.
       if (round === ROUNDS_MAX) fail("refused", `${[...ran.names].join(", ")} set each other off more than ${ROUNDS_MAX} times in a row`, "Each makes a new record that sets off the next. If that should end, a condition in if ends it sooner. For a longer row, use one action with each. Nothing was saved.");
       const keys = [...tx.fresh];
@@ -1855,7 +1874,7 @@ export class Workspace {
    * Also checks the parents that sum up a record, such as the session of a booking, so capacity and stock are protected the same way.
    */
   private settle(tx: Tx): { collection: string; id: string }[] {
-    this.links.follow(tx);
+    this.along(tx);
     this.setOff(tx);
     for (const act of tx.last.splice(0)) act();
     this.team.assertFree(tx);
@@ -1913,7 +1932,15 @@ export class Workspace {
       const was = tx.was.get(key);
       if (was && !was.deletedAt && e.after && !isChange(e)) this.db.all(`UPDATE ${table(e.collection)} SET version = ?, updated_at = ?, updated_by = ? WHERE id = ?`, was.version, was.updatedAt, was.updatedBy, e.record);
     }
+    this.locks.notice(tx);
+    this.locks.close(tx);
     return queue;
+  }
+
+  /** Lets links follow, and holds what is closed. What is opened by it follows again too. */
+  private along(tx: Tx) {
+    this.links.follow(tx);
+    for (let opened = this.locks.judge(tx); opened.size; opened = this.locks.judge(tx)) this.links.again(tx, opened);
   }
 
   /** What records hold that are stored, null where one is deleted. */
@@ -2668,7 +2695,7 @@ export class Workspace {
     if (!tables.includes(String(input.table) as never)) return fail("not_found", "There is no such table");
     const offset = Math.max(0, Math.trunc(Number(input.offset ?? 0)));
     // The columns of fields are made from data, there as here.
-    const columns = String(input.table).startsWith("c_") ? SYSTEM_COLUMNS.join(", ") : "*";
+    const columns = String(input.table).startsWith("c_") ? [...SYSTEM_COLUMNS, ...(closes(this.blueprint, String(input.table).slice(2)) ? ["kept"] : [])].join(", ") : "*";
     const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}" ORDER BY rowid LIMIT ${PAGE_MAX} OFFSET ${offset}`);
     return { table: input.table, rows, next: rows.length === PAGE_MAX ? offset + PAGE_MAX : null };
   }

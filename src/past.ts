@@ -130,6 +130,7 @@ export class Past {
   }
 
   revert(tx: Tx, id: string, leave = false): Data {
+    tx.undoes = id;
     const imported = this.home.db.all("SELECT * FROM imports WHERE tx = ?", id)[0];
     if (imported) return this.home.imports.giveBack(tx, imported, leave);
     if (this.home.db.all("SELECT 1 FROM journal WHERE tx = ? AND collection IS NULL LIMIT 1", id).length)

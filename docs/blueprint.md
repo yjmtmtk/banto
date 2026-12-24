@@ -92,6 +92,23 @@ Give a `ref` a `match` when what it points to follows from the other fields, suc
 - Links are found after each step of an action, and with `each` when all of its rounds are done, so the next step, `rules` and `when` see them. A link that moves shows in the preview and the journal. It asks nobody, since it only follows. To be asked, put `ask` on what it follows from.
 - For something a person may choose otherwise, such as the usual teacher of a course, use a `default` (`"=course.teacher"`), not `match`. For a price that must stay as it was, whatever is entered later, use a `default` with `locked`.
 
+### Closing what is settled: lock
+
+A bill that was sent, a month that was closed, a sheet that was signed: nothing in it may move any more, whatever is corrected elsewhere.
+
+```json
+"bills": { "lock": { "when": "sentOn != null", "with": ["orders.bill"], "except": ["paidOn"], "message": "This bill was sent" }, "fields": {…} }
+```
+
+- As soon as `when` is true, the record cannot be changed or deleted, by anybody and in any way: `update`, an action, a job, `undo`, an import, the owner. A record made with `when` true is closed at once, complete with what the same change puts into it. `when` uses fields written in the record itself, not computed ones, and not the clock: let a job set the date when it is time.
+- `with` names the references that belong to it. What points here through them cannot be changed, deleted, moved away, or added either. It may go on from there: `["orders.bill", "lines.order"]` closes the lines of those orders too.
+- **What the record and those in `with` show stays as it was at that moment**, whatever changes later: a price, a name behind a reference, a link found by `match`. Lists, totals and exports show the same. Whoever changes such a thing elsewhere hears under `stayed` which closed records go on showing the old value.
+- `except` names fields that may still change, such as `paidOn`. A field may be in `when` and in `except` too: with `"when": "state != 'draft'"`, a sent bill can still become paid.
+- Three things go on moving by themselves: what is computed from the clock, from a field in `except`, or from a `rollup` of records that are not in `with`. So `paid`, a rollup of payments, and `due`, `total - paid`, go on. Do not put payments in `with`.
+- To open it again, change the field in `when` so that it is no longer true, with nothing else in that change, or `undo` the closing. Who may write that field may open it, so make it `locked` and give the opening an action, with `ask` if someone wants to be asked. Opened, everything follows again as it is now.
+- With a bill that `match` finds or makes, say what happens to an order that comes after the bill was sent. As above, it is refused. With `and sentOn == null` in the `match`, and an action that makes the next bill, it goes into a bill that is still open.
+- When moving in from another system, bring in the old records first and set the closing dates after, or bring in what belongs to them in the same change.
+
 ## actions: what people do
 
 An action means something, like cancelling a booking. If any step is refused, nothing happened.
@@ -314,7 +331,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
 ## Changing it
 
 1. Give `plan` a `patch` with only what changes. `null` removes.
-2. `links` says how many references with a new or changed `match` find a record. `misfits` counts existing records that do not fit. That does not stop the change. A value of another kind, or in another form, such as a day in a field that now takes a moment, stays as it is, and conditions and sums miss it, until someone writes it again. A record that breaks a new rule or `unique` is refused the next time it is written, until it fits; one that breaks a new `noOverlap`, when its time changes. In a collection of more than 5,000 records, the newest are looked at.
+2. `links` says how many references with a new or changed `match` find a record, and `closed` how many records a new or changed `lock` closes or opens. They keep what they show at that moment. A new formula changes nothing in what is closed, and `notes` says how many records that are. `misfits` counts existing records that do not fit. That does not stop the change. A value of another kind, or in another form, such as a day in a field that now takes a moment, stays as it is, and conditions and sums miss it, until someone writes it again. A record that breaks a new rule or `unique` is refused the next time it is written, until it fits; one that breaks a new `noOverlap`, when its time changes. In a collection of more than 5,000 records, the newest are looked at.
 3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
    - giving a role more, or opening `public`. Adding any other new role goes through
    - a formula, sum, answer or notice that shows someone a stored field they may not read. Computed fields are worked out with the rights of the blueprint, so this shows as much as the right to read it. Other numbers in a condition that is there already go through

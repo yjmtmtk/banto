@@ -165,7 +165,7 @@ function summaries(bp: Blueprint) {
       const child = "t1";
       const used = [...sql.matchAll(new RegExp(`json_extract\\(${child}\\.data,'\\$\\.(\\w+)'\\)|\\b${child}\\.(?:"f:([\\w~]+)"|(\\w+))`, "g"))];
       const columns = [...new Set(used.map((m) => m[3] ?? (m[2] ? `"f:${m[2]}"` : inData("", m[1]!))))]
-        .filter((c) => c !== "data" && c !== "deleted_at" && c !== column(bp, def.from, "", def.via))
+        .filter((c) => c !== "data" && c !== "kept" && c !== "deleted_at" && c !== column(bp, def.from, "", def.via))
         .sort();
       found.set([def.from, def.via, ...columns].join(), { from: def.from, via: def.via, columns });
     }

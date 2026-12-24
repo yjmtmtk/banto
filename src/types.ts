@@ -58,6 +58,8 @@ export interface Collection {
   unique?: (string[] | Unique)[];
   /** Two records with the same values in by may not take the same time. */
   noOverlap?: NoOverlap[];
+  /** What is settled, such as a bill that was sent. It and what belongs to it stay as they are. */
+  lock?: Lock;
   sort?: string;
   /** Fields to find by, then the order to find them in, such as ["group", "-price"], for lists that would otherwise read much. */
   index?: string[][];
@@ -69,6 +71,15 @@ export interface Collection {
   /** Who alone may approve, besides the owner. As on an action. */
   approver?: string;
   faceId?: boolean;
+}
+export interface Lock {
+  /** A condition on stored fields of the record. As soon as it is true, the record is closed. */
+  when: string;
+  /** References by which other records belong to it, such as "orders.bill". They are closed with it. */
+  with?: string[];
+  /** Fields of the record that go on changing. */
+  except?: string[];
+  message?: string;
 }
 export interface Unique {
   fields: string[];

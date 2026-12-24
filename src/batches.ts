@@ -1,5 +1,5 @@
 import { workOf } from "./actors.ts";
-import { changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { add, changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { cellText, plain } from "./csv.ts";
 import { BantoError, fail } from "./errors.ts";
 import { actorVar, column, compile, needsOf, type Scope, table, type Var } from "./expr.ts";
@@ -399,7 +399,7 @@ export class Imports {
   }
 
   /** One line of many, which can be taken back without the others. */
-  private partOf = (tx: Tx): Tx => ({ ...tx, entries: new Map(), fresh: new Set(), loose: [], linked: new Map(), events: [], last: [] });
+  private partOf = (tx: Tx): Tx => ({ ...tx, entries: new Map(), fresh: new Set(), loose: [], linked: new Map(), unjudged: new Set(), opened: new Map(tx.opened), stayed: new Map(), events: [], last: [] });
 
   private join(tx: Tx, part: Tx) {
     for (const [key, e] of part.entries) {
@@ -408,6 +408,9 @@ export class Imports {
       if (part.fresh.has(key)) tx.fresh.add(key);
     }
     tx.loose.push(...part.loose);
+    for (const key of part.unjudged) tx.unjudged.add(key);
+    for (const [key, by] of part.opened) tx.opened.set(key, by);
+    for (const [collection, ids] of part.stayed) add(tx.stayed, collection, ids);
     tx.events.push(...part.events);
     tx.last.push(...part.last);
   }
@@ -525,7 +528,7 @@ export class Imports {
       while (tried < Math.min(total, TRY_BACK)) {
         const rows = this.home.changesIn(imported, below, BATCH);
         this.orSlowly((slow) => this.db.tx(() => {
-          const trial: Tx = { ...this.partOf(tx), asks: [], was: new Map(), id: newId("tx", tx.now.getTime()) };
+          const trial: Tx = { ...this.partOf(tx), asks: [], was: new Map(), id: newId("tx", tx.now.getTime()), undoes: imported };
           left.push(...this.takeBack(trial, rows, slow, false));
           asks.push(...trial.asks);
         }));
@@ -593,7 +596,7 @@ export class Imports {
     }
     const actor = this.actorOf(job);
     this.orSlowly((slow) => this.db.tx(() => {
-      const tx: Tx = { ...this.home.begin(actor, "undo", undo ? job.reason : "The import broke off", job.approver), id: as, ...(job.proof ? { proof: job.proof } : {}) };
+      const tx: Tx = { ...this.home.begin(actor, "undo", undo ? job.reason : "The import broke off", job.approver), id: as, undoes: from, ...(job.proof ? { proof: job.proof } : {}) };
       const left = this.takeBack(tx, rows, slow, undo && !job.approver);
       tx.silent = true;
       // What broke off was never whole. Nobody is asked whether it may go.

@@ -136,7 +136,7 @@ export function computeAll(sources: string[], s: Scope): { values: string[]; nee
   const fields = columnsIn([...tops, ...layers.flat()]);
   if (!s.bare && fields.length && SYSTEM_COLUMNS.length + fields.length + layers.flat().length > COLUMNS_MAX) {
     Object.assign(s.state, state);
-    return computeAll(sources, { ...s, bare: "r" });
+    return computeAll(sources, { ...s, bare: "r", narrow: true });
   }
   return { values: tops, needs: needsOf([...tops, ...layers.flat()]), from: (rows) => layers.reduce((under, layer) => `(SELECT r.*, ${layer.join(", ")} FROM ${under} r LIMIT -1)`, rows) };
 }
@@ -290,6 +290,8 @@ export interface Scope {
   row?: { collection: string; alias: string };
   /** The alias of a row that has only data and no columns for its fields, because nothing stored it yet or no longer does. */
   bare?: string;
+  /** The same for a stored one, whose fields would be too many columns at once. */
+  narrow?: boolean;
   /** What another service sent, whose fields go without a prefix. */
   sent?: Var & { kind: "sent" };
   vars: Record<string, Var>;
@@ -308,6 +310,8 @@ export interface Scope {
   trail?: Trail;
   /** Hears when it looks at the clock. */
   clock?: () => void;
+  /** Works everything out as it is now, also what a closed record keeps. */
+  live?: boolean;
   /** We are inside a condition. */
   asked?: boolean;
   /** Whoever hears the outcome chooses what is compared, so what this expression compares itself is as good as told. */
@@ -432,7 +436,7 @@ export const column = (bp: Blueprint, collection: string, alias: string, field: 
     : columnsOf(bp, collection).has(field) ? `${alias && `${alias}.`}"f:${dbName(bp, collection, field)}"`
     : inData(alias, field);
 /** The columns of fields that pieces of SQL read from r. */
-const columnsIn = (sqls: string[]) => [...new Set(sqls.flatMap((sql) => [...sql.matchAll(/\br\.("f:[\w~]+")/g)].map((m) => m[1]!)))];
+const columnsIn = (sqls: string[]) => [...new Set(sqls.flatMap((sql) => [...sql.matchAll(/\br\.("f:[\w~]+"|kept\b)/g)].map((m) => m[1]!)))];
 /** What rows called r need so that these pieces can be computed from them. */
 export const needsOf = (sqls: string[]) => [...SYSTEM_COLUMNS, ...columnsIn(sqls)].map((c) => `r.${c}`).join(", ");
 
@@ -537,20 +541,26 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
     const before = s.state.lookups;
     const { guard: _, policy: __, few: ___, frame: ____, ...trusted } = s;
     const inner = (row: Scope["row"]): Scope => ({ ...trusted, asked, inside: chain, vars: {}, ...(row ? { row } : {}) });
+    /** What a closed record keeps comes before what would come out now. */
+    const kept = (now: string) => {
+      if (s.live || (alias === s.bare && !s.narrow) || !staysOf(s.blueprint).get(collection)?.has(name)) return now;
+      return `(CASE WHEN json_type(${alias}.kept,'$.as.${name}') IS NOT NULL THEN json_extract(${alias}.kept,'$.as.${name}') ELSE ${now} END)`;
+    };
     let sql: string;
-    if (field.type === "formula") sql = `(${compile(field.expr, { ...inner({ collection, alias }), ...(frame ? { frame } : {}) }, within)})`;
+    if (field.type === "formula") sql = kept(`(${compile(field.expr, { ...inner({ collection, alias }), ...(frame ? { frame } : {}) }, within)})`);
     else if (field.type === "rollup") {
       s.reads?.(field.from, field.via, "used", asked);
       step(s.trail, alias, { of: field.from, via: field.via }, `t${depth + 1}`);
       s.trail?.hear(wayTo(s.trail, `t${depth + 1}`), field.from, field.via);
       s.state.lookups++;
-      const kept = (s.totals ?? keptAt(s.blueprint))(collection, name, alias);
+      const beside = (s.totals ?? keptAt(s.blueprint))(collection, name, alias);
       // Counting afresh tells what it reads, and while a blueprint is checked, what is wrong with it.
-      if (!kept || s.reads || s.trail || (s.strict && !s.inside)) sql = afresh(field, alias, inner);
+      if (!beside || s.reads || s.trail || (s.strict && !s.inside)) sql = afresh(field, alias, inner);
       else sql = "";
       const at = dbName(s.blueprint, collection, name);
-      if (kept) sql = field.op === "min" || field.op === "max" ? `(SELECT "${at}" FROM ${kept})` : `coalesce((SELECT ${field.op === "count" ? `"${at}"` : keptSum(at)} FROM ${kept}),0)`;
+      if (beside) sql = field.op === "min" || field.op === "max" ? `(SELECT "${at}" FROM ${beside})` : `coalesce((SELECT ${field.op === "count" ? `"${at}"` : keptSum(at)} FROM ${beside}),0)`;
       else s.strays?.();
+      sql = kept(sql);
       if (field.op === "sum") sql = tidy(below(sql), false);
     } else return fail("internal", "Not a computed field");
     s.state.lookups = Math.min(s.state.lookups, before + 1);
@@ -1014,6 +1024,48 @@ export function keptOf(bp: Blueprint): Map<string, Kept> {
   return found;
 }
 const keptAt = (bp: Blueprint) => (collection: string, name: string, alias: string) => (keptOf(bp).has(`${collection}.${name}`) ? `${totalsOf(collection)} WHERE id = ${alias}.id` : null);
+
+/** What a value that stays was read from beyond what is closed with it: another record, whose words it holds. */
+export interface Beyond { way: Way; collection: string; field: string }
+const stay = new WeakMap<Blueprint, Map<string, Map<string, Beyond[]>>>();
+/** The references by which records belong to one that can be closed, such as "orders.bill". Whichever way that is closed, they are closed with it. */
+export const belongs = (bp: Blueprint) => new Set(Object.values(bp.collections).flatMap(({ lock }) => lock?.with ?? []));
+
+/**
+ * The computed fields a closed record keeps as they were, for each collection that can be closed. The others go on moving: what looks at the clock, at a
+ * field that may still change, or sums up records that do not belong to what is closed. Compiling says which, so nobody lists them.
+ */
+export function staysOf(bp: Blueprint): Map<string, Map<string, Beyond[]>> {
+  const known = stay.get(bp);
+  if (known) return known;
+  const found = new Map<string, Map<string, Beyond[]>>();
+  const by = belongs(bp);
+  const parts = new Set([...by].map((name) => name.split(".")[0]!));
+  for (const [collection, { fields, lock }] of Object.entries(bp.collections)) {
+    if (!lock && !parts.has(collection)) continue;
+    const kept = new Map<string, Beyond[]>();
+    found.set(collection, kept);
+    for (const [name, field] of Object.entries(fields)) {
+      if (!isComputed(field)) continue;
+      const beyond: Beyond[] = [];
+      let moves = false;
+      const hear = (way: Way, at: string, read: string) => {
+        const out = way.hops.find((hop) => !by.has("ref" in hop ? `${hop.from}.${hop.ref}` : `${hop.of}.${hop.via}`));
+        if (out && "ref" in out) beyond.push({ way, collection: at, field: read });
+        else if (out || bp.collections[at]!.lock?.except?.includes(read)) moves = true;
+      };
+      try {
+        compile(name, scope({ blueprint: bp, params: new Params(), now: new Date(0), row: { collection, alias: "r" }, live: true, totals: () => null, clock: () => void (moves = true), trail: { ways: new Map(), hear } }));
+      } catch {
+        // A mistake in it is told where the blueprint is checked.
+        continue;
+      }
+      if (!moves) kept.set(name, beyond);
+    }
+  }
+  stay.set(bp, found);
+  return found;
+}
 
 const varies = (n: Node): boolean =>
   n.t === "path" ? n.path[0] !== "actor" : n.t === "call" ? n.args.some(varies) : n.t === "unary" ? varies(n.arg) : n.t === "binary" && (varies(n.left) || varies(n.right));

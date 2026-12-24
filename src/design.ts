@@ -7,6 +7,7 @@ import { type Problem, record as checkRecord } from "./fields.ts";
 import type { Jobs } from "./jobs.ts";
 import { alike, mergePatch } from "./json.ts";
 import type { Links } from "./links.ts";
+import { closes, type Locks } from "./locks.ts";
 import type { Phones } from "./phones.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import type { Post } from "./post.ts";
@@ -31,6 +32,7 @@ export interface Basis {
   readonly shelf: Shelf;
   readonly jobs: Jobs;
   readonly links: Links;
+  readonly locks: Locks;
   readonly post: Post;
   readonly phones: Phones;
   readonly shortcuts: Shortcuts;
@@ -199,6 +201,7 @@ export class Design {
       const move = (col: string) =>
         `json_remove(json_set(${col},'$.${to}',json(${col}->'$.${field}')),'$.${field}')`;
       const has = (col: string) => `json_type(${col},'$.${field}') IS NOT NULL`;
+      if (closes(this.home.blueprint, collection)) this.home.db.all(`UPDATE ${table(collection)} SET kept = json_remove(json_set(kept,'$.as.${to}',json(kept->'$.as.${field}')),'$.as.${field}') WHERE json_type(kept,'$.as.${field}') IS NOT NULL`);
       this.home.db.all(`UPDATE ${table(collection)} SET data = ${move("data")} WHERE ${has("data")}`);
       for (const col of ["before", "after"])
         this.home.db.all(`UPDATE journal SET ${col} = ${move(col)} WHERE collection = ? AND ${has(col)}`, collection);
@@ -213,13 +216,16 @@ export class Design {
     this.home.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
     this.home.jobs.plan(next, tx.now);
     this.home.forget();
-    const links = this.home.links.renew(tx, old);
+    const opened = this.home.locks.release(old);
+    const links = this.home.links.renew(tx, old, opened);
+    const { closed, notes: kept } = this.home.locks.renew(tx, old, opened);
+    notes.push(...kept);
     this.home.shelf.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles"))) this.home.shelf.weighFree(tx.now.toISOString());
     const misfits = this.misfits(tx, old);
     notes.push(...this.home.shortcuts.broken((id) => this.home.member(id)));
-    tx.notes.push({ blueprint: rev, changes, ...(links.length ? { links } : {}), ...(misfits.length ? { misfits } : {}) });
-    return { revision: rev, changes, ...(links.length ? { links } : {}), misfits, ...(notes.length ? { notes } : {}) };
+    tx.notes.push({ blueprint: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), ...(misfits.length ? { misfits } : {}) });
+    return { revision: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), misfits, ...(notes.length ? { notes } : {}) };
   }
 
   read(actor: Actor, input: Data) {
