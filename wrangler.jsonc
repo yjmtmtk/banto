@@ -4,6 +4,9 @@
   "main": "src/cloudflare.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  // Pages of a plugin are kept for a minute, so that many visitors do not all reach the workspace. See src/reuse.ts.
+  "cache": { "enabled": false },
+  "exports": { "Pages": { "type": "worker", "cache": { "enabled": true } } },
   "durable_objects": { "bindings": [{ "name": "SHOP", "class_name": "BantoShop" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BantoShop"] }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "banto-files" }]

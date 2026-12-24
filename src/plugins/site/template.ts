@@ -163,8 +163,10 @@ export interface Context {
   base: string;
   /** How much what repeats may still add to the page. */
   room: { left: number };
+  /** Where the lists that go on with "more" are now, and the link to what follows. Lists inside others have none. */
+  turns: { count: number; link(name: string, next: string): string } | null;
   /** null when the question was refused. That is not the same as nothing there. */
-  list(collection: string, options: { id?: string; where?: string; sort?: string; limit?: number; expand: string[] }): { records: Data[]; html: string[]; labels: Labels } | null;
+  list(collection: string, options: { id?: string; where?: string; sort?: string; limit?: number; expand: string[]; after?: string }): { records: Data[]; html: string[]; labels: Labels; next?: string | null } | null;
   query(name: string): string;
 }
 
@@ -242,6 +244,20 @@ const repeat = <T>(items: T[], c: Context, draw: (item: T) => string) =>
     return html;
   }).join("");
 
+const RECORDS = "<!--records-->";
+const goesOn = (e: Element) => e.name === "a" && attr(e, "data-more") !== undefined;
+/** The part of a list that shows <a data-more>, such as a row of a table around it. */
+export const moreOf = (e: Element) => e.children.find((x): x is Element => {
+  let found = x.t === "el" && goesOn(x);
+  if (x.t === "el" && x.name !== "template") walk([x], (y) => lists(y) ? false : void (found ||= goesOn(y)));
+  return found;
+});
+const linked = (e: Element, href: string): Element => ({
+  ...e, attrs: goesOn(e) ? [...e.attrs.filter(([n]) => !/^href$/i.test(n)), ["href", escape(href)]] : e.attrs,
+  // The tag as it was written no longer holds.
+  source: goesOn(e) ? "" : e.source, children: e.children.map((x) => (x.t === "el" ? linked(x, href) : x)),
+});
+
 export function render(nodes: Node[], c: Context): string {
   return nodes.map((n) => {
     if (n.t === "el") return element(n, c);
@@ -270,16 +286,24 @@ function element(e: Element, c: Context, single = false): string {
     const id = option("id");
     const limit = Number(option("limit"));
     const sort = option("sort");
+    const more = moreOf(e);
+    const name = more && c.turns ? `more${++c.turns.count > 1 ? c.turns.count : ""}` : undefined;
+    const after = name && c.query(name);
     const found = c.list(attr(e, "data-banto")!, {
       ...(id === undefined ? {} : { id: id.startsWith("?") ? c.query(id.slice(1)) : id }),
-      ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit > 0 ? { limit } : {}),
+      ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit > 0 ? { limit } : {}), ...(after ? { after } : {}),
       expand: [...new Set([...(option("expand")?.split(",").map((x) => x.trim()) ?? []), ...expands(inner.children)])],
     });
     const { records, html, labels } = found ?? { records: [], html: [], labels: {} };
-    const rest = e.children.filter((x) => x !== inner && (x.t !== "el" || (found && !records.length) || attr(x, "data-empty") === undefined));
+    const rest = e.children.filter((x) => x !== inner && x !== more && (x.t !== "el" || (found && !records.length) || attr(x, "data-empty") === undefined));
     const { each: _, ...own } = c;
-    const body = render(rest, c) + repeat(records, c, (record) => render(inner.children, { ...own, record, safe: html, labels }));
-    return tag(e, filled(e, c, /^data-(banto|id|where|sort|limit|expand|if|each)$/i), body);
+    const body = render(rest, c) + (name ? RECORDS : "") + repeat(records, c, (record) => render(inner.children, { ...own, turns: null, record, safe: html, labels }));
+    const attrs = filled(e, c, /^data-(banto|id|where|sort|limit|expand|if|each)$/i);
+    if (!name) return tag(e, attrs, body);
+    // banto.js finds here where the records begin, and puts the next ones behind them.
+    const anchor = attr(e, "id");
+    const next = found?.next ? render([linked(more!, c.turns!.link(name, found.next) + (anchor ? `#${encodeURIComponent(anchor)}` : ""))], c) : "";
+    return tag(e, [...attrs, ["data-list", name]], body + next);
   }
   const attrs = filled(e, c, c.record ? /^data-(if|each)$/i : /^$/);
   const field = c.record ? attr(e, "data-html") : undefined;
@@ -296,6 +320,6 @@ function filled(e: Element, c: Context, without: RegExp): Element["attrs"] {
   return attrs.length === e.attrs.length && attrs.every(([, v], i) => v === e.attrs[i]![1]) ? e.attrs : attrs;
 }
 const tag = (e: Element, attrs: Element["attrs"], body: string) =>
-  attrs === e.attrs ? `${e.source}${body}${e.closed ? `</${e.name}>` : ""}` :
+  attrs === e.attrs && e.source ? `${e.source}${body}${e.closed ? `</${e.name}>` : ""}` :
   `<${e.name}${attrs.map(([n, v]) => (v === null ? ` ${n}` : ` ${n}="${v.replace(/"/g, "&#34;")}"`)).join("")}>${body}${e.closed ? `</${e.name}>` : ""}`;
 const plain = (nodes: Node[]): string => nodes.map((n) => (n.t === "el" ? tag(n, n.attrs, plain(n.children)) : n.s)).join("");

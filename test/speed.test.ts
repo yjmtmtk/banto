@@ -243,6 +243,10 @@ test("a filter and an order together are found by one index, without sorting", (
   ]) assert.doesNotMatch(plan(input), /TEMP B-TREE/, JSON.stringify(input));
   // A yes/no field alone, as people write it.
   for (const where of ["top", "top and price > 3", "top == true"]) assert.match(plan({ collection: "parts", where, sort: "price" }), /SEARCH r USING INDEX i_parts_x_top_price/, where);
+  // An earlier address is found without going through the journal.
+  run("apply", { patch: { plugins: { site: {} }, collections: { plain: { fields: { slug: { type: "text", unique: true } } } }, roles: { public: { can: { plain: "read" } } } } });
+  made.former({ id: "public", name: "", role: "public", kind: "public" }, "plain", "slug", "x");
+  assert.match(db.all(`EXPLAIN QUERY PLAN ${last}`).map((r) => String(r.detail)).join(), /^SEARCH journal USING INDEX i_journal__was_plain\.slug/);
   // Taken out of the blueprint, it is gone, and a mistake in one is said.
   run("apply", { patch: { collections: { parts: { index: null } } } });
   assert.match(plan({ collection: "parts", where: "group == 'g1'", sort: "code" }), /TEMP B-TREE/);

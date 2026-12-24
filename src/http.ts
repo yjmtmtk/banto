@@ -152,7 +152,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (request.method === "POST" && path.startsWith("/inbox/")) return receive(request, path.slice(7), backend);
   if (!CORE_PATH.test(path))
     for (const { plugin, config } of active(workspace.plugins, workspace.blueprint)) {
-      const answer = await plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => call(workspace, visitor, op, input) as Data }, request, url);
+      const answer = await plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => call(workspace, visitor, op, input) as Data, former: (...of) => workspace.former(visitor, ...of) }, request, url);
       if (answer) return apart(answer);
     }
   if (path === "/" && request.method === "GET")

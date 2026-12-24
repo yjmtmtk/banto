@@ -89,7 +89,7 @@ export function check(site: Site, bp: Blueprint, bad: Bad) {
 const several = (field: Field) => field.type === "list" || ("multiple" in field && !!field.multiple);
 
 /** Whether every { } and every list in the template names fields that exist. */
-function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | null, bad: Bad) {
+function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | null, bad: Bad, inside = false) {
   if (collection) {
     const fields = bp.collections[collection]!.fields;
     for (const { path, style, as } of holes(nodes)) {
@@ -108,11 +108,20 @@ function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | n
     }
   }
   elements(nodes, (e) => {
-    if (!lists(e)) return e.name !== "template";
+    if (!lists(e)) {
+      if (attr(e, "data-more") !== undefined) bad(at, "data-more: goes inside the element with data-banto, beside its <template>");
+      return e.name !== "template";
+    }
     const from = attr(e, "data-banto")!;
     const inner = template(e);
     if (!bp.collections[from]) return void bad(at, `data-banto="${from}": there is no such collection`), false;
     if (!inner) return void bad(at, `data-banto="${from}": needs a <template> inside`), false;
+    elements(e.children, (x) => {
+      if (x.name === "template" || lists(x)) return false;
+      if (attr(x, "data-more") === undefined) return;
+      if (x.name !== "a") bad(at, `data-more: write it on a link, as in <a data-more>More</a>, not on <${x.name}>`);
+      else if (inside) bad(at, "data-more: a list inside another cannot go on. Link to a page of its own");
+    });
     const where = attr(e, "data-where")?.replace(QUOTED, "null");
     for (const source of [where, ...(attr(e, "data-sort")?.split(",").map((s) => s.trim().replace(/^-/, "")) ?? [])])
       if (source)
@@ -124,18 +133,28 @@ function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | n
         }
     for (const name of attr(e, "data-expand")?.split(",").map((s) => s.trim()) ?? [])
       if (bp.collections[from]!.fields[name]?.type !== "ref") bad(at, `data-banto="${from}": ${name} is not a reference`);
-    blanks(bp, at, inner.children, from, bad);
+    blanks(bp, at, inner.children, from, bad, true);
     return false;
   });
+}
+
+const granted = (bp: Blueprint, collection: string, verb: "read" | "create") => {
+  const role = bp.roles?.public;
+  const can = role?.can?.[collection] ?? role?.can?.["*"];
+  return typeof can === "object" ? normalizePermission(can[verb]) : can === true || (can === "read" && verb === "read") ? {} : null;
+};
+
+/** The fields addresses go by: those in the paths of pages, and for other sites whatever only one record can have. */
+export function names({ pages = {} }: Site, bp: Blueprint): { collection: string; field: string }[] {
+  const used = new Set(Object.entries(pages).flatMap(([route, { of }]) => (of ? [`${of}.${/\{(\w+)\}/.exec(route)?.[1]}`] : [])));
+  return Object.entries(bp.collections).flatMap(([collection, { fields }]) => granted(bp, collection, "read")
+    ? Object.entries(fields).filter(([field, f]) => f.type === "text" && (f.unique || used.has(`${collection}.${field}`))).map(([field]) => ({ collection, field })) : []);
 }
 
 /** What visitors would miss. Collects sentences, each about one route. */
 function visitors(bp: Blueprint, found: Set<string>) {
   const role = bp.roles?.public;
-  const grant = (collection: string, verb: "read" | "create") => {
-    const can = role?.can?.[collection] ?? role?.can?.["*"];
-    return typeof can === "object" ? normalizePermission(can[verb]) : can === true || (can === "read" && verb === "read") ? {} : null;
-  };
+  const grant = (collection: string, verb: "read" | "create") => granted(bp, collection, verb);
   const look = (route: string, collection: string, nodes: Node[]) => {
     const seen = grant(collection, "read");
     if (!seen) return void found.add(`${route}: visitors (public) cannot read ${collection}, so nothing shows`);

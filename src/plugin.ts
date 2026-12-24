@@ -30,7 +30,9 @@ export interface Plugin<C = Data> {
   shows?(config: C, file: string): boolean;
   /** The path where visitors see this record. null when they cannot see it, undefined when no page is for it. */
   page?(host: Host<C>, collection: string, id: string): string | null | undefined;
-  /** Answers HTTP. Returns null when the path is not its own. */
+  /** Text fields that addresses go by. The workspace can then tell which record had an earlier value. */
+  names?(config: C, bp: Blueprint): { collection: string; field: string }[];
+  /** Answers HTTP. What it marks `public` in Cache-Control is sent to every visitor, so it may depend only on the address. Returns null when the path is not its own. */
   fetch?(host: Host<C>, request: Request, url: URL): Response | null | Promise<Response | null>;
 }
 /** So that plugins with different settings fit in one array. */
@@ -48,6 +50,8 @@ export interface Host<C = Data> {
   blueprint: Blueprint;
   /** Calls a standard operation as a visitor without a key. Only what the public role allows. */
   visit(op: string, input: Data): Data;
+  /** The id of the record that had this value in this field before, if visitors may read it. Only for the fields that `names` lists. */
+  former(collection: string, field: string, value: string): string | null;
 }
 
 /** Paths of the core. Plugins cannot have them. */

@@ -4,6 +4,7 @@
  *   <ul data-banto="news" data-limit="5">
  *     <template><li><a href="news.html?id={id}">{title}</a> <time>{publishAt|date}</time></li></template>
  *     <p data-empty>No news yet</p>
+ *     <a data-more>More</a>
  *   </ul>
  *   <article data-banto="news" data-id="?id"><template><h1>{title}</h1><div data-html="body"></div></template></article>
  *   <form data-banto-run="book">…<p data-message></p></form>
@@ -97,36 +98,75 @@
     if (!template) return;
     const { banto: collection, id, where, sort, limit, expand } = el.dataset;
     const more = { html: true, ...(expand ? { expand: expand.split(",") } : {}) };
+    // What shows the link to more, such as a row of a table around it, comes after the records.
+    const link = [...el.querySelectorAll("a[data-more]")].find((a) => a.closest("[data-banto]") === el);
+    const last = link && part(el, link);
+    last?.remove();
+    return load();
+
+    async function load(cursor) {
+      el.setAttribute("aria-busy", "true");
+      try {
+        let records, next, safe = [], labels = {}, zone;
+        if (id !== undefined) {
+          const value = id.startsWith("?") ? new URLSearchParams(location.search).get(id.slice(1)) : id;
+          const found = value ? await call("get", { collection, id: value, ...more }) : null;
+          records = found ? [found.record] : [];
+          safe = found?.html || [];
+          labels = found?.labels || {};
+          zone = found?.zone;
+        } else {
+          const found = await call("find", { collection, ...more, ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit ? { limit: Number(limit) } : {}), ...(cursor ? { cursor } : {}) });
+          next = found.next;
+          records = found.records;
+          safe = found.html;
+          labels = found.labels || {};
+          zone = found.zone;
+        }
+        el.querySelectorAll(":scope > [data-empty]").forEach((n) => (n.hidden = !!cursor || records.length > 0));
+        last?.remove();
+        for (const record of records) {
+          const node = template.content.cloneNode(true);
+          draw(node, { record, safe, labels, zone });
+          el.append(node);
+        }
+        if (last && next) {
+          link.setAttribute("href", "#");
+          link.onclick = (event) => { event.preventDefault(); if (!el.hasAttribute("aria-busy")) load(next); };
+          el.append(last);
+        }
+        el.dispatchEvent(new CustomEvent("banto:ready", { bubbles: true, detail: { records } }));
+      } catch (e) {
+        el.dispatchEvent(new CustomEvent("banto:error", { bubbles: true, detail: e }));
+        if (e.code !== "not_found") console.error("banto:", e.message, e.hint || "");
+      }
+      el.removeAttribute("aria-busy");
+    }
+  }
+  // The child of the list that holds the link.
+  const part = (el, n) => { while (n.parentNode !== el) n = n.parentNode; return n; };
+
+  // A list the server has drawn goes on with the same page, further on. What it has there after the mark takes the place of the link.
+  const mark = (el) => [...el.childNodes].findIndex((n) => n.nodeType === Node.COMMENT_NODE && n.data === "records");
+  document.addEventListener("click", async (event) => {
+    const link = event.target.closest?.("[data-list] a[data-more]");
+    if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const el = link.closest("[data-list]");
+    event.preventDefault();
+    if (el.hasAttribute("aria-busy")) return;
     el.setAttribute("aria-busy", "true");
     try {
-      let records, safe = [], labels = {}, zone;
-      if (id !== undefined) {
-        const value = id.startsWith("?") ? new URLSearchParams(location.search).get(id.slice(1)) : id;
-        const found = value ? await call("get", { collection, id: value, ...more }) : null;
-        records = found ? [found.record] : [];
-        safe = found?.html || [];
-        labels = found?.labels || {};
-        zone = found?.zone;
-      } else {
-        const found = await call("find", { collection, ...more, ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit ? { limit: Number(limit) } : {}) });
-        records = found.records;
-        safe = found.html;
-        labels = found.labels || {};
-        zone = found.zone;
-      }
-      el.querySelectorAll(":scope > [data-empty]").forEach((n) => (n.hidden = records.length > 0));
-      for (const record of records) {
-        const node = template.content.cloneNode(true);
-        draw(node, { record, safe, labels, zone });
-        el.append(node);
-      }
-      el.dispatchEvent(new CustomEvent("banto:ready", { bubbles: true, detail: { records } }));
-    } catch (e) {
-      el.dispatchEvent(new CustomEvent("banto:error", { bubbles: true, detail: e }));
-      if (e.code !== "not_found") console.error("banto:", e.message, e.hint || "");
+      const res = await fetch(link.href);
+      const there = res.ok && new DOMParser().parseFromString(await res.text(), "text/html").querySelector(`[data-list="${CSS.escape(el.dataset.list)}"]`);
+      if (!there || mark(there) < 0) throw new Error();
+      const nodes = [...there.childNodes].slice(mark(there) + 1);
+      part(el, link).replaceWith(...nodes);
+      el.dispatchEvent(new CustomEvent("banto:more", { bubbles: true }));
+    } catch {
+      location.href = link.href;
     }
     el.removeAttribute("aria-busy");
-  }
+  });
 
   // include send.js
   function form(el) {

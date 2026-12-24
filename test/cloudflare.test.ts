@@ -63,6 +63,18 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     await post("create", { collection: "goods", records: [{ kind: "a", price: 1 }, { kind: "a", price: 2, sizes: [{ size: "S" }, { size: "M" }] }] }, keys.banto);
     const drawn = await mf.dispatchFetch(`${url}/draw`, { method: "POST", body: `<p data-banto="goods" data-where="kind == 'a'" data-sort="-price"><template>{price}<b data-each="sizes">{item.size}</b></template></p>` });
     assert.equal(await drawn.text(), "<p>2<b>S</b><b>M</b>1</p>");
+    // Pages for everyone come through an entry of their own, which Cloudflare keeps answers of. Nothing else may be kept.
+    await post("apply", { patch: { plugins: { site: { pages: { "/": { html: '<p data-banto="goods" data-limit="1"><template>{price}</template><a data-more>x</a></p>' }, "/g/{kind}": { of: "goods", html: "{price}" } } } } } }, keys.owner);
+    const shownTo = async (path: string, headers: Record<string, string> = {}) => mf.dispatchFetch(url + path, { headers, redirect: "manual" });
+    const everyone = await shownTo("/?utm_source=a");
+    assert.match(await everyone.text(), /<a data-more href="\?more=[\w-]+">/);
+    assert.match(everyone.headers.get("Cache-Control")!, /public/);
+    assert.equal((await shownTo("/", { "If-None-Match": everyone.headers.get("ETag")! })).status, 304);
+    assert.equal((await shownTo("/nothing")).headers.get("Cache-Control"), "no-store");
+    const one = (await post("find", { collection: "goods", where: "price == 1" }, keys.banto)).body.records[0].id;
+    await post("update", { collection: "goods", id: one, data: { kind: "z" } }, keys.banto);
+    await post("update", { collection: "goods", id: one, data: { kind: "y" } }, keys.banto);
+    assert.equal((await shownTo("/g/z")).headers.get("Location"), "/g/y");
     // The dashboard: a shortcut, the session in a cookie, and a change that would break it.
     const card = await post("save_shortcut", { title: "b", html: "<p>x</p>", does: ["update articles"], data: { all: { collection: "articles", where: "title == input.t or empty(input.t)", input: { t: { type: "text" } } }, n: { collection: "articles", measures: { n: "count()" } } } }, keys.owner);
     assert.ok(card.body.shortcut, JSON.stringify(card.body));

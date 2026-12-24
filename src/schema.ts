@@ -206,16 +206,22 @@ function createValues(db: Db, bp: Blueprint) {
   }
 }
 
+const was = (field: string) => `json_extract(before,'$.${field}')`;
+/** The entries of the journal in which a record got another value here. */
+const renamed = (collection: string, field: string) => `collection = '${collection}' AND ${was(field)} IS NOT json_extract(after,'$.${field}')`;
+/** Which records had a value before, the last one first. */
+export const formerly = (collection: string, field: string) => `SELECT record FROM journal WHERE ${renamed(collection, field)} AND ${was(field)} = ? ORDER BY seq DESC LIMIT 20`;
+
 /**
  * Makes a table for each collection, and indexes for references, unique fields and sorting.
  * The table of a collection removed from the blueprint stays. Put it back and the records are back.
  */
-export function createCollections(db: Db, bp: Blueprint) {
+export function createCollections(db: Db, bp: Blueprint, names: { collection: string; field: string }[] = []) {
   const wanted = new Set<string>();
   const rollups = summaries(bp);
   const index = (name: string, target: string, columns: string) => {
     wanted.add(name);
-    db.all(`CREATE INDEX IF NOT EXISTS "${name}" ON ${target}(${columns})`);
+    db.all(`CREATE INDEX IF NOT EXISTS "${name}" ON ${target}${columns && `(${columns})`}`);
   };
   for (const [name, collection] of Object.entries(bp.collections)) {
     const target = table(name);
@@ -255,6 +261,8 @@ export function createCollections(db: Db, bp: Blueprint) {
     const names = columns.map((c) => c.replace(/.*\$\.(\w+).*/, "$1"));
     index(`i_${from}__${via}_for_${names.join("_")}`, table(from), [`json_extract(data,'$.${via}')`, "deleted_at", ...columns].join(","));
   }
+  // Few records ever change their name, so this stays small, and it holds nothing the journal does not.
+  for (const { collection, field } of names) index(`i_journal__was_${collection}.${field}`, `journal(${was(field)}) WHERE ${renamed(collection, field)}`, "");
   for (const row of db.all(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'i!_%' ESCAPE '!'`))
     if (!wanted.has(String(row.name))) db.all(`DROP INDEX IF EXISTS "${row.name}"`);
   createValues(db, bp);

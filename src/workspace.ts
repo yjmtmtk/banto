@@ -47,7 +47,7 @@ import { type Blobs, type Content, OWN } from "./store.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
-import { COPIES, createCollections, createSystem, SYSTEM_TABLES } from "./schema.ts";
+import { COPIES, createCollections, createSystem, formerly, SYSTEM_TABLES } from "./schema.ts";
 import { type Db, Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { DAY, lengthOf, openHours, timeOf } from "./spans.ts";
 import { nextRun, noticed, passed } from "./schedule.ts";
@@ -435,7 +435,7 @@ export class Workspace {
     this.plugins = plugins;
     createSystem(db);
     // Indexes differ between versions. Opening with a newer version adds the missing ones.
-    if (this.rev) db.tx(() => createCollections(db, this.blueprint));
+    if (this.rev) db.tx(() => createCollections(db, this.blueprint, this.names()));
     this.upgrade();
   }
 
@@ -889,6 +889,27 @@ export class Workspace {
     const cursor = more ? writeCursor(records.at(-1)!.$sort!, sealed === null ? null : { key: this.hookSecret, about: sealed }) : null;
     this.expand(actor, collection, records, expand);
     return { records: records as Record_[], next: cursor, ...(html ? this.showing(actor, collection, expand) : {}) };
+  }
+
+  /** The fields by which a plugin finds records. */
+  private names(bp: Blueprint = this.blueprint) {
+    return active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.names?.(config, bp) ?? []);
+  }
+
+  /** The record that had this value here before, if this reader may see it and it has another one now. */
+  former(actor: Actor, collection: string, field: string, value: string): string | null {
+    if (!this.names().some((n) => n.collection === collection && n.field === field) || !this.grant(actor, collection, "read") || !this.readable(actor, collection).has(field)) return null;
+    const ids = new Set(this.db.all(formerly(collection, field), value).map((r) => String(r.record)));
+    for (const id of ids) {
+      const now = this.visible(actor, collection, id, { only: [field] })?.[field];
+      if (typeof now === "string" && now && now !== value) return id;
+    }
+    return null;
+  }
+
+  /** Grows with every change. */
+  get latest(): number {
+    return Number(this.db.all("SELECT max(seq) AS seq FROM journal")[0]!.seq ?? 0);
   }
 
   /** The id of the one record of a collection with single, or null while there is none. undefined when the collection is another kind. */
@@ -3634,7 +3655,7 @@ export class Workspace {
     const body = JSON.stringify(next);
     if (Buffer.byteLength(body) > 1_500_000) fail("too_large", "The blueprint can be at most 1.5 MB, pages included", "Upload pictures and large parts as files and use them as /files/<id>.");
     this.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", rev, tx.now.toISOString(), tx.actor.id, tx.reason, body);
-    createCollections(this.db, next);
+    createCollections(this.db, next, this.names(next));
     this.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
     this.planJobs(next, tx.now);
     this.forget();
@@ -5280,7 +5301,7 @@ export class Workspace {
       this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store') OR key LIKE 'search:%'");
       this.forget();
       if (!(tables.meta ?? []).some((r) => r.key === "format")) this.db.all("DELETE FROM meta WHERE key = 'format'");
-      createCollections(this.db, this.blueprint);
+      createCollections(this.db, this.blueprint, this.names());
       let records = 0;
       for (const c of Object.keys(this.blueprint.collections)) {
         const rows = tables[`c_${c}`] ?? [];

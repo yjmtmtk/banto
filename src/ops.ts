@@ -123,7 +123,7 @@ function previewLink(workspace: Workspace, actor: Actor, input: Data): Data {
   const pages = active(workspace.plugins, workspace.blueprint).filter(({ plugin }) => plugin.fetch);
   const visit = (op: string, given: Data) => call(workspace, PUBLIC, op, given) as Data;
   const found = workspace.inside(look, (records) => records.flatMap(({ collection, id }) => pages.flatMap(({ plugin, config }) => {
-    const at = plugin.page?.({ config, blueprint: workspace.blueprint, visit }, collection, id);
+    const at = plugin.page?.({ config, blueprint: workspace.blueprint, visit, former: (...of) => workspace.former(PUBLIC, ...of) }, collection, id);
     return at === undefined ? [] : [{ collection, id, at }];
   })));
   const path = (input.path as string | undefined) ?? found.find((f) => f.at)?.at;

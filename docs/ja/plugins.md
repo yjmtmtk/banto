@@ -50,7 +50,8 @@ export const status: Plugin<Config> = {
 | `describe` | AI に見せる、いまの設定のあらまし |
 | `page` | 訪問者が 1 件の記録を見るページのパス。確認用リンクが開く |
 | `shows` | 誰にでも見せているファイル |
-| `fetch` | HTTP の受け持ち |
+| `names` | URL に使う文字の項目。`host.former()` で、前の値からその記録を探せる |
+| `fetch` | HTTP の受け持ち。`Cache-Control` に `public` と書いた答えは、その時間、全員に使い回される。URL だけで決まる答えにしか付けない |
 
 ## 越えられない線
 

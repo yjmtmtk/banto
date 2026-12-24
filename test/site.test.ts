@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handle } from "../src/http.ts";
+import { serve } from "../src/node.ts";
 import type { Data } from "../src/types.ts";
 import { banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
@@ -320,4 +321,112 @@ test("a list without an answer never says that nothing is there", async () => {
   assert.ok(!page.text.includes("Nothing"));
   t.advance(61_000);
   assert.equal((await visit(t, "/")).status, 200);
+});
+
+/** A site with 5 notices, two to a page. */
+function going(more = "<li data-more-row><a data-more>More</a></li>") {
+  const t = open({ name: "x", collections: { posts: { sort: "no", fields: { no: { type: "number" }, slug: { type: "text", unique: true }, open: { type: "boolean", default: true } } } }, plugins: { site: { pages: {
+    "/": { html: `<ul id="all" data-banto="posts" data-limit="2"><li>head</li><template><li>{no}</li></template>${more}<li data-empty>None</li></ul><ol data-banto="posts" data-sort="-no" data-limit="3"><template><li>{no}</li></template><a data-more href="/old">Go on</a></ol>` },
+    "/p/{slug}": { of: "posts", html: "<b>{no}</b>" },
+  } } }, roles: { public: { can: { posts: { read: { where: "open" } } } } } } as Data);
+  t.do(owner, "create", { collection: "posts", records: [1, 2, 3, 4, 5].map((no) => ({ no, slug: `s${no}` })) });
+  return t;
+}
+const items = (html: string, tag: string) => [...new RegExp(`<${tag}.*?</${tag}>`, "s").exec(html)![0].matchAll(/<li>(\d)<\/li>/g)].map((m) => Number(m[1]));
+const further = (html: string, n: number) => ([...html.matchAll(/<a data-more[^>]* href="([^"]*)"/g)][n]?.[1] ?? "").replace(/&#38;/g, "&");
+
+test("a list goes on with a link, without a script, each list for itself", async () => {
+  const t = going();
+  const first = (await visit(t, "/?utm_source=x&a=1")).text;
+  assert.deepEqual([items(first, "ul"), items(first, "ol")], [[1, 2], [5, 4, 3]]);
+  assert.match(first, /<ul id="all" data-list="more"><li>head<\/li><!--records--><li>1<\/li><li>2<\/li><li data-more-row><a data-more href="\?a=1&#38;more=[\w-]+/);
+  assert.match(first, /<script src="\/banto\.js" defer>/);
+  assert.ok(further(first, 0).endsWith("#all") && !first.includes("utm_") && !first.includes("/old"));
+  const second = (await visit(t, `/${further(first, 0)}`)).text;
+  assert.deepEqual([items(second, "ul"), items(second, "ol")], [[3, 4], [5, 4, 3]]);
+  // The other list goes on, and this one stays where it is.
+  const both = (await visit(t, `/${further(second, 1)}`)).text;
+  assert.deepEqual([items(both, "ul"), items(both, "ol")], [[3, 4], [2, 1]]);
+  const third = (await visit(t, `/${further(second, 0)}`)).text;
+  assert.deepEqual(items(third, "ul"), [5]);
+  assert.ok(!third.includes("data-more-row"), "nothing follows, so there is no link");
+  assert.deepEqual(items((await visit(t, "/?more=nonsense")).text, "ul"), [1, 2], "a link that no longer fits begins again");
+  const html = '<p data-banto="posts" data-limit="4"><template>{no}</template><a data-more>More</a></p>';
+  const drawn = await draw(t, html);
+  assert.match(drawn.text, /^<p data-list="more"><!--records-->1234<a data-more href="\?more=[\w-]+">More<\/a><\/p>$/);
+  assert.equal((await draw(t, html, further(drawn.text, 0))).text, '<p data-list="more"><!--records-->5</p>');
+  for (const [wrong, says] of [["<button data-more>x</button>", /write it on a link/], ["", null]] as const) {
+    const page = { html: `<ul data-banto="posts"><template><i data-banto="posts"><template>{no}</template>${wrong ? "" : "<a data-more>x</a>"}</i></template>${wrong}</ul>` };
+    const e = refuses("invalid", () => t.do(owner, "plan", { patch: { plugins: { site: { pages: { "/w": page } } } } }));
+    assert.match(JSON.stringify(e.details ?? e.message), says ?? /inside another cannot go on/);
+  }
+});
+
+test("an earlier address leads to the record as it is now, and only to what visitors may see", async () => {
+  const t = going();
+  const id = (no: number) => t.do(owner, "find", { collection: "posts", where: `no == ${no}` }).records[0].id as string;
+  const to = async (path: string) => { const r = await visit(t, path); return `${r.status} ${r.headers.get("Location") ?? ""}`.trim(); };
+  const set = (no: number, data: Data) => t.do(owner, "update", { collection: "posts", id: id(no), data });
+  set(1, { slug: "zwei drei" });
+  set(1, { slug: "last" });
+  assert.equal(await to("/p/s1"), "301 /p/last");
+  assert.equal(await to("/p/zwei%20drei?a=1"), "301 /p/last?a=1", "in one step, whatever it was in between");
+  assert.equal(await to("/p/never"), "404");
+  const answer = await draw(t, "<b>{no}</b>", "/posts/slug/s1");
+  assert.deepEqual([answer.status, answer.headers.get("Banto-Moved")], [404, "last"]);
+  set(1, { slug: "冬" });
+  assert.equal(await to("/p/s1"), `301 /p/${encodeURIComponent("冬")}`);
+  assert.equal((await draw(t, "", "/posts/slug/s1")).headers.get("Banto-Moved"), encodeURIComponent("冬"));
+  // Whoever has the address now is shown.
+  set(2, { slug: "s1" });
+  assert.match((await visit(t, "/p/s1")).text, /<b>2<\/b>/);
+  // What is hidden or gone says nothing, not even that it was there.
+  set(3, { slug: "secret", open: false });
+  assert.equal(await to("/p/s3"), "404");
+  assert.equal((await draw(t, "", "/posts/slug/s3")).headers.get("Banto-Moved"), null);
+  set(4, { slug: "gone" });
+  t.do(owner, "delete", { collection: "posts", id: id(4) });
+  assert.equal(await to("/p/s4"), "404");
+  // Taken back, the old address is the right one again.
+  const { tx } = set(5, { slug: "typo" });
+  t.do(owner, "undo", { tx });
+  assert.equal(await to("/p/typo"), "301 /p/s5");
+  assert.match((await visit(t, "/p/s5")).text, /<b>5<\/b>/);
+  // Fields that no address goes by keep their past to themselves.
+  assert.equal(t.workspace.former({ id: "public", name: "", role: "public", kind: "public" }, "posts", "no", "1"), null);
+  t.do(owner, "apply", { patch: { plugins: { site: null } } });
+  assert.equal(t.db.all("SELECT 1 FROM sqlite_master WHERE name LIKE 'i!_journal%' ESCAPE '!'").length, 0);
+});
+
+test("pages for everyone are drawn once, and any change makes them new", async () => {
+  const t = going();
+  const { url, stop } = await serve({ workspace: t.workspace, blobs: null as never }, { every: 1e9 });
+  try {
+    let drawn = 0;
+    const { db } = t.workspace;
+    const all = db.all;
+    db.all = (sql, ...p) => (/FROM "?c_posts/.test(sql) && drawn++, all(sql, ...p));
+    const get = async (path: string, headers: Record<string, string> = {}, method = "GET") => {
+      const before = drawn;
+      const r = await fetch(url + path, { headers, method, redirect: "manual" });
+      return { status: r.status, text: await r.text(), etag: r.headers.get("ETag")!, asked: drawn > before };
+    };
+    const first = await get("/");
+    assert.ok(first.asked);
+    for (const path of ["/", "/?utm_source=a&fbclid=1"]) {
+      const again = await get(path);
+      assert.deepEqual([again.asked, again.text], [false, first.text]);
+    }
+    assert.deepEqual([(await get("/", { "If-None-Match": first.etag })).status, (await get("/", {}, "HEAD")).text], [304, ""]);
+    assert.ok((await get("/?x=1")).asked, "another address is another page");
+    assert.ok((await get("/", { "Cache-Control": "no-cache" })).asked);
+    assert.ok((await get("/", { Authorization: "Bearer x" })).asked);
+    for (const path of ["/p/never", "/api/find?collection=posts"]) assert.ok((await get(path)).asked && (await get(path)).asked, `${path} is asked each time`);
+    t.do(owner, "delete", { collection: "posts", id: t.do(owner, "find", { collection: "posts" }).records[0].id });
+    assert.deepEqual(items((await get("/")).text, "ul"), [2, 3]);
+    t.do(owner, "apply", { patch: { plugins: { site: { pages: { "/": { html: "new" } } } } } });
+    assert.match((await get("/")).text, /new/);
+  } finally {
+    await stop();
+  }
 });

@@ -123,6 +123,8 @@ export async function deploy(folder: string, options: Options): Promise<Deployed
     compatibility_date: "2026-12-01",
     compatibility_flags: ["nodejs_compat"],
     workers_dev: true,
+    cache: { enabled: false },
+    exports: { Pages: { type: "worker", cache: { enabled: true } } },
     durable_objects: { bindings: [{ name: "SHOP", class_name: "BantoShop" }] },
     migrations: [{ tag: "v1", new_sqlite_classes: ["BantoShop"] }],
     ...(place.files ? { r2_buckets: [{ binding: "FILES", bucket_name: `${name}-files` }] } : {}),

@@ -1,10 +1,11 @@
 import { BantoError, fail } from "../../errors.ts";
+import { plain } from "../../reuse.ts";
 import { sha256 } from "../../ids.ts";
 import type { Host } from "../../plugin.ts";
 import type { Data } from "../../types.ts";
 import { EMBED } from "./assets.gen.ts";
 import type { Page, Site } from "./check.ts";
-import { absolute, attr, type Context, escape, excerpt, expands, fill, type Labels, type Node, parseHtml, render, show, walk } from "./template.ts";
+import { absolute, attr, type Context, escape, excerpt, expands, fill, type Labels, lists, moreOf, type Node, parseHtml, render, show, walk } from "./template.ts";
 
 /**
  * Serves the pages in the blueprint as a website.
@@ -65,7 +66,7 @@ export function pageOf(workspace: Host<Site>, collection: string, id: string): s
 
 const send = (body: string, type: string, request: Request, status = 200, more: Record<string, string> = {}) => {
   const etag = `"${sha256(body).slice(0, 24)}"`;
-  const headers = { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "public, max-age=60", ETag: etag, "Referrer-Policy": "strict-origin-when-cross-origin", ...more };
+  const headers = { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "public, max-age=60", ETag: etag, "Access-Control-Allow-Origin": "*", "Referrer-Policy": "strict-origin-when-cross-origin", ...more };
   if (status === 200 && request.headers.get("If-None-Match")?.includes(etag)) return new Response(null, { status: 304, headers });
   return new Response(request.method === "HEAD" ? null : body, { status, headers });
 };
@@ -105,7 +106,7 @@ function answer(workspace: Host<Site>, request: Request, url: URL): Response | n
 
   const found = match(pages, path);
   if (!found && path.length > 1 && path.endsWith("/") && match(pages, path.replace(/\/+$/, "")))
-    return new Response(null, { status: 301, headers: { Location: `${encodeURI(path.replace(/\/+$/, "").replace(/^\/+/, "/"))}${url.search}` } });
+    return elsewhere(encodeURI(path.replace(/\/+$/, "").replace(/^\/+/, "/")), url);
   if (found?.page.feed) return send(feed(workspace, found.page, url.origin, found.route, zone), "application/rss+xml", request);
 
   const about = found?.param
@@ -116,10 +117,21 @@ function answer(workspace: Host<Site>, request: Request, url: URL): Response | n
     const html = draw(workspace, pages, found.route, found.page, about, url, (e) => void (late ||= e.code === "too_many"));
     return late ? send(html, "text/html", request, 503, LATER) : send(html, "text/html", request);
   }
+  const now = found?.param && moved(workspace, found.page.of!, found.param);
+  if (now) return elsewhere(address(found!.route, now), url);
   const lost: Page = pages["/404"] ?? (languageOf(Object.values(pages).map((p) => p.html).join("")) === "ja"
     ? { title: "見つかりません", html: "<h1>見つかりません</h1><p>このページは、ないか、なくなりました。</p>" }
     : { title: "Not found", html: "<h1>Not found</h1><p>This page does not exist, or it is gone.</p>" });
   return send(draw(workspace, pages, "/404", { ...lost, noindex: true }, null, url, () => {}), "text/html", request, 404, { "Cache-Control": "no-store" });
+}
+
+/** The address may lead somewhere else again one day, so browsers do not keep this for good. */
+const elsewhere = (path: string, url: URL) => new Response(null, { status: 301, headers: { Location: path + url.search, "Cache-Control": "public, max-age=60" } });
+
+/** The record that was found under this value before, as it is now. */
+function moved(workspace: Host<Site>, collection: string, { field, value }: { field: string; value: string }): Data | null {
+  const id = workspace.former(collection, field, value);
+  return id === null ? null : quietly(() => (workspace.visit("get", { collection, id }) as { record: Data }).record, null);
 }
 
 /** The language of a page that does not say so with <html lang>. */
@@ -158,7 +170,15 @@ function context(workspace: Host<Site>, about: About | null, url: URL, lang: str
     record: about?.record ?? null, safe: about?.html ?? [], labels: about?.labels ?? {},
     zone: workspace.blueprint.timezone ?? "UTC", lang, base, room: { left: ROOM },
     query: (name) => url.searchParams.get(name) ?? "",
-    list(collection, { id, where, sort, limit, expand }) {
+    turns: {
+      count: 0,
+      link(name, next) {
+        const { searchParams } = plain(url);
+        searchParams.set(name, next);
+        return `?${searchParams}`;
+      },
+    },
+    list(collection, { id, where, sort, limit, expand, after }) {
       const input = { collection, html: true, expand: references(workspace, collection, expand) };
       try {
         if (left-- <= 0) fail("too_large", `One page can have at most ${LISTS_MAX} lists, those inside lists included`);
@@ -166,7 +186,15 @@ function context(workspace: Host<Site>, about: About | null, url: URL, lang: str
           const { record, html, labels } = workspace.visit("get", { ...input, id }) as unknown as About;
           return { records: [record], html, labels };
         }
-        return workspace.visit("find", { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}) }) as unknown as { records: Data[]; html: string[]; labels: Labels };
+        const find = (from: Data) => workspace.visit("find", { ...input, limit: limit ?? 50, ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...from }) as unknown as { records: Data[]; html: string[]; labels: Labels; next: string | null };
+        if (!after) return find({});
+        try {
+          return find({ cursor: after });
+        } catch (e) {
+          // The list may have got another order since the link was made. Then it begins again.
+          if (!(e instanceof BantoError) || e.code !== "invalid") throw e;
+          return find({});
+        }
       } catch (e) {
         if (!(e instanceof BantoError)) throw e;
         const none = { records: [], html: [], labels: {} };
@@ -197,7 +225,11 @@ async function drawElsewhere(workspace: Host<Site>, request: Request, url: URL, 
       return fail("invalid", "The address is not written correctly");
     }
     about = one(workspace, collection, { field, value: wanted }, nodes);
-    if (!about) return fail("not_found", "Visitors see no such record");
+    if (!about) {
+      const now = moved(workspace, collection, { field, value: wanted });
+      const lost = new BantoError("not_found", "Visitors see no such record", now ? `Its ${field} is now ${String(now[field])}. Send visitors there with a 301.` : undefined);
+      return Response.json(lost.toJSON(), { status: 404, headers: { "Cache-Control": "no-store", ...(now ? { "Banto-Moved": encodeURIComponent(String(now[field])) } : {}) } });
+    }
   }
   return new Response(render(nodes, context(workspace, about, url, languageIn(source), (e, from) => {
     // A 404 is for the record the page is about.
@@ -231,7 +263,7 @@ function draw(workspace: Host<Site>, pages: Record<string, Page>, route: string,
     /<style|rel=["']?stylesheet/i.test(source) ? "" : STYLE,
   ].filter(Boolean).join("\n");
   let form = false;
-  walk(nodes, (e) => void (form ||= e.name === "form" && (attr(e, "data-banto-run") ?? attr(e, "data-banto-create")) !== undefined));
+  walk(nodes, (e) => void (form ||= e.name === "form" && (attr(e, "data-banto-run") ?? attr(e, "data-banto-create")) !== undefined || (lists(e) && !!moreOf(e))));
   const script = form && !/banto\.js/.test(source) ? '<script src="/banto.js" defer></script>' : "";
   const body = render(nodes, c);
   if (!/<html[\s>]/i.test(source)) return `<!doctype html>\n<html lang="${lang}">\n<head>\n<meta charset="utf-8">\n${head}\n</head>\n<body>\n${body}\n${script}</body>\n</html>\n`;

@@ -576,7 +576,7 @@ Ctrl+C stops it`);
 
     if (command === "draw") {
       const [page = "/", about = ""] = rest;
-      const response = page.startsWith("/") ? await workspace.request(page) : await workspace.request(`/draw${about && `/${about.replace(/^\//, "")}`}`, { method: "POST", body: page.startsWith("@") ? readFileSync(page.slice(1), "utf8") : page });
+      const response = page.startsWith("/") ? await workspace.request(page, { headers: { "Cache-Control": "no-cache" } }) : await workspace.request(`/draw${about && `/${about.replace(/^\//, "")}`}`, { method: "POST", body: page.startsWith("@") ? readFileSync(page.slice(1), "utf8") : page });
       const text = await response.text();
       if (!response.ok) process.exitCode = 1;
       if (response.status === 404 && !page.startsWith("/")) return print(text);
