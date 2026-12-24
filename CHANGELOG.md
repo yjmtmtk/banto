@@ -4,6 +4,20 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.23.0
+
+2026-12-25
+
+Everybody goes on seeing exactly what they saw. What changes is what happens to fields added from now on.
+
+- A new field is hidden until it is shown. `true` in a role now means the fields there are when it is written. `show`, beside `patch` and `rename`, gives a new field to roles in the same call and asks nobody: `"show": { "orders.note": ["staff"] }`. Without it, `notShown` in the answer names the roles that do not see it. The owner and the AI that runs the workspace see everything, as before.
+- `"*"` in `read` `create` `update` or `fields` stands for every field, also those to come. Use it for whoever is to see everything. An engine before 0.23, should you go back, shows a role with `"fields": "*"` no fields.
+- `true` leaves out a computed field that rests on something the role may not read, such as a margin that tells the cost, and says so.
+- A refusal no longer quotes a condition to somebody who may not read all it goes by. They hear its `message`.
+- Renamed and removed fields follow in the lists of the roles.
+- The confirmation of a change to a role names the fields that come and go, with their labels, instead of showing JSON.
+- `history` says `change` where it still said `tx`.
+
 ## 0.22.0
 
 2026-12-25
