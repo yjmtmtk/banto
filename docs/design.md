@@ -143,7 +143,7 @@ The core draws the line for plugins. They read data only as a visitor without a 
 
 ### Versions and what comes next
 
-The journal keeps every version of every record, in any collection, so going back needs no extra tables. `restore` puts one record back to the version you choose, even when others changed it since. It writes a new version by the usual rules, so it can be undone, and a state or an approval stays as it is, because only an action may change those. Whoever may change a record may read its history, in the fields they may read. The whole journal is a separate permission.
+The journal keeps every version of every record, in any collection, so going back needs no extra tables. `undo` puts back the fields a change wrote and nothing else. Only who changed the same fields since stands in its way, and one function decides that for undo, `version` and prepared changes (src/since.ts). `restore` puts one record back to the version you choose, even when others changed it since. It writes a new version by the usual rules, so it can be undone, and a state or an approval stays as it is, because only an action may change those. Whoever may change a record may read its history, in the fields they may read. The whole journal is a separate permission.
 
 The next version is not a second copy with a draft flag. `prepare` keeps a list of changes: edits, new records, deletions, actions. They are tried at once and rolled back, so a mistake shows now. The live records stay as they are for everyone. `release` does the whole list in one transaction, by the same rules, permissions and approvals as if someone did it now, or at a time that was set. This fits an article, but as well a price list or terms that must switch together at midnight. If someone changed the same field meanwhile, the release stops instead of overwriting it. Undoing a release puts the list back, ready to be corrected.
 
@@ -151,7 +151,7 @@ A preview works the same way. Every request through a preview link does the chan
 
 ### Several AIs at once
 
-Writes go one after another, and `version` catches a change made on top of an old reading. That keeps the data right, but not the work: two AIs could still both rewrite the same text. Three small things in the core cover that.
+Writes go one after another, and `version` catches a change made on top of an old reading, field by field: two who correct different fields of one order do not disturb each other, and each hears what the other did. That keeps the data right, but not the work: two AIs could still both rewrite the same text. Three small things in the core cover that.
 
 - **Who.** The journal keeps the app and the conversation next to the member, so two AIs with one key are still two. The app names itself, so this is for telling them apart and never for permissions.
 - **News.** `describe` ends with what others changed since this connection last looked, and `catch_up` returns the same later. The workspace keeps the place. An AI forgets when a conversation ends, so it is the wrong one to ask. The news is a few lines, grouped, and has only what the role may read.
@@ -221,7 +221,8 @@ HTTP    MCP    CLI
           │     jobs.ts     scheduled work                   post.ts      messages and the inbox
           │     batches.ts  imports, batch by batch          phones.ts    notices on the phone
           │     overlap.ts  taking the same time             links.ts     references that find their record
-          │     locks.ts    what is closed
+          │     locks.ts    what is closed                   since.ts     what others changed meanwhile
+          │     worse.ts    whether a broken rule gets worse
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
    expr.ts → SQL      expressions · schema.ts, tables.ts, totals.ts → tables, indexes and the totals kept beside them
           │

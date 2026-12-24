@@ -405,8 +405,8 @@ export class Imports {
     return sha256(canonical(entries.map((e) => [e.before ? e.record : null, e.after])));
   }
 
-  /** One line of many, which can be taken back without the others. */
-  private partOf = (tx: Tx): Tx => ({ ...tx, entries: new Map(), fresh: new Set(), loose: [], linked: new Map(), unjudged: new Set(), opened: new Map(tx.opened), stayed: new Map(), events: [], last: [] });
+  /** One line of many, which can be taken back without the others. What breaks a rule is refused here, whatever was broken before. */
+  private partOf = ({ borne: _, ...tx }: Tx): Tx => ({ ...tx, broken: [], still: new Map(), entries: new Map(), fresh: new Set(), loose: [], linked: new Map(), unjudged: new Set(), opened: new Map(tx.opened), stayed: new Map(), events: [], last: [] });
 
   private join(tx: Tx, part: Tx) {
     for (const [key, e] of part.entries) {

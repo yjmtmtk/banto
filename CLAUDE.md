@@ -32,7 +32,8 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - What kind of value an expression gives (a day, a moment, yes or no): `kindOf()` in src/expr.ts. How a number comes out: `tidy()` there.
   - Which records a reference with `match` concerns, and what it finds: src/links.ts. What a change looks like without the links that only followed: `writtenIn()` there. Whether nobody writes a field: `isComputed()`, `isFound()` and `isOpen()` in src/types.ts.
   - What is closed, and what it goes on showing: src/locks.ts, in the column `kept`. Which computed fields stay: `staysOf()` in src/expr.ts, from what compiling says. Whoever writes needs no check for it: `judge()` sees every change in `settle()`.
-  - What undo does with a record: `putBack()` in src/past.ts.
+  - What undo does with a record: `weigh()` and `putBack()` in src/past.ts. Whether what others changed since stands in the way of a change: `inTheWay()` in src/since.ts. How somebody hears of it: `told()` there.
+  - Whether a rule that was broken before may stay broken: `measure()` in src/worse.ts, from the parts `demandOf()` in src/expr.ts gives. Whatever opens a transaction that may end so goes through `bearing()` in src/workspace.ts, which runs it again.
   - Which totals are kept as records are written, and which are counted when read: `keptOf()` in src/expr.ts. src/totals.ts keeps them, with triggers, so nothing that writes has to think of them.
   - Which fields have a column beside the JSON of a record: `columnsOf()` in src/expr.ts. How a field is read: `column()` there. Never write `json_extract(data, …)` for one. SQLite makes the columns from `data` (src/tables.ts), so whoever writes, writes `data` only.
   - What a field is called in names of the database: `dbName()` in src/expr.ts, since SQLite does not tell `state` and `State` apart. Indexes get theirs in `createCollections()`.

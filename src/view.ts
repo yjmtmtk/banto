@@ -177,6 +177,7 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
   if (c.revokedKey) return [{ title: t("oldKey"), rows: [only("keyFor", c.member), only("key", c.revokedKey)] }];
   if (c.scheduled) return [{ title: t("scheduled"), rows: [...((c.scheduled as Data).name ? [only("memberName", (c.scheduled as Data).name)] : []), { label: t("scheduledAt"), before: null, after: moment(String((c.scheduled as Data).at), slip.workspace.timezone, speak) }] }];
   if (c.deletedFile) return [{ title: t("fileDeleted"), rows: [only("file", c.size ? `${String(c.name)} (${String(c.size)})` : c.deletedFile), ...(c.stillNamed ? [only("content", t("fileStillNamed", { n: Number(c.stillNamed) }))] : [])], note: t("fileDeletedNote") }];
+  if (c.stillBroken) return [{ title: t("stillBroken"), rows: (c.stillBroken as Data[]).map((one) => only("content", [one.title || one.id, one.message].join(": "))), note: t("stillBrokenNote") }];
   if (c.imported) {
     const { file, collection, ...counts } = c.imported as Data;
     const count = (label: keyof Messages, n: unknown) => (n ? [only(label, Number(n).toLocaleString(speak.locale))] : []);

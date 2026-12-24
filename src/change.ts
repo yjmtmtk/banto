@@ -1,4 +1,5 @@
 import { alike, canonical } from "./json.ts";
+import type { Broke } from "./worse.ts";
 import type { Later } from "./since.ts";
 import type { SqlRow } from "./sql.ts";
 import { DAY } from "./time.ts";
@@ -66,6 +67,12 @@ export interface Tx {
   undoes?: string;
   /** What others changed beside what this writes, after whoever writes had read it. */
   since: Later[];
+  /** Rules that were broken before this and are no worse by it, once that is known. Without this, a change that ends with a broken rule is refused at once. */
+  borne?: Set<string>;
+  /** Rules that are broken at the end, and it has to be seen how they were before. */
+  broken: Broke[];
+  /** What it leaves broken as it was. */
+  still: Map<string, { collection: string; id: string; message: string }>;
   /** What else a preview should say. */
   more?: Data;
   /** Whom it tells what, for a preview. */

@@ -8,7 +8,7 @@ import { type Change, liftAsks, loosensProof } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
 import { Eraser, type Ground } from "./eraser.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
-import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, pathsOf, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
+import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, type Node, pathsOf, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
@@ -30,6 +30,7 @@ import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from 
 import { type Keeper, Shelf, showSize } from "./shelf.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { Since, type Witness } from "./since.ts";
+import { type Broke, Broken, measure, placeOf } from "./worse.ts";
 import { lengthOf, openHours, timeOf } from "./spans.ts";
 import { type Db, packed, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Room, Team } from "./team.ts";
@@ -68,7 +69,7 @@ interface AskRow {
   /** Who alone may approve, besides the owner: one for each reason. ANY_ROLE where the roles say it. null in all when they always do. */
   named: (string | null)[] | null;
   preview: Data[];
-  basis: { now: string; entries: Entry[]; rev: number };
+  basis: { now: string; entries: Entry[]; rev: number; /** What it leaves broken. */ still?: Data[] };
   state: string;
   decidedBy: string | null;
   decidedAt: string | null;
@@ -103,6 +104,8 @@ const FEW = 5000;
 const TOTALS_MAX = 50;
 /** How many closed records a change names that stay as they were. */
 const STAYED_SHOWN = 20;
+/** How many records with a broken rule an answer names. */
+const STILL_SHOWN = 20;
 /** Each more makes the query longer for every row, and anyone may ask. */
 const SORT_MAX = 9;
 const GROUP_MAX = 5;
@@ -264,6 +267,7 @@ export class Workspace {
 
     write: (...given) => on.write(...given),
     begin: (...given) => on.begin(...given),
+    bearing: (run) => on.bearing(run),
     lookup: (actor) => on.lookup(actor),
     valid: (actor, fields, input) => on.checked(fields, input, on.lookup(actor), "badInput"),
     cleaned: (...given) => on.cleaned(...given),
@@ -556,7 +560,7 @@ export class Workspace {
     scope({ blueprint: this.blueprint, params, now, vars, row: { collection, alias } });
 
   /** Computes expressions for one record, or for the data of one that is not stored yet. No record is needed when they do not look at one. */
-  private evaluate(sources: string[], make: (params: Params) => Scope, record?: Subject): SqlValue[] {
+  private evaluate(sources: (string | Node)[], make: (params: Params) => Scope, record?: Subject): SqlValue[] {
     if (!sources.length) return [];
     const params = new Params();
     const stored = record && "id" in record && !record.was;
@@ -939,8 +943,8 @@ export class Workspace {
         this.db.all("INSERT INTO requests(actor,id,hash,response,at) VALUES(?,?,?,?,?)", actor.id, key, hash, JSON.stringify(response), this.clock().toISOString());
     };
     try {
-      return this.db.tx(() => {
-        const tx = this.begin(actor, op, options.reason, approver);
+      return this.bearing((again) => this.db.tx(() => {
+        const tx = again(this.begin(actor, op, options.reason, approver));
         const { result, around } = this.concluded(tx, fn(tx));
         if (options.preview) {
           tx.answer = result.answer as Data | undefined;
@@ -953,7 +957,7 @@ export class Workspace {
         this.commit(tx);
         remember(response);
         return response;
-      });
+      }));
     } catch (e) {
       // Do not keep a blueprint read inside a transaction that was rolled back.
       this.forget();
@@ -970,11 +974,12 @@ export class Workspace {
           ...tx.more,
           ...this.stayedFor(tx),
           ...this.since.beside(tx),
+          ...this.stillFor(tx),
           ...(tx.told.length && this.runsWorkspace(actor) ? { notices: tx.told.map(({ sent: _, ...n }) => n) } : {}),
         };
       return this.db.tx(() => {
         const id = newId("ask", tx.now.getTime());
-        const basis = { now: tx.now.toISOString(), entries: changesOf(tx), rev: this.rev };
+        const basis = { now: tx.now.toISOString(), entries: changesOf(tx), rev: this.rev, still: [...tx.still.values()] };
         const { origin: _, ...who } = actor;
         const named = tx.asks.some((n) => n.by !== undefined) ? [...new Set(tx.asks.map((n) => (n.by === undefined ? ANY_ROLE : n.by)))] : null;
         this.db.all(
@@ -988,12 +993,55 @@ export class Workspace {
           // A visitor can ask with the id how it stands. The condition is the business of the workspace.
           asked: actor.kind === "public" ? { id } : { id, why: reasons(tx.asks), ...this.namedIn(tx.asks), ...this.notYours(actor, { actor, op, subject: [...tx.subjects], named }) },
           ...this.since.beside(tx),
+          ...this.stillFor(tx),
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
         };
         remember(response);
         return response;
       });
     }
+  }
+
+  /**
+   * Runs a change that may leave a rule broken that was broken before, if it makes it no worse. How it was is only known once the change is taken back, so
+   * run has to leave nothing behind when it throws. It runs again at the same moment.
+   */
+  private bearing<T>(run: (again: (tx: Tx) => Tx) => T): T {
+    const borne = new Set<string>();
+    for (let now: Date | undefined; ; ) {
+      try {
+        return run((tx) => Object.assign(tx, { borne }, now && { now }));
+      } catch (e) {
+        if (!(e instanceof Broken)) throw e;
+        this.forget();
+        now = e.now;
+        for (const one of e.list) {
+          if (!one.bearable(one.ask(), one.after)) throw one.error;
+          borne.add(placeOf(one));
+        }
+      }
+    }
+  }
+
+  /** A record breaks a rule at the end of a change. */
+  private breaks(tx: Tx, one: Omit<Broke, "after">): void {
+    // What is new was never otherwise.
+    const entry = tx.entries.get(`${one.collection}/${one.id}`);
+    if (!tx.borne || (entry && !entry.before)) throw one.error;
+    const place = placeOf(one);
+    if (tx.borne.has(place)) tx.still.set(place, { collection: one.collection, id: one.id, message: one.message });
+    else tx.broken.push({ ...one, after: one.ask() });
+  }
+
+  /** What stays broken as it was, for those who may read it. */
+  private stillFor(tx: Tx): Data {
+    const list = this.stillSeen(tx.actor, [...tx.still.values()]);
+    return list.length ? { stillBroken: list.slice(0, STILL_SHOWN), aboutStillBroken: `${list.length > STILL_SHOWN ? `${STILL_SHOWN} of ${list.length}. ` : ""}These broke a rule before this change, and it made them no worse, so it is saved.` } : {};
+  }
+  private stillSeen<T extends { collection: string; id: string }>(actor: Actor, list: T[]): T[] {
+    if (!list.length || actor.kind === "public") return [];
+    const seen = this.glimpse(actor, list.map(({ collection, id }) => ({ collection, record: id, before: {}, after: {} })));
+    return list.filter((_, i) => seen[i]);
   }
 
   /** Records whose computed fields read one of these through a reference, such as the reading after a meter reading. */
@@ -1046,7 +1094,7 @@ export class Workspace {
 
   private begin(actor: Actor, op: string, reason: string | null = null, approver: string | null = null): Tx {
     const now = this.clock();
-    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), was: new Map(), fresh: new Set(), loose: [], linked: new Map(), made: new Map(), unjudged: new Set(), opened: new Map(), stayed: new Map(), since: [], ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
+    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), was: new Map(), fresh: new Set(), loose: [], linked: new Map(), made: new Map(), unjudged: new Set(), opened: new Map(), stayed: new Map(), since: [], broken: [], still: new Map(), ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
   }
 
   private countWrite(actor: Actor, op = "", count = 1) {
@@ -1085,6 +1133,7 @@ export class Workspace {
     return [
       ...tx.notes,
       ...tx.shown,
+      ...(tx.still.size ? [{ stillBroken: this.stillNamed([...tx.still.values()]) }] : []),
       ...entries.map((e, i) => {
         const changed = differing(e.before, e.after);
         const pick = (d: Data | null) => (d ? Object.fromEntries(changed.map((n) => [n, d[n] ?? null])) : null);
@@ -1100,15 +1149,25 @@ export class Workspace {
     ];
   }
 
+  private stillNamed(list: { collection: string; id: string; message: string }[]): Data[] {
+    const rows = new Map(list.map(({ collection, id }) => [`${collection}/${id}`, { collection, data: this.raw(collection, id)?.data ?? {} }]));
+    const titles = new Map(this.titlesOf(null, [...rows.values()]).map((title, i) => [[...rows.keys()][i]!, title]));
+    return list.map((one) => ({ ...one, title: titles.get(`${one.collection}/${one.id}`) }));
+  }
+
   private previewFor(actor: Actor, changes: Data[]): Data[] {
     const seen = this.glimpse(actor, changes);
-    return changes.map((change, i) => {
-      if (!change.collection) return change;
+    return changes.flatMap((change, i): Data[] => {
+      if (change.stillBroken) {
+        const list = this.stillSeen(actor, change.stillBroken as { collection: string; id: string }[]);
+        return list.length ? [{ stillBroken: list }] : [];
+      }
+      if (!change.collection) return [change];
       const part = seen[i];
       // A collection they have nothing to do with is not there for them, so it is not named either.
       const known = this.blueprint.collections[String(change.collection)] && (["read", "create", "update", "delete"] as const).some((v) => this.grant(actor, String(change.collection), v));
-      if (!part) return { ...(known ? { collection: change.collection } : {}), kind: change.kind, before: null, after: null };
-      return { ...change, title: part.title, before: part.before, after: part.after };
+      if (!part) return [{ ...(known ? { collection: change.collection } : {}), kind: change.kind, before: null, after: null }];
+      return [{ ...change, title: part.title, before: part.before, after: part.after }];
     });
   }
 
@@ -1512,7 +1571,7 @@ export class Workspace {
   private concluded(tx: Tx, reply: Reply) {
     const around = this.settle(tx);
     const sent = tx.told.filter((n) => n.sent).map(({ member, state }) => ({ member, state }));
-    return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}), ...this.stayedFor(tx), ...this.since.beside(tx) } as Data, around };
+    return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}), ...this.stayedFor(tx), ...this.since.beside(tx), ...this.stillFor(tx) } as Data, around };
   }
 
   /** Closed records that show something this changed, for those who may read them. They stay as they were, and whoever corrects a price may not expect it. */
@@ -1938,14 +1997,22 @@ export class Workspace {
           continue;
         }
         parents(collection, data);
-        if (!fine.has(collection)) this.judge(tx, collection, id, data);
-        this.apartOf(tx, collection, id, data, written);
+        try {
+          if (!fine.has(collection)) this.judge(tx, collection, id, data);
+          this.apartOf(tx, collection, id, data, written);
+        } catch (e) {
+          if (!(e instanceof BantoError) || !tx.broken.length) throw e;
+          // What came first may be bearable or not. Only if it is, this is what the change is refused for.
+          tx.broken.push({ collection, id, rule: "", ask: () => [], after: [], bearable: () => false, message: e.message, error: e });
+          throw new Broken(tx);
+        }
       }
     }
     for (const [key, e] of tx.entries) {
       const was = tx.was.get(key);
       if (was && !was.deletedAt && e.after && !isChange(e)) this.db.all(`UPDATE ${table(e.collection)} SET version = ?, updated_at = ?, updated_by = ? WHERE id = ?`, was.version, was.updatedAt, was.updatedBy, e.record);
     }
+    if (tx.broken.length) throw new Broken(tx);
     this.locks.notice(tx);
     this.locks.close(tx);
     return queue;
@@ -2011,26 +2078,38 @@ export class Workspace {
     );
     answers.forEach((answer, n) => {
       if (answer === 1) return;
-      const broken = new BantoError("refused", rules[n]!.message, `Rule of ${collection}: ${rules[n]!.check}. Nothing was saved.`, undefined, { words: rules[n]!.message });
-      broken.tables = compile(rules[n]!.check, { ...this.over(collection, tx.now)(new Params()), totals: () => null });
-      throw broken;
+      const { check, message } = rules[n]!;
+      const error = new BantoError("refused", message, `Rule of ${collection}: ${check}. Nothing was saved.`, undefined, { words: message });
+      error.tables = compile(check, { ...this.over(collection, tx.now)(new Params()), totals: () => null });
+      const { ask, bearable } = measure(check);
+      this.breaks(tx, { collection, id, rule: String(n), ask: () => this.evaluate(ask, this.over(collection, tx.now), { collection, id }), bearable, message, error });
     });
-    for (const { fields: set, where: only, message } of this.uniquesOf(collection)) {
-      const values = set.map((name) => data[name] ?? null);
-      if (values.some((v) => v === null || v === "")) continue;
-      const make = this.over(collection, tx.now);
-      if (only && !this.holds(only, make, { collection, id })) continue;
-      const params = new Params();
-      const where = set.map((name, n) => `${column(this.blueprint, collection, "r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
-      const clash = this.query(
-        `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where || "1"} AND r.id != ${params.add(id)}${only ? ` AND (${condition(only, make(params))})` : ""} LIMIT 1`, params);
-      if (clash.length) {
-        const speak = voiceOf(tx.actor);
-        if (!set.length) return fail("refused", speak.t("single", { what: def.label ?? collection }), `${collection} is single: change the one there is with update, without id.`, undefined, { entry: "single", values: { what: def.label ?? collection } });
-        const values = { what: def.label ?? collection, fields: set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma")) };
-        fail("refused", message ?? speak.t("taken", values), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`, undefined, message ? { words: message } : { entry: "taken", values });
-      }
+    for (const unique of this.uniquesOf(collection)) {
+      if (!this.taken(tx.now, collection, id, data, unique)) continue;
+      const { fields: set, where: only, message } = unique;
+      const speak = voiceOf(tx.actor);
+      const what = def.label ?? collection;
+      const values = { what, fields: set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma")) };
+      const error = !set.length
+        ? new BantoError("refused", speak.t("single", { what }), `${collection} is single: change the one there is with update, without id.`, undefined, { entry: "single", values: { what } })
+        : new BantoError("refused", message ?? speak.t("taken", values), `In ${collection}, ${set.join(" + ")} must be unique${only ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`, undefined, message ? { words: message } : { entry: "taken", values });
+      // Two that were the same before may both be changed in everything else.
+      const reads = [...set.map((name) => [name]), ...(only ? pathsOf(only) : [])].map((path): Node => ({ t: "path", path }));
+      const ask = () => [Number(this.taken(tx.now, collection, id, this.raw(collection, id)?.data ?? {}, unique)), ...this.evaluate(reads, this.over(collection, tx.now), { collection, id })];
+      this.breaks(tx, { collection, id, rule: `unique ${set.join()} ${only ?? ""}`, ask, bearable: (before, after) => before.every((v, i) => v === after[i]), message: error.message, error });
     }
+  }
+
+  /** Whether another record has what only one may have. */
+  private taken(now: Date, collection: string, id: string, data: Data, { fields: set, where: only }: Unique): boolean {
+    const values = set.map((name) => data[name] ?? null);
+    if (values.some((v) => v === null || v === "")) return false;
+    const make = this.over(collection, now);
+    if (only && !this.holds(only, make, { collection, id })) return false;
+    const params = new Params();
+    const where = set.map((name, n) => `${column(this.blueprint, collection, "r", name)} IS ${params.add(sqlScalar(values[n]))}`).join(" AND ");
+    return this.query(
+      `SELECT 1 FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${where || "1"} AND r.id != ${params.add(id)}${only ? ` AND (${condition(only, make(params))})` : ""} LIMIT 1`, params).length > 0;
   }
 
   /** Whether it stays apart from others in time. written tells whether this change wrote it: one nobody wrote still moves when its length is summed up from others. */
@@ -2366,9 +2445,9 @@ export class Workspace {
       return { ask: id, state: "declined" };
     }
     try {
-      return this.db.tx(() => {
+      return this.bearing((again) => this.db.tx(() => {
         const as = ask.actor.kind === "system" ? SYSTEM_ACTOR : this.asNow(ask.actor) ?? fail("refused", "The one who asked is no longer a member of this workspace");
-        const tx: Tx = { ...this.begin(as, ask.op, ask.reason, actor.id), proof };
+        const tx: Tx = again({ ...this.begin(as, ask.op, ask.reason, actor.id), proof });
         const { result } = this.concluded(tx, this.replay(tx, ask));
         this.assertSame(ask, tx);
         this.commit(tx);
@@ -2376,7 +2455,7 @@ export class Workspace {
         const kept = ({ key: _, ...rest }: Data): Data => rest;
         settle("approved", { ...kept(result), ...(Array.isArray(result.people) ? { people: (result.people as Data[]).map(kept) } : {}), tx: tx.id });
         return { ask: id, state: "approved", result: { ...result, tx: tx.id } };
-      });
+      }));
     } catch (e) {
       this.forget();
       if (!(e instanceof BantoError) || e.code === "internal") throw e;
@@ -2456,7 +2535,7 @@ export class Workspace {
     const ids = (entries: Entry[]) => entries.filter((e) => e.version === 1).map((e) => e.record);
     // A request from before 0.8.7 can have several changes of one record.
     const [before, after] = [netOf(ask.basis.entries), changesOf(tx)];
-    this.assertAlike([before, new Date(ask.basis.now), ids(before)], [after, tx.now, ids(after)]);
+    this.assertAlike([[before, ask.basis.still ?? []], new Date(ask.basis.now), ids(before)], [[after, [...tx.still.values()]], tx.now, ids(after)]);
   }
 
   /** The same for a release at a time, where only what changes counts and not what else happened to a record since. */
@@ -2755,7 +2834,7 @@ export class Workspace {
 }
 
 /** Rows of a preview without their titles, which may change by themselves. */
-const bare = (rows: Data[]) => rows.map(({ title: _, ...row }) => row);
+const bare = (rows: Data[]) => rows.map(({ title: _, ...row }) => (row.stillBroken ? { stillBroken: (row.stillBroken as Data[]).map(({ title: __, ...one }) => one) } : row));
 
 type Seal = { key: string; about: string } | null;
 const sealKey = (key: string) => createHash("sha256").update(`cursor:${key}`).digest();

@@ -127,12 +127,12 @@ function assemble(frame: Frame, sql: string): string {
  * Several values of the same rows, with everything they share computed once. from turns a source of rows called r into one that has it all;
  * needs is what that source has to have.
  */
-export function computeAll(sources: string[], s: Scope): { values: string[]; needs: string; from: (rows: string) => string } {
+export function computeAll(sources: (string | Node)[], s: Scope): { values: string[]; needs: string; from: (rows: string) => string } {
   const frame: Frame = { columns: [], known: new Map() };
   const state = { ...s.state };
   const { tops, layers } = settle(frame, sources.map((source) => compile(source, { ...s, frame })));
   const length = [...tops, ...layers.flat()].reduce((sum, sql) => sum + sql.length, 0);
-  if (s.strict && length > MAX_COMPUTED) broken(sources.join(", ").slice(0, 80), "together they are too large to compute", "The formulas they use count too. Make them shorter, or keep a part in a stored field that an action sets.");
+  if (s.strict && length > MAX_COMPUTED) broken(sources.filter((source) => typeof source === "string").join(", ").slice(0, 80), "together they are too large to compute", "The formulas they use count too. Make them shorter, or keep a part in a stored field that an action sets.");
   const fields = columnsIn([...tops, ...layers.flat()]);
   if (!s.bare && fields.length && SYSTEM_COLUMNS.length + fields.length + layers.flat().length > COLUMNS_MAX) {
     Object.assign(s.state, state);
@@ -815,6 +815,11 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
           const from = (value: string) => `CASE WHEN length(${value}) = 10 THEN julianday(${value},${shift(s, value, true)}) ELSE julianday(${value}) END`;
           return `CASE WHEN (length(${a}) = 10) = (length(${b}) = 10) THEN julianday(${b}) - julianday(${a}) ELSE ${from(b)} - ${from(a)} END`;
         }));
+      case FAR: {
+        if (together(args, timed)) return call("days", [args[1]!, args[0]!]);
+        const number = (value: string) => `typeof(${value}) IN ('integer','real')`;
+        return once(arg(0), (a) => once(arg(1), (b) => `CASE WHEN ${number(a)} AND ${number(b)} THEN round(${a} - ${b},8) END`));
+      }
       case "if":
         arity(3);
         return `(CASE WHEN ${asking(() => arg(0))} THEN ${beside(args[1]!, type, false, false)} ELSE ${beside(args[2]!, type, false, false)} END)`;
@@ -1206,6 +1211,25 @@ export function pathsOf(source: string | Node): string[][] {
   const walk = (n: Node): string[][] =>
     n.t === "path" ? [n.path] : n.t === "call" ? n.args.flatMap(walk) : n.t === "list" ? n.items.flatMap(walk) : n.t === "unary" ? walk(n.arg) : n.t === "binary" ? [...walk(n.left), ...walk(n.right)] : [];
   return walk(typeof source === "string" ? parse(source) : source);
+}
+
+/** How much more the first is than the second, for two numbers or two times, and nothing for anything else. Nobody can write this name. */
+const FAR = "-far";
+/** What a rule is made of: parts that all have to hold, or any of them, down to those that are compared as a whole. */
+export type Demand = { all: Demand[] } | { any: Demand[] } | { holds: Node; /** For a comparison of size: how far it is from being true, above 0. */ far: Node | null; reads: Node[] };
+export function demandOf(rule: string | Node): Demand {
+  const n = typeof rule === "string" ? parse(rule) : rule;
+  if (n.t === "binary" && (n.op === "and" || n.op === "or")) {
+    const parts = [demandOf(n.left), demandOf(n.right)];
+    return n.op === "and" ? { all: parts } : { any: parts };
+  }
+  const paths = new Map(pathsOf(n).map((path) => [path.join("."), path]));
+  const nothing = (node: Node) => node.t === "lit" && node.v === null;
+  const asked = n.t === "unary" && n.op === "not" ? n.arg : n;
+  // Empty or not is one or the other. Where it was not what it should be and is not now, nothing is worse.
+  const either = (asked.t === "call" && asked.name === "empty") || (asked.t === "binary" && ["==", "!="].includes(asked.op) && (nothing(asked.left) || nothing(asked.right)));
+  const far = either ? { t: "lit" as const, v: 0 } : n.t === "binary" && /^[<>]/.test(n.op) ? { t: "call" as const, name: FAR, args: n.op.startsWith("<") ? [n.left, n.right] : [n.right, n.left] } : null;
+  return { holds: n, far, reads: [...paths.values()].map((path) => ({ t: "path" as const, path })) };
 }
 
 /** The two dates of "days(a, b)", as they are written, for a step that repeats over the days between them. null when it is anything else. */

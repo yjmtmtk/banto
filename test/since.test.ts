@@ -223,3 +223,128 @@ test("prepared changes go by field too, and say what others did beside them", ()
   go("release", { id: prepared });
   assert.equal(go("get", { collection: "orders", id }).record.name, "b");
 });
+
+test("made-up changes under rules that came later: what held goes on holding, and nothing broken is further from its rule", () => {
+  let [borne, better, refused] = [0, 0, 0];
+  type Part = { source: string; far: (r: Data) => number | null; reads: string[] };
+  const amount = (r: Data) => Number(r.sum ?? 0);
+  const n = (v: unknown) => (v == null ? null : Number(v));
+  const minus = (a: number | null, b: number | null) => (a === null || b === null ? null : a - b);
+  // How far each is from holding, above 0 where it is broken. null: nobody can say.
+  const PARTS: Part[] = [
+    { source: "sum <= max", reads: ["sum", "max"], far: (r) => minus(amount(r), n(r.max)) },
+    { source: "score >= 3", reads: ["score"], far: (r) => minus(3, n(r.score)) },
+    { source: "day <= '2027-01-05'", reads: ["day"], far: (r) => (r.day ? Number(String(r.day).slice(8)) - 5 : null) },
+    { source: "kind == 'x'", reads: ["kind"], far: (r) => (r.kind === "x" ? 0 : null) },
+    { source: "not empty(day)", reads: ["day"], far: (r) => (r.day ? 0 : 1) },
+  ];
+  for (let seed = FROM; seed < FROM + COUNT; seed++) {
+    const d = dice(seed);
+    const blueprint = (rules: Data[], unique: unknown[]) => ({
+      name: "W",
+      collections: {
+        boxes: { fields: { max: { type: "number" }, score: { type: "number" }, day: { type: "date" }, kind: { type: "text" }, code: { type: "text" }, sum: { type: "rollup", from: "things", via: "box", op: "sum", field: "n" } }, ...(rules.length ? { rules } : {}), ...(unique.length ? { unique } : {}) },
+        things: { fields: { n: { type: "number" }, box: { type: "ref", to: "boxes" } } },
+      },
+      actions: { shift: { on: "things", input: { to: { type: "ref", to: "boxes" }, score: { type: "number" } }, steps: [{ update: "boxes", where: "id == input.to", set: { score: "=input.score" } }, { set: { box: "=input.to" } }] } },
+    });
+    const s = open(blueprint([], []));
+    const go = (op: string, input: Data) => s.do(d.one([owner, banto]), op, input) as any;
+    const box = () => ({ max: d.one([null, 5, 10]), score: d.one([null, 1, 2, 3, 4]), day: d.one([null, "2027-01-02", "2027-01-07", "2027-01-09"]), kind: d.one([null, "x", "y"]), code: d.one([null, "c", "d"]) });
+    const boxes: string[] = go("create", { collection: "boxes", records: Array.from({ length: 5 }, box) }).ids;
+    const things: string[] = go("create", { collection: "things", records: Array.from({ length: 8 }, () => ({ n: d.upTo(6), box: d.one(boxes) })) }).ids;
+    const chosen = PARTS.filter(() => d.chance(0.4));
+    const some = chosen.length ? chosen : [d.one(PARTS)];
+    const joint = d.one(["and", "or"]);
+    const unique = d.chance(0.4);
+    go("apply", { blueprint: blueprint([{ check: some.map((p) => p.source).join(` ${joint} `), message: "no" }], unique ? [["code"]] : []) });
+    const all = (c: string) => new Map((go("find", { collection: c, limit: 100 }).records as Data[]).map((r) => [String(r.id), r]));
+    const holds = (p: Part, r: Data) => { const far = p.far(r); return far !== null && far <= 0; };
+    const keeps = (r: Data) => (joint === "and" ? some.every((p) => holds(p, r)) : some.some((p) => holds(p, r)));
+    const fine = (p: Part, was: Data, is: Data) => {
+      if (holds(p, is)) return true;
+      if (holds(p, was)) return false;
+      const [a, b] = [p.far(was), p.far(is)];
+      return p.reads.every((name) => same(was[name], is[name])) || (a !== null && b !== null && b <= a);
+    };
+    const twins = (m: Map<string, Data>, r: Data) => r.code != null && [...m.values()].some((o) => o.id !== r.id && o.code === r.code);
+    for (let i = 0; i < 25; i++) {
+      s.advance(1000);
+      const [was, moved] = [all("boxes"), all("things")];
+      const part = (r: Data) => Object.fromEntries(Object.entries(r).filter(() => d.chance(0.35)));
+      const one = d.one(boxes);
+      const [op, input] = d.one<() => [string, Data]>([
+        () => ["update", { collection: "boxes", id: one, data: part(box()) }], () => ["update", { collection: "boxes", records: boxes.filter(() => d.chance(0.5)).map((id) => ({ id, data: part(box()) })) }],
+        () => ["update", { collection: "things", id: d.one(things), data: { n: d.upTo(6) } }], () => ["update", { collection: "things", id: d.one(things), data: { box: d.one(boxes) } }],
+        () => ["shift", { id: d.one(things), to: one, score: d.upTo(4) }],
+      ])();
+      if (Array.isArray(input.records) && !input.records.length) continue;
+      const what = `seed ${seed}, ${i} ${some.map((p) => p.source).join(` ${joint} `)} ${op} ${JSON.stringify(input)}`;
+      /** What it would be, counted by hand. */
+      const next = new Map([...was].map(([id, r]) => [id, { ...r }]));
+      const things2 = new Map([...moved].map(([id, r]) => [id, { ...r }]));
+      if (op === "shift") { next.get(one)!.score = input.score; things2.get(String(input.id))!.box = one; }
+      else for (const { id, data } of (input.records ?? [input]) as { id: string; data: Data }[]) Object.assign((input.collection === "boxes" ? next : things2).get(id)!, data);
+      for (const [id, r] of next) { const mine = [...things2.values()].filter((t) => t.box === id); r.sum = mine.length ? mine.reduce((sum, t) => sum + Number(t.n), 0) : was.get(id)!.sum == null ? null : 0; }
+      const touched = [...next.keys()].filter((id) => !same({ ...next.get(id), sum: amount(next.get(id)!) }, { ...was.get(id), sum: amount(was.get(id)!) }) || [...things2].some(([t, r]) => !same(r, moved.get(t)) && [r.box, moved.get(t)!.box].includes(id)));
+      const left = touched.filter((id) => !keeps(next.get(id)!));
+      const bad = left.filter((id) => keeps(was.get(id)!) || !some.every((p) => fine(p, was.get(id)!, next.get(id)!)));
+      const same2 = unique ? touched.filter((id) => twins(next, next.get(id)!) && !(twins(was, was.get(id)!) && same(was.get(id)!.code, next.get(id)!.code))) : [];
+      const asked = [all("boxes"), all("things")];
+      let answer: any = null;
+      try {
+        answer = go(op, input);
+      } catch (e) {
+        if (!(e instanceof BantoError) || e.code !== "refused") throw e;
+        assert.ok(bad.length || same2.length, `${what}: refused though nothing is worse: ${e.message}`);
+        assert.deepEqual([all("boxes"), all("things")], asked, `${what}: a refusal leaves everything`);
+        refused++;
+        continue;
+      }
+      assert.deepEqual([bad, same2], [[], []], `${what}: should have been refused`);
+      const now = all("boxes");
+      for (const id of boxes) for (const name of ["max", "score", "day", "kind", "code"]) assert.ok(same(now.get(id)![name], next.get(id)![name]), `${what}: ${id} ${name}`);
+      const told = ((answer.stillBroken ?? []) as Data[]).filter((b) => b.message === "no").map((b) => b.id).sort();
+      assert.deepEqual(told, left.sort(), `${what}: says what is still broken`);
+      if (left.length) borne++;
+      if (left.some((id) => some.some((p) => (p.far(next.get(id)!) ?? 0) < (p.far(was.get(id)!) ?? 0)))) better++;
+    }
+  }
+  assert.ok(borne > COUNT && better > COUNT / 6 && refused > COUNT, JSON.stringify({ borne, better, refused }));
+});
+
+test("what stays broken is said where a person decides, and the approval is for that", () => {
+  const s = open({
+    name: "W",
+    collections: {
+      caps: { fields: { max: { type: "number" }, sum: { type: "rollup", from: "items", via: "cap", op: "sum", field: "n" } } },
+      items: { fields: { name: { type: "text" }, n: { type: "number" }, cap: { type: "ref", to: "caps" } }, ask: { update: true } },
+    },
+    roles: { clerk: { can: { items: true } }, all: { can: { items: true, caps: "read" } } },
+  });
+  const go = (op: string, input: Data, who: Actor = owner) => s.do(who, op, input) as any;
+  const cap = go("create", { collection: "caps", data: { max: 5 } }).record.id;
+  const id = go("create", { collection: "items", data: { name: "pen", n: 9, cap } }).record.id;
+  const rule = (check: string) => go("apply", { patch: { collections: { items: { rules: [{ check, message: "too many" }] }, caps: { rules: [{ check: "sum <= max", message: "over" }] } } } });
+  rule("n <= 3");
+  const clerk = s.member("cleo", "clerk");
+  const { asked } = go("update", { collection: "items", id, data: { n: 8 } }, clerk);
+  const shown = s.workspace.slip(asked.id, owner) as any;
+  assert.deepEqual(shown.changes.filter((c: Data) => c.stillBroken).flatMap((c: any) => c.stillBroken.map((b: Data) => [b.title, b.message])).sort(), [["", "over"], ["pen", "too many"]]);
+  go("decide", { id: asked.id, approve: true });
+  assert.equal(go("get", { collection: "items", id }).record.n, 8);
+  // Now something else is broken than what was shown.
+  const next = go("update", { collection: "items", id, data: { n: 7 } }, clerk).asked;
+  go("update", { collection: "caps", id: cap, data: { max: 7 } });
+  refuses("conflict", () => go("decide", { id: next.id, approve: true }));
+  go("update", { collection: "caps", id: cap, data: { max: 8 } });
+  rule("n <= 3 and name != 'x'");
+  s.db.all("UPDATE \"c_caps\" SET data = json_set(data, '$.max', 6)");
+  // Who may not read it hears nothing of it.
+  const tried = (who: Actor) => go("update", { collection: "items", id, data: { n: 7 }, preview: true }, who).stillBroken.map((b: Data) => b.collection);
+  assert.deepEqual([tried(clerk), tried(s.member("al", "all")).sort()], [["items"], ["caps", "items"]]);
+  // Prepared changes are borne like any other. An import is not.
+  const { prepared, problem } = go("prepare", { changes: [{ op: "update", collection: "items", id, data: { n: 7 } }] });
+  assert.equal(problem, undefined);
+  assert.equal(go("release", { id: prepared }).stillBroken.length, 2);
+});

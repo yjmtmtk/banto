@@ -10,7 +10,7 @@ For: "is everything all right?". Only when they ask.
 6. `files` with `unused: true`: how much space goes by itself, and when. `problem` means the store does not work.
 7. `members`: keys and people nobody uses any more. Say which; the person decides.
 
-**When something went wrong.** Find it in `journal`, by collection, record or person. `undo` takes a whole transaction back, also one of many records. If later changes stand in the way, `history` shows each version of a record and `restore` brings one back. Say what you will undo before you undo the work of someone else.
+**When something went wrong.** Find it in `journal`, by collection, record or person. `undo` takes a whole transaction back, also one of many records, and leaves what others changed beside it. If someone changed the same fields later, it refuses, and `details` says who and to what: `leaveChanged: true` takes back the other records. `history` shows each version of a record and `restore` brings one back. Say what you will undo before you undo the work of someone else.
 
 **When it is slow.** A `where` on a field that is not a reference, `select` or `sort` reads everything. Sort by the usual order, page with `limit`, count with `summarize`, and search with `search`.
 

@@ -59,7 +59,7 @@ export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", 
 const collection = text("Name of the collection");
 const id = text("id of the record");
 const itsId = text("id of the record. Leave it out where describe says single, since there is only one");
-const version = number("The version you read. If it has changed since, you get conflict");
+const version = number("The version you read. If a field you write has changed since, you get conflict. What others changed beside it comes back in meanwhile. For delete and actions, any change counts");
 const WHERE = "A condition, such as state == 'open' and total >= 1000";
 
 const keeper = (workspace: Workspace, actor: Actor) => ["owner", "banto"].includes(actor.role);
@@ -307,8 +307,8 @@ export const STANDARD: Op[] = [
   op("remove_shortcut", "Remove a shortcut", "Takes a shortcut off the dashboard: one's own, or a shared one from everybody.", "write", { id: text("id of the shortcut") }, ["id"], signsIn,
     (workspace, actor, input, options) => workspace.removeShortcut(actor, input, options)),
 
-  op("undo", "Undo", "Reverses one whole transaction. If something changed since, you get conflict.", "danger",
-    { tx: text("id of the transaction (tx_…)"), leaveChanged: flag("Only for an import: true takes back the records nobody changed since, and leaves the others") }, ["tx"], has("undo"),
+  op("undo", "Undo", "Reverses one whole transaction: the fields it wrote. What others changed beside them stays. If someone changed the same fields since, you get conflict, and details says who and to what. The newest change of the blueprint can be undone too.", "danger",
+    { tx: text("id of the transaction (tx_…)"), leaveChanged: flag("true takes back the records where nothing stands in the way, and leaves the others as they are") }, ["tx"], has("undo"),
     (workspace, actor, input, options) => finishedIfImport(workspace, actor, workspace.past.undo(actor, input, options))),
 
   op("blueprint", "Read the blueprint", "Returns the blueprint of the workspace. With guide: true, returns how to write one. Read that once before writing.", "read",

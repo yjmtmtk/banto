@@ -33,7 +33,7 @@ For: a spreadsheet, a CSV file, another system, or a pile of paper.
 - The trial takes every 200 rows back, so a row that needs one far above it, such as stock that came in earlier in the file, cannot be judged there. `preview` lists such rows in `unsure`. The import itself goes in the order of the file and decides.
 - When a row needs a person, one request covers the whole file.
 - Hooks stay silent, so that nobody gets 10,000 messages, and `when` sets nothing off. `hooks: true` does both.
-- After others changed some of the records, `undo` refuses. `leaveChanged: true` takes back the rest. With `preview: true` it first says how many come back, how many stay and why, such as records that others refer to. Of more than 5,000 it tries the newest 5,000 and says so.
+- After others changed in some of the records what the import wrote, `undo` refuses. `leaveChanged: true` takes back the rest. With `preview: true` it first says how many come back, how many stay and why, such as records that others refer to. Of more than 5,000 it tries the newest 5,000 and says so.
 - A file can have 500,000 rows and 200 MB. The uploaded file goes away by itself after 7 days.
 
 **Without a CSV file**, from paper or a chat, use `create` with `records`, up to 500 in one call, each call with a `requestId`.

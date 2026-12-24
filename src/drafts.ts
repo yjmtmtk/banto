@@ -38,6 +38,8 @@ export interface Stage {
   peek<T>(fn: () => T, at?: Date): T;
   write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data, approver?: string | null): Data;
   begin(actor: Actor, op: string, reason?: string | null, approver?: string | null): Tx;
+  /** Runs a change that may leave broken what was broken before. */
+  bearing<T>(run: (again: (tx: Tx) => Tx) => T): T;
   /** One write to records, the way its operation does it. */
   redo(tx: Tx, op: string, input: Data, made?: string): unknown;
   settle(tx: Tx): unknown;
@@ -141,18 +143,23 @@ export class Drafts {
 
   /** What would happen if they were released now, or at a time. */
   private trial(actor: Actor, changes: Planned[], how: { authors?: boolean; clashes?: string[]; fresh?: Map<Planned, Set<string>> }, at?: Date): { tx: Tx; problem: string | null } {
-    return this.home.peek(() => {
-      const tx = this.home.begin(actor, "release");
-      tx.due = true;
-      this.carry(tx, changes, how);
-      try {
+    let tx!: Tx;
+    let carried = false;
+    try {
+      return this.home.bearing((again) => this.home.peek(() => {
+        carried = false;
+        how.clashes?.splice(0);
+        tx = again(this.home.begin(actor, "release"));
+        tx.due = true;
+        this.carry(tx, changes, how);
+        carried = true;
         this.home.settle(tx);
         return { tx, problem: null };
-      } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
-        return { tx, problem: e.message };
-      }
-    }, at);
+      }, at));
+    } catch (e) {
+      if (!(e instanceof BantoError) || !carried) throw e;
+      return { tx, problem: e.message };
+    }
   }
 
   private read(r: SqlRow): Prepared {
@@ -361,7 +368,7 @@ export class Drafts {
     for (const subject of then.subjects) tx.subjects.add(subject);
     tx.notes.push({ scheduled: { id: p.id, ...(p.name ? { name: p.name } : {}), at, mark } });
     const rows = this.home.net(then);
-    if (seen) this.home.assertAsApproved({ now: at, rows: seen.filter((p) => p.collection) }, then);
+    if (seen) this.home.assertAsApproved({ now: at, rows: seen.filter((p) => p.collection || p.stillBroken) }, then);
     tx.shown.push(...rows);
     const { id, name, role, kind, app } = tx.actor;
     this.home.db.all("UPDATE prepared SET release_at = ?, releaser = ?, error = NULL WHERE id = ?", at, JSON.stringify({ who: { id, name, role, kind, ...(app ? { app } : {}) }, approver: tx.approver, reason: tx.reason, ...(seen ? { approved: { now: at, rows } } : {}) }), p.id);
