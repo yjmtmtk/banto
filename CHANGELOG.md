@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.15.0
+
+2026-12-25
+
+- Totals (`rollup`) are kept as records are written instead of counted at every look. With 50,000 records behind one total, reading it went from 9 ms to 0.1 ms, a page of 50 records with totals from 11 ms to 0.6 ms, and writing one more under a rule from 6 ms to 1 ms. Writing in bulk takes as long as before. Blueprints stay as they are. Totals that look at the clock or follow a reference are counted when read, as before.
+- A `sum` takes each value to 8 decimals and adds those, so it is the same in whatever order records came and went. It differs from before only for values with more than 8 decimals. With a value of 1,000,000,000,000,000 or more among them it is empty until that one is corrected.
+- The index that only served counting is gone. `summarize` by a reference had been using it where it happened to fit, and there takes as long as anywhere else again: about 0.12 s for 100,000 records.
+- The first opening after the upgrade works out the totals once.
+
 ## 0.14.4
 
 2026-12-25
