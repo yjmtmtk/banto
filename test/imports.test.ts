@@ -185,7 +185,7 @@ test("undo leaves what others changed or used since, when told to", async () => 
   s.do(owner, "create", { collection: "sales", data: { customer: b.id, amount: 1 } });
   const back = await s.go(banto, "undo", { tx, leaveChanged: true });
   assert.deepEqual([back.records, back.left], [298, 2]);
-  assert.deepEqual(back.problems.map((p: Data) => p.problem).sort(), ["Cannot delete: 1 in sales refer to it", "It has changed since"]);
+  assert.deepEqual(back.problems.map((p: Data) => p.problem).sort(), ["Cannot delete: 1 in sales refer to it", "It has changed since in what this wrote"]);
   assert.equal(s.count("customers"), 2);
 });
 

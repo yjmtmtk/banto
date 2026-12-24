@@ -1,4 +1,5 @@
 import { alike, canonical } from "./json.ts";
+import type { Later } from "./since.ts";
 import type { SqlRow } from "./sql.ts";
 import { DAY } from "./time.ts";
 import type { Actor, Data, Row } from "./types.ts";
@@ -63,6 +64,8 @@ export interface Tx {
   stayed: Places;
   /** The change this takes back. */
   undoes?: string;
+  /** What others changed beside what this writes, after whoever writes had read it. */
+  since: Later[];
   /** What else a preview should say. */
   more?: Data;
   /** Whom it tells what, for a preview. */

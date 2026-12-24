@@ -286,13 +286,13 @@ test("undo and restore do not get into what is closed, but the closing itself ca
   const other = add("orders", { customer: ann, month: "2026-12", product: tea, qty: 1 });
   const gone = go("delete", { collection: "orders", id: other });
   const sent = send();
-  refuses("refused", () => go("undo", { tx: grown.tx }), /closed/);
-  refuses("refused", () => go("undo", { tx: gone.tx }), /closed/);
+  refuses("conflict", () => go("undo", { tx: grown.tx }), /closed/);
+  refuses("conflict", () => go("undo", { tx: gone.tx }), /closed/);
   refuses("refused", () => go("restore", { collection: "orders", id: order, version: 1 }), /closed/);
   const back = go("undo", { tx: sent.tx });
   assert.equal(get("bills", bill).sentOn, null);
   go("undo", { tx: back.tx });
-  refuses("refused", () => go("undo", { tx: grown.tx }), /closed/);
+  refuses("conflict", () => go("undo", { tx: grown.tx }), /closed/);
   go("undo", { tx: go("journal", {}).entries?.[0]?.tx ?? go("journal", {}).records[0].tx });
   go("undo", { tx: grown.tx });
   assert.equal(get("bills", bill).total, 80);

@@ -29,6 +29,7 @@ import { createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABL
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { type Keeper, Shelf, showSize } from "./shelf.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
+import { Since, type Witness } from "./since.ts";
 import { lengthOf, openHours, timeOf } from "./spans.ts";
 import { type Db, packed, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Room, Team } from "./team.ts";
@@ -206,6 +207,7 @@ export class Workspace {
     get name() { return on.blueprint.name; },
     get blueprint() { return on.blueprint; },
     get rev() { return on.rev; },
+    get since() { return on.since; },
     get zone() { return on.zone; },
     get base() { return on.base; },
     get phones() { return on.phones; },
@@ -270,6 +272,8 @@ export class Workspace {
     make: (...given) => on.make(...given),
     repoint: (...given) => on.repoint(...given),
     putBack: (...given) => on.past.putBack(...given),
+    weigh: (...given) => on.past.weigh(...given),
+    apply: (...given) => on.design.apply(...given),
     enforce: (...given) => on.enforce(...given),
     store: (...given) => on.store(...given),
     target: (...given) => on.target(...given),
@@ -309,7 +313,7 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault)(this);
+  }) satisfies Reader & Witness & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault)(this);
 
   readonly links = new Links(this.own);
   readonly locks = new Locks(this.own);
@@ -324,6 +328,7 @@ export class Workspace {
   readonly drafts = new Drafts(this.own);
   readonly eraser = new Eraser(this.own);
   readonly past = new Past(this.own);
+  readonly since = new Since(this.own);
   readonly design = new Design(this.own);
   private readonly overlaps = new Overlaps(this.own);
 
@@ -964,6 +969,7 @@ export class Workspace {
           ...(tx.answer ? { answer: tx.answer } : {}),
           ...tx.more,
           ...this.stayedFor(tx),
+          ...this.since.beside(tx),
           ...(tx.told.length && this.runsWorkspace(actor) ? { notices: tx.told.map(({ sent: _, ...n }) => n) } : {}),
         };
       return this.db.tx(() => {
@@ -981,6 +987,7 @@ export class Workspace {
         const response = {
           // A visitor can ask with the id how it stands. The condition is the business of the workspace.
           asked: actor.kind === "public" ? { id } : { id, why: reasons(tx.asks), ...this.namedIn(tx.asks), ...this.notYours(actor, { actor, op, subject: [...tx.subjects], named }) },
+          ...this.since.beside(tx),
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
         };
         remember(response);
@@ -1039,7 +1046,7 @@ export class Workspace {
 
   private begin(actor: Actor, op: string, reason: string | null = null, approver: string | null = null): Tx {
     const now = this.clock();
-    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), was: new Map(), fresh: new Set(), loose: [], linked: new Map(), made: new Map(), unjudged: new Set(), opened: new Map(), stayed: new Map(), ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
+    return { id: newId("tx", now.getTime()), now, actor, op, reason, approver, entries: new Map(), was: new Map(), fresh: new Set(), loose: [], linked: new Map(), made: new Map(), unjudged: new Set(), opened: new Map(), stayed: new Map(), since: [], ran: { names: new Set(), done: new Set(), made: new Map() }, asks: [], subjects: new Set(), events: [], notes: [], shown: [], told: [], last: [] };
   }
 
   private countWrite(actor: Actor, op = "", count = 1) {
@@ -1505,7 +1512,7 @@ export class Workspace {
   private concluded(tx: Tx, reply: Reply) {
     const around = this.settle(tx);
     const sent = tx.told.filter((n) => n.sent).map(({ member, state }) => ({ member, state }));
-    return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}), ...this.stayedFor(tx) } as Data, around };
+    return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}), ...this.stayedFor(tx), ...this.since.beside(tx) } as Data, around };
   }
 
   /** Closed records that show something this changed, for those who may read them. They stay as they were, and whoever corrects a price may not expect it. */
@@ -1594,10 +1601,12 @@ export class Workspace {
     const look = this.lookup(tx.actor);
     return this.each(items, ({ id, version, data, ...rest }) => {
       if (input.records && (typeof id !== "string" || !data || typeof data !== "object" || Array.isArray(data) || Object.keys(rest).length)) fail("invalid", "Each of records is { id, data } and may have version");
-      const row = this.target(tx, collection, id, version, grant);
+      const row = this.target(tx, collection, id, op === "update" ? undefined : version, grant);
       if (op === "update") {
         this.writable(tx.actor, collection, grant, data!);
-        this.store(tx, collection, row, data!, look);
+        const clean = this.cleaned(collection, data!, look);
+        this.since.write(tx, collection, row, version, clean);
+        this.put(tx, collection, id, row, { ...row.data, ...clean });
       }
       this.enforce(tx, collection, id, op, grant);
       if (op === "delete") this.put(tx, collection, id, row, null);

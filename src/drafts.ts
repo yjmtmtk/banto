@@ -2,9 +2,10 @@ import { PUBLIC } from "./actors.ts";
 import { changesOf, distinct, type Glimpse, type Need, reasons, type Tx, type WriteOptions } from "./change.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { newId, same, sha256 } from "./ids.ts";
-import { alike, canonical } from "./json.ts";
+import { canonical } from "./json.ts";
 import { mentions, type Shelf } from "./shelf.ts";
 import type { Db, SqlRow } from "./sql.ts";
+import { inTheWay, type Since } from "./since.ts";
 import { NOTE_MAX } from "./team.ts";
 import { DAY, normalizeDateTime } from "./time.ts";
 import type { Actor, Blueprint, Data, Grant, Row, Verb } from "./types.ts";
@@ -44,6 +45,7 @@ export interface Stage {
   assertAsApproved(approved: { now: string; rows: Data[] }, tx: Tx): void;
 
   // Showing.
+  readonly since: Since;
   raw(collection: string, id: unknown): Row | null;
   /** Who changed a record last, for a sentence. */
   lastBy(collection: string, id: string): string;
@@ -116,7 +118,7 @@ export class Drafts {
           if (c.op === "delete") c.version = row.version;
           else for (const name of fresh) c.was![name] = row.data[name] ?? null;
         }
-        const clash = !row ? [] : c.op === "delete" ? (row.version === c.version ? [] : ["the record"]) : Object.keys(c.was!).filter((n) => !alike(row.data[n], c.was![n]));
+        const clash = !row ? [] : c.op === "delete" ? (row.version === c.version ? [] : ["the record"]) : inTheWay(Object.keys(c.was!), c.was!, row.data, c.input.data as Data, this.home.since.may(actor, collection));
         if (clash.length) {
           const text = `${clash.join(", ")} of "${row!.id}" changed after this was prepared${this.home.lastBy(collection, row!.id)}`;
           if (!how.clashes) fail("conflict", text, "Look at both with prepared, then prepare those fields again with the value you want, or drop the change.");
@@ -246,6 +248,8 @@ export class Drafts {
     for (const n of drop ?? []) if (!known || !Number.isInteger(n) || n < 1 || n > known.changes.length) fail("invalid", `There is no change ${n}`);
     let list = (known?.changes ?? []).filter((_, i) => !drop?.includes(i + 1));
     const fresh = new Map<Planned, Set<string>>();
+    /** What was read before it changed. */
+    const read: { row: Row; version: unknown; input: Data }[] = [];
     const { id: by, name: called, role, kind, app } = actor;
     const who: Actor = { id: by, name: called, role, kind, ...(app ? { app } : {}) };
     const add = (c: Planned, fields: string[] = []) => {
@@ -266,9 +270,10 @@ export class Drafts {
       }
       const touches = (c: Planned) => c.id === given.id || (c.input.id === given.id && (c.op.startsWith("run.") || c.input.collection === given.collection));
       const last = list.findLast(touches);
-      if (version !== undefined && !last) {
-        const row = this.home.raw(String(given.collection), given.id);
-        if (row && row.version !== version) fail("conflict", `It changed after you read it (version is now ${row.version}${this.home.lastBy(String(given.collection), row.id)})`, "Read it again with get.");
+      const row = version !== undefined && !last ? this.home.raw(String(given.collection), given.id) : null;
+      if (row && row.version !== version) {
+        if (op === "update") read.push({ row, version, input: given });
+        else fail("conflict", `It changed after you read it (version is now ${row.version}${this.home.lastBy(String(given.collection), row.id)})`, "Read it again with get.");
       }
       if (op === "delete") {
         // Something that only exists here needs no deleting.
@@ -295,6 +300,7 @@ export class Drafts {
       problem = e.message;
     }
     return this.home.write(actor, "prepare", input, options, (own) => {
+      for (const { row, version, input: given } of read) this.home.since.write(own, String(given.collection), row, version, given.data as Data);
       const at = own.now.toISOString();
       const key = known?.id ?? newId("prep", own.now.getTime());
       if (tx) own.shown.push(...this.home.net(tx));

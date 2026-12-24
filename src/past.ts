@@ -5,9 +5,11 @@ import { BantoError, fail } from "./errors.ts";
 import { actorVar, type Scope, table, type Var } from "./expr.ts";
 import type { Lookup } from "./fields.ts";
 import { alike } from "./json.ts";
+import type { Locks } from "./locks.ts";
 import { lines } from "./lines.ts";
 import type { Subject } from "./overlap.ts";
-import { apart, type Links, onlyMoved } from "./links.ts";
+import { apart, type Links } from "./links.ts";
+import { inTheWay, type Later, short, type Since } from "./since.ts";
 import { type Db, PAGE_MAX, type Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Actor, type Blueprint, type Collection, type Data, type Grant, isComputed, isFound, type Role, type Row, type Verb } from "./types.ts";
 
@@ -17,9 +19,13 @@ const PAGE = 50;
 export interface Archive {
   readonly db: Db;
   readonly blueprint: Blueprint;
+  /** The revision of the blueprint. */
+  readonly rev: number;
   readonly drafts: Drafts;
   readonly imports: Imports;
   readonly links: Links;
+  readonly locks: Locks;
+  readonly since: Since;
   time(): Date;
 
   // What they may do.
@@ -43,6 +49,7 @@ export interface Archive {
   namesIn(changes: Data[], reader: Actor): Record<string, string>;
 
   // Writing.
+  apply(actor: Actor, input: Data, options: WriteOptions): Data;
   write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data | (() => Data), approver?: string | null): Data;
   put(tx: Tx, collection: string, id: string, before: Row | null, after: Data | null): unknown;
   lookup(actor: Actor | null): Lookup;
@@ -52,6 +59,22 @@ export interface Archive {
   enforce(tx: Tx, collection: string, id: string, verb: Verb, grant: Grant): void;
   /** What they see of a record once it is written. */
   after(actor: Actor, collection: string, id: string): Data;
+}
+
+/** What it takes to put a record back to what it was before one change. */
+export interface Back {
+  row: SqlRow;
+  collection: string;
+  id: string;
+  now: Row | null;
+  before: Data | null;
+  after: Data | null;
+  /** The fields that change wrote. Only these go back. */
+  wrote: string[];
+  /** What stands in the way, or null. */
+  way: Later | null;
+  /** It is as it was already. */
+  there: boolean;
 }
 
 /** What was: the journal, the versions of a record, and going back, whether a whole transaction or one record. */
@@ -112,6 +135,9 @@ export class Past {
   undo(actor: Actor, input: Data, options: WriteOptions) {
     const id = String(input.tx);
     if (!this.home.runsWorkspace(actor) && !this.home.role(actor)?.undo) fail("forbidden", "You may not undo");
+    const design = this.designIn(id);
+    // Going back to the blueprint before is a change of the blueprint, with the same questions. With a requestId it may be the answer to the first try that is asked for.
+    if (design && (design.revision === this.home.rev || options.requestId)) return { ...this.home.apply(actor, { revision: design.revision - 1, baseRevision: design.revision, rename: design.rename }, options), undone: id };
     return this.home.write(actor, "undo", input, options, (tx) => {
       const first = this.home.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0];
       const own = first?.actor === actor.id;
@@ -133,36 +159,87 @@ export class Past {
     tx.undoes = id;
     const imported = this.home.db.all("SELECT * FROM imports WHERE tx = ?", id)[0];
     if (imported) return this.home.imports.giveBack(tx, imported, leave);
-    if (this.home.db.all("SELECT 1 FROM journal WHERE tx = ? AND collection IS NULL LIMIT 1", id).length)
-      return fail("refused", "undo does not work on the blueprint or members", "To go back to an earlier blueprint, pass its number as revision to apply.");
     const changes = this.changesIn(id);
+    if (changes.some((r) => r.collection === null))
+      return fail("refused", "undo does not work on members, and of the blueprint only on the newest change", `To go back to an earlier blueprint, pass its number as revision to apply${((n) => (n ? `: the one before this was ${n - 1}` : ""))(this.designIn(id)?.revision)}.`);
+    const backs = this.weigh(tx, changes);
     // What was released can be corrected and released again.
     const prepared = this.home.drafts.takenBack(tx, id);
     const lost: Data[] = [];
-    let records = 0;
-    for (const r of changes) {
-      const collection = String(r.collection);
-      if (!this.home.blueprint.collections[collection]) return fail("refused", `The blueprint no longer has the collection "${collection}"`);
-      const back = this.putBack(tx, r, lost);
-      if (back === "changed") return fail("conflict", `"${String(r.record)}" in ${collection} has changed since`, "Undo the newer transactions first, or correct it with update.");
-      if (back === "done") records++;
+    const ways: Later[] = [];
+    const count = { done: 0, stays: 0, there: 0, way: 0 };
+    for (const back of backs) {
+      const came = this.putBack(tx, back, lost);
+      count[came]++;
+      if (came === "way") ways.push(back.way!);
     }
-    if (changes.length && !records) return fail("refused", "Other records use what this made, or would have it made again", "Change or delete those first.");
-    return { undone: id, records, ...(prepared ? { prepared } : {}), ...(lost.length ? { lost } : {}) };
+    const free = count.done;
+    if (ways.length && (!leave || !free))
+      return fail("conflict", `${ways.length} of ${backs.length} ${backs.length > 1 ? "records have" : "record has"} changed since in what this wrote, or ${ways.length > 1 ? "are" : "is"} closed`,
+        free ? `leaveChanged: true takes back the other ${free} and leaves these. Or undo the newer changes first.` : "Undo the newer changes first, or correct it with update.", { inTheWay: this.home.since.told(tx.actor, ways), records: ways.length, free });
+    if (backs.length && !free) return count.there ? fail("conflict", "It was undone already, or is as it was before") : fail("refused", "Other records use what this made, or would have it made again", "Change or delete those first.");
+    return {
+      undone: id, records: free, ...(prepared ? { prepared } : {}), ...(lost.length ? { lost } : {}),
+      ...(ways.length ? { left: ways.length, leftAsTheyAre: this.home.since.told(tx.actor, ways) } : {}),
+    };
+  }
+
+  /** The revision a change made of the blueprint, and the fields to rename when it goes back. */
+  private designIn(id: string): { revision: number; rename: Record<string, string> } | null {
+    const note = this.home.db.all("SELECT after FROM journal WHERE tx = ? AND collection IS NULL AND after->>'$.blueprint' IS NOT NULL LIMIT 1", id)[0];
+    if (!note) return null;
+    const { blueprint: revision, changes } = JSON.parse(String(note.after)) as { blueprint: number; changes: { path: string }[] };
+    if (revision < 2) return null;
+    const renamed = changes.flatMap(({ path }) => { const m = /^collections\.(\w+)\.fields\.(\w+) → (\w+)$/.exec(path); return m ? [[`${m[1]}.${m[3]}`, m[2]!]] : []; });
+    return { revision, rename: Object.fromEntries(renamed) as Record<string, string> };
+  }
+
+  /**
+   * What taking back these changes comes to, and what stands in the way of it. A change goes back field by field: what others changed beside it stays as it is
+   * now. What it made or deleted goes back whole, so there any later change counts, and so does a record that was closed since.
+   */
+  weigh(tx: Tx, changes: SqlRow[]): Back[] {
+    const { blueprint: bp } = this.home;
+    const backs = changes.map((r): Back => {
+      const [collection, id] = [String(r.collection), String(r.record)];
+      if (!bp.collections[collection]) return fail("refused", `The blueprint no longer has the collection "${collection}"`);
+      const own = (data: Data | null) => data && apart(bp, collection, data).own;
+      const [before, after] = [r.before, r.after].map((d) => own(d ? (JSON.parse(String(d)) as Data) : null)) as [Data | null, Data | null];
+      const now = this.home.raw(collection, id);
+      const is = own(now && !now.deletedAt ? now.data : null);
+      const base = { row: r, collection, id, now, before, after };
+      const later = { collection, record: id, version: Number(r.version), was: after, is };
+      const wrote = differing(before, after);
+      const same = now?.version === r.version;
+      if (before && after && is) {
+        const fields = same ? [] : inTheWay(wrote, after, is, before);
+        return { ...base, wrote, way: fields.length ? { ...later, fields } : null, there: !same && wrote.every((n) => alike(is[n], before[n])) };
+      }
+      const there = !!now && !same && alike(is, before);
+      return { ...base, wrote, way: now && (same || there || alike(is, after)) ? null : { ...later, fields: differing(is, after) }, there };
+    });
+    const closed = this.home.locks.bars(tx, backs.flatMap((b) => (b.way || b.there ? [] : [{ collection: b.collection, record: b.id, version: 0, before: b.now!.deletedAt ? null : b.now!.data, after: this.asItWas(b) }])));
+    for (const b of backs) if (closed.has(`${b.collection}/${b.id}`)) b.way = { collection: b.collection, record: b.id, version: Number(b.row.version), was: b.after, is: b.now!.deletedAt ? null : b.now!.data, fields: [], closed: true };
+    return backs;
+  }
+
+  /** The record with what the change wrote put back, and all else as it is now. */
+  private asItWas({ collection, now, before, after, wrote }: Back, put = (data: Data) => data): Data | null {
+    if (!before) return null;
+    if (!after) return { ...put(before), ...apart(this.home.blueprint, collection, now!.data).links };
+    const data = { ...now!.data };
+    for (const name of wrote) delete data[name];
+    return { ...data, ...put(Object.fromEntries(wrote.filter((n) => Object.hasOwn(before, n)).map((n) => [n, before[n]]))) };
   }
 
   /** Puts a record back to what it was before one change in the journal, or says why not. Whoever takes anything back does it here. */
-  putBack(tx: Tx, r: SqlRow, lost: Data[]): "done" | "changed" | "stays" {
-    const { blueprint: bp } = this.home;
-    const [collection, id] = [String(r.collection), String(r.record)];
-    const [before, after] = [r.before, r.after].map((d) => (d ? (JSON.parse(String(d)) as Data) : null)) as [Data | null, Data | null];
+  putBack(tx: Tx, back: Back, lost: Data[]): "done" | "way" | "stays" | "there" {
+    const { collection, id, before, after, now } = back;
     // A link that only followed follows again by itself, and what a link made stays as long as others use it.
-    if (onlyMoved(bp, { collection, before, after }) || (!before && this.home.links.holds(collection, id))) return "stays";
-    const row = this.home.raw(collection, id);
-    const own = (data: Data | null) => data && apart(bp, collection, data).own;
-    // What changed and was taken back since is as it was.
-    if (!row || (row.version !== r.version && !alike(own(row.deletedAt ? null : row.data), own(after)))) return "changed";
-    this.home.put(tx, collection, id, row, before && { ...this.restorable(collection, own(before)!, lost), ...apart(bp, collection, row.data).links });
+    if ((before && after && !back.wrote.length) || (!before && this.home.links.holds(collection, id))) return "stays";
+    if (back.way) return "way";
+    if (back.there) return "there";
+    this.home.put(tx, collection, id, now, this.asItWas(back, (data) => this.restorable(collection, data, lost)));
     return "done";
   }
 
@@ -184,10 +261,10 @@ export class Past {
   }
 
   /** What a transaction did to each record, from first to last, the newest first. An import writes in batches, so what one of them wrote another can go on with. */
-  changesIn(id: string, below = Number.MAX_SAFE_INTEGER, limit = -1): SqlRow[] {
+  changesIn(id: string, below = Number.MAX_SAFE_INTEGER, limit = -1, among = ""): SqlRow[] {
     return this.home.db.all(
       `SELECT j.seq, j.collection, j.record, j.version, j.after, (SELECT f.before FROM journal f WHERE f.collection = j.collection AND f.record = j.record AND f.tx = j.tx ORDER BY f.seq LIMIT 1) AS before
-        FROM journal j WHERE j.tx = ? AND j.seq < ? AND ${LAST_IN_TX} ORDER BY j.seq DESC LIMIT ?`, id, below, limit);
+        FROM journal j WHERE j.tx = ? AND j.seq < ? AND ${LAST_IN_TX}${among} ORDER BY j.seq DESC LIMIT ?`, id, below, limit);
   }
 
   /** Earlier content, without files whose content is gone. Everything else comes back, and the answer says what did not. */
@@ -233,7 +310,6 @@ export class Past {
       if (compare !== undefined) return fail("invalid", "compare goes with version");
       const limit = Math.min(Math.max(1, Number(input.limit ?? 20)), PAGE_MAX);
       const rows = this.home.db.all(`SELECT * FROM journal WHERE collection = ? AND record = ?${before ? " AND version < ?" : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, collection, id, ...(before ? [before] : []));
-      const short = (v: unknown) => (typeof v === "string" && v.length > 100 ? `${v.slice(0, 100)}… (${v.length} characters)` : (v ?? null));
       const seen = this.home.glimpse(actor, rows.slice(0, limit).map(change), true);
       const versions = rows.slice(0, limit).map((r, i) => {
         // The number of a version goes on also when all that changed is hidden, or the versions would seem to have gaps.

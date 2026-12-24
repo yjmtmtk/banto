@@ -1,5 +1,5 @@
 import { voiceOf } from "./actors.ts";
-import { add, changesOf, differing, type Places, type Tx } from "./change.ts";
+import { add, changesOf, differing, type Entry, type Places, type Tx } from "./change.ts";
 import { fail } from "./errors.ts";
 import { belongs, column, compile, computeAll, condition, scope, staysOf, table, type Way } from "./expr.ts";
 import { alike } from "./json.ts";
@@ -137,6 +137,25 @@ export class Locks {
     tx.unjudged.clear();
     // A file that has to go goes, wherever it is.
     if (!written.length || tx.op === "delete_file") return new Map();
+    const { by, bars, loose, turned } = this.look(tx, written);
+    if (!by.size) return new Map();
+    for (const at of bars.values()) this.refuse(tx.actor, at);
+    const opened = this.open(loose, [tx.id, tx.undoes ?? ""], tx);
+    // What its condition reads changed, and it is closed all the same.
+    for (const [collection, ids] of turned) for (const id of this.closedOf(collection, [...ids])) this.refuse(tx.actor, { collection, id });
+    for (const [collection, ids] of opened) for (const id of ids) tx.opened.set(`${collection}/${id}`, by.get(`${collection}/${id}`) ?? "");
+    return opened;
+  }
+
+  /** Which of these changes something closed does not let through, before any of them is written. */
+  bars(tx: Tx, changes: Entry[]): Set<string> {
+    const some = changes.filter((e) => closes(this.home.blueprint, e.collection));
+    return new Set(some.length ? this.look(tx, some).bars.keys() : []);
+  }
+
+  /** What these changes meet that is closed: by which change, which of them it bars, what may open, and where a condition was touched. */
+  private look(tx: Tx, written: Entry[]) {
+    const { blueprint: bp } = this.home;
     const { bonds } = groupsOf(bp);
     const parents = (collection: string, data: Data | null) => bonds.flatMap(({ child, via, parent }) => (child === collection && typeof data?.[via] === "string" ? [{ via, collection: parent, id: data[via] }] : []));
 
@@ -149,17 +168,18 @@ export class Locks {
     const by = new Map(tx.opened);
     for (const [collection, ids] of places)
       for (const r of this.home.db.all(`SELECT id, kept->>'$.by' AS by FROM ${table(collection)} WHERE id IN (SELECT value FROM json_each(?)) AND kept IS NOT NULL`, JSON.stringify([...ids]))) by.set(`${collection}/${String(r.id)}`, String(r.by));
-    if (!by.size) return new Map();
+    const [loose, turned]: [Places, Places] = [new Map(), new Map()];
+    const bars = new Map<string, { collection: string; id: string }>();
+    if (!by.size) return { by, bars, loose, turned };
     // An import that goes on in batches is one change. And what is taken back goes back to before it was closed.
     const held = (key: string) => by.has(key) && by.get(key) !== tx.id && by.get(key) !== tx.undoes;
 
-    const loose: Places = new Map();
-    const turned: Places = new Map();
     for (const { collection, record, before, after } of written) {
       const key = `${collection}/${record}`;
       if (tx.reclosed?.has(key)) continue;
       const [was, is] = [parents(collection, before), parents(collection, after)];
       const joins = is.find((p) => held(`${p.collection}/${p.id}`) && !was.some((w) => w.via === p.via && w.id === p.id));
+      if (joins) bars.set(key, joins);
       if (held(key)) {
         const { fields, lock } = bp.collections[collection]!;
         const holder = was.find((p) => by.has(`${p.collection}/${p.id}`));
@@ -167,17 +187,12 @@ export class Locks {
         const free = holder ? [] : (lock?.except ?? []);
         const own = holder ? new Set<string>() : whenReads(bp, collection);
         const changed = after ? differing(before!, after).filter((name) => !free.includes(name) && !(tx.opened.has(key) && isFound(fields[name]))) : [];
-        if (!after || changed.some((name) => !own.has(name))) this.refuse(tx.actor, holder ?? { collection, id: record });
-        if (changed.length) add(turned, collection, [record]);
+        if (!after || changed.some((name) => !own.has(name))) bars.set(key, holder ?? { collection, id: record });
+        else if (changed.length) add(turned, collection, [record]);
       }
-      if (joins) this.refuse(tx.actor, joins);
       for (const p of [{ collection, id: record }, ...was, ...is]) if (by.has(`${p.collection}/${p.id}`)) add(loose, p.collection, [p.id]);
     }
-    const opened = this.open(loose, [tx.id, tx.undoes ?? ""], tx);
-    // What its condition reads changed, and it is closed all the same.
-    for (const [collection, ids] of turned) for (const id of this.closedOf(collection, [...ids])) this.refuse(tx.actor, { collection, id });
-    for (const [collection, ids] of opened) for (const id of ids) tx.opened.set(`${collection}/${id}`, by.get(`${collection}/${id}`) ?? "");
-    return opened;
+    return { by, bars, loose, turned };
   }
 
   /** Before a change is judged that takes back an opening: what was opened is closed again and shows what it showed. */
@@ -205,7 +220,8 @@ export class Locks {
       for (const r of rows) {
         const id = String(r.id);
         const [then, now] = [r.then_, r.now].map((d) => apart(bp, collection, d ? (JSON.parse(String(d)) as Data) : {})) as [ReturnType<typeof apart>, ReturnType<typeof apart>];
-        if (!r.open || (!isRoot.has(id) && !alike(then.own, now.own))) later(id);
+        const free = isRoot.has(id) ? (bp.collections[collection]!.lock?.except ?? []) : [];
+        if (!r.open || differing(then.own, now.own).some((name) => !free.includes(name))) later(id);
         for (const [name, field] of Object.entries(bp.collections[collection]!.fields))
           if (isFound(field) && !alike(then.links[name], now.links[name])) moves.set(name, [...(moves.get(name) ?? []), { id, to: (then.links[name] as string | undefined) ?? null }]);
         tx.reclosed.add(`${collection}/${id}`);

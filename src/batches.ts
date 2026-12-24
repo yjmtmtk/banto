@@ -7,7 +7,10 @@ import type { Lookup } from "./fields.ts";
 import { newId, sha256 } from "./ids.ts";
 import { assertShape, BATCH, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { alike, canonical } from "./json.ts";
+import { closes } from "./locks.ts";
+import type { Back } from "./past.ts";
 import { rowOf } from "./schema.ts";
+import type { Later, Since } from "./since.ts";
 import { type Db, PAGE_MAX, type Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Actor, type Blueprint, type Collection, type Data, type Field, type Grant, isComputed, isFound, type Row, type Verb } from "./types.ts";
 
@@ -42,6 +45,8 @@ const IMPORT_TRIES = 20;
 
 /** Records of an import that are tried before it is taken back. A trial is one step, and nobody else can be served during it. */
 const TRY_BACK = 5000;
+/** How many records in the way of an undo are looked up to be named. */
+const WAYS_TOLD = 20;
 /** The first records that could not go back, and why. */
 const whyLeft = (left: Misfit[]) => left.slice(0, 100).map(({ record, problem }) => ({ record, problem }));
 
@@ -81,7 +86,7 @@ export interface Books {
   select(actor: Actor, collection: string, clause: (params: Params, scope: Scope) => { where: string }): ({ id: string } & Data)[];
   over(collection: string, now: Date, vars?: Record<string, Var>, alias?: string): (params: Params) => Scope;
   holds(condition: string, make: (params: Params) => Scope, record: { collection: string; id: string }): boolean;
-  changesIn(tx: string, below: number | undefined, limit: number): SqlRow[];
+  changesIn(tx: string, below: number | undefined, limit: number, among?: string): SqlRow[];
 
   // Writing.
   write(actor: Actor, op: string, input: Data, options: WriteOptions, fn: (tx: Tx) => Data, approver?: string | null): Data;
@@ -94,7 +99,9 @@ export interface Books {
   put(tx: Tx, collection: string, id: string, before: Row | null, after: Data | null): number;
   enforce(tx: Tx, collection: string, id: string, verb: Verb, grant: Grant): void;
   /** Puts a record back to what it was before one change in the journal. */
-  putBack(tx: Tx, r: SqlRow, lost: Data[]): "done" | "changed" | "stays";
+  weigh(tx: Tx, changes: SqlRow[]): Back[];
+  putBack(tx: Tx, back: Back, lost: Data[]): "done" | "way" | "stays" | "there";
+  readonly since: Since;
   settle(tx: Tx): unknown;
   commit(tx: Tx): void;
   previewOf(tx: Tx): Data[];
@@ -504,9 +511,20 @@ export class Imports {
     if (!this.home.blueprint.collections[job.collection]) return fail("refused", `The blueprint no longer has the collection "${job.collection}"`);
     const total = Number(this.db.all(`SELECT count(*) n FROM journal j WHERE j.tx = ? AND ${LAST_IN_TX}`, job.tx)[0]!.n);
     if (!total) return fail("not_found", "This import changed nothing");
-    const changed = Number(this.db.all(`SELECT count(*) n FROM journal j JOIN ${table(job.collection)} r ON r.id = j.record WHERE j.tx = ? AND j.collection = '${job.collection}' AND ${LAST_IN_TX} AND r.version != j.version`, job.tx)[0]!.n);
-    if (changed === total) return fail("conflict", "Every record has changed since, or it was undone already");
-    if (changed && !leave) return fail("conflict", `${changed} of ${total} records have changed since`, "Undo the newer transactions first, or pass leaveChanged: true to take back all the others.");
+    // Only what was written again, or closed, needs a closer look.
+    const again = ` AND EXISTS (SELECT 1 FROM ${table(job.collection)} r WHERE r.id = j.record AND j.collection = '${job.collection}' AND (r.version != j.version${closes(this.home.blueprint, job.collection) ? " OR r.kept IS NOT NULL" : ""}))`;
+    const ways: Later[] = [];
+    let [changed, there] = [0, 0];
+    for (let below = Number.MAX_SAFE_INTEGER, rows; (rows = this.home.changesIn(job.tx, below, BATCH, again)).length; below = Number(rows.at(-1)!.seq))
+      for (const { way, there: back } of this.home.weigh({ ...tx, undoes: job.tx }, rows)) {
+        if (back) there++;
+        if (way && ++changed <= WAYS_TOLD) ways.push(way);
+      }
+    if (there === total) return fail("conflict", "It was undone already, or is as it was before");
+    if (changed + there === total || (changed && !leave))
+      return fail("conflict", `${changed} of ${total} records have changed since in what this wrote, or are closed`,
+        changed + there === total ? "Undo the newer changes first, or correct them with update." : `leaveChanged: true takes back the other ${total - changed - there} and leaves these. Or undo the newer changes first.`,
+        { inTheWay: this.home.since.told(tx.actor, ways), records: changed, free: total - changed - there });
     tx.subjects.add(job.collection);
     if (!tx.approver) {
       const { asks, ...trial } = this.tryBack(tx, job.tx, total);
@@ -557,19 +575,20 @@ export class Imports {
   /** Puts back what these rows of the journal changed. slow goes one by one and leaves what cannot go back. answered refuses what a person would have to be asked about now. */
   private takeBack(tx: Tx, rows: SqlRow[], slow: boolean, answered: boolean): Misfit[] {
     const left: Misfit[] = [];
-    const back = (part: Tx, r: SqlRow) => {
-      if (this.home.putBack(part, r, []) === "changed") fail("conflict", "It has changed since");
+    const back = (part: Tx, one: Back) => {
+      if (this.home.putBack(part, one, []) === "way") fail("conflict", one.way!.closed ? "It is closed" : "It has changed since in what this wrote");
     };
+    const backs = this.home.weigh(tx, rows);
     if (!slow) {
-      for (const r of rows) back(tx, r);
+      for (const one of backs) back(tx, one);
       this.home.settle(tx);
       return left;
     }
-    for (const r of rows) {
+    for (const one of backs) {
       const part = { ...this.partOf(tx), asks: [] as Need[] };
       try {
         this.db.tx(() => {
-          back(part, r);
+          back(part, one);
           this.home.settle(part);
           if (answered && part.asks.length) fail("refused", `A person has to approve this now: ${reasons(part.asks).join(", ")}`);
         });
@@ -577,7 +596,7 @@ export class Imports {
         tx.asks.push(...part.asks);
       } catch (e) {
         if (!(e instanceof BantoError)) throw e;
-        left.push({ line: 0, record: String(r.record), problem: e.message });
+        left.push({ line: 0, record: one.id, problem: e.message });
       }
     }
     return left;
