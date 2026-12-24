@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.22.0
+
+2026-12-25
+
+- When the same member sends the same `create`, or the same action that makes a record, twice within 10 minutes, both are saved as before, and the second answer names the first under `alike`. Two equal sales are normal, so nothing is refused or asked. An AI that never got its first answer now sees that it was saved. Visitors and forms hear nothing of it.
+
 ## 0.21.0
 
 2026-12-25
