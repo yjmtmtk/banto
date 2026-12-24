@@ -174,7 +174,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const key = header?.startsWith("Bearer ") ? header.slice(7).trim() : null;
   if (path === "/api/open" && request.method === "POST") {
     if (!setup || setup.length < 16 || !key || sha256(key) !== sha256(setup)) fail("unauthorized", "The setup secret is wrong");
-    const { invite, ...keys } = workspace.open();
+    const { invite, ...keys } = workspace.people.open();
     workspace.base = url.origin;
     return json({ ...keys, join: `${url.origin}/join#${invite}` });
   }
@@ -185,7 +185,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
     if (path === "/api/uploads" && request.method === "GET") return json({ workspace: workspace.blueprint.name, max: workspace.shelf.uploadMax(actor) });
     return (/^\/api\/(files$|uploads(\/|$))/.test(path) ? await files(actor, false) : null) ?? fail("forbidden", "This link is only for sending files");
   }
-  const known = key ? workspace.authenticate(key) : null;
+  const known = key ? workspace.people.authenticate(key) : null;
   if (known?.scope === "join") fail("forbidden", "This is an invitation. It only registers a device at /join");
   if (known?.scope === "dashboard") fail("forbidden", "This only opens the dashboard");
   // On one's own computer the address is whatever the caller wrote. Links in messages to others go by those who run the workspace.

@@ -56,7 +56,7 @@ function confirm(workspace: Workspace, person: Actor, id: string, elicitation: D
   if (!elicitation || person.kind !== "person" || !person.connection || !workspace.mayAnswer(id, person)) return null;
   const can = (mode: Mode) => mode in elicitation || (mode === "form" && !Object.keys(elicitation).length);
   const slip = workspace.slip(id, null);
-  const speak = voice(workspace.speaks(person.id), languages);
+  const speak = voice(workspace.people.speaks(person.id), languages);
   const message = workspace.chatty(id, person, person.connection) && can("form") ? question(slip, speak) : null;
   if (!message && !(can("url") && base)) return null;
   const params = message
@@ -75,7 +75,7 @@ async function settled(workspace: Workspace, person: Actor, state: ReturnType<ty
   const agent = asAgent(person);
   const action = expired ? "cancel" : answer?.action;
   const mine = mode === "form" && workspace.chatty(id, person, person.connection);
-  if (mine && (action === "accept" || (action === "decline" && !fast))) workspace.answered(person.connection!);
+  if (mine && (action === "accept" || (action === "decline" && !fast))) workspace.people.answered(person.connection!);
   if (mine && action === "accept") {
     const { result } = workspace.decide(person, { id, approve: true }, "chat");
     return { ...((await finished(workspace, agent, result, WAIT_MAX)) as Data), confirmed: "The person approved it in the conversation, and it ran." };

@@ -33,7 +33,7 @@ async function store(run: (t: {
     await send("/join", { key: secret, passkey: phone.create((await send("/join", { key: secret })).challenge) });
     const seen: Asked[] = [];
     await run({
-      workspace, url: web.url, phone, seen, send, key: workspace.newKey("owner", "AI", "mcp", 1).key,
+      workspace, url: web.url, phone, seen, send, key: workspace.people.newKey("owner", "AI", "mcp", 1).key,
       book: () => (call(workspace, owner, "book", { session, name: "田中", seats: 2 }) as any).made.booking.id,
       page: async (url, answer = "approve") => send(url, { answer, passkey: phone.get((await send(url, {})).challenges[answer]) }),
       connect: async (key, answer, elicitation = { form: {}, url: {} }) => {
@@ -89,7 +89,7 @@ test("the device once at the start, then answers in the conversation", () => sto
   assert.equal(JSON.stringify(invited).includes("bnt_"), false, "the AI does not get the invitation");
   // The first device ends the other links this member was given, and nobody else's.
   call(t.workspace, owner, "save_member", { id: "mori", name: "Mori", role: "staff" });
-  const [one, two, other] = [t.workspace.newKey("mori", "a", "join", 1).key, t.workspace.newKey("mori", "b", "join", 1).key, t.workspace.newKey("owner", "c", "join", 1).key];
+  const [one, two, other] = [t.workspace.people.newKey("mori", "a", "join", 1).key, t.workspace.people.newKey("mori", "b", "join", 1).key, t.workspace.people.newKey("owner", "c", "join", 1).key];
   await t.send("/join", { key: one, passkey: device(t.url).create((await t.send("/join", { key: one })).challenge) });
   assert.equal((await t.send("/join", { key: two })).challenge, undefined);
   assert.ok((await t.send("/join", { key: other })).challenge);
@@ -124,7 +124,7 @@ test("in the conversation: declining, not answering, other connections, reused a
   assert.equal(state(id), "cancelled");
 
   // Another connection starts from the beginning, even for the same person.
-  const other = t.workspace.newKey("owner", "別の AI", "mcp", 1).key;
+  const other = t.workspace.people.newKey("owner", "別の AI", "mcp", 1).key;
   const modes: string[] = [];
   const second = await t.connect(other, (a) => (modes.push(a.mode), { action: "cancel" }));
   await second("cancel_booking", { id: t.book(), refund: 11000 });

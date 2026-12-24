@@ -63,7 +63,7 @@ function inspect(workspace: Workspace, url: URL, origins: readonly string[], pur
 export function proven(workspace: Workspace, url: URL, purpose: string, passkey: unknown, origins: readonly string[] = [url.origin]): Actor {
   if (!passkey || typeof passkey !== "object") return failTo("unproven", "unauthorized", "A passkey is required");
   const p = passkey as Data;
-  const known = workspace.passkey(String(p.id), url.hostname);
+  const known = workspace.people.passkey(String(p.id), url.hostname);
   if (!known) return failTo("unregistered", "unauthorized", "This device is not registered");
   const { clientData, authData } = inspect(workspace, url, origins, purpose, "webauthn.get", p);
   const key = createPublicKey({ key: Buffer.from(known.publicKey, "base64url"), format: "der", type: "spki" });
@@ -89,7 +89,7 @@ function register(workspace: Workspace, url: URL, secret: string, member: Actor,
   } catch {
     failTo("device", "invalid", "This kind of key is not supported");
   }
-  return workspace.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: deviceName(agent, passkey.apart === true) }, secret);
+  return workspace.people.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: deviceName(agent, passkey.apart === true) }, secret);
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -101,7 +101,7 @@ export function signedIn(workspace: Workspace, request: Request, url: URL): { pe
   const key = request.headers.get("Origin") === url.origin ? new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(request.headers.get("Cookie") ?? "")?.[1] : undefined;
   if (!key) return null;
   try {
-    const { actor: { id, name, role, kind, connection }, scope } = workspace.authenticate(key);
+    const { actor: { id, name, role, kind, connection }, scope } = workspace.people.authenticate(key);
     return scope === "dashboard" ? { person: { id, name, role, kind }, connection: connection!, key } : null;
   } catch (e) {
     if (e instanceof BantoError) return null;
@@ -125,7 +125,7 @@ function shown(workspace: Workspace, url: URL, id: string, person: Actor | null,
     ...view(slip, speak),
     hidden: slip.hidden,
     session: slip.session ? lasting(slip.session, speak) : null,
-    registered: workspace.hasPasskeys(url.hostname),
+    registered: workspace.people.hasPasskeys(url.hostname),
     ...(waiting ? { changes: slip.changes } : {}),
     ...(slip.problem ? { problem: heard(slip.problem, speak) } : {}),
     ...(waiting && slip.op === "share_shortcut" ? { tryAt: `/dashboard?try=${slip.id}` } : {}),
@@ -171,7 +171,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   /** Turns notices on or off for one device, and shows one that came. Only to the person it is for. */
   async function notify() {
     const input = (await read()) as Data;
-    const site = { workspace: workspace.blueprint.name, registered: workspace.hasPasskeys(url.hostname) };
+    const site = { workspace: workspace.blueprint.name, registered: workspace.people.hasPasskeys(url.hostname) };
     const device = typeof input.device === "string" ? workspace.phones.device(input.device) : null;
     const to = (): Omit<Device, "id"> => {
       const s = (input.subscription ?? {}) as { endpoint?: unknown; keys?: Data };
@@ -196,7 +196,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     if (input.subscription && input.passkey) {
       const place = to();
       const person = proven(workspace, url, "notify", input.passkey);
-      workspace.speaks(person.id, accept);
+      workspace.people.speaks(person.id, accept);
       const secret = workspace.phones.addDevice(person, String((input.passkey as Data).id), deviceName(request.headers.get("User-Agent") ?? "", false), place);
       workspace.phones.greet(person.id, speak.t("noticeFirst"));
       return { ...site, on: true, device: secret };
@@ -209,17 +209,17 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     // The device that was just registered makes the link for the second one.
     if (input.another === true) {
       const person = proven(workspace, url, "another", input.passkey);
-      return { url: `${url.origin}/join#${workspace.newKey(person.id, "second device", "join", 3).key}` };
+      return { url: `${url.origin}/join#${workspace.people.newKey(person.id, "second device", "join", 3).key}` };
     }
     const secret = String(input.key ?? "");
     const lost = recover && recover.length >= 16 && sha256(secret) === sha256(recover);
-    const { actor, scope } = lost ? { actor: workspace.recovering(secret), scope: "all" } : workspace.authenticate(secret);
+    const { actor, scope } = lost ? { actor: workspace.people.recovering(secret), scope: "all" } : workspace.people.authenticate(secret);
     if (actor.kind !== "person" || !["all", "join"].includes(scope)) return failTo("joinPerson", "forbidden", "Only a person's key or an invitation can register a device");
-    workspace.speaks(actor.id, accept);
+    workspace.people.speaks(actor.id, accept);
     if (input.passkey) {
       const done = register(workspace, url, secret, actor, input.passkey as Data, request.headers.get("User-Agent") ?? "");
-      if (lost) workspace.recovered(secret);
-      return { ...done, ...(workspace.passkeysOf(actor.id, url.hostname) === 1 ? { another: challenge(workspace, "another") } : {}) };
+      if (lost) workspace.people.recovered(secret);
+      return { ...done, ...(workspace.people.passkeysOf(actor.id, url.hostname) === 1 ? { another: challenge(workspace, "another") } : {}) };
     }
     return { name: actor.name, workspace: workspace.blueprint.name, user: digest(`${url.hostname}:${actor.id}`).toString("base64url"), challenge: challenge(workspace, `join:${actor.id}`) };
   }
@@ -236,12 +236,12 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     if (answer !== "view" && answer !== "approve" && answer !== "decline") return fail("invalid", "answer must be view, approve or decline");
     const pressed = input.open === true ? (answer !== "view" && open) || failTo("expired", "unauthorized", "The device has to show the person again") : null;
     const person = pressed ? pressed.person : proven(workspace, url, `${id}:${answer}`, input.passkey, origins);
-    if (!pressed && here?.person.id === person.id) workspace.startSession(person, here.connection, person.id);
-    workspace.speaks(person.id, accept);
+    if (!pressed && here?.person.id === person.id) workspace.people.startSession(person, here.connection, person.id);
+    workspace.people.speaks(person.id, accept);
     if (answer === "view") return { ...shown(workspace, url, id, person, speak), full: true };
     const note = typeof input.note === "string" && input.note ? { note: input.note.slice(0, 500) } : {};
     const done = workspace.decide(person, { id, approve: answer === "approve", ...note }, pressed ? "page" : "faceId");
-    if (pressed) workspace.answered(pressed.connection);
+    if (pressed) workspace.people.answered(pressed.connection);
     else if (answer === "approve") workspace.startAfter(id, person);
     return { state: done.state, ...(done.result ? { result: linked(done.result as Data, url.origin) } : {}) };
   }

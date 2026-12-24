@@ -443,14 +443,14 @@ test("people and keys: banto may ask, the owner always approves, and only they s
   yes(t.do(banto, "save_member", { id: "hanako", name: "花子", role: "manager" }));
   const invited = t.do(banto, "invite", { member: "hanako" });
   const { key } = yes(invited);
-  assert.equal(t.workspace.authenticate(key).scope, "join");
+  assert.equal(t.workspace.people.authenticate(key).scope, "join");
   const made = t.do(banto, "issue_key", { member: "banto" });
   const secret = yes(made).key;
-  assert.equal(t.workspace.authenticate(secret).actor.id, "banto");
+  assert.equal(t.workspace.people.authenticate(secret).actor.id, "banto");
   for (const s of [key, secret]) assert.equal(JSON.stringify([t.do(banto, "asks", { state: "all" }), t.db.all("SELECT * FROM asks"), t.db.all("SELECT * FROM journal")]).includes(s), false);
   refuses("forbidden", () => t.do(t.member("s", "staff"), "invite", { member: "owner" }));
   yes(t.do(banto, "revoke_key", { id: t.do(banto, "members").members.find((m: any) => m.id === "banto").keys.at(-1).id }));
-  refuses("unauthorized", () => t.workspace.authenticate(secret));
+  refuses("unauthorized", () => t.workspace.people.authenticate(secret));
 });
 
 test("the page: before the person is checked it shows only what the one who asked may see", () => {
@@ -555,7 +555,7 @@ test("moving: keys and journal work after loading into an empty workspace", () =
   const tables = Object.fromEntries(t.do(owner, "dump").tables.map((table: string) => [table, t.do(owner, "dump", { table }).rows]));
   const to = open();
   assert.deepEqual(to.do(owner, "load", { tables }), { loaded: 2, revision: 1 });
-  assert.equal(to.workspace.authenticate(key).actor.id, "banto");
+  assert.equal(to.workspace.people.authenticate(key).actor.id, "banto");
   to.do(owner, "undo", { tx: received.tx });
   assert.equal(to.do(owner, "get", { collection: "products", id }).record.stock, 0);
   refuses("refused", () => to.do(owner, "load", { tables }));
@@ -564,12 +564,12 @@ test("moving: keys and journal work after loading into an empty workspace", () =
 test("keys: expiry, stopping, and the last owner", () => {
   const t = open();
   const { key, id } = t.do(owner, "issue_key", { member: "banto", days: 1 });
-  assert.equal(t.workspace.authenticate(key).actor.kind, "agent");
+  assert.equal(t.workspace.people.authenticate(key).actor.kind, "agent");
   t.advance(DAY + 1);
-  refuses("unauthorized", () => t.workspace.authenticate(key));
+  refuses("unauthorized", () => t.workspace.people.authenticate(key));
   const second = t.do(owner, "issue_key", { member: "banto" });
   t.do(owner, "revoke_key", { id: second.id });
-  refuses("unauthorized", () => t.workspace.authenticate(second.key));
+  refuses("unauthorized", () => t.workspace.people.authenticate(second.key));
   assert.notEqual(id, second.id);
   assert.equal(JSON.stringify(t.do(owner, "members")).includes(key), false);
   assert.equal(JSON.stringify(t.db.all("SELECT * FROM journal")).includes(key), false);
@@ -689,24 +689,24 @@ test("adding a confirmation to an action goes through where only a role had one"
 
 test("time to answer in the conversation: only the person's answers extend it, and it ends 24 hours after the device check", () => {
   const t = open(preset("booking"));
-  t.workspace.startSession(owner, "c1", "owner");
-  const until = () => t.workspace.sessionOf("c1")?.until.slice(0, 16) ?? null;
+  t.workspace.people.startSession(owner, "c1", "owner");
+  const until = () => t.workspace.people.sessionOf("c1")?.until.slice(0, 16) ?? null;
   const at = t.clock.now.getTime();
   const plus = (h: number) => new Date(at + h * 3_600_000).toISOString().slice(0, 16);
   assert.equal(until(), plus(8));
   t.advance(5 * 3_600_000);
   t.do(banto, "find", { collection: "bookings" });
   assert.equal(until(), plus(8), "what the AI does does not extend it");
-  t.workspace.answered("c1");
+  t.workspace.people.answered("c1");
   assert.equal(until(), plus(13));
-  for (const _ of [1, 2]) (t.advance(7 * 3_600_000), t.workspace.answered("c1"));
+  for (const _ of [1, 2]) (t.advance(7 * 3_600_000), t.workspace.people.answered("c1"));
   assert.equal(until(), plus(24), "ends after 24 hours, however often they answer");
   t.advance(5 * 3_600_000 + 1);
   assert.equal(until(), null);
-  assert.equal(t.workspace.sessionOf("c2"), null);
-  t.workspace.startSession(owner, "c1", "sato");
+  assert.equal(t.workspace.people.sessionOf("c2"), null);
+  t.workspace.people.startSession(owner, "c1", "sato");
   assert.equal(until(), null, "cannot open someone else's connection");
-  t.workspace.startSession(owner, "c1", "owner");
+  t.workspace.people.startSession(owner, "c1", "owner");
   assert.ok(!t.do(banto, "apply", { patch: { session: "0m" } }).asked);
   assert.equal(until(), null, "making it shorter works at once");
   assert.ok(t.do(banto, "apply", { patch: { session: null } }).asked);
@@ -825,7 +825,7 @@ test("people: someone new is added and invited with one approval; an existing on
   const [note] = t.do(banto, "asks", { id: asked.id }).asks[0].changes;
   assert.deepEqual([note.name, note.role, note.added], ["佐藤", preset("booking").roles!.staff!.label, true]);
   const { result } = t.do(owner, "decide", { id: asked.id, approve: true });
-  assert.equal(t.workspace.authenticate(result.key).scope, "join");
+  assert.equal(t.workspace.people.authenticate(result.key).scope, "join");
   assert.equal(t.do(banto, "members").members.find((m: Data) => m.id === "sato").role, "staff");
   refuses("refused", () => t.do(owner, "invite", { member: "sato", name: "佐藤", role: "manager" }), /already a member/);
   refuses("refused", () => t.do(owner, "invite", { member: "nobody" }), /no member/);
@@ -835,7 +835,7 @@ test("people: someone new is added and invited with one approval; an existing on
   refuses("refused", () => t.do(owner, "invite", { member: "sato" }));
   t.advance(3 * DAY + 1);
   t.do(owner, "save_member", { id: "sato", disabled: false });
-  refuses("unauthorized", () => t.workspace.authenticate(result.key));
+  refuses("unauthorized", () => t.workspace.people.authenticate(result.key));
 });
 
 test("noOverlap: the end may be computed from a length", () => {

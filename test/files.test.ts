@@ -103,7 +103,7 @@ function studio(blobs: Blobs = fileBlobs(join(folder, `s${made++}`)), others: Bl
   s.workspace.shelf.stores = [blobs, ...others].map((b) => b.name);
   call(s.workspace, owner, "save_member", { id: "ed", role: "editor" });
   call(s.workspace, owner, "save_member", { id: "boss", role: "banto", kind: "agent" });
-  const keys = { ed: s.workspace.newKey("ed", "t", "all", null).key, boss: s.workspace.newKey("boss", "t", "all", null).key };
+  const keys = { ed: s.workspace.people.newKey("ed", "t", "all", null).key, boss: s.workspace.people.newKey("boss", "t", "all", null).key };
   const http = async (method: string, path: string, key: keyof typeof keys | "" | `up_${string}`, body?: Uint8Array | string, headers: Record<string, string> = {}) => {
     const res = await handle(new Request(`http://workspace.example${path}`, {
       method, headers: { ...(key ? { Authorization: `Bearer ${keys[key as "ed"] ?? key}` } : {}), ...(body === undefined ? {} : { "Content-Length": String(Buffer.byteLength(body)) }), ...headers }, ...(body === undefined ? {} : { body: body as BodyInit }),

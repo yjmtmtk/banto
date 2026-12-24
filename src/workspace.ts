@@ -3,7 +3,6 @@ import {
   ASK,
   canonical,
   DAY_FIELDS,
-  VERBS,
   type Change,
   diff,
   EMPTY,
@@ -16,8 +15,6 @@ import {
   newlySeen,
   holdsBack,
   loosensProof,
-  SESSION,
-  SESSION_MAX,
   beforeVar,
   liftAsks,
   sorted,
@@ -29,7 +26,7 @@ import {
   BUILTIN_ROLES,
   grantOf,
 } from "./blueprint.ts";
-import { appName, PUBLIC, SYSTEM_ACTOR, sender, voiceOf, workOf } from "./actors.ts";
+import { PUBLIC, SYSTEM_ACTOR, sender, voiceOf, workOf } from "./actors.ts";
 import { type Entry, change, changesOf, differing, distinct, isChange, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
@@ -41,6 +38,7 @@ import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { BATCH, assertShape, EXPORT_PAGE, exportColumns, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
+import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
 import { type Kept, putBack } from "./rewind.ts";
 import { type Keeper, mentions, Shelf, showSize } from "./shelf.ts";
@@ -61,7 +59,6 @@ import {
   type Field,
   type Grant,
   isComputed,
-  type Kind,
   type Job,
   type Role,
   type Row,
@@ -235,9 +232,8 @@ const ASK_STATES = ["waiting", "approved", "declined", "withdrawn", "failed", "a
 /** Only the owner decides these, whatever else a role may approve. */
 const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revoke_key"]);
 const STEP_MAX = 1000;
-/** How many records one purge erases, and how many people one invite takes. A person looks through them before approving. */
+/** How many records one purge erases. A person looks through them before approving. */
 const PURGE_MAX = 100;
-const INVITE_MAX = 20;
 const DAYS_MAX = 400;
 const FREE_DAYS = 400;
 /** How many rooms, people or machines one question about free time looks at. */
@@ -265,7 +261,6 @@ const HOLD_MAX_MS = 8 * 3_600_000;
 type Reply = Data | (() => Data);
 interface Glimpse { before: Data | null; after: Data | null; changed: string[]; /** Something else changed too, which this reader may not read. */ partly: boolean; title: string; reason: string | null }
 
-const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
 /** The keys of an order, and the id last, so that records alike in the rest always stand the same way: the newest first when it goes down. */
 const orderOf = (sort: string): { name: string; desc: boolean }[] => {
@@ -548,11 +543,18 @@ export class Workspace {
     holds: (...given) => on.holds(...given),
     over: (...given) => on.over(...given),
   }) satisfies Reader)(this));
+  readonly people = new People(((on: Workspace) => ({
+    get db() { return on.db; },
+    get blueprint() { return on.blueprint; },
+    time: () => on.time(),
+    role: (actor) => on.role(actor),
+    runsWorkspace: (actor) => on.runsWorkspace(actor),
+  }) satisfies House)(this));
   readonly shelf = new Shelf(((on: Workspace) => ({
     get db() { return on.db; },
     get blueprint() { return on.blueprint; },
     time: () => on.time(),
-    member: (id) => on.member(id),
+    member: (id) => on.people.member(id),
     role: (actor) => on.role(actor),
     runsWorkspace: (actor) => on.runsWorkspace(actor),
     readable: (actor, collection) => on.readable(actor, collection),
@@ -567,8 +569,8 @@ export class Workspace {
     get name() { return on.blueprint.name; },
     get base() { return on.base; },
     time: () => on.time(),
-    member: (id) => on.member(id),
-    speaks: (member) => on.speaks(member),
+    member: (id) => on.people.member(id),
+    speaks: (member) => on.people.speaks(member),
     mayDecide: (person, ask) => on.mayDecide(person, ask),
     opName: (op) => on.opName(op),
     tell: (about, text) => void on.tell(about, text),
@@ -580,9 +582,9 @@ export class Workspace {
     get db() { return on.db; },
     get blueprint() { return on.blueprint; },
     time: () => on.time(),
-    member: (id) => on.member(id),
+    member: (id) => on.people.member(id),
     role: (actor) => on.role(actor),
-    personOf: (actor) => on.personOf(actor),
+    personOf: (actor) => on.people.personOf(actor),
     grant: (...given) => on.grant(...given),
     runGrant: (...given) => on.runGrant(...given),
     find: (actor, input, vars) => on.find(actor, input, undefined, vars),
@@ -1410,7 +1412,7 @@ export class Workspace {
     const by = [...new Set(asks.flatMap((n) => (n.by === undefined ? [] : [n.by?.replace(ROLE, "") ?? "owner"])))];
     if (!by.length) return {};
     const approver = by.length === 1 ? by[0]! : "owner";
-    const name = this.blueprint.roles?.[approver]?.label ?? this.member(approver)?.name;
+    const name = this.blueprint.roles?.[approver]?.label ?? this.people.member(approver)?.name;
     return { approver, ...(name && name !== approver ? { approverName: name } : {}) };
   }
 
@@ -2078,7 +2080,7 @@ export class Workspace {
     if (!ask) return failTo("noAsk", "not_found", "There is no such request");
     const full = person !== null && this.mayDecide(person, ask);
     if (person && !full) return failTo("notYours", "forbidden", "You cannot decide this request");
-    const by = ask.actor.kind === "public" ? ask.actor : (this.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
+    const by = ask.actor.kind === "public" ? ask.actor : (this.people.member(ask.actor.id, ask.actor.kind) ?? ask.actor);
     const preview = ask.state === "waiting" ? ask.preview.map((c) => this.withLost(c, full)) : ask.preview;
     const seen = full || this.runsWorkspace({ ...by, role: ask.actor.role }) ? preview : this.previewFor(by, preview);
     const bp = this.blueprint;
@@ -2093,7 +2095,7 @@ export class Workspace {
       ...(ask.state === "waiting" ? { changes: seen.map((c) => this.withFile(c)), names: this.namesIn(seen, full ? undefined : { ...by, role: ask.actor.role }), words } : {}),
       ...(ask.state === "waiting" && ask.op === "apply" ? { designs: this.designs(ask.input) } : {}),
       // Only who works with this AI goes on in its conversation, not another who decides. The page does not know yet who looks at it.
-      ...(ask.state === "waiting" && (person ? person.id === ask.actor.id : this.forPerson(ask.actor, ask)) && ask.actor.connection && this.sessionMs && !this.sessionOf(ask.actor.connection) && !this.keptInFile(ask.actor.connection) ? { session: this.sessionText } : {}),
+      ...(ask.state === "waiting" && (person ? person.id === ask.actor.id : this.forPerson(ask.actor, ask)) && ask.actor.connection && this.people.sessionMs && !this.people.sessionOf(ask.actor.connection) && !this.people.keptInFile(ask.actor.connection) ? { session: this.people.sessionText } : {}),
       hidden,
       ...(ask.state === "failed" ? { problem: { code: ((ask.result as Data).error as Data).code as ErrorCode, say: ask.say } } : {}),
     };
@@ -2170,69 +2172,10 @@ export class Workspace {
   /** What an AI needs to pass a request on to its person. */
   private handOver = ({ id, state }: { id: string; state: string }) => (state === "waiting" ? { yourPersonCanDecide: true, url: `${this.base}/ask/${id}` } : {});
 
-  /** Whether a device check opened this connection. It belongs to the connection, not the person. The length is counted when read, so making it shorter works at once. */
-  sessionOf(connection: string | undefined): { member: string; until: string } | null {
-    const row = connection ? this.db.all("SELECT member, proven_at, answered_at FROM sessions WHERE connection = ?", connection)[0] : undefined;
-    if (!row) return null;
-    const until = Math.min(Date.parse(String(row.answered_at)) + this.sessionMs, Date.parse(String(row.proven_at)) + duration(this.blueprint.sessionMax ?? SESSION_MAX)!);
-    return until > this.clock().getTime() ? { member: String(row.member), until: new Date(until).toISOString() } : null;
-  }
-
-  get sessionMs(): number {
-    return Math.min(duration(this.blueprint.session ?? SESSION)!, duration(this.blueprint.sessionMax ?? SESSION_MAX)!);
-  }
-
-  get sessionText(): string {
-    const { session = SESSION, sessionMax = SESSION_MAX } = this.blueprint;
-    return duration(session)! <= duration(sessionMax)! ? session : sessionMax;
-  }
-
-  /** The language a member last used on our pages. A confirmation inside a conversation has no browser to ask. */
-  speaks(member: string, accept?: string | null): string {
-    if (accept) this.db.all("UPDATE members SET lang = ?1 WHERE id = ?2 AND lang IS NOT ?1", accept.slice(0, 200), member);
-    return String(this.db.all("SELECT lang FROM members WHERE id = ?", member)[0]?.lang ?? "");
-  }
-
-  /** Lets a connection answer in the conversation for a while, only if the device and the connection belong to the same person. */
-  startSession(person: Actor, connection: string, member: string) {
-    if (person.kind !== "person" || person.id !== member || !this.sessionMs || this.keptInFile(connection)) return;
-    const now = this.clock();
-    const at = now.toISOString();
-    this.db.tx(() => {
-      this.db.all("INSERT INTO sessions(connection,member,proven_at,answered_at) VALUES(?1,?2,?3,?3) ON CONFLICT(connection) DO UPDATE SET member = ?2, proven_at = ?3, answered_at = ?3", connection, member, at);
-      this.db.all("INSERT INTO journal(tx,at,actor,op,after,proof) VALUES(?,?,?,'start_session',?,'faceId')", newId("tx", now.getTime()), at, member, JSON.stringify({ connection }));
-    });
-  }
-
-  /** The command line keeps its key in a file the AI can read, so an answer over that connection proves nothing. */
-  private keptInFile(connection: string): boolean {
-    return this.db.all("SELECT 1 FROM keys WHERE id = ? AND scope = 'cli'", connection).length > 0;
-  }
-
-  /** The person answered in the conversation. Only this extends the time, never what the AI does. */
-  answered(connection: string) {
-    this.db.all("UPDATE sessions SET answered_at = ? WHERE connection = ?", this.clock().toISOString(), connection);
-  }
-
   /** Approving on the page opens the connection that asked. */
   startAfter(id: string, person: Actor) {
     const by = this.readAsk(id)?.actor;
-    if (by?.connection) this.startSession(person, by.connection, by.id);
-  }
-
-  /** The id of the person someone works for: their own, and for the AI of the workspace itself the owner. What belongs to a person is looked up by this. */
-  personOf(actor: Actor): string {
-    return actor.role === "banto" && this.member(actor.id)?.kind === "agent" ? this.head().id : actor.id;
-  }
-
-  /** Closes every open connection of the person, the dashboard too. It only makes things stricter, so an AI may do it. */
-  endSession(actor: Actor): Data {
-    return this.db.tx(() => {
-      const ended = this.db.all("DELETE FROM sessions WHERE member IN (?, ?) RETURNING connection", actor.id, this.personOf(actor)).length;
-      const now = this.clock();
-      if (ended) this.db.all("INSERT INTO journal(tx,at,actor,op,after,agent) VALUES(?,?,?,'end_session',?,?)", newId("tx", now.getTime()), now.toISOString(), actor.id, JSON.stringify({ ended }), actor.kind === "agent" ? 1 : null);
-      return { ended, message: "The next confirmation starts with the person's device." };
-    });
+    if (by?.connection) this.people.startSession(person, by.connection, by.id);
   }
 
   /** Whether this person may answer this request in the conversation of this connection. */
@@ -2244,7 +2187,7 @@ export class Workspace {
   pressable(id: string, person: Actor, connection: string): boolean {
     const ask = this.readAsk(id);
     if (!ask || ask.state !== "waiting" || !this.mayDecide(person, ask)) return false;
-    return this.sessionMs > 0 && this.sessionOf(connection)?.member === person.id && !FOR_GOOD.includes(ask.op) && !this.needsDevice(ask);
+    return this.people.sessionMs > 0 && this.people.sessionOf(connection)?.member === person.id && !FOR_GOOD.includes(ask.op) && !this.needsDevice(ask);
   }
 
   /** Whether only a device proves the person here, however lately they answered. */
@@ -2313,7 +2256,7 @@ export class Workspace {
 
   /** Someone who wrote earlier, with the role they have now. null when they are no longer a member. */
   private asNow(who: Actor): Actor | null {
-    const now = who.kind === "public" ? who : this.member(who.id, who.kind);
+    const now = who.kind === "public" ? who : this.people.member(who.id, who.kind);
     // The owner's AI asks as banto, and it runs as banto too.
     return now && { ...now, role: who.role === "banto" && now.role === "owner" ? "banto" : now.role, ...(who.app ? { app: who.app } : {}), ...(who.connection ? { connection: who.connection } : {}), ...(who.work ? { work: who.work } : {}) };
   }
@@ -2342,13 +2285,13 @@ export class Workspace {
       case "delete_file":
         return this.dropFile(tx, String(input.id));
       case "save_member":
-        return this.keepMember(tx, input);
+        return this.people.save(tx, input);
       case "invite":
-        return this.keepInvites(tx, input);
+        return this.people.invite(tx, input);
       case "issue_key":
-        return this.keepKey(tx, input);
+        return this.people.issue(tx, input);
       case "revoke_key":
-        return this.dropKey(tx, input);
+        return this.people.revoke(tx, input);
       case "apply":
         if (ask.basis.rev !== this.rev) return fail("conflict", "The blueprint changed after this was asked");
         return this.install(tx, input);
@@ -3166,7 +3109,7 @@ export class Workspace {
   /** Reads a preview link. It ends with its time, with the release, and when whoever made it leaves. */
   look(token: string): Look {
     const [, body = "", kind, set, member = "", until = "", at = ""] = /^(p([vc])_(-|prep_\w+)\.([\w-]+)\.([0-9a-z]+)\.([0-9a-z]+))\./.exec(token) ?? [];
-    const actor = body && same(this.lookSign(body), token.slice(body.length + 1)) && Number.parseInt(until, 36) > this.clock().getTime() ? this.member(member) : null;
+    const actor = body && same(this.lookSign(body), token.slice(body.length + 1)) && Number.parseInt(until, 36) > this.clock().getTime() ? this.people.member(member) : null;
     const row = set?.startsWith("prep_") ? this.db.all("SELECT * FROM prepared WHERE id = ? AND done_at IS NULL", set)[0] : null;
     if (!actor || (set !== "-" && !row)) return failTo("previewEnded", "not_found", "This preview has ended");
     const planned = row && this.seesAhead(actor) ? this.releaseTime(this.readPrepared(row)) : undefined;
@@ -3503,7 +3446,7 @@ export class Workspace {
     this.shelf.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles"))) this.shelf.weighFree(tx.now.toISOString());
     const misfits = this.misfits(tx, old);
-    notes.push(...this.shortcuts.broken((id) => this.member(id)));
+    notes.push(...this.shortcuts.broken((id) => this.people.member(id)));
     tx.notes.push({ blueprint: rev, changes, ...(misfits.length ? { misfits } : {}) });
     return { revision: rev, changes, misfits, ...(notes.length ? { notes } : {}) };
   }
@@ -3538,28 +3481,8 @@ export class Workspace {
 
   // ---- Members and keys ----
 
-  member(id: string, as?: Kind): Actor | null {
-    const r = this.db.all("SELECT * FROM members WHERE id = ? AND disabled = 0", id)[0];
-    return r ? { id: String(r.id), name: String(r.name), role: String(r.role), kind: as ?? (String(r.kind) as Kind) } : null;
-  }
-
   private onlyOwner(actor: Actor) {
     if (actor.role !== "owner" || actor.kind !== "person") fail("forbidden", "Only the owner, a person, can manage members and keys");
-  }
-
-  members(actor: Actor) {
-    if (!this.runsWorkspace(actor)) fail("forbidden", "You may not see the members");
-    const keys = this.db.all(`SELECT id, member, label, scope, created_at, expires_at, revoked_at FROM keys
-      UNION ALL SELECT id, member, label, 'device', created_at, NULL, NULL FROM passkeys ORDER BY created_at`);
-    return {
-      members: this.db.all("SELECT * FROM members ORDER BY created_at, id").map((m) => ({
-        id: m.id, name: m.name, role: m.role, kind: m.kind, ...(m.disabled ? { disabled: true } : {}),
-        keys: keys.filter((k) => k.member === m.id).map((k) => ({
-          id: k.id, label: k.label, scope: k.scope, createdAt: k.created_at,
-          ...(k.expires_at ? { expiresAt: k.expires_at } : {}), ...(k.revoked_at ? { revokedAt: k.revoked_at } : {}),
-        })),
-      })),
-    };
   }
 
   /** banto can be asked to manage people and keys, but the owner always approves. An AI must not give itself or others more power. */
@@ -3572,41 +3495,22 @@ export class Workspace {
   }
 
   saveMember(actor: Actor, input: Data, options: WriteOptions) {
-    return this.entrust(actor, "save_member", input, options, (tx) => this.keepMember(tx, input));
+    return this.entrust(actor, "save_member", input, options, (tx) => this.people.save(tx, input));
   }
 
-  private keepMember(tx: Tx, input: Data): Data {
-    const member = this.putMember(input);
-    tx.notes.push({ member });
-    return { member, ...(member.kind === "person" && !member.disabled ? this.unnamed(member.id) : {}) };
+  /** Invites a person. Makes the secret of a link that registers one device and expires. */
+  invite(actor: Actor, input: Data, options: WriteOptions) {
+    const { requestId: _, ...rest } = options;
+    return this.entrust(actor, "invite", input, rest, (tx) => this.people.invite(tx, input));
   }
 
-  /**
-   * A role may only reach records through one that names the member, such as staff.account == actor.id. Until that one does, the
-   * member sees nothing, and nobody would know why.
-   */
-  private unnamed(id: string): { attention?: string[] } {
-    const { collections } = this.blueprint;
-    const { can = {}, run = {} } = this.role(this.member(id) ?? PUBLIC) ?? {};
-    const wheres = [
-      ...Object.entries(can).flatMap(([c, g]) => (typeof g === "object" ? VERBS.map((v) => [c, normalizePermission(g[v])?.where] as const) : [])),
-      ...Object.entries(run).map(([a, p]) => [this.blueprint.actions?.[a]?.on ?? "", normalizePermission(p)?.where] as const),
-    ];
-    const missing = new Set<string>();
-    for (const [from, where] of wheres)
-      for (const [, path] of (where ?? "").matchAll(/(?<![\w.])([A-Za-z_][\w.]*)\s*==\s*actor\.id\b/g)) {
-        const steps = path!.split(".");
-        const last = steps.pop()!;
-        const place = steps.reduce<string | undefined>((c, step) => {
-          const field = c === undefined ? undefined : collections[c]?.fields[step];
-          return field?.type === "ref" ? field.to : undefined;
-        }, from);
-        const field = place === undefined ? undefined : collections[place]?.fields[last];
-        // A task may have nobody yet. Someone's own record is what is looked for: it is reached through a reference, or there is one for each.
-        if (field?.type !== "member" || !(steps.length || field.unique)) continue;
-        if (!this.db.all(`SELECT 1 FROM ${table(place!)} r WHERE r.deleted_at IS NULL AND ${column("r", last)} = ? LIMIT 1`, id).length) missing.add(`${place}.${last}`);
-      }
-    return missing.size ? { attention: [...missing].map((at) => `The role of "${id}" depends on ${at}, and no record there names "${id}" yet, so they will not see what is theirs. Create that record, or set ${at} to "${id}" on the one that is them.`) } : {};
+  issueKey(actor: Actor, input: Data, options: WriteOptions) {
+    const { requestId: _, ...rest } = options; // the key itself must not stay in requests
+    return this.entrust(actor, "issue_key", input, rest, (tx) => this.people.issue(tx, input));
+  }
+
+  revokeKey(actor: Actor, input: Data, options: WriteOptions) {
+    return this.entrust(actor, "revoke_key", input, options, (tx) => this.people.revoke(tx, input));
   }
 
   // ---- Shortcuts ----
@@ -3645,156 +3549,7 @@ export class Workspace {
     });
   }
 
-  /** Invites a person. Makes the secret of a link that registers one device and expires. */
-  invite(actor: Actor, input: Data, options: WriteOptions) {
-    const { requestId: _, ...rest } = options;
-    return this.entrust(actor, "invite", input, rest, (tx) => this.keepInvites(tx, input));
-  }
-
-  /** One person, or several with one approval. Each gets a link of their own. */
-  private keepInvites(tx: Tx, input: Data): Data {
-    const people = input.people as Data[] | undefined;
-    if (!people) return input.member === undefined ? fail("invalid", "invite needs member, or people") : this.keepInvite(tx, input);
-    if (input.member !== undefined || input.name !== undefined || input.role !== undefined) return fail("invalid", "Send either member or people");
-    if (!people.length || people.length > INVITE_MAX) return fail("invalid", `people takes 1 to ${INVITE_MAX}`);
-    if (people.some((p) => typeof p?.member !== "string") || new Set(people.map((p) => p.member)).size < people.length) return fail("invalid", "Each of people needs a member of its own");
-    return { people: people.map((p) => this.keepInvite(tx, p)) };
-  }
-
-  private keepInvite(tx: Tx, input: Data): Data {
-    const id = String(input.member);
-    const about = () => this.unnamed(id);
-    const there = this.db.all("SELECT 1 FROM members WHERE id = ?", id).length > 0;
-    if (there && (input.name !== undefined || input.role !== undefined)) return fail("refused", `"${id}" is already a member`, "For another person choose another id. To invite this one again, send only member. To change them, use save_member.");
-    if (!there && input.role === undefined) return fail("refused", `There is no member "${id}"`, "For someone new, send name and role too.");
-    if (!there) this.putMember({ id, name: input.name, role: input.role, kind: "person" });
-    const member = this.member(id);
-    if (member?.kind !== "person") return fail("refused", "Only a person who has not been stopped can be invited", "An AI or a program gets a key with issue_key.");
-    const key = this.newKey(member.id, "invitation", "join", 3);
-    tx.notes.push({ invited: key.id, member: member.id, name: member.name, role: this.blueprint.roles?.[member.role]?.label ?? member.role, ...(there ? {} : { added: true }) });
-    return { ...key, member: member.id, name: member.name, invite: true, ...about() };
-  }
-
-  private putMember(input: Data) {
-    const id = String(input.id);
-    if (!MEMBER_ID.test(id) || ["public", "system"].includes(id)) fail("invalid", "A member id uses lowercase letters, digits, - and _, up to 40 characters");
-    const old = this.db.all("SELECT * FROM members WHERE id = ?", id)[0];
-    const role = String(input.role ?? old?.role ?? "");
-    const kind = String(input.kind ?? old?.kind ?? "person");
-    const disabled = input.disabled ?? Boolean(old?.disabled);
-    if (!["person", "agent"].includes(kind)) fail("invalid", "kind is person, or agent for an AI or a program");
-    if (!["owner", "banto"].includes(role) && !Object.hasOwn(this.blueprint.roles ?? {}, role))
-      fail("invalid", `There is no role "${role}"`, `Roles you can use: ${["owner", "banto", ...Object.keys(this.blueprint.roles ?? {})].join(", ")}`);
-    if (role === "owner" && kind === "agent") fail("invalid", "An AI cannot be owner", "The role of the AI that runs the workspace is banto.");
-    const member = { id, name: String(input.name ?? old?.name ?? id).slice(0, 100), role, kind, disabled: disabled === true };
-    this.db.all(
-      `INSERT INTO members(id,name,role,kind,disabled,created_at) VALUES(?,?,?,?,?,?)
-       ON CONFLICT(id) DO UPDATE SET name=excluded.name, role=excluded.role, kind=excluded.kind, disabled=excluded.disabled`,
-      id, member.name, role, kind, member.disabled ? 1 : 0, this.clock().toISOString(),
-    );
-    if (!this.db.all("SELECT 1 FROM members WHERE role = 'owner' AND disabled = 0").length)
-      fail("refused", "This would leave the workspace without an owner");
-    return member;
-  }
-
-  issueKey(actor: Actor, input: Data, options: WriteOptions) {
-    const { requestId: _, ...rest } = options; // the key itself must not stay in requests
-    return this.entrust(actor, "issue_key", input, rest, (tx) => this.keepKey(tx, input));
-  }
-
-  private keepKey(tx: Tx, input: Data): Data {
-    const days = input.days === undefined ? null : Number(input.days);
-    const key = this.newKey(String(input.member), (input.label as string) ?? null, "all", days);
-    tx.notes.push({ issuedKey: key.id, member: input.member });
-    return { ...key, message: "This key is shown only now." };
-  }
-
-  newKey(member: string, label: string | null, scope: "all" | "mcp" | "cli" | "join" | "dashboard", days: number | null) {
-    if (!this.member(member)) return fail("not_found", `There is no member "${member}"`);
-    const id = newId("key", this.clock().getTime());
-    const secret = newSecret("bnt");
-    const now = this.clock();
-    this.db.all(
-      "INSERT INTO keys(id,member,hash,label,scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",
-      id, member, sha256(secret), label, scope, now.toISOString(),
-      days === null ? null : new Date(now.getTime() + days * 86_400_000).toISOString(),
-    );
-    return { id, key: secret };
-  }
-
-  revokeKey(actor: Actor, input: Data, options: WriteOptions) {
-    return this.entrust(actor, "revoke_key", input, options, (tx) => this.dropKey(tx, input));
-  }
-
-  /** An AI gives back the key it got through a sign-in. Whoever holds the key may end it; other keys are left alone. */
-  endKey(secret: string) {
-    const row = this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND scope IN ('mcp', 'cli', 'dashboard') AND revoked_at IS NULL RETURNING id", this.clock().toISOString(), sha256(secret))[0];
-    if (row) this.db.all("DELETE FROM sessions WHERE connection = ?", String(row.id));
-  }
-
-  /** Keys and registered devices are both stopped here. */
-  private dropKey(tx: Tx, input: Data): Data {
-    const id = String(input.id);
-    const row = this.db.all("UPDATE keys SET revoked_at = coalesce(revoked_at, ?) WHERE id = ? RETURNING member", this.clock().toISOString(), id)[0]
-    const device = row ? undefined : this.db.all("DELETE FROM passkeys WHERE id = ? RETURNING member, created_at", id)[0];
-    if (device) {
-      this.db.all("DELETE FROM devices WHERE passkey = ?", id);
-      // Nobody kept which device a dashboard was opened with either.
-      this.db.all("UPDATE keys SET revoked_at = ? WHERE member = ? AND scope = 'dashboard' AND revoked_at IS NULL", this.clock().toISOString(), device.member!);
-    }
-    const member = (row ?? device)?.member;
-    if (member === undefined) return fail("not_found", `There is no key "${id}"`);
-    // Nobody kept which device opened a conversation, so all of this person start again with a device.
-    this.db.all("DELETE FROM sessions WHERE connection = ?1 OR member = ?2", id, device ? member : null);
-    tx.notes.push({ revokedKey: id, member });
-    const left = device ? this.db.all("SELECT id, label FROM keys WHERE member = ? AND scope IN ('mcp', 'cli') AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) AND created_at >= ? ORDER BY created_at DESC LIMIT 50", member, tx.now.toISOString(), device.created_at!) : [];
-    return { revoked: id, ...(left.length ? { connections: left, message: "The AI connections in connections were made since this device was registered, and keep working. If the device was lost or taken, stop the ones that were on it with revoke_key." } : {}) };
-  }
-
-  /** Registered devices (passkeys). site is where it was registered; it does not work once the workspace has moved. */
-  addPasskey(member: Actor, passkey: { id: string; publicKey: string; site: string; label: string }, invite: string) {
-    if (member.kind !== "person") return fail("forbidden", "Only a person can register a device");
-    return this.db.tx(() => {
-      if (this.db.all("SELECT 1 FROM passkeys WHERE id = ?", passkey.id).length) failTo("joinedAlready", "refused", "This device is already registered");
-      this.db.all("INSERT INTO passkeys(id,member,public_key,site,label,created_at) VALUES(?,?,?,?,?,?)",
-        passkey.id, member.id, passkey.publicKey, passkey.site, passkey.label.slice(0, 80), this.clock().toISOString());
-      // An invitation works once.
-      this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND scope = 'join'", this.clock().toISOString(), sha256(invite));
-      // The first device ends every other link that was made to register it. They are still in conversations.
-      if (this.db.all("SELECT 1 FROM passkeys WHERE member = ? LIMIT 2", member.id).length === 1) this.db.all("UPDATE keys SET revoked_at = ? WHERE member = ? AND scope = 'join' AND revoked_at IS NULL", this.clock().toISOString(), member.id);
-      return { registered: member.name };
-    });
-  }
-
-  passkey(id: string, site: string): { publicKey: string; actor: Actor } | null {
-    const row = this.db.all("SELECT member, public_key FROM passkeys WHERE id = ? AND site = ?", id, site)[0];
-    const actor = row ? this.member(String(row.member)) : null;
-    return row && actor ? { publicKey: String(row.public_key), actor } : null;
-  }
-
-  // ---- Devices, keys and where it is ----
-
-  passkeysOf(member: string, site: string): number {
-    return Number(this.db.all("SELECT count(*) n FROM passkeys WHERE member = ? AND site = ?", member, site)[0]!.n);
-  }
-
-  /** The first owner, whom the AI of the workspace itself works for. */
-  private head(): Actor {
-    return this.member(String(this.db.all("SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1")[0]?.id)) ?? fail("refused", "This workspace is not open yet");
-  }
-
-  /** Whoever runs the server can let the owner back in, by setting a secret there. Each secret works once. */
-  recovering(secret: string): Actor {
-    if (recall(this.db, "recovered") === sha256(secret)) failTo("recovered", "unauthorized", "This recovery secret was already used");
-    return this.head();
-  }
-  recovered(secret: string) {
-    remember(this.db, "recovered", sha256(secret));
-  }
-
-  hasPasskeys(site: string) {
-    return this.db.all("SELECT 1 FROM passkeys WHERE site = ? LIMIT 1", site).length > 0;
-  }
+  // ---- Where it is ----
 
   private lastBase = "";
 
@@ -3817,28 +3572,6 @@ export class Workspace {
     if (url === this.lastBase) return;
     this.lastBase = url;
     if (url !== this.base) remember(this.db, "base", url);
-  }
-
-  /** The key decides who it is. What a request says about itself does not count. */
-  authenticate(secret: string): { actor: Actor; scope: string } {
-    const row = this.db.all("SELECT id, member, scope, label FROM keys WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", sha256(secret), this.clock().toISOString())[0];
-    const actor = row ? this.member(String(row.member)) : null;
-    if (!row || !actor) return failTo("badKey", "unauthorized", "This key does not work", "Check that it is right and has not expired.");
-    return { actor: { ...actor, connection: String(row.id), ...(row.label ? { app: appName(String(row.label).replace(/ ?[(（]MCP[)）]$/, "")) } : {}) }, scope: String(row.scope) };
-  }
-
-  /** Makes the keys of the owner and banto, once. */
-  open(owner = "Owner"): { owner: string; banto: string; invite: string } {
-    return this.db.tx(() => {
-      if (this.db.all("SELECT 1 FROM members LIMIT 1").length) fail("refused", "This workspace is already open");
-      this.putMember({ id: "owner", name: owner, role: "owner", kind: "person" });
-      this.putMember({ id: "banto", name: "Banto", role: "banto", kind: "agent" });
-      return { owner: this.newKey("owner", "first key", "all", null).key, banto: this.newKey("banto", "first key", "all", null).key, invite: this.newKey("owner", "first invitation", "join", 3).key };
-    });
-  }
-
-  get isOpen() {
-    return this.db.all("SELECT 1 FROM members LIMIT 1").length > 0;
   }
 
   // ---- Messages and jobs ----

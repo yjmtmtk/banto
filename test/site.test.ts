@@ -153,7 +153,7 @@ test("the guide's key for a form sends that form and nothing else, and visitors 
   const role = /`("contact_form": .*)`\. All visitors/.exec(t.do(banto, "guide", { topic: "site" }).guide)![1]!;
   t.do(owner, "apply", { patch: { roles: JSON.parse(`{${role}}`) } });
   t.do(owner, "save_member", { id: "form", name: "Form", role: "contact_form", kind: "agent" });
-  const { key } = t.workspace.newKey("form", "server of the site", "all", null);
+  const { key } = t.workspace.people.newKey("form", "server of the site", "all", null);
   const send = async (op: string, body: Data, as?: string) =>
     (await handle(new Request(`${site}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", ...(as ? { Authorization: `Bearer ${as}` } : {}) }, body: JSON.stringify(body) }), { workspace: t.workspace, blobs: null })).status;
   const data = { name: "Tanaka", text: "Hello" };

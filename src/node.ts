@@ -190,7 +190,7 @@ export function openLocal(folder: string, create = false, plugins: readonly AnyP
   const db = openDb(path);
   chmodSync(path, 0o600);
   const workspace = new Workspace(db, undefined, plugins);
-  if (!workspace.isOpen) writeFileSync(join(home, "keys.json"), `${JSON.stringify(workspace.open(), null, 2)}\n`, { mode: 0o600 });
+  if (!workspace.people.isOpen) writeFileSync(join(home, "keys.json"), `${JSON.stringify(workspace.people.open(), null, 2)}\n`, { mode: 0o600 });
   const found = places(fileBlobs(join(home, "files")), process.env);
   if (found.problem) console.error(`${found.problem}. Files stay in ${join(home, "files")} until this is right.`);
   workspace.shelf.useStores(found);

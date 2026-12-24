@@ -29,7 +29,7 @@ function workspace() {
   let log: string[] | null = null;
   const clock = { now: new Date("2026-12-23T00:00:00Z") };
   const made = new Workspace({ all: (sql, ...p) => (log?.push(sql), inner.all(sql, ...p)), tx: inner.tx }, () => new Date(clock.now), PLUGINS);
-  made.open();
+  made.people.open();
   return {
     workspace: made, clock, all: inner.all,
     do: (actor: Actor, op: string, input: Data = {}) => call(made, actor, op, input) as any,
@@ -224,7 +224,7 @@ test("a filter and an order together are found by one index, without sorting", (
   const db = openDb(":memory:");
   let last = "";
   const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
-  made.open();
+  made.people.open();
   const run = (op: string, input: Data) => call(made, owner, op, input) as any;
   const kind = { type: "select", options: ["a", "b"] };
   run("apply", { blueprint: { name: "x", collections: {

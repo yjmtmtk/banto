@@ -40,7 +40,7 @@ export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.
   const clock = { now: new Date(start) };
   const db = asOnCloudflare(openDb(":memory:"));
   const workspace = new Workspace(db, () => new Date(clock.now), plugins);
-  workspace.open();
+  workspace.people.open();
   if (blueprint) call(workspace, owner, "apply", { blueprint });
   return {
     workspace,

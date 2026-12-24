@@ -243,14 +243,14 @@ test("names cannot be exchanged under a confirmation, and the time zone it count
 
 test("a device that is stopped closes what it opened, and a key does not take its place", () => {
   const t = made({ name: "x", collections: { a: { faceId: true, ask: { create: true }, fields: { t: { type: "text" } } } } });
-  const { id: connection } = t.workspace.newKey("owner", "Claude (MCP)", "mcp", 30);
-  t.workspace.startSession(owner, connection, "owner");
+  const { id: connection } = t.workspace.people.newKey("owner", "Claude (MCP)", "mcp", 30);
+  t.workspace.people.startSession(owner, connection, "owner");
   const { id } = t.do(banto, "create", { collection: "a", data: { t: "x" } }).asked;
   refuses("forbidden", () => t.do(owner, "decide", { id, approve: true }), /device/);
   assert.equal(t.do(owner, "decide", { id, approve: false }).state, "declined");
   const done = t.do(owner, "revoke_key", { id: "k" });
   assert.deepEqual(done.connections.map((c: Data) => c.id), [connection]);
-  assert.equal(t.workspace.sessionOf(connection), null);
+  assert.equal(t.workspace.people.sessionOf(connection), null);
 });
 
 test("one question cannot cost more than a few would, and the journal shows no more than its reader may read", async () => {

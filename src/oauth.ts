@@ -69,9 +69,9 @@ const refuses = (form: URLSearchParams) => form.getAll("decision").at(-1) === "n
 /** Who answered the page: a registered device, or a person's own key. */
 function whose(workspace: Workspace, url: URL, form: URLSearchParams, purpose: string, accept: string | null): { actor: Actor; passkey: boolean } {
   const passkey = form.get("passkey");
-  const { actor, scope } = passkey ? { actor: proven(workspace, url, purpose, JSON.parse(passkey)), scope: "all" } : workspace.authenticate((form.get("key") ?? "").trim());
+  const { actor, scope } = passkey ? { actor: proven(workspace, url, purpose, JSON.parse(passkey)), scope: "all" } : workspace.people.authenticate((form.get("key") ?? "").trim());
   if (scope !== "all") throw new Error("scope");
-  workspace.speaks(actor.id, accept);
+  workspace.people.speaks(actor.id, accept);
   return { actor, passkey: !!passkey };
 }
 
@@ -81,7 +81,7 @@ function permission(workspace: Workspace, o: { app: string; about: string; actio
   return page(
     o.speak.t("connectTitle"),
     `<h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: o.app, workspace: workspace.blueprint.name })}</p>${o.about}
-     <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${o.device && o.chats && workspace.sessionMs ? `<li>${t("connectSession", { time: lasting(workspace.sessionText, o.speak) })}</li>` : ""}<li>${t("connectDays", { days: lasting(`${KEY_DAYS}d`, o.speak) })}</li></ul>
+     <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${o.device && o.chats && workspace.people.sessionMs ? `<li>${t("connectSession", { time: lasting(workspace.people.sessionText, o.speak) })}</li>` : ""}<li>${t("connectDays", { days: lasting(`${KEY_DAYS}d`, o.speak) })}</li></ul>
      <p class="bad" role="alert">${o.notice}</p><form method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes">
      ${o.device ? `<div class="row"><button name="decision" value="no">${t("decline")}</button><button type="button" class="go" data-prove="${prove(workspace, o.purpose)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
      <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
@@ -153,7 +153,7 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
       return new Response(null, { status: 303, headers: { Location: to.href, "Cache-Control": "no-store" } });
     };
     let notice = "";
-    const device = workspace.hasPasskeys(url.hostname);
+    const device = workspace.people.hasPasskeys(url.hostname);
     if (request.method === "POST") {
       if (refuses(form)) return back({ error: "access_denied" });
       try {
@@ -211,12 +211,12 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
     }
     return permission(workspace, {
       app: String(asked.name), about: `<code class="big">${escape(code)}</code><p>${t("connectCode")}</p>`, action: `/oauth/device?code=${code}`, keep: "", purpose: `connect:${code}`,
-      device: workspace.hasPasskeys(url.hostname), chats: false, notice, speak, pages,
+      device: workspace.people.hasPasskeys(url.hostname), chats: false, notice, speak, pages,
     });
   }
 
   if (path === "/oauth/revoke" && request.method === "POST") {
-    workspace.endKey((await fields()).get("token") ?? "");
+    workspace.people.endKey((await fields()).get("token") ?? "");
     return json({});
   }
 
@@ -233,8 +233,8 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
       if (!asked) return problem("expired_token", "the code has expired or was used");
       if (asked.declined) return problem("access_denied", "the person declined");
       if (!asked.member) return problem("authorization_pending", "the person has not answered yet");
-      if (!workspace.member(String(asked.member))) return problem("invalid_grant", "the member is gone");
-      return json({ access_token: workspace.newKey(String(asked.member), String(asked.name), "cli", KEY_DAYS).key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
+      if (!workspace.people.member(String(asked.member))) return problem("invalid_grant", "the member is gone");
+      return json({ access_token: workspace.people.newKey(String(asked.member), String(asked.name), "cli", KEY_DAYS).key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
     }
     if (form.get("grant_type") !== "authorization_code") return problem("unsupported_grant_type", "authorization_code or device_code");
     const secret = form.get("code") ?? "";
@@ -248,10 +248,10 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
     if (!code || code.client !== form.get("client_id") || code.redirect !== form.get("redirect_uri") ||
       createHash("sha256").update(verifier).digest("base64url") !== code.challenge)
       return problem("invalid_grant", "the code is not valid");
-    if (!workspace.member(String(code.member))) return problem("invalid_grant", "the member is gone");
-    const { id, key } = workspace.newKey(String(code.member), `${String(code.name)} (MCP)`, "mcp", KEY_DAYS);
+    if (!workspace.people.member(String(code.member))) return problem("invalid_grant", "the member is gone");
+    const { id, key } = workspace.people.newKey(String(code.member), `${String(code.name)} (MCP)`, "mcp", KEY_DAYS);
     // A device check while connecting counts as the one at the start of the work.
-    if (code.proven) workspace.startSession(workspace.member(String(code.member))!, id, String(code.member));
+    if (code.proven) workspace.people.startSession(workspace.people.member(String(code.member))!, id, String(code.member));
     return json({ access_token: key, token_type: "Bearer", expires_in: KEY_DAYS * 86_400 });
   }
   return null;

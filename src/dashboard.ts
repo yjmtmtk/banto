@@ -50,19 +50,19 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
   const here = signedIn(workspace, request, url);
   if (input.passkey) {
     const person = proven(workspace, url, "dashboard", input.passkey);
-    workspace.speaks(person.id, accept);
-    const { id, key } = workspace.newKey(person.id, deviceName(request.headers.get("User-Agent") ?? "", false), "dashboard", DAYS);
-    if (here) workspace.endKey(here.key);
+    workspace.people.speaks(person.id, accept);
+    const { id, key } = workspace.people.newKey(person.id, deviceName(request.headers.get("User-Agent") ?? "", false), "dashboard", DAYS);
+    if (here) workspace.people.endKey(here.key);
     // What waits here can then be answered with a press, for as long as an answer in the conversation would do.
-    workspace.startSession(person, id, person.id);
+    workspace.people.startSession(person, id, person.id);
     return json(board({ ...person, ...seen }, input), 200, { "Set-Cookie": cookie(url, key, DAYS * 86_400) });
   }
   const person = here && { ...here.person, ...seen };
   if (input.off === true) {
-    if (here) workspace.endKey(here.key);
+    if (here) workspace.people.endKey(here.key);
     return json({ signedOut: true }, 200, { "Set-Cookie": cookie(url, "", 0) });
   }
-  if (!person) return json({ workspace: workspace.blueprint.name, registered: workspace.hasPasskeys(url.hostname), days: DAYS, challenge: challenge(workspace, "dashboard") });
+  if (!person) return json({ workspace: workspace.blueprint.name, registered: workspace.people.hasPasskeys(url.hostname), days: DAYS, challenge: challenge(workspace, "dashboard") });
   return json(await answer(person, input));
 
   /** The one card somebody is asked to agree to, or all of their own. */

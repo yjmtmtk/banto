@@ -464,7 +464,7 @@ Ctrl+C stops it`);
     const remote = at || process.env.BANTO_URL || !hasLocal(folder) || (onlineAt(folder) && !here) ? connect(folder, false, at) : null;
     const local = remote ? null : openLocal(folder);
     // The person at this computer started it, so it is the owner's AI. Each start is a connection of its own.
-    const actor = local ? { ...local.workspace.authenticate(localKeys(folder).owner).actor, connection: newId("conn") } : null;
+    const actor = local ? { ...local.workspace.people.authenticate(localKeys(folder).owner).actor, connection: newId("conn") } : null;
     // Also serve the pages, so that confirmations can be opened. If a server already runs, leave it to that one.
     const port = Number(flags.port ?? process.env.PORT ?? 8787);
     const window = local ? await serve(local, { port }).catch((e: NodeJS.ErrnoException) => {
@@ -644,7 +644,7 @@ Ctrl+C stops it`);
       await pipeline(Readable.fromWeb(response.body as unknown as NodeStream), createWriteStream(out));
       return print({ saved: out, ...(result.rows === undefined ? {} : { rows: result.rows }), headings: result.headings });
     }
-    const unknown = workspace.local && result.asked && !workspace.local.workspace.hasPasskeys("localhost");
+    const unknown = workspace.local && result.asked && !workspace.local.workspace.people.hasPasskeys("localhost");
     if (unknown) {
       // Nobody could answer yet. One link does both: register this computer, then decide. It takes the place of the usual one.
       const { url } = await api(workspace.owner!, "invite", { member: "owner" }) as { url: string };

@@ -211,7 +211,7 @@ export const STANDARD: Op[] = [
     (workspace, actor, input) => workspace.decide(actor, input), { mcp: false, args: ["id"] }),
 
   op("end_session", "Stop confirming in the conversation", "Ends the time in which confirmations can be answered in the conversation. The next one needs the person's device. Use it when they ask to lock or close it.", "write",
-    {}, [], (_, actor) => actor.kind !== "public", (workspace, actor, _, options) => (options.preview ? { preview: true } : workspace.endSession(actor))),
+    {}, [], (_, actor) => actor.kind !== "public", (workspace, actor, _, options) => (options.preview ? { preview: true } : workspace.people.endSession(actor))),
 
   op("file_link", "Show a file to a person", "Makes a link to a file that a person can open in a browser for 15 minutes, or 4 hours for video and sound.", "read", { id: text("id of the file") }, ["id"],
     (_, actor) => actor.kind !== "public", (workspace, actor, input) => workspace.shelf.link(actor, String(input.id))),
@@ -339,7 +339,7 @@ export const STANDARD: Op[] = [
   }, { args: ["text"] }),
 
   op("members", "See the members", "Returns the people and AIs, their roles, and when their keys expire. Never the keys themselves.", "read", {}, [], keeper,
-    (workspace, actor) => workspace.members(actor)),
+    (workspace, actor) => workspace.people.list(actor)),
 
   op("messages", "See jobs and messages", "Returns when each job runs next and what went wrong with it, the messages waiting to be sent or that failed, and what other services sent in.", "read", {}, [], keeper,
     (workspace, actor) => workspace.messages(actor)),
@@ -549,7 +549,7 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, sent: unknow
     // Only for those who can read everything anyway, so nobody sees more than before.
     const { as, ...own } = input as Data;
     if (!keeper(workspace, actor)) return fail("forbidden", "Only the owner and banto can look as someone else");
-    const other = as === "public" ? PUBLIC : workspace.member(String(as)) ?? fail("not_found", `There is no member "${String(as)}"`, "members lists them; one that is disabled can see nothing. For visitors, use public.");
+    const other = as === "public" ? PUBLIC : workspace.people.member(String(as)) ?? fail("not_found", `There is no member "${String(as)}"`, "members lists them; one that is disabled can see nothing. For visitors, use public.");
     if (!available(workspace, other).some((o) => o.name === name)) return fail("forbidden", `${as === "public" ? "Visitors" : String(as)} cannot use ${name}`, "What they may use is in describe with the same as.");
     const seenAs = { id: other.id, role: other.role };
     if (found.effect === "read") return { ...(call(workspace, other, name, own) as Data), seenAs };

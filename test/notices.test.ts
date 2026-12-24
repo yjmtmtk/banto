@@ -40,7 +40,7 @@ function started(blueprint: Data, start?: string) {
   const ask = async (body: Data) => (await (await handle(new Request(`${site}/notify`, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "iPhone", "Accept-Language": "ja" }, body: JSON.stringify(body) }), backend)).json()) as any;
   const register = async (member = "owner") => {
     const key = device(site);
-    const secret = t.workspace.newKey(member, "invitation", "join", 3).key;
+    const secret = t.workspace.people.newKey(member, "invitation", "join", 3).key;
     const join = async (body: Data) => (await (await handle(new Request(`${site}/join`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), backend)).json()) as any;
     await join({ key: secret, passkey: key.create((await join({ key: secret })).challenge) });
     return key;

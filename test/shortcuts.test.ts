@@ -69,7 +69,7 @@ test("what the AI of the workspace makes is the owner's", async () => {
   try {
     call(local.workspace, owner, "apply", { blueprint: cafe as unknown as Data });
     const keys = localKeys(dir);
-    const who = (key: string) => local.workspace.authenticate(key).actor;
+    const who = (key: string) => local.workspace.people.authenticate(key).actor;
     const made = call(local.workspace, who(keys.banto), "save_shortcut", card) as { shortcut: { id: string } };
     assert.deepEqual(local.workspace.shortcuts.of(who(keys.owner)).map((s) => s.id), [made.shortcut.id]);
     // It goes on with it as well, whichever of the two keys the owner's AI has.
@@ -194,7 +194,7 @@ function browser(t: ReturnType<typeof cafeOpen>) {
     board: async (body: Data = {}) => (await send("/dashboard", body)).body,
     cookie: () => cookie,
     enter: async (member: string) => {
-      const key = t.workspace.newKey(member, "invitation", "join", 3).key;
+      const key = t.workspace.people.newKey(member, "invitation", "join", 3).key;
       await send("/join", { key, passkey: phone.create((await send("/join", { key })).body.challenge) });
       return send("/dashboard", { passkey: phone.get((await send("/dashboard", {})).body.challenge) });
     },
@@ -243,7 +243,7 @@ test("the session of the dashboard opens nothing else, and ends with the device"
   assert.equal((await b.send("/api/find", { collection: "items" })).status, 401, "the cookie alone is no key");
   for (const Origin of ["https://evil.example", "null", ""]) assert.equal((await b.send("/dashboard", { card: id, load: "items" }, { Origin })).status, 403);
   // A key for something else is no session here.
-  const other = t.workspace.newKey("ken", "AI", "mcp", 1).key;
+  const other = t.workspace.people.newKey("ken", "AI", "mcp", 1).key;
   assert.ok((await b.send("/dashboard", {}, { Cookie: `banto-in=${other}` })).body.challenge);
   // A challenge of another page does not open this one.
   const wrong = (await b.send("/notify", {})).body.challenge;

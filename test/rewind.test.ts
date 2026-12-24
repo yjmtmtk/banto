@@ -59,8 +59,8 @@ test("after going back, records are as they were, and what may not come alive ag
     s.do(owner, "delete", { collection: "guests", id: ben });
     s.member("mia", "staff");
     s.member("nils", "staff");
-    const old = s.workspace.newKey("mia", "old", "all", 30).key;
-    const stolen = s.workspace.newKey("nils", "stolen", "all", 30).key;
+    const old = s.workspace.people.newKey("mia", "old", "all", 30).key;
+    const stolen = s.workspace.people.newKey("nils", "stolen", "all", 30).key;
     s.db.all("INSERT INTO files(id,name,type,size,by,at,store) VALUES('file_old','a','text/plain',1,'owner',?,''),('file_moved','b','text/plain',1,'owner',?,'')", start.toISOString(), start.toISOString());
     s.db.all("INSERT INTO sessions VALUES('c','owner',?1,?1)", start.toISOString());
     const later = s.do(owner, "prepare", { changes: [{ op: "update", collection: "guests", id: cleo, data: { name: "Chloe" } }] }).prepared;
@@ -78,7 +78,7 @@ test("after going back, records are as they were, and what may not come alive ag
     s.do(owner, "purge", { collection: "guests", id: ben });
     s.do(owner, "save_member", { id: "nils", role: "staff", disabled: true });
     s.member("omar", "staff");
-    const fresh = s.workspace.newKey("omar", "new", "all", 30).key;
+    const fresh = s.workspace.people.newKey("omar", "new", "all", 30).key;
     s.db.all("UPDATE keys SET revoked_at = ? WHERE label = 'old'", s.clock.now.toISOString());
     s.do(owner, "apply", { patch: { collections: { guests: { fields: { phone: { type: "text" } } } } } });
     s.db.all("UPDATE files SET gone = 2, gone_at = ? WHERE id = 'file_old'", s.clock.now.toISOString());
@@ -99,8 +99,8 @@ test("after going back, records are as they were, and what may not come alive ag
     for (const { name } of now.db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%'"))
       assert.ok(!JSON.stringify(now.db.all(`SELECT * FROM "${name}"`)).includes('Anna"'), `${name} still has the name`);
     // Access is as it is now.
-    for (const key of [old, stolen]) refuses("unauthorized", () => now.workspace.authenticate(key));
-    assert.equal(now.workspace.authenticate(fresh).actor.id, "omar");
+    for (const key of [old, stolen]) refuses("unauthorized", () => now.workspace.people.authenticate(key));
+    assert.equal(now.workspace.people.authenticate(fresh).actor.id, "omar");
     assert.equal(now.db.all("SELECT count(*) n FROM sessions")[0]!.n, 0);
     // Nothing goes out again, and what was due since then does not happen by itself.
     assert.equal(now.workspace.dueMessages().length, 0);
