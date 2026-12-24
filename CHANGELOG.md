@@ -4,6 +4,22 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.21.0
+
+2026-12-25
+
+**After this version there is no going back to 0.20.0.** Data that is there moves over by itself, and what was waiting, prepared or under way goes on. A copy of Banto on a computer needs `banto upgrade` once.
+
+- One kind of change. A change waiting for a person, prepared for later, planned for a time, an import that takes a while and one that is done are the same thing in different states, under one id from beginning to end. `changes` shows them: all, by `state`, `collection`, record or person, or one by its id, and with `wait` it answers as soon as something happens.
+- New names. The old ones answer with the new one, so an AI that knew them finds its way:
+  - `asks`, `prepared`, `import_status` and `journal` are now `changes`.
+  - A write answers `change` where it said `tx`, and `undo` takes `change`.
+  - A write that needs a person answers `state: "waiting"` with `url` and `why`, where it said `asked`.
+  - `prepare` takes `steps`, and `preview_link` and `release` take `change`.
+- `withdraw` takes back any of your own that is not over yet: a request, a plan (it stays prepared), a prepared change.
+- A prepared change can be corrected after a person was asked about it. A page opened before that cannot approve it any more and shows it anew.
+- Programs that use the REST interface, and cards of the dashboard that read `asked`, need the new names once. Permissions, confirmations and speed stay as they were.
+
 ## 0.20.0
 
 2026-12-25
