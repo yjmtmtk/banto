@@ -5,7 +5,7 @@ import { fail, failTo } from "./errors.ts";
 import { column, table } from "./expr.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
 import { type Db, recall, remember } from "./sql.ts";
-import { duration } from "./time.ts";
+import { DAY, duration } from "./time.ts";
 import type { Actor, Blueprint, Data, Kind, Role } from "./types.ts";
 
 const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -148,7 +148,7 @@ export class People {
     this.db.all(
       "INSERT INTO keys(id,member,hash,label,scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",
       id, member, sha256(secret), label, scope, now.toISOString(),
-      days === null ? null : new Date(now.getTime() + days * 86_400_000).toISOString(),
+      days === null ? null : new Date(now.getTime() + days * DAY).toISOString(),
     );
     return { id, key: secret };
   }

@@ -4,11 +4,11 @@ import { change, type Glimpse, type Tx, type WriteOptions } from "./change.ts";
 import { fail } from "./errors.ts";
 import { newId } from "./ids.ts";
 import { type Db, PAGE_MAX, type SqlRow } from "./sql.ts";
-import { duration } from "./time.ts";
+import { DAY, duration } from "./time.ts";
 import type { Actor, Blueprint, Data, Grant, Role, Row, Verb } from "./types.ts";
 
 /** How far back the first look of a connection goes. */
-const FIRST_LOOK_MS = 3 * 86_400_000;
+const FIRST_LOOK_MS = 3 * DAY;
 /** Lines and notes in one catch-up. It has to stay short, because it uses up the AI's context. */
 const NEWS_MAX = 15;
 export const NOTE_MAX = 600;

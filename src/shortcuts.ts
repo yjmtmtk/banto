@@ -1,7 +1,7 @@
 import { BantoError, fail } from "./errors.ts";
+import type { Var } from "./expr.ts";
 import { newId } from "./ids.ts";
 import type { Db, SqlRow } from "./sql.ts";
-import type { Var } from "./expr.ts";
 import type { Actor, Blueprint, Data, Field, Grant, Role, Verb } from "./types.ts";
 
 /** What this needs of the workspace. */

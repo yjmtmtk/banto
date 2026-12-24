@@ -1,10 +1,10 @@
 import { fail } from "./errors.ts";
-import { csvStream } from "./imports.ts";
-import { newId } from "./ids.ts";
 import type { Backend } from "./http.ts";
-import type { Workspace } from "./workspace.ts";
+import { newId } from "./ids.ts";
+import { csvStream } from "./imports.ts";
 import type { Blobs, Content } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
+import type { Workspace } from "./workspace.ts";
 
 const MB = 1024 * 1024;
 /** A request to Cloudflare carries at most 100 MB, so larger files come in parts. */

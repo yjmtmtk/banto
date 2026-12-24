@@ -2,8 +2,8 @@ import { STATUS } from "./errors.ts";
 import { isCondition } from "./expr.ts";
 import { jsonSchema } from "./fields.ts";
 import type { Op } from "./ops.ts";
-import type { Workspace } from "./workspace.ts";
 import { type Actor, type Blueprint, type Data, type Field, isComputed } from "./types.ts";
+import type { Workspace } from "./workspace.ts";
 
 type Schema = Record<string, unknown>;
 

@@ -2,6 +2,7 @@
  * Draws HTML with the same marks as web/banto.js, on the server.
  * Values go in only as text or attribute values. Only fields the workspace made from Markdown go in as HTML.
  */
+import { escape } from "../../reply.ts";
 import type { Data } from "../../types.ts";
 
 export type Node = { t: "raw" | "text"; s: string } | Element;
@@ -24,7 +25,6 @@ const ENDED = /(?:^|["'\s]|\s[^\s=]+)\/\s*$/;
 const DEEP = 300;
 const ATTR = /([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
 
-export const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", "#34": '"', "#38": "&" };
 const unescape = (text: string) => text.replace(/&(amp|lt|gt|quot|apos|#39|#34|#38);/g, (_, e: string) => ENTITIES[e]!);
 

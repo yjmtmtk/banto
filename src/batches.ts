@@ -1,5 +1,4 @@
 import { workOf } from "./actors.ts";
-import { assertShape, BATCH, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { canonical } from "./blueprint.ts";
 import { changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { cellText, plain } from "./csv.ts";
@@ -7,6 +6,7 @@ import { BantoError, fail } from "./errors.ts";
 import { actorVar, column, compile, type Scope, table, type Var } from "./expr.ts";
 import type { Lookup } from "./fields.ts";
 import { newId, sha256 } from "./ids.ts";
+import { assertShape, BATCH, type Counts, type ImportRow, type Memory, type Problem as Misfit, type Target } from "./imports.ts";
 import { rowOf } from "./schema.ts";
 import { type Db, PAGE_MAX, type Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Actor, type Blueprint, type Collection, type Data, type Field, type Grant, isComputed, type Row, type Verb } from "./types.ts";

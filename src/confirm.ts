@@ -1,8 +1,8 @@
 import { canonical } from "./blueprint.ts";
 import { newSecret, same } from "./ids.ts";
 import type { Voice } from "./messages.ts";
-import type { Workspace } from "./workspace.ts";
 import { type Row, view } from "./view.ts";
+import type { Workspace } from "./workspace.ts";
 
 /**
  * Asks a person inside the conversation.

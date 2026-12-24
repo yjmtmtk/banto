@@ -1,6 +1,6 @@
+import { closedUntil, compile, holdsSeveral, scope, table, valuesOf } from "./expr.ts";
 import { prepareSearch } from "./search.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
-import { closedUntil, compile, holdsSeveral, scope, table, valuesOf } from "./expr.ts";
 import { type Blueprint, type Data, isSystemField, type Row, SYSTEM_FIELDS } from "./types.ts";
 
 const SYSTEM = `

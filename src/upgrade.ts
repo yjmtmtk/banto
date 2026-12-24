@@ -7,6 +7,7 @@ import { onlineAt, versionAt } from "./deploy.ts";
 import { fail } from "./errors.ts";
 import { workspacesKnown } from "./login.ts";
 import { copyLocal, hasLocal } from "./node.ts";
+import { DAY } from "./time.ts";
 import { compareVersions, FORMAT, VERSION } from "./version.ts";
 
 /**
@@ -94,7 +95,7 @@ async function news() {
   await must("fetch", "--quiet", ...(shallow ? ["--unshallow"] : []), "origin", "+refs/heads/*:refs/remotes/origin/*");
 }
 
-const AGAIN_MS = 86_400_000;
+const AGAIN_MS = DAY;
 /**
  * Brings this copy to the version of a workspace it just spoke to, when that one is newer. The workspace only gives the number;
  * the files come from where this copy came from. It never goes back, never touches a workspace, and leaves alone a copy that

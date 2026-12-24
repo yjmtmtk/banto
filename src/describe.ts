@@ -2,8 +2,8 @@ import { askNotes } from "./blueprint.ts";
 import { fail } from "./errors.ts";
 import { FUNCTIONS } from "./expr.ts";
 import { active } from "./plugin.ts";
-import type { Workspace } from "./workspace.ts";
 import type { Actor, Data, Field, Grant } from "./types.ts";
+import type { Workspace } from "./workspace.ts";
 
 /** The workspace as this member sees it. Collections, fields and actions out of sight are not even named. */
 export function describe(workspace: Workspace, actor: Actor, only?: string) {

@@ -6,9 +6,10 @@ import { heard, lasting, spoken, type Voice, voice } from "./messages.ts";
 import { linked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
 import { type Device, pushKey, servesPush } from "./push.ts";
-import type { Workspace } from "./workspace.ts";
+import { escape, json } from "./reply.ts";
 import type { Actor, Data } from "./types.ts";
 import { moment, view } from "./view.ts";
+import type { Workspace } from "./workspace.ts";
 
 /**
  * Where a person decides. There is no admin screen: only one confirmation at a time, and registering a device.
@@ -92,8 +93,6 @@ function register(workspace: Workspace, url: URL, secret: string, member: Actor,
   return workspace.people.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: deviceName(agent, passkey.apart === true) }, secret);
 }
 
-const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers } });
 const COOKIE = "banto-in";
 export const cookie = (url: URL, value: string, seconds: number) => `${COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${url.protocol === "https:" ? "; Secure" : ""}`;
 /** The key a browser keeps of somebody who opened the dashboard. A cookie goes along with whatever is sent, so only our own pages count. */
@@ -247,7 +246,6 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   }
 }
 
-export const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const STYLE = `:root{--paper:#fdfdfb;--back:#e6e9e4;--ink:#1c2126;--dim:#626a72;--line:#d4d8d3;--main:#1c3557;--on-main:#fff;--alert:#bf3a20;--radius:14px;--font:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
 @media(prefers-color-scheme:dark){:root{--paper:#1b2026;--back:#101418;--ink:#e8eae7;--dim:#9ba4ad;--line:#343b43;--main:#2f5b91;--alert:#f0826a}}

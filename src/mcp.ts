@@ -1,15 +1,15 @@
-import { BantoError } from "./errors.ts";
+import { appName } from "./actors.ts";
 import { issue, type Mode, question, redeem } from "./confirm.ts";
-import { lasting, voice } from "./messages.ts";
+import { BantoError } from "./errors.ts";
+import { newSecret } from "./ids.ts";
 import { finished } from "./imports.ts";
+import { lasting, voice } from "./messages.ts";
 import { available, callAndWait, inputSchema, linked, WAIT_MAX } from "./ops.ts";
 import type { Pages } from "./pages.ts";
-import { appName } from "./actors.ts";
-import type { Workspace } from "./workspace.ts";
-import { newSecret } from "./ids.ts";
-import { view } from "./view.ts";
 import type { Actor, Data } from "./types.ts";
 import { VERSION } from "./version.ts";
+import { view } from "./view.ts";
+import type { Workspace } from "./workspace.ts";
 
 /**
  * The MCP entrance. Keeps no state.

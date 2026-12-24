@@ -1,23 +1,24 @@
+import { PUBLIC } from "./actors.ts";
+import { handleDashboard } from "./dashboard.ts";
 import { BantoError, fail } from "./errors.ts";
-import { spoken, voice } from "./messages.ts";
 import { handleFiles, keep, tidy } from "./files.ts";
+import { sha256 } from "./ids.ts";
 import { runImports } from "./imports.ts";
 import { contentOf, genuine, wayOf } from "./inbox.ts";
-import { sha256 } from "./ids.ts";
 import { asAgent, type Extras, handleMcp } from "./mcp.ts";
+import { spoken, voice } from "./messages.ts";
 import { handleOauth } from "./oauth.ts";
 import { available, call, callAndWait, DEEP, deeper, linked, SAFE } from "./ops.ts";
-import { handlePerson } from "./person.ts";
-import { push } from "./push.ts";
 import { PAGES, type Pages } from "./pages.ts";
-import { handlePreview } from "./preview.ts";
-import { handleDashboard } from "./dashboard.ts";
+import { handlePerson } from "./person.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
-import { PUBLIC } from "./actors.ts";
-import type { Workspace } from "./workspace.ts";
+import { handlePreview } from "./preview.ts";
+import { push } from "./push.ts";
+import { json as plain } from "./reply.ts";
 import { type Blobs, OWN } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
 import { FORMAT, VERSION } from "./version.ts";
+import type { Workspace } from "./workspace.ts";
 
 export interface Backend {
   workspace: Workspace;
@@ -49,11 +50,7 @@ const CORS = {
   "Access-Control-Max-Age": "86400",
 };
 
-const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Banto-Version": VERSION, ...CORS, ...headers },
-  });
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => plain(body, status, { "Banto-Version": VERSION, ...CORS, ...headers });
 
 /** Counts while reading instead of trusting the declared length. */
 export async function readBody(request: Request, max: number): Promise<Uint8Array> {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { open } from "node:fs/promises";
 import { appendFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
@@ -12,8 +12,8 @@ import { BantoError, fail } from "./errors.ts";
 import { PART, partSize } from "./files.ts";
 import { handle } from "./http.ts";
 import { newId } from "./ids.ts";
-import { handleMcp } from "./mcp.ts";
 import { loggedIn, login, WAIT, logout, workspacesKnown, workspaceUrl } from "./login.ts";
+import { handleMcp } from "./mcp.ts";
 import { hasLocal, type LocalWorkspace, localKeys, openLocal, serve } from "./node.ts";
 import { STANDARD, WAIT_MAX, waits } from "./ops.ts";
 import type { Data, Field } from "./types.ts";

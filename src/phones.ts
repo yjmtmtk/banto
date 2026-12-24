@@ -2,6 +2,7 @@ import { newId, newSecret, sha256 } from "./ids.ts";
 import { type Messages, voice } from "./messages.ts";
 import type { Device } from "./push.ts";
 import { type Db, recall } from "./sql.ts";
+import { DAY } from "./time.ts";
 import type { Actor, Data } from "./types.ts";
 
 /** A notice: its length, the lines of a list in it, and how many ring one person's phone in an hour. */
@@ -12,7 +13,6 @@ const NOTICES_AN_HOUR = 30;
 const SUM = "+held:";
 /** The same for the one about requests that wait for this person. */
 const ASKS = "+asks:";
-const DAY = 86_400_000;
 
 /** What decides who may answer a request, and what it is called. */
 export type Waiting = { actor: Actor; op: string; subject: string[]; named: (string | null)[] | null };

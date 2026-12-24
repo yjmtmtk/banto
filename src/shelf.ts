@@ -1,18 +1,19 @@
 import { sender, SYSTEM_ACTOR, voiceOf } from "./actors.ts";
 import { keepMs, fileSize } from "./blueprint.ts";
 import { fail, failTo } from "./errors.ts";
-import { same } from "./ids.ts";
 import { table } from "./expr.ts";
+import { same } from "./ids.ts";
 import { voice } from "./messages.ts";
 import { type Db, PAGE_MAX, recall, remember, type SqlRow } from "./sql.ts";
 import { type Blobs, type Content, OWN } from "./store.ts";
+import { DAY } from "./time.ts";
 import type { Actor, Blueprint, Data, Role } from "./types.ts";
 
-const UNUSED_FILE_MS = 7 * 86_400_000;
+const UNUSED_FILE_MS = 7 * DAY;
 /** Visitors send small files unless the role says otherwise, and what no record uses may not pile up. */
 const PUBLIC_FILE = 20 * 1024 * 1024;
 const PUBLIC_UNUSED = 1024 ** 3;
-const UPLOAD_MS = 6 * 86_400_000;
+const UPLOAD_MS = 6 * DAY;
 export const showSize = (bytes: number) => {
   const step = Math.min(4, Math.floor(Math.log2(Math.max(bytes, 1)) / 10));
   return `${Math.round((bytes / 1024 ** step) * 10) / 10} ${["B", "KB", "MB", "GB", "TB"][step]}`;
@@ -221,7 +222,7 @@ export class Shelf {
   /** A link with which someone sends files from any browser, for a day. What arrives belongs to the one who made the link. */
   uploadLink(actor: Actor) {
     if (!this.canUpload(actor)) this.mayNotUpload();
-    const until = this.home.time().getTime() + 86_400_000;
+    const until = this.home.time().getTime() + DAY;
     return {
       path: `/upload#up_${actor.id}.${until}.${this.uploadSign(actor.id, until)}`, hours: 24,
       message: "Give this link to the person. They choose files there. When they say it is done, call files to get the ids.",
@@ -316,7 +317,7 @@ export class Shelf {
   sweep(now: Date) {
     for (const { id } of this.db.all("SELECT id FROM files WHERE gone = 0 AND due_at <= ? LIMIT 50", now.toISOString()))
       if (this.db.all("SELECT 1 FROM asks WHERE state = 'waiting' AND (instr(input, ?1) OR instr(basis, ?1)) LIMIT 1", id!).length)
-        this.db.all("UPDATE files SET due_at = ? WHERE id = ?", new Date(now.getTime() + 86_400_000).toISOString(), id!);
+        this.db.all("UPDATE files SET due_at = ? WHERE id = ?", new Date(now.getTime() + DAY).toISOString(), id!);
       else this.db.all("UPDATE files SET gone = 1 WHERE id = ?", id!);
   }
 

@@ -1,5 +1,6 @@
 import { canonical } from "./blueprint.ts";
 import type { SqlRow } from "./sql.ts";
+import { DAY } from "./time.ts";
 import type { Actor, Data, Row } from "./types.ts";
 
 /** What a change is, from the first record written to the moment it is complete. */
@@ -70,7 +71,7 @@ const sameNeed = (n: Need) => canonical([n.why, n.by]);
 export const distinct = (asks: Need[]) => [...new Map(asks.map((n) => [sameNeed(n), n])).values()];
 
 /** How long requestIds, decided requests and sent messages are remembered. */
-export const KEEP_REQUESTS_MS = 30 * 86_400_000;
+export const KEEP_REQUESTS_MS = 30 * DAY;
 
 export interface WriteOptions {
   reason?: string;

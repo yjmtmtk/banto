@@ -1,11 +1,10 @@
-import { duration, localDate, normalizeDateTime } from "./time.ts";
+import { DAY, duration, localDate, normalizeDateTime } from "./time.ts";
 import type { Job } from "./types.ts";
 
 /** When jobs run. Every time is computed from the schedule itself, so nothing has to look every minute. */
 
 const WEEK = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const NTH = ["1st", "2nd", "3rd", "4th", "last"];
-const DAY = 86_400_000;
 
 type OnDay = (day: { weekday: number; date: number; month: number; length: number }) => boolean;
 

@@ -1,11 +1,12 @@
 import { BantoError, fail } from "../../errors.ts";
-import { plain } from "../../reuse.ts";
 import { sha256 } from "../../ids.ts";
 import type { Host } from "../../plugin.ts";
+import { escape } from "../../reply.ts";
+import { plain } from "../../reuse.ts";
 import type { Data } from "../../types.ts";
 import { EMBED } from "./assets.gen.ts";
 import type { Page, Site } from "./check.ts";
-import { absolute, attr, type Context, escape, excerpt, expands, fill, type Labels, lists, moreOf, type Node, parseHtml, render, show, walk } from "./template.ts";
+import { absolute, attr, type Context, excerpt, expands, fill, type Labels, lists, moreOf, type Node, parseHtml, render, show, walk } from "./template.ts";
 
 /**
  * Serves the pages in the blueprint as a website.

@@ -1,4 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { PUBLIC, SYSTEM_ACTOR, sender, voiceOf, workOf } from "./actors.ts";
+import { type Books, Imports } from "./batches.ts";
 import {
   canonical,
   DAY_FIELDS,
@@ -25,32 +27,30 @@ import {
   BUILTIN_ROLES,
   grantOf,
 } from "./blueprint.ts";
-import { PUBLIC, SYSTEM_ACTOR, sender, voiceOf, workOf } from "./actors.ts";
 import { type Entry, change, changesOf, differing, distinct, type Glimpse, isChange, KEEP_REQUESTS_MS, LAST_IN_TX, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { BantoError, type ErrorCode, fail, failTo, refuse, type Say } from "./errors.ts";
-import { active, type AnyPlugin } from "./plugin.ts";
 import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, pathsOf, type Scope, scope, summed, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
-import { type Messages, voice } from "./messages.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
+import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
 import { lines } from "./lines.ts";
 import { toHtml } from "./markdown.ts";
-import { type Books, Imports } from "./batches.ts";
+import { type Messages, voice } from "./messages.ts";
+import { Overlaps, type Reader, type Subject } from "./overlap.ts";
 import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones, type Waiting } from "./phones.ts";
-import { type Kept, putBack } from "./rewind.ts";
-import { NOTE_MAX, type Room, Team } from "./team.ts";
-import { type Keeper, mentions, Shelf, showSize } from "./shelf.ts";
-import { Overlaps, type Reader, type Subject } from "./overlap.ts";
-import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
-import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
-import { COPIES, createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
-import { type Db, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
-import { DAY, lengthOf, openHours, timeOf } from "./spans.ts";
-import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
+import { active, type AnyPlugin } from "./plugin.ts";
 import { Post, type Sender } from "./post.ts";
-import { clockChanges, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
+import { type Kept, putBack } from "./rewind.ts";
+import { COPIES, createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
+import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
+import { type Keeper, mentions, Shelf, showSize } from "./shelf.ts";
+import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
+import { lengthOf, openHours, timeOf } from "./spans.ts";
+import { type Db, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
+import { NOTE_MAX, type Room, Team } from "./team.ts";
+import { DAY, clockChanges, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
   type Action,
   type Actor,
@@ -2900,7 +2900,7 @@ export class Workspace {
     const at = input.at === undefined ? null : (normalizeDateTime(String(input.at), this.zone) ?? fail("invalid", "at is a time such as 2027-04-01T00:00"));
     if (at && !this.seesAhead(actor)) return fail("forbidden", "You may not look at another time", "Your role does not read everything that visitors will see then.");
     if (input.changes && !p) return fail("invalid", "changes goes with id");
-    const until = this.clock().getTime() + days * 86_400_000;
+    const until = this.clock().getTime() + days * DAY;
     const body = [`${input.changes ? "pc" : "pv"}_${p?.id ?? "-"}`, actor.id, until.toString(36), at ? Date.parse(at).toString(36) : "0"].join(".");
     return { look: this.look(`${body}.${this.lookSign(body)}`), until: new Date(until).toISOString() };
   }
@@ -3424,20 +3424,20 @@ export class Workspace {
     this.db.all("DELETE FROM outbox WHERE state != 'waiting' AND at < ?", old);
     this.db.all("DELETE FROM oauth WHERE expires_at < ?", now.toISOString());
     // The history itself ends after 30 days.
-    this.db.all("DELETE FROM marks WHERE seq IN (SELECT seq FROM (SELECT seq, at FROM marks ORDER BY seq LIMIT 1000) WHERE at < ?)", new Date(now.getTime() - 31 * 86_400_000).toISOString());
-    this.db.all("DELETE FROM sessions WHERE proven_at < ?", new Date(now.getTime() - 7 * 86_400_000).toISOString());
-    this.db.all("DELETE FROM rates WHERE since < ?", now.getTime() - 86_400_000);
+    this.db.all("DELETE FROM marks WHERE seq IN (SELECT seq FROM (SELECT seq, at FROM marks ORDER BY seq LIMIT 1000) WHERE at < ?)", new Date(now.getTime() - 31 * DAY).toISOString());
+    this.db.all("DELETE FROM sessions WHERE proven_at < ?", new Date(now.getTime() - 7 * DAY).toISOString());
+    this.db.all("DELETE FROM rates WHERE since < ?", now.getTime() - DAY);
     // That something was told stays, so that it is never told twice.
     this.db.all("DELETE FROM notices WHERE at < ? AND title IS NOT NULL AND (once IS NULL OR substr(once, 1, 1) = '+')", old);
     this.db.all("UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE at < ? AND title IS NOT NULL", old);
     this.db.all("DELETE FROM notes WHERE done_at < ?1 OR (text IS NULL AND held_until < ?1)", old);
     this.db.all("DELETE FROM prepared WHERE done_at < ?", old);
     // What did not fit was shown with its content, and nobody needs that for long.
-    this.db.all("UPDATE imports SET problems = '[]' WHERE finished_at < ? AND problems != '[]'", new Date(now.getTime() - 7 * 86_400_000).toISOString());
+    this.db.all("UPDATE imports SET problems = '[]' WHERE finished_at < ? AND problems != '[]'", new Date(now.getTime() - 7 * DAY).toISOString());
     this.db.all("DELETE FROM imports WHERE state != 'done' AND at < ?", old);
     // Long enough to know a copy that comes late. Stripe sends again for 30 days.
-    for (const what of ["inbox WHERE next_at IS NULL AND", "proofs WHERE"]) this.db.all(`DELETE FROM ${what} at < ?`, new Date(now.getTime() - 90 * 86_400_000).toISOString());
-    this.db.all("DELETE FROM seen WHERE at < ?", new Date(now.getTime() - 90 * 86_400_000).toISOString());
+    for (const what of ["inbox WHERE next_at IS NULL AND", "proofs WHERE"]) this.db.all(`DELETE FROM ${what} at < ?`, new Date(now.getTime() - 90 * DAY).toISOString());
+    this.db.all("DELETE FROM seen WHERE at < ?", new Date(now.getTime() - 90 * DAY).toISOString());
     this.shelf.sweep(now);
   }
 

@@ -1,9 +1,9 @@
 import { canonical } from "./blueprint.ts";
-import { closedUntil, column, compile, condition, pathsOf, type Scope, table, type Var } from "./expr.ts";
 import { refuse } from "./errors.ts";
-import { busiest, DAY, type Gap, gaps, type Span, timeOf } from "./spans.ts";
+import { closedUntil, column, compile, condition, pathsOf, type Scope, table, type Var } from "./expr.ts";
+import { busiest, type Gap, gaps, type Span, timeOf } from "./spans.ts";
 import { Params, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
-import { localTime, normalizeDateTime } from "./time.ts";
+import { DAY, localTime, normalizeDateTime } from "./time.ts";
 import { type Blueprint, type Data, isComputed, type NoOverlap } from "./types.ts";
 
 /** What this needs of the workspace: to read, and nothing else. */

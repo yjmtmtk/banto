@@ -1,11 +1,11 @@
 import { BantoError, fail } from "./errors.ts";
 import { actorVar, compile, daysOf, type Node, parse, sentVar, type Scope, scope, computeAll, namesNobody, type Var } from "./expr.ts";
-import { SIGNATURES } from "./inbox.ts";
-import { scheduleProblems } from "./schedule.ts";
 import { type Problem, record } from "./fields.ts";
-import { Params } from "./sql.ts";
+import { SIGNATURES } from "./inbox.ts";
 import type { AnyPlugin, PluginChange } from "./plugin.ts";
-import { duration, offsetMinutes } from "./time.ts";
+import { scheduleProblems } from "./schedule.ts";
+import { Params } from "./sql.ts";
+import { DAY, duration, offsetMinutes } from "./time.ts";
 import {
   type Action,
   type Blueprint,
@@ -337,7 +337,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     if (role.limit !== undefined && !parseLimit(role.limit)) bad(`${at}.limit`, "is written like 10/minute (second minute hour day)");
   }
   for (const [at, value] of [["keepFiles", bp.keepFiles], ...Object.entries(bp.collections).map(([n, c]) => [`collections.${n}.keepFiles`, c?.keepFiles])] as [string, unknown][])
-    if (typeof value === "string" && !(keepMs(value) >= 86_400_000)) bad(at, "is written like 90d, at least 1d, or forever");
+    if (typeof value === "string" && !(keepMs(value) >= DAY)) bad(at, "is written like 90d, at least 1d, or forever");
   for (const key of ["session", "sessionMax"] as const) {
     const ms = typeof bp[key] === "string" ? duration(bp[key]) : 0;
     if (ms === null || ms < 0 || ms > SESSION_MAX_MS) bad(key, "is written like 8h, from 0m to 7d");
@@ -678,7 +678,7 @@ function walk(value: unknown, visit: (expression: string) => void) {
 export const AGENT_LIMIT = "1000/hour";
 export const SESSION = "8h";
 export const SESSION_MAX = "24h";
-const SESSION_MAX_MS = 7 * 86_400_000;
+const SESSION_MAX_MS = 7 * DAY;
 
 /** Whether a limit gets looser: either the count or the rate goes up. */
 function looser(before = AGENT_LIMIT, after = AGENT_LIMIT) {
@@ -689,7 +689,7 @@ function looser(before = AGENT_LIMIT, after = AGENT_LIMIT) {
 export function parseLimit(text: string): { count: number; ms: number } | null {
   const m = /^(\d{1,6})\/(second|minute|hour|day)$/.exec(text);
   if (!m || !Number(m[1])) return null;
-  return { count: Number(m[1]), ms: { second: 1000, minute: 60_000, hour: 3_600_000, day: 86_400_000 }[m[2]!]! };
+  return { count: Number(m[1]), ms: { second: 1000, minute: 60_000, hour: 3_600_000, day: DAY }[m[2]!]! };
 }
 
 /** Turns the short forms into one shape. null means not allowed. */

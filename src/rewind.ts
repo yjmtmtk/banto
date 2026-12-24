@@ -1,5 +1,6 @@
 import { fail } from "./errors.ts";
 import type { Db, SqlRow } from "./sql.ts";
+import { DAY } from "./time.ts";
 
 /**
  * Taking the whole database back to an earlier moment. Only Cloudflare keeps such a history, and only whoever holds the Cloudflare account may use it.
@@ -66,7 +67,7 @@ export function moment(db: Db, to: unknown, now: Date): string {
   const date = new Date(String(to));
   if (typeof to !== "string" || Number.isNaN(date.getTime())) return fail("invalid", "to is a moment, such as 2027-01-31T09:30:00+09:00");
   if (date.getTime() > now.getTime()) return fail("invalid", "That moment is still to come");
-  if (now.getTime() - date.getTime() > 30 * 86_400_000) return fail("invalid", "Cloudflare keeps the last 30 days");
+  if (now.getTime() - date.getTime() > 30 * DAY) return fail("invalid", "Cloudflare keeps the last 30 days");
   const began = db.all("SELECT min(created_at) at FROM members")[0]?.at;
   if (!began || String(began) > date.toISOString()) return fail("invalid", `The workspace did not exist yet. It began ${String(began)}`);
   return date.toISOString();
@@ -127,7 +128,7 @@ export function putBack(db: Db, kept: Kept) {
   insert("files", kept.files, "INSERT OR IGNORE");
   for (const { id, gone, gone_at, name } of kept.gone) db.all("UPDATE files SET gone = ?1, gone_at = ?2, name = CASE WHEN ?3 = '' THEN '' ELSE name END, due_at = NULL WHERE id = ?4", gone!, gone_at!, name!, id!);
   // One that was to go then may have been put to use since. Nothing goes before there was time to think again.
-  const later = new Date(Date.parse(kept.at) + 7 * 86_400_000).toISOString();
+  const later = new Date(Date.parse(kept.at) + 7 * DAY).toISOString();
   db.all("UPDATE files SET due_at = ?1 WHERE gone = 0 AND due_at < ?1", later);
   const held = JSON.stringify(Object.values(kept.stores).flat());
   db.all("UPDATE files SET store = '' WHERE store != '' AND gone != 2 AND id NOT IN (SELECT value FROM json_each(?))", held);

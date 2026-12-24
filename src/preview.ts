@@ -5,11 +5,12 @@ import { lines } from "./lines.ts";
 import { heard, type Voice, voice } from "./messages.ts";
 import { call, linked } from "./ops.ts";
 import { PAGES } from "./pages.ts";
-import { escape, page } from "./person.ts";
+import { page } from "./person.ts";
 import { active, apart } from "./plugin.ts";
-import type { Look } from "./workspace.ts";
+import { escape } from "./reply.ts";
 import type { Actor, Data } from "./types.ts";
 import { moment, type Row, type Slip, view } from "./view.ts";
+import type { Look } from "./workspace.ts";
 
 /**
  * The workspace as it will be, for whoever has the link: prepared changes done, at the planned time, seen by a visitor.

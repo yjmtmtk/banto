@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
+import { readBody } from "./http.ts";
 import { newCode, newSecret, sha256 } from "./ids.ts";
-import { challenge as prove, escape, page, proven } from "./person.ts";
 import { lasting, type Voice, voice } from "./messages.ts";
 import type { Pages } from "./pages.ts";
-import { readBody } from "./http.ts";
-import type { Workspace } from "./workspace.ts";
+import { challenge as prove, page, proven } from "./person.ts";
+import { escape } from "./reply.ts";
+import { DAY } from "./time.ts";
 import type { Actor, Data } from "./types.ts";
+import type { Workspace } from "./workspace.ts";
 
 /**
  * The entrance for AIs whose settings take no key, such as claude.ai and ChatGPT.
@@ -15,7 +17,7 @@ import type { Actor, Data } from "./types.ts";
  * that is registered. Its key also works for the API, but everywhere as an AI, and it never answers confirmations.
  */
 const CODE_MS = 5 * 60_000;
-const CLIENT_MS = 365 * 86_400_000;
+const CLIENT_MS = 365 * DAY;
 /** An app that nobody has connected with yet. */
 const CLIENT_NEW_MS = 3_600_000;
 const CLIENTS = 5000;

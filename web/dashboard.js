@@ -4,17 +4,7 @@
  */
 import { post, prove } from "./confirm.js";
 
-const main = document.querySelector("#page");
-const words = JSON.parse(document.querySelector("#words").textContent);
-const t = (key, values = {}) => words[key].replace(/\{(\w+)\}/g, (whole, name) => values[name] ?? whole);
-const h = (tag, props, ...children) => {
-  const [name, ...classes] = tag.split(".");
-  const el = document.createElement(name);
-  if (classes.length) el.className = classes.join(" ");
-  for (const [k, v] of Object.entries(props || {})) if (v !== null && v !== undefined && v !== false) k.startsWith("on") ? el.addEventListener(k.slice(2), v) : (el[k] = v);
-  el.append(...children.flat(4).filter((c) => c !== null && c !== undefined && c !== false && c !== ""));
-  return el;
-};
+// include draw.js
 const trying = new URLSearchParams(location.search).get("try");
 const say = async (body) => {
   try { return await post("/dashboard", { ...(trying ? { try: trying } : {}), ...body }); } catch (e) { throw e.code ? e : new Error(t("dashboardOffline")); }

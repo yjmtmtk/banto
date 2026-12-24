@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { fail } from "./errors.ts";
+import { DAY } from "./time.ts";
 import type { Data } from "./types.ts";
 
 /**
@@ -69,7 +70,6 @@ const send = async (url: string, path: string, form: Record<string, string>): Pr
   return (await response.json().catch(() => fail("invalid", `${url} does not answer like a Banto workspace`, "Its engine may be older than this one."))) as Data;
 };
 
-const DAY = 86_400_000;
 /** Many AIs stop a command after two minutes. */
 export const WAIT = 100_000;
 

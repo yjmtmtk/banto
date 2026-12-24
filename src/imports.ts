@@ -1,9 +1,9 @@
-import { sha256 } from "./ids.ts";
+import type { Importing } from "./batches.ts";
+import { distinct, type Need } from "./change.ts";
 import { cellText, cellValue, csvLine, type CsvRow, delimiterOf, DELIMITERS, encode, type Encoding, encodingOf, headingsOf, pieces, plain, type Reading, rowsOf, Unread } from "./csv.ts";
 import { BantoError, fail } from "./errors.ts";
+import { sha256 } from "./ids.ts";
 import type { Actor, Collection, Data, Field } from "./types.ts";
-import { distinct, type Need } from "./change.ts";
-import type { Importing } from "./batches.ts";
 import type { Workspace } from "./workspace.ts";
 
 /**

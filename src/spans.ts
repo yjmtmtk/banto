@@ -1,5 +1,5 @@
-import { duration, localDate, normalizeDateTime } from "./time.ts";
 import { tidied } from "./expr.ts";
+import { DAY, duration, localDate, normalizeDateTime } from "./time.ts";
 
 /** Arithmetic on stretches of time, for bookings of what there are several of. Times are milliseconds; an end that is not set yet is Infinity. */
 export interface Span {
@@ -14,7 +14,6 @@ export interface Gap {
   left: number;
 }
 
-export const DAY = 86_400_000;
 export const timeOf = (value: unknown): number => (value === null || value === undefined ? Infinity : Date.parse(String(value)));
 
 /** How much is taken from each moment on. Before the first one, nothing is. */

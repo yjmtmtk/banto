@@ -4,7 +4,8 @@ import { asAgent } from "./mcp.ts";
 import { heard, type Messages, voice } from "./messages.ts";
 import { call } from "./ops.ts";
 import type { Pages } from "./pages.ts";
-import { challenge, cookie, deviceName, escape, page, proven, script, signedIn } from "./person.ts";
+import { challenge, cookie, deviceName, page, proven, script, signedIn } from "./person.ts";
+import { escape, json } from "./reply.ts";
 import { type Card, Shortcuts } from "./shortcuts.ts";
 import type { Actor, Data } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
@@ -19,8 +20,6 @@ import type { Workspace } from "./workspace.ts";
 const DAYS = 30;
 const PATH = "/dashboard";
 
-const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers } });
 
 /** The same for every card and nothing secret. The frame hands over the content once it is there. */
 const cardPage = (url: URL) =>
