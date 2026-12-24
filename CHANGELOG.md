@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.14.2
+
+2026-12-25
+
+- Tidied inside. The largest file was split into parts that each say what they need, and what was written twice is written once. Workspaces work as before, and as fast.
+- The guide tells AIs how to keep records when figures will be asked for as of an earlier day.
+- When a form on a page runs an action that visitors are explicitly not allowed to run, `apply` and `plan` now say so.
+
 ## 0.14.1
 
 2026-12-24
