@@ -105,7 +105,7 @@ A bill that was sent, a month that was closed, a sheet that was signed: nothing 
 - **What the record and those in `with` show stays as it was at that moment**, whatever changes later: a price, a name behind a reference, a link found by `match`. Lists, totals and exports show the same. Whoever changes such a thing elsewhere hears under `stayed` which closed records go on showing the old value.
 - `except` names fields that may still change, such as `paidOn`. A field may be in `when` and in `except` too: with `"when": "state != 'draft'"`, a sent bill can still become paid.
 - Three things go on moving by themselves: what is computed from the clock, from a field in `except`, or from a `rollup` of records that are not in `with`. So `paid`, a rollup of payments, and `due`, `total - paid`, go on. Do not put payments in `with`.
-- To open it again, change the field in `when` so that it is no longer true, with nothing else in that change, or `undo` the closing. Who may write that field may open it, so make it `locked` and give the opening an action, with `ask` if someone wants to be asked. Opened, everything follows again as it is now.
+- To open it again, change the field in `when` so that it is no longer true, with nothing else in that change, or `undo` the closing. Who may write that field may open it, so make it `locked` and give the opening an action, with `ask` if someone wants to be asked. Opened, everything follows again as it is now. An opening by mistake can be taken back with `undo`: the record then shows again what it showed before, as long as nothing in it was changed since.
 - With a bill that `match` finds or makes, say what happens to an order that comes after the bill was sent. As above, it is refused. With `and sentOn == null` in the `match`, and an action that makes the next bill, it goes into a bill that is still open.
 - When moving in from another system, bring in the old records first and set the closing dates after, or bring in what belongs to them in the same change.
 
@@ -335,6 +335,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
 3. `apply` it. Adding and changing fields, rules and actions goes straight through. Only these ask a person:
    - giving a role more, or opening `public`. Adding any other new role goes through
    - a formula, sum, answer or notice that shows someone a stored field they may not read. Computed fields are worked out with the rights of the blueprint, so this shows as much as the right to read it. Other numbers in a condition that is there already go through
+   - a change of a `lock` or a formula by which records that are closed would open, or show something else
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
    - adding or changing `hooks` or `inbox`
    - changes that a plugin wants confirmed

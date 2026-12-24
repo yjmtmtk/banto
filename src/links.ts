@@ -299,7 +299,7 @@ export class Links {
     const name = nameOf(link);
     if (all.size > MOVED_MAX) fail("too_large", `This would look for ${name} again in ${all.size} records at once`, `At most ${MOVED_MAX} can follow one change. Narrow what match compares.`);
     const found = parts([...all], AT_ONCE).flatMap((ids) => this.where(link, byIds(link, ids)));
-    add(tx.stayed, link.collection, found.filter((h) => h.closed && h.now !== h.was).map((h) => h.id));
+    add(tx.stayed, name, found.filter((h) => h.closed && h.now !== h.was).map((h) => h.id));
     const hits = found.filter((h) => !h.closed && !(h.closing && !own.has(h.id)));
     if (link.def.make) {
       for (const h of hits) if (!h.now && !own.has(h.id) && h.was && deleted.has(h.was)) h.now = h.was;

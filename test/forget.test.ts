@@ -14,7 +14,7 @@ test("a purge leaves the words of a record nowhere", async () => {
   const s = open({
     name: "x",
     collections: {
-      people: { fields: { name: { type: "text" }, code: { type: "text", unique: true }, state: { type: "text", locked: true }, memo: { type: "markdown" }, doc: { type: "file" }, tags: { type: "select", options: ["a", "b"], multiple: true } } },
+      people: { lock: { when: "shut == true" }, fields: { shut: { type: "boolean" }, hello: { type: "formula", expr: "'Hello ' & name" }, name: { type: "text" }, code: { type: "text", unique: true }, state: { type: "text", locked: true }, memo: { type: "markdown" }, doc: { type: "file" }, tags: { type: "select", options: ["a", "b"], multiple: true } } },
       other: { fields: { t: { type: "text" } } },
     },
     actions: {
@@ -59,6 +59,8 @@ test("a purge leaves the words of a record nowhere", async () => {
   // Written, sent again with a mark, changed, told, noted, and with a file whose name says it.
   const first = keep(s.do(banto, "create", { collection: "people", requestId: "r1", reason: `${WORD} came by`, data: { name: `${WORD} One`, code: `${WORD}-1`, memo: `${WORD} says hello`, tags: ["a"], doc: file("file_one", `${WORD}.pdf`, "x") } }).record.id);
   s.do(banto, "tells", { id: first });
+  // Closed, and opened again.
+  for (const shut of [true, false]) s.do(banto, "update", { collection: "people", id: first, data: { shut } });
   s.do(banto, "same", { id: first, reason: `Look at ${WORD}` });
   s.do(banto, "note", { collection: "people", id: first, text: `Call ${WORD}` });
   s.do(banto, "update", { collection: "people", id: first, data: { name: `${WORD} Two` }, requestId: "r2" });

@@ -57,7 +57,9 @@ export interface Tx {
   unjudged: Set<string>;
   /** What this opened, with the change that had closed it. */
   opened: Map<string, string>;
-  /** Closed records that show something this changed elsewhere, and stay as they were. */
+  /** What this closes again as it was, because it takes back the change that opened it. */
+  reclosed?: Set<string>;
+  /** Closed records that show something this changed elsewhere, and stay as they were, for each field, as in "bills.total". */
   stayed: Places;
   /** The change this takes back. */
   undoes?: string;

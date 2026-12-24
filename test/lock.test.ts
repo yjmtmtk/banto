@@ -8,7 +8,7 @@ import type { Blobs } from "../src/store.ts";
 import type { Blueprint, Data } from "../src/types.ts";
 import { Workspace } from "../src/workspace.ts";
 import { dice } from "./dice.ts";
-import { as, assertTotals, open, owner, refuses } from "./helpers.ts";
+import { as, assertTotals, banto, open, owner, refuses } from "./helpers.ts";
 
 /** Made-up workspaces in which nothing closed may change, whatever is tried. LOCKS=300 runs more of them, and a failure names the seed. */
 const COUNT = Number(process.env.LOCKS ?? 12);
@@ -80,7 +80,7 @@ function shown(b: Books, shut: (collection: string, r: Rec) => boolean, today: s
 }
 
 test("random workspaces: what is closed shows the same whatever is tried, and everything else is as a count without the engine has it", () => {
-  let [stood, shuts, opens, held] = [0, 0, 0, 0];
+  let [stood, shuts, opens, held, back] = [0, 0, 0, 0, 0];
   for (let seed = FROM; seed < FROM + COUNT; seed++) {
     const d = dice(seed);
     const link = d.upTo(LINKS.length);
@@ -105,6 +105,8 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
       now = books();
     }
     const txs: string[] = [];
+    /** What closed records showed before a change opened them. */
+    const opened = new Map<string, Map<string, Rec>>();
     for (let i = 0; i < 50; i++) {
       if (d.chance(0.5)) clock.now = new Date(clock.now.getTime() + (d.chance(0.1) ? 86400_000 : 1000));
       const was = books();
@@ -119,6 +121,8 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
         () => ["create", { collection: c, records: Array.from({ length: 1 + d.upTo(4) }, () => make(was, c)) }],
         () => (id ? ["delete", { collection: c, id }] : write()),
         () => (txs.length ? ["undo", { tx: d.one(txs.slice(-12)) }] : write()),
+        // What was opened last, though something else may have come since.
+        () => { const last = [...opened].filter(([, m]) => m.size).at(-1); return last ? ["undo", { tx: last[0] }] : write(); },
         () => (id ? ["restore", { collection: c, id, version: 1 }] : write()),
         () => { const p = some(was, "products"); return p ? ["correct", { id: p, price: d.upTo(12) }] : write(); },
         () => (bill ? ["send", { id: bill, on: d.chance(0.8) ? day() : null, ...(d.chance(0.3) ? { note: "sent" } : {}) }] : write()),
@@ -132,9 +136,10 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
         try { go(op, { ...input, preview: true }); } catch (e) { if (!(e instanceof BantoError) || e.code === "internal") throw e; }
         assert.deepEqual(books(), was, `${what}: the preview left something`);
       }
+      let done = "";
       try {
         const { tx } = op === "prepare" ? go("release", { id: go(op, input).prepared }) : go(op, input);
-        if (typeof tx === "string" && op !== "apply") txs.push(tx);
+        if (typeof tx === "string" && op !== "apply") txs.push(done = tx);
       } catch (e) {
         if (!(e instanceof BantoError) || e.code === "internal") throw e;
         if (/ is closed/.test(e.hint ?? "")) held++;
@@ -144,9 +149,14 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
       const overNow = over(now);
       const free = (r: Rec | undefined) => r && Object.fromEntries(Object.entries(r).filter(([k]) => !MOVES.includes(k) && !((lock?.except as string[] | undefined) ?? []).includes(k)));
       const model: Books = Object.fromEntries(Object.entries(now).map(([c, m]) => [c, new Map([...m].map(([id, r]) => [id, { ...r }]))]));
-      const kept = (c: string, r: Rec) => overNow(c, r) && overWas(c, was[c]!.get(r.id));
+      const before = done && op === "undo" ? opened.get(String(input.tx)) : undefined;
+      const kept = (c: string, r: Rec) => overNow(c, r) && (overWas(c, was[c]!.get(r.id)) || !!before?.has(`${c}/${r.id}`));
+      // An opening taken back leaves everything as it was shown before it, whatever was corrected meanwhile.
+      for (const [place, r] of before ?? []) { const [c, id] = place.split("/") as [string, string]; if (overNow(c, now[c]!.get(id))) assert.deepEqual(free(now[c]!.get(id)), free(r), `${what}: ${place} is not as it was`), back++; }
+      if (done) { const mine = new Map<string, Rec>(); for (const c of ["bills", "orders", "lines"]) for (const r of was[c]!.values()) if (overWas(c, r) && !overNow(c, now[c]!.get(r.id))) mine.set(`${c}/${r.id}`, r); opened.set(done, mine); }
       for (const c of ["bills", "orders", "lines"]) {
         for (const r of now[c]!.values()) {
+          if (before?.has(`${c}/${r.id}`)) continue;
           if (kept(c, r)) assert.deepEqual(free(r), free(was[c]!.get(r.id)), `${what}: a closed one of ${c} changed`), stood++;
           else if (overNow(c, r)) shuts++;
         }
@@ -172,7 +182,7 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
       assertTotals(db, workspace.blueprint);
     }
   }
-  assert.ok(stood > COUNT * 90 && shuts > COUNT * 6 && opens > COUNT && held > COUNT * 4, JSON.stringify({ stood, shuts, opens, held }));
+  assert.ok(stood > COUNT * 90 && shuts > COUNT * 6 && opens > COUNT && held > COUNT * 4 && back > COUNT / 3, JSON.stringify({ stood, shuts, opens, held, back }));
 });
 
 /** An open bill of Ann's for December with one order, and what else there is. */
@@ -288,6 +298,58 @@ test("undo and restore do not get into what is closed, but the closing itself ca
   assert.equal(get("bills", bill).total, 80);
 });
 
+test("an opening that is taken back shows again what was sent, and not what is corrected by now", () => {
+  const { go, get, add, send, bill, order, line, tea, rice, ann, workspace } = ready((bp) => {
+    bp.collections.orders.fields.rate = { type: "ref", to: "products", match: "name == this.tag", sort: "-price" };
+    bp.collections.orders.fields.tag = { type: "text", default: "tea" };
+  });
+  send();
+  const sent = [get("bills", bill), get("orders", order), get("lines", line)];
+  const shows = () => [get("bills", bill), get("orders", order), get("lines", line)];
+  go("update", { collection: "products", id: tea, data: { price: 99, name: "green" } });
+  const other = add("products", { name: "tea", price: 100 });
+  const open = send(null);
+  assert.deepEqual([get("bills", bill).total, get("orders", order).rate], [347, other]);
+  const again = go("undo", { tx: open.tx });
+  assert.deepEqual(shows(), sent);
+  // And that taken back opens it, and once more. A name of a field may change in between.
+  const third = go("undo", { tx: again.tx });
+  assert.equal(get("bills", bill).total, 347);
+  const bp = structuredClone(workspace.blueprint) as any;
+  bp.collections.lines.fields.worth = bp.collections.lines.fields.cost;
+  delete bp.collections.lines.fields.cost;
+  bp.collections.orders.fields.extra.field = "worth";
+  go("apply", { blueprint: bp, rename: { "lines.cost": "worth" } });
+  go("update", { collection: "products", id: rice, data: { price: 1 } });
+  go("undo", { tx: third.tx });
+  assert.deepEqual([shows()[0], shows()[1], get("lines", line).worth], [sent[0], sent[1], sent[2].cost]);
+  // Something in it that changed or came since would not fit what was sent.
+  const late = send(null);
+  const change = go("update", { collection: "orders", id: order, data: { qty: 4 } });
+  refuses("conflict", () => go("undo", { tx: late.tx }), /changed since/);
+  go("undo", { tx: change.tx });
+  const more = add("orders", { customer: ann, month: "2026-12", product: tea, qty: 1 });
+  refuses("conflict", () => go("undo", { tx: late.tx }), /came later/);
+  go("delete", { collection: "orders", id: more });
+  go("undo", { tx: late.tx });
+  assert.deepEqual(shows()[0], sent[0]);
+});
+
+test("what an opening noted forgets with a purge, also when the formula says something else by now", () => {
+  const { go, get, send, bill, ann, contact, add, db } = ready();
+  send();
+  const sent = get("bills", bill);
+  go("update", { collection: "customers", id: ann, data: { contact: add("contacts", { name: "Lee", fee: 7 }) } });
+  const open = send(null);
+  go("undo", { tx: open.tx });
+  assert.equal(get("bills", bill).contact, "Kim");
+  go("apply", { patch: { collections: { bills: { fields: { contact: { expr: "customer.name" } } } } } });
+  go("delete", { collection: "contacts", id: contact });
+  go("purge", { collection: "contacts", id: contact, reason: "asked for it" });
+  for (const table of ["c_bills", "opened"]) assert.ok(!db.all(`SELECT * FROM ${table}`).some((r) => JSON.stringify(r).includes("Kim")), table);
+  assert.deepEqual([get("bills", bill).total, get("bills", bill).fee], [sent.total, sent.fee]);
+});
+
 test("what is purged goes out of what closed records keep, but no number moves", () => {
   const { go, get, send, bill, ann, contact, add, db } = ready();
   send();
@@ -328,6 +390,27 @@ test("a new blueprint closes what is settled already, opens what is not any more
   assert.deepEqual(go("apply", change({ bills: { lock: null } })).closed, [{ collection: "bills", opened: 1 }, { collection: "orders", opened: 1 }, { collection: "lines", opened: 1 }]);
   assert.deepEqual([get("bills", bill).total, get("orders", order).cost], [60, 20]);
   assert.ok(bp);
+});
+
+test("taking a lock off what is closed asks a person, and changing one that holds nothing asks nobody", () => {
+  const { go, get, send, bill, tea } = ready();
+  const change = (lock: Data | null, more: Data = {}) => go("apply", { patch: { collections: { bills: { lock, ...more } } } }, banto);
+  assert.equal(change({ except: ["paidOn", "note"] }).asked, undefined);
+  send();
+  go("update", { collection: "products", id: tea, data: { price: 99 } });
+  assert.match(JSON.stringify(change(null).asked), /opens 1 closed records of bills/);
+  assert.match(JSON.stringify(change({ when: "sentOn != null and paidOn != null" }).asked), /opens 1 closed/);
+  assert.match(JSON.stringify(change({ with: ["orders.bill"] }).asked), /opens 1 closed records of lines/);
+  assert.match(JSON.stringify(change({}, { fields: { text: { expr: "who & today()" } } }).asked), /lets text move in 1 closed/);
+  assert.equal(get("bills", bill).total, 80);
+  assert.equal(change({ except: ["paidOn"] }).asked, undefined);
+});
+
+test("whoever may not read what stayed does not hear which records hang on it", () => {
+  const { go, send, tea } = ready((bp) => { bp.roles = { staff: { can: { products: true, orders: { read: { fields: ["qty", "note"] } }, bills: { read: { fields: ["month", "text"] } } } } }; });
+  send();
+  assert.deepEqual(go("update", { collection: "products", id: tea, data: { price: 11 } }, as("staff")).stayed.map((s: Data) => s.collection), ["bills"]);
+  assert.equal(go("update", { collection: "products", id: tea, data: { name: "green" } }, as("staff")).stayed, undefined);
 });
 
 test("mistakes in a lock are told when the blueprint is checked", () => {

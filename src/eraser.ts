@@ -164,6 +164,7 @@ export class Eraser {
         for (const { file } of this.home.db.all(`UPDATE imports SET problems = '[]', input = json_remove(input, '$.data', '$.unsure') WHERE tx IN (SELECT value FROM json_each(?))
           RETURNING (SELECT f.id FROM files f WHERE f.id = json_extract(input,'$.file') AND f.gone = 0) AS file`, made)) if (file) sources.add(String(file));
       },
+      opened: () => this.home.locks.without(collection, id),
       requests: () => this.home.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id),
       notes: () => this.home.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id),
       outbox: () => {
@@ -183,7 +184,6 @@ export class Eraser {
       },
     };
     for (const name of COPIES) clear[name]();
-    this.home.locks.without(collection, id);
     tx.subjects.add(collection);
     tx.notes.push({ purged: `${collection}/${id}` });
     return id;

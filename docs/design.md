@@ -190,6 +190,7 @@ A sent bill must not move, and it can in four ways: someone changes it, someone 
 - **What a closed record shows is stored at the moment it closes,** in one column of its row. A computed field takes the stored value first, wherever it is read, so lists, totals and exports cannot differ. Only closed records pay for it. The totals of open ones are kept as always.
 - **What goes on moving is not a list somebody keeps.** Compiling a formula says what it reads: the clock, a field that may still change, or records that do not belong to it. Everything else stays.
 - **Opening is a change of its own.** If one change could open, correct and close again, every action could go around the lock without a trace anybody would look for.
+- **An opening remembers what it opened.** What was sent cannot be worked out again once a price is corrected, so taking the opening back puts back what was stored. A blueprint cannot be taken back like that. So a `lock` that lets go of closed records asks a person first.
 - **Erasing for good still erases.** The words that came from an erased record go out of what closed ones keep. Numbers stay, because a corrected price would otherwise come into a sent bill by this door.
 
 ### CSV

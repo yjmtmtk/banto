@@ -3,7 +3,7 @@ import { add, changesOf, differing, type Places, type Tx } from "./change.ts";
 import { fail } from "./errors.ts";
 import { belongs, column, compile, computeAll, condition, scope, staysOf, table, type Way } from "./expr.ts";
 import { alike } from "./json.ts";
-import { back } from "./links.ts";
+import { apart, back } from "./links.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
 import { type Actor, type Blueprint, type Data, isComputed, isFound } from "./types.ts";
 
@@ -107,10 +107,17 @@ export interface Vault {
   readonly blueprint: Blueprint;
   query(sql: string, params: Params): SqlRow[];
   visible(actor: Actor, collection: string, id: string): Data | null;
+  repoint(tx: Tx, collection: string, field: string, moves: { id: string; to: string | null }[]): void;
 }
 
 /** How many ids go into one statement. */
 const AT_ONCE = 20_000;
+
+/** What the row of a closed record keeps. from says, for a value read beyond what is closed with it, in which collections; one with ALL is a total no id leads to. */
+interface Kept { by: string; as: Data; of: string[]; from?: Record<string, string[]> }
+const ALL = "*";
+/** Whether a value can hold words of somebody. A number says nothing of anybody. */
+const wordy = (value: unknown) => typeof value === "string" || (typeof value === "object" && value !== null);
 
 export class Locks {
   private readonly home: Vault;
@@ -150,6 +157,7 @@ export class Locks {
     const turned: Places = new Map();
     for (const { collection, record, before, after } of written) {
       const key = `${collection}/${record}`;
+      if (tx.reclosed?.has(key)) continue;
       const [was, is] = [parents(collection, before), parents(collection, after)];
       const joins = is.find((p) => held(`${p.collection}/${p.id}`) && !was.some((w) => w.via === p.via && w.id === p.id));
       if (held(key)) {
@@ -165,11 +173,48 @@ export class Locks {
       if (joins) this.refuse(tx.actor, joins);
       for (const p of [{ collection, id: record }, ...was, ...is]) if (by.has(`${p.collection}/${p.id}`)) add(loose, p.collection, [p.id]);
     }
-    const opened = this.open(loose, [tx.id, tx.undoes ?? ""]);
+    const opened = this.open(loose, [tx.id, tx.undoes ?? ""], tx);
     // What its condition reads changed, and it is closed all the same.
     for (const [collection, ids] of turned) for (const id of this.closedOf(collection, [...ids])) this.refuse(tx.actor, { collection, id });
     for (const [collection, ids] of opened) for (const id of ids) tx.opened.set(`${collection}/${id}`, by.get(`${collection}/${id}`) ?? "");
     return opened;
+  }
+
+  /** Before a change is judged that takes back an opening: what was opened is closed again and shows what it showed. */
+  reclose(tx: Tx, undone: string): void {
+    const { blueprint: bp, db } = this.home;
+    tx.reclosed = new Set();
+    const { bonds, order } = groupsOf(bp);
+    if (!order.length || !db.all("SELECT 1 FROM opened WHERE tx = ? LIMIT 1", undone).length) return;
+    const again: Places = new Map();
+    for (const collection of order) {
+      const written = [...tx.entries.values()].filter((e) => e.collection === collection && e.after).map((e) => e.record);
+      const roots = this.home.query(...((p) => [`SELECT r.id AS id FROM ${table(collection)} r WHERE r.id IN (SELECT value FROM ${p.each(written)}) AND r.kept IS NULL AND EXISTS (SELECT 1 FROM opened o WHERE o.tx = ${p.add(undone)} AND o.collection = '${collection}' AND o.record = r.id) AND ${this.isShut(collection, p)}`, p] as [string, Params])(new Params())).map((r) => String(r.id));
+      const ups = bonds.filter((b) => b.child === collection && again.get(b.parent)?.size);
+      const parts = ups.map((b) => ({ via: b.via, ids: JSON.stringify([...again.get(b.parent)!]) }));
+      if (!roots.length && !parts.length) continue;
+      const rows = db.all(
+        `SELECT o.record AS id, o.data AS then_, r.data AS now, r.kept IS NULL AND r.deleted_at IS NULL AS open FROM opened o LEFT JOIN ${table(collection)} r ON r.id = o.record WHERE o.tx = ? AND o.collection = '${collection}' AND (${["o.record IN (SELECT value FROM json_each(?))", ...parts.map(({ via }) => `o.data->>'$.${via}' IN (SELECT value FROM json_each(?))`)].join(" OR ")})`,
+        undone, JSON.stringify(roots), ...parts.map((p) => p.ids));
+      const known = new Set(rows.map((r) => String(r.id)));
+      const isRoot = new Set(roots);
+      const later = (id: string) => fail("conflict", `"${id}" in ${collection} has changed since, or came later`, "It belongs to what this would close again as it was. Undo the newer changes first, or close it with update, and it stays as it is now.");
+      for (const { via, ids } of parts)
+        for (const r of db.all(`SELECT id FROM ${table(collection)} r WHERE ${column(bp, collection, "r", via)} IN (SELECT value FROM json_each(?)) AND r.deleted_at IS NULL`, ids)) if (!known.has(String(r.id))) later(String(r.id));
+      const moves = new Map<string, { id: string; to: string | null }[]>();
+      for (const r of rows) {
+        const id = String(r.id);
+        const [then, now] = [r.then_, r.now].map((d) => apart(bp, collection, d ? (JSON.parse(String(d)) as Data) : {})) as [ReturnType<typeof apart>, ReturnType<typeof apart>];
+        if (!r.open || (!isRoot.has(id) && !alike(then.own, now.own))) later(id);
+        for (const [name, field] of Object.entries(bp.collections[collection]!.fields))
+          if (isFound(field) && !alike(then.links[name], now.links[name])) moves.set(name, [...(moves.get(name) ?? []), { id, to: (then.links[name] as string | undefined) ?? null }]);
+        tx.reclosed.add(`${collection}/${id}`);
+      }
+      for (const [field, list] of moves) this.home.repoint(tx, collection, field, list);
+      const all = JSON.stringify([...known]);
+      db.all(`UPDATE ${table(collection)} SET kept = (SELECT o.kept FROM opened o WHERE o.tx = ? AND o.collection = '${collection}' AND o.record = id) WHERE id IN (SELECT value FROM json_each(?))`, undone, all);
+      add(again, collection, [...known]);
+    }
   }
 
   private refuse(actor: Actor, at: { collection: string; id: string }): never {
@@ -207,14 +252,17 @@ export class Locks {
   /** Records that stay as they were though something they show was changed elsewhere, for whoever changed it. */
   notice(tx: Tx): void {
     const { blueprint: bp, db } = this.home;
-    const known = new Set<string>();
+    const known = new Map<string, string[]>();
     const written = changesOf(tx).filter((e) => e.before && e.after);
     for (const [collection, fields] of written.length ? staysOf(bp) : [])
-      for (const { way, collection: at, field } of [...fields.values()].flat()) {
-        const key = JSON.stringify([way, field]);
-        if (known.has(`${collection} ${key}`) || !known.add(`${collection} ${key}`)) continue;
-        const ids = written.filter((e) => e.collection === at && !alike(e.before![field], e.after![field])).map((e) => e.record);
-        if (ids.length) add(tx.stayed, collection, this.closedOf(collection, back(db, bp, way.hops, ids)));
+      for (const [name, { way, collection: at, field }] of [...fields].flatMap(([name, all]) => all.map((b) => [name, b] as const))) {
+        // Several fields often read the same.
+        const key = JSON.stringify([collection, way, field]);
+        if (!known.has(key)) {
+          const ids = written.filter((e) => e.collection === at && !alike(e.before![field], e.after![field])).map((e) => e.record);
+          known.set(key, ids.length ? this.closedOf(collection, back(db, bp, way.hops, ids)) : []);
+        }
+        add(tx.stayed, `${collection}.${name}`, known.get(key)!);
       }
   }
 
@@ -231,8 +279,8 @@ export class Locks {
     ].join(" OR ")})`;
   }
 
-  /** Opens those of these that need not be closed any more, and what belongs to them. What one of the given changes closed is opened in any case. Without places, looks at all. */
-  private open(places: Places | null, by: string[] = []): Places {
+  /** Opens those of these that need not be closed any more, and what belongs to them. What one of the given changes closed is opened in any case. Without places, looks at all. What a change opens is noted with it, so that taking it back can close it as it was. */
+  private open(places: Places | null, by: string[] = [], tx?: Tx): Places {
     const { blueprint: bp, db } = this.home;
     const { bonds, order } = groupsOf(bp);
     const opened: Places = new Map();
@@ -242,8 +290,16 @@ export class Locks {
       if (places && !ids) continue;
       const params = new Params();
       const chosen = ids ? ` AND r.id IN (SELECT value FROM ${params.each([...ids])})` : "";
-      const gone = this.home.query(`UPDATE ${table(collection)} SET kept = NULL WHERE id IN (SELECT r.id FROM ${table(collection)} r WHERE r.kept IS NOT NULL${chosen}` +
-        ` AND (r.kept->>'$.by' IN (SELECT value FROM ${params.each(by)}) OR NOT ${this.isShut(collection, params)})) RETURNING id`, params).map((r) => String(r.id));
+      const gone = this.home.query(`SELECT r.id AS id FROM ${table(collection)} r WHERE r.kept IS NOT NULL${chosen}` +
+        ` AND (r.kept->>'$.by' IN (SELECT value FROM ${params.each(by)}) OR NOT ${this.isShut(collection, params)})`, params).map((r) => String(r.id));
+      if (!gone.length) continue;
+      const all = JSON.stringify(gone);
+      if (tx) {
+        db.all(`INSERT OR IGNORE INTO opened(tx, collection, record, data, kept) SELECT ?, '${collection}', id, data, kept FROM ${table(collection)} WHERE id IN (SELECT value FROM json_each(?))`, tx.id, all);
+        const written = gone.flatMap((id) => { const before = tx.entries.get(`${collection}/${id}`)?.before; return before ? [{ id, data: JSON.stringify(before) }] : []; });
+        if (written.length) db.all(`UPDATE opened SET data = j.value->>'data' FROM json_each(?) j WHERE tx = ? AND collection = '${collection}' AND record = j.value->>'id'`, JSON.stringify(written), tx.id);
+      }
+      db.all(`UPDATE ${table(collection)} SET kept = NULL WHERE id IN (SELECT value FROM json_each(?))`, all);
       add(opened, collection, gone);
       if (places) for (const { child, via } of gone.length ? bonds.filter((b) => b.parent === collection) : [])
         add(some, child, db.all(`SELECT id FROM ${table(child)} r WHERE ${column(bp, child, "r", via)} IN (SELECT value FROM json_each(?)) AND r.kept IS NOT NULL`, JSON.stringify(gone)).map((r) => String(r.id)));
@@ -277,13 +333,14 @@ export class Locks {
     const params = new Params();
     const fields = [...staysOf(bp).get(collection)!.keys()];
     const paths = this.pathsFrom(collection);
-    const { values, needs, from } = computeAll([...fields, ...paths], scope({ blueprint: bp, params, now: new Date(0), row: { collection, alias: "r" } }));
+    const { values, needs, from: under } = computeAll([...fields, ...paths], scope({ blueprint: bp, params, now: new Date(0), row: { collection, alias: "r" } }));
     // A Durable Object takes 32 values in one function.
     const together = (start: string, list: string[]) => Array.from({ length: Math.ceil(list.length / 12) }, (_, i) => list.slice(i * 12, i * 12 + 12)).reduce((sql, part) => `json_insert(${sql},${part.join(",")})`, `'${start}'`);
+    const from = JSON.stringify(Object.fromEntries([...staysOf(bp).get(collection)!].filter(([, beyond]) => beyond.length).map(([name, beyond]) => [name, [...new Set(beyond.map((b) => `${partedAt(bp, collection, b.way).traced ? "" : ALL}${b.collection}`))]])));
     const as = together("{}", fields.map((name, i) => `'$.${name}',${values[i]}`));
     const of = together("[]", paths.map((_, i) => `'$[#]',${values[fields.length + i]}`));
     const rows = `(SELECT ${needs} FROM ${table(collection)} r WHERE r.id IN (SELECT value FROM ${params.each(ids)}) LIMIT -1)`;
-    this.home.query(`UPDATE ${table(collection)} SET kept = n.kept FROM (SELECT r.id AS id, json_object('by',${params.add(tx)},'as',json(${as}),'of',json(${of})) AS kept FROM ${from(rows)} r LIMIT -1) n WHERE ${table(collection)}.id = n.id`, params);
+    this.home.query(`UPDATE ${table(collection)} SET kept = n.kept FROM (SELECT r.id AS id, json_object('by',${params.add(tx)},'as',json(${as}),'of',json(${of}),'from',json(${params.add(from)})) AS kept FROM ${under(rows)} r LIMIT -1) n WHERE ${table(collection)}.id = n.id`, params);
   }
 
   /** The references that values of closed records go along from here to others that are not closed with them. */
@@ -300,17 +357,58 @@ export class Locks {
 
   // ---- What else concerns closed records ----
 
-  /** Takes the words of a record that is erased for good out of what closed ones keep. Only those values are worked out again. A number says nothing of anybody, and has to stay. */
+  /**
+   * Takes the words of a record that is erased for good out of what closed ones keep, now and in what openings noted. Goes by where each value came from when
+   * it was closed, whatever its formula says by now. Numbers stay: worked out again, a price corrected since would come into a sent bill.
+   */
   without(collection: string, id: string): void {
     const { blueprint: bp, db } = this.home;
-    const holding = new Map([...staysOf(bp).keys()].map((name) => [name, db.all(`SELECT id FROM ${table(name)} WHERE kept IS NOT NULL AND instr(kept, ?) > 0`, id).map((r) => String(r.id))]));
-    for (const [name, fields] of staysOf(bp))
-      for (const [field, beyond] of fields)
-        for (const { way } of beyond.filter((b) => b.collection === collection)) {
-          const { within, at, traced } = partedAt(bp, name, way);
-          const ids = traced ? back(db, bp, within, holding.get(at)!) : db.all(`SELECT id FROM ${table(name)} WHERE kept IS NOT NULL`).map((r) => String(r.id));
-          if (ids.length) db.all(`UPDATE ${table(name)} SET kept = json_remove(kept,'$.as.${field}') WHERE id IN (SELECT value FROM json_each(?)) AND json_type(kept,'$.as.${field}') IN ('text','array','object')`, JSON.stringify(ids));
-        }
+    const { bonds, order } = groupsOf(bp);
+    const any = db.all("SELECT 1 FROM opened LIMIT 1").length > 0;
+    if (!order.length && !any) return;
+    const loose = `"${ALL}${collection}"`;
+    const clean = (text: unknown): string | null => {
+      const kept = JSON.parse(String(text)) as Kept;
+      const gone = Object.keys(kept.as ?? {}).filter((name) => wordy(kept.as[name]) && (!kept.from || kept.from[name]?.some((c) => c === collection || c === `${ALL}${collection}`)));
+      for (const name of gone) delete kept.as[name];
+      return gone.length ? JSON.stringify(kept) : null;
+    };
+    // Whoever closed with it one that names the record may have read it through that one.
+    const near: Places = new Map();
+    for (const name of order) add(near, name, db.all(`SELECT id FROM ${table(name)} WHERE kept IS NOT NULL AND (instr(kept, ?) > 0 OR instr(kept, ?) > 0)`, id, loose).map((r) => String(r.id)));
+    const spread = (list: Bond[], from: "child" | "parent") => {
+      for (const { child, via, parent } of list) {
+        const ids = near.get(from === "child" ? child : parent);
+        if (!ids?.size) continue;
+        const [c, p] = [table(child), column(bp, child, "r", via)];
+        add(near, from === "child" ? parent : child, db.all(from === "child" ? `SELECT DISTINCT ${p} AS id FROM ${c} r WHERE r.id IN (SELECT value FROM json_each(?)) AND ${p} IS NOT NULL` : `SELECT r.id AS id FROM ${c} r WHERE ${p} IN (SELECT value FROM json_each(?)) AND r.kept IS NOT NULL`, JSON.stringify([...ids])).map((r) => String(r.id)));
+      }
+    };
+    const down = order.flatMap((name) => bonds.filter((b) => b.child === name));
+    spread([...down].reverse(), "child");
+    spread(down, "parent");
+    for (const [name, ids] of near) {
+      const cleaned = db.all(`SELECT id, kept FROM ${table(name)} WHERE id IN (SELECT value FROM json_each(?)) AND kept IS NOT NULL`, JSON.stringify([...ids])).flatMap((r) => { const kept = clean(r.kept); return kept ? [{ id: r.id, kept }] : []; });
+      if (cleaned.length) db.all(`UPDATE ${table(name)} SET kept = j.value->>'kept' FROM json_each(?) j WHERE ${table(name)}.id = j.value->>'id'`, JSON.stringify(cleaned));
+    }
+    if (!any) return;
+    const noted = db.all("SELECT tx, collection, record, kept FROM opened WHERE tx IN (SELECT tx FROM opened WHERE instr(kept, ?) > 0 OR instr(kept, ?) > 0)", id, loose);
+    for (const r of noted) {
+      const kept = clean(r.kept);
+      if (kept) db.all("UPDATE opened SET kept = ? WHERE tx = ? AND collection = ? AND record = ?", kept, r.tx!, r.collection!, r.record!);
+    }
+    // Its own row stays, without a word, so that taking back that opening still finds something missing. What it belonged to is an id.
+    const ties = bonds.filter((b) => b.child === collection).map(({ via }) => `'$.${via}',data->'$.${via}'`);
+    db.all(`UPDATE opened SET kept = '{}', data = ${ties.length ? `json_set('{}',${ties.map((t) => t.replace(/,(.*)$/, ",json($1)")).join(",")})` : "'{}'"} WHERE collection = ? AND record = ?`, collection, id);
+  }
+
+  /** A field gets another name, also in what is kept. */
+  rename(collection: string, field: string, to: string): void {
+    const { db } = this.home;
+    const move = (col: string, path: string) => `CASE WHEN json_type(${col},'${path}.${field}') IS NULL THEN ${col} ELSE json_remove(json_set(${col},'${path}.${to}',json(${col}->'${path}.${field}')),'${path}.${field}') END`;
+    const kept = move(`(${move("kept", "$.as")})`, "$.from");
+    if (closes(this.home.blueprint, collection)) db.all(`UPDATE ${table(collection)} SET kept = ${kept} WHERE kept IS NOT NULL`);
+    db.all(`UPDATE opened SET kept = ${kept}, data = ${move("data", "$")} WHERE collection = ?`, collection);
   }
 
   /** After a new blueprint, before links are looked for: opens what it does not close any more. */
@@ -324,7 +422,7 @@ export class Locks {
   }
 
   /** After a new blueprint, when links are found: closes what it closes. Says what was opened and closed, and where a new way of computing changes nothing. */
-  renew(tx: Tx, old: Blueprint, opened: Places): { closed: Data[]; notes: string[] } {
+  renew(tx: Tx, old: Blueprint, opened: Places): { closed: Data[]; notes: string[]; lost: string[] } {
     const { blueprint: bp, db } = this.home;
     const shut = this.same(old) ? new Map<string, Set<string>>() : this.shut(tx.id, null);
     const closed = [...staysOf(bp).keys(), ...opened.keys()].filter((name, i, all) => all.indexOf(name) === i && (shut.has(name) || opened.has(name)))
@@ -338,7 +436,15 @@ export class Locks {
       const count = other.length ? Number(db.all(`SELECT count(*) AS n FROM ${table(collection)} WHERE kept IS NOT NULL AND kept->>'$.by' != ?`, tx.id)[0]!.n) : 0;
       return count ? [`${count} closed records of ${collection} go on showing ${other.join(", ")} as it was when they were closed.`] : [];
     });
-    return { closed, notes };
+    const lost = [...opened].filter(([, ids]) => ids.size).map(([collection, { size }]) => `opens ${size} closed records of ${collection}, which then show other values than when they were closed`);
+    for (const [collection, fields] of staysOf(old)) {
+      const now = bp.collections[collection]?.fields;
+      const moving = [...fields.keys()].filter((field) => now?.[field] && !staysOf(bp).get(collection)?.has(field));
+      if (!moving.length || !closes(bp, collection)) continue;
+      const count = Number(db.all(`SELECT count(*) AS n FROM ${table(collection)} WHERE kept IS NOT NULL AND kept->>'$.by' != ?`, tx.id)[0]!.n);
+      if (count) lost.push(`lets ${moving.join(", ")} move in ${count} closed records of ${collection}`);
+    }
+    return { closed, notes, lost };
   }
 
   private same = (old: Blueprint) => alike(...([old, this.home.blueprint].map((bp) => Object.fromEntries(Object.entries(bp.collections).flatMap(([name, { lock }]) => (lock ? [[name, lock]] : [])))) as [Data, Data]));

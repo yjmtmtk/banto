@@ -35,7 +35,7 @@ export interface Kept {
 export const ACCESS = ["members", "keys", "passkeys", "devices", "oauth", "proofs"];
 /** Every other table, and what becomes of it. A new table belongs in one of the two; a test asks for it. */
 export const GOES_BACK: Record<string, string> = {
-  marks: "goes back", journal: "goes back, but its numbers go on", blueprints: "goes back, as a revision of its own", meta: "goes back, but for SETTINGS",
+  marks: "goes back", opened: "goes back with the journal", journal: "goes back, but its numbers go on", blueprints: "goes back, as a revision of its own", meta: "goes back, but for SETTINGS",
   files: "goes back, but for what the store has or no longer has", uploads: "goes back; the store refuses what is no longer there", upload_parts: "the same", links: "goes back", file_uses: "goes back",
   asks: "goes back; what waited is withdrawn", outbox: "goes back; what waited is not sent", notices: "the same", inbox: "goes back; what waited is not dealt with again",
   prepared: "goes back; what was due since is not released by itself", jobs: "planned anew", sessions: "emptied, so everyone shows their device again",

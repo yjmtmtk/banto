@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS journal (
   approver TEXT, op TEXT NOT NULL, collection TEXT, record TEXT, version INTEGER,
   before TEXT, after TEXT, reason TEXT, agent INTEGER, proof TEXT, via TEXT, work TEXT
 );
+CREATE TABLE IF NOT EXISTS opened (
+  tx TEXT NOT NULL, collection TEXT NOT NULL, record TEXT NOT NULL, data TEXT NOT NULL, kept TEXT NOT NULL,
+  PRIMARY KEY (tx, collection, record)
+);
 CREATE TABLE IF NOT EXISTS marks (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, mark TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS journal_tx ON journal(tx);
 CREATE INDEX IF NOT EXISTS journal_record ON journal(collection, record, seq);
@@ -120,7 +124,7 @@ CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body 
 `;
 
 /** The tables that keep words of records besides the records themselves. purge clears each of them, in this order. */
-export const COPIES = ["asks", "imports", "outbox", "journal", "requests", "notes", "notices", "inbox", "prepared", "files"] as const;
+export const COPIES = ["asks", "imports", "outbox", "journal", "opened", "requests", "notes", "notices", "inbox", "prepared", "files"] as const;
 /** The others, and why nothing of a record gets there. A new table belongs in one of the two lists; a test asks for it. */
 export const NO_COPIES: Record<string, string> = {
   marks: "places in the history that Cloudflare keeps", meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
@@ -128,7 +132,7 @@ export const NO_COPIES: Record<string, string> = {
   shortcuts: "pages, which get their records when opened", shortcut_versions: "the same",
 };
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "asks", "files", "links", "file_uses", "notes", "prepared", "notices", "shortcuts", "shortcut_versions"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "opened", "asks", "files", "links", "file_uses", "notes", "prepared", "notices", "shortcuts", "shortcut_versions"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {

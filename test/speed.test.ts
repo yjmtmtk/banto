@@ -103,7 +103,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["asks", 5, () => s.do(owner, "asks")],
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
-    ["purge", 20, () => s.do(owner, "purge", { collection: "bookings", id })],
+    ["purge", 21, () => s.do(owner, "purge", { collection: "bookings", id })],
     ["telling a person", 14, () => s.do(ai, "ring", { id: sessions[2] })],
     ["messages", 9, () => s.do(ai, "messages")],
     ["the regular round", 20, () => s.workspace.tick()],

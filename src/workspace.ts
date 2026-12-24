@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { SYSTEM_ACTOR, voiceOf, workOf } from "./actors.ts";
 import { type Books, Imports } from "./batches.ts";
 import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, wellNamed } from "./blueprint.ts";
-import { ANY_ROLE, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Need, netOf, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { add, ANY_ROLE, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Need, netOf, type Places, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { type Basis, Design } from "./design.ts";
 import { type Change, liftAsks, loosensProof } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
@@ -1510,8 +1510,13 @@ export class Workspace {
 
   /** Closed records that show something this changed, for those who may read them. They stay as they were, and whoever corrects a price may not expect it. */
   private stayedFor(tx: Tx): Data {
-    const stayed = [...tx.stayed].flatMap(([collection, all]) => {
-      if (tx.op === "undo" || !this.grant(tx.actor, collection, "read")) return [];
+    const seen: Places = new Map();
+    for (const [place, ids] of tx.op === "undo" ? [] : tx.stayed) {
+      const [collection, field] = place.split(".") as [string, string];
+      // Which records hang on something tells what is in them.
+      if (this.grant(tx.actor, collection, "read") && this.readable(tx.actor, collection).has(field)) add(seen, collection, ids);
+    }
+    const stayed = [...seen].flatMap(([collection, all]) => {
       const some = [...all].slice(0, PAGE_MAX);
       const ids = this.select(tx.actor, collection, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(some)})` }), { only: [] }).map((r) => r.id);
       return ids.length ? [{ collection, records: this.runsWorkspace(tx.actor) ? all.size : ids.length, ids: ids.slice(0, STAYED_SHOWN) }] : [];
@@ -1939,6 +1944,7 @@ export class Workspace {
 
   /** Lets links follow, and holds what is closed. What is opened by it follows again too. */
   private along(tx: Tx) {
+    if (tx.undoes && !tx.reclosed) this.locks.reclose(tx, tx.undoes);
     this.links.follow(tx);
     for (let opened = this.locks.judge(tx); opened.size; opened = this.locks.judge(tx)) this.links.again(tx, opened);
   }

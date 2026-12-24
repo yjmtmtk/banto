@@ -7,7 +7,7 @@ import { type Problem, record as checkRecord } from "./fields.ts";
 import type { Jobs } from "./jobs.ts";
 import { alike, mergePatch } from "./json.ts";
 import type { Links } from "./links.ts";
-import { closes, type Locks } from "./locks.ts";
+import type { Locks } from "./locks.ts";
 import type { Phones } from "./phones.ts";
 import { active, type AnyPlugin } from "./plugin.ts";
 import type { Post } from "./post.ts";
@@ -201,7 +201,7 @@ export class Design {
       const move = (col: string) =>
         `json_remove(json_set(${col},'$.${to}',json(${col}->'$.${field}')),'$.${field}')`;
       const has = (col: string) => `json_type(${col},'$.${field}') IS NOT NULL`;
-      if (closes(this.home.blueprint, collection)) this.home.db.all(`UPDATE ${table(collection)} SET kept = json_remove(json_set(kept,'$.as.${to}',json(kept->'$.as.${field}')),'$.as.${field}') WHERE json_type(kept,'$.as.${field}') IS NOT NULL`);
+      this.home.locks.rename(collection, field, to);
       this.home.db.all(`UPDATE ${table(collection)} SET data = ${move("data")} WHERE ${has("data")}`);
       for (const col of ["before", "after"])
         this.home.db.all(`UPDATE journal SET ${col} = ${move(col)} WHERE collection = ? AND ${has(col)}`, collection);
@@ -218,8 +218,10 @@ export class Design {
     this.home.forget();
     const opened = this.home.locks.release(old);
     const links = this.home.links.renew(tx, old, opened);
-    const { closed, notes: kept } = this.home.locks.renew(tx, old, opened);
+    const { closed, notes: kept, lost } = this.home.locks.renew(tx, old, opened);
     notes.push(...kept);
+    // What was closed shows something else from here on, and going back to the earlier blueprint does not bring it back.
+    if (!this.home.isOwner(tx.actor) && !tx.approver) tx.asks.push(...lost.map((why) => ({ why: `blueprint: ${why}` })));
     this.home.shelf.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles"))) this.home.shelf.weighFree(tx.now.toISOString());
     const misfits = this.misfits(tx, old);
