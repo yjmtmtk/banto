@@ -780,13 +780,15 @@ export class Workspace {
     const shared: string[] = [];
     const seen = new Map<string, string>();
     const asked = [...groups, ...Object.values(measures).map((m) => MEASURE.exec(String(m))?.[2] ?? "")].map((source) => source.trim());
-    const valueOf = (source: string, within = false) => {
+    // In a grouped question so is whatever a measure looks up. SQLite loses the record under a subquery inside max() and the like
+    // when it sorts for the groups and reads the fields from an index: the answer is null, or an error.
+    const valueOf = (source: string, within = false, measured = false) => {
       const again = asked.filter((other) => other === source).length > 1;
-      if (!again) return compile(source, s, within);
       const known = seen.get(source);
       if (known) return known;
-      const sql = compile(source, s);
-      const name = sql.includes("SELECT") || isLong(sql) ? `"$m${shared.push(sql) - 1}"` : sql;
+      const sql = compile(source, s, within && !again);
+      const apart = sql.includes("SELECT") ? again || measured : again && isLong(sql);
+      const name = apart ? `"$m${shared.push(sql) - 1}"` : sql;
       seen.set(source, name);
       return name;
     };
@@ -799,7 +801,7 @@ export class Workspace {
         if (!call || (!call[2]!.trim() && call[1] !== "count"))
           return fail("invalid", `Cannot read the measure "${m}"`, "Write it like count(), sum(amount) or avg(price * qty).");
         const inner = call[2]!.trim();
-        const sql = `${call[1]}(${inner ? valueOf(inner, /sum|avg/.test(call[1]!)) : "*"})`;
+        const sql = `${call[1]}(${inner ? valueOf(inner, /sum|avg/.test(call[1]!), groups.length > 0) : "*"})`;
         return `${/sum|avg/.test(call[1]!) ? summed(inner, collection, this.blueprint, sql) : sql} AS m${i}`;
       }),
     ];

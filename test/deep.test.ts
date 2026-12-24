@@ -78,6 +78,16 @@ test(`${COUNT} made-up piles of computed fields give what they should`, () => {
       const field = pick(level);
       const some = t.do(banto, "find", { collection: name, where: `${field} > 4`, sort: `-${field}` }).records as Row[];
       assert.equal(some.length, rows[level]!.filter((r) => reckon[level]![field]!(r) > 4).length, `seed ${seed}: ${name} where ${field} > 4`);
+      // Every field by one of the others, since what an index holds decides how SQLite goes about it.
+      for (const [field, of] of Object.entries(reckon[level]!)) {
+        const by = d.one([...Object.keys(reckon[level]!), ...(level ? ["up"] : [])]);
+        const groups = new Map<unknown, number[]>();
+        for (const r of rows[level]!) { const key = by === "up" ? r.up : reckon[level]![by]!(r) + 0; groups.set(key, [...(groups.get(key) ?? []), of(r)]); }
+        const [op, total] = d.one<[string, (n: number[]) => number]>([["max", (n) => Math.max(...n)], ["min", (n) => Math.min(...n)], ["sum", (n) => n.reduce((sum, x) => sum + x, 0)], ["count", (n) => n.length]]);
+        // One at a time: what is asked for twice goes another way.
+        const { rows: got } = t.do(banto, "summarize", { collection: name, group: [by], measures: { m: `${op}(${field})` } }) as { rows: Data[] };
+        assert.deepEqual(Object.fromEntries(got.map((r) => [String(r[by]), r.m])), Object.fromEntries([...groups].map(([key, n]) => [String(key), total(n) + 0])), `seed ${seed}: ${name} ${op}(${field}) by ${by}`);
+      }
       for (const [field, of] of Object.entries(reckon[level]!))
         for (const row of rows[level]!) assert.equal(found.find((r) => r.id === row.id)![field] ?? null, of(row) + 0, `seed ${seed}: ${name}.${field}`);
     });

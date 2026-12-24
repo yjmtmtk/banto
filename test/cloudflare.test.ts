@@ -159,7 +159,14 @@ test("what runs by itself runs on workerd too", async () => {
     assert.deepEqual([sums.rows[0].h < 25, sums.rows[0].at, sums.rows[0].r], [true, "2027-01-10T00:00:00.000Z", "abcmain"]);
     await post("apply", { patch: { timezone: "Europe/London" } }, keys.owner);
     assert.deepEqual((await post("summarize", { collection: "news", measures: { s: "max(time('2027-07-01T08:00:00.000Z'))", w: "max(time('2027-01-01T08:00:00.000Z'))", a: "max(add('2027-07-01', 9, 'hours'))", d: "max(add('2027-10-28T08:00:00.000Z', 7, 'days'))", m: "max(add('2027-01-31T09:00:00.000Z', 1, 'months'))" } }, keys.banto)).rows, [{ s: "09:00", w: "08:00", a: "2027-07-01T08:00:00.000Z", d: "2027-11-04T09:00:00.000Z", m: "2027-02-28T09:00:00.000Z" }]);
-    await post("apply", { patch: { timezone: "Asia/Tokyo" } }, keys.owner);
+    // A sum by a sum: sorted for the groups and read from an index, which is where SQLite loses the record under a subquery.
+    const number = { type: "number" };
+    await post("apply", { patch: { timezone: "Asia/Tokyo", collections: {
+      customers: { fields: { owes: { type: "rollup", from: "trips", via: "customer", op: "sum", field: "left" } } }, payments: { fields: { trip: { type: "ref", to: "trips" }, amount: number } },
+      trips: { fields: { customer: { type: "ref", to: "customers" }, price: number, people: number, paid: { type: "rollup", from: "payments", via: "trip", op: "sum", field: "amount" }, share: { type: "formula", expr: "floor(price * people / 5)" }, left: { type: "formula", expr: "price * people - paid" } } },
+    } } }, keys.owner);
+    await post("create", { collection: "trips", records: [100, 200, 300].map((price) => ({ price, people: 2 })) }, keys.owner);
+    assert.deepEqual((await post("summarize", { collection: "trips", group: ["paid"], measures: { m: "max(share)" } }, keys.banto)).rows, [{ paid: 0, m: 120 }]);
     const { told } = await post("ring", {}, keys.banto);
     assert.deepEqual([told, (await post("ring", {}, keys.banto)).told], [[{ member: "owner", state: "nobody" }], undefined]);
     assert.equal((await post("messages", {}, keys.banto)).notices[0].text, "at 00:00\nabc/main");

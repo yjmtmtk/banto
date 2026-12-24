@@ -39,10 +39,26 @@ function asOnCloudflare<T extends Db>(db: T): T {
   return { ...db, all: (sql, ...params) => (check(sql, params.length), db.all(sql, ...params)) };
 }
 
+/** An index makes an answer faster, never another one. SQLite itself has got that wrong, so whatever a test reads from records is read without indexes too. */
+function sameWithoutIndexes<T extends Db>(db: T): T {
+  const seen = new Set<string>();
+  const sorted = (rows: unknown[]) => rows.map((row) => JSON.stringify(row)).sort();
+  return { ...db, all: (sql, ...params) => {
+    const rows = db.all(sql, ...params);
+    const plain = sql.replace(/\b(FROM|JOIN) ("c_\w+")( (?!WHERE|ORDER|GROUP|LIMIT|CROSS|LEFT|JOIN|ON\b)\w+)?/g, "$1 $2$3 NOT INDEXED");
+    const key = sql + JSON.stringify(params);
+    if (plain !== sql && /^\s*(SELECT|WITH)/.test(sql) && !seen.has(key)) {
+      seen.add(key);
+      assert.deepEqual(sorted(rows), sorted(db.all(plain, ...params)), `other answers without indexes: ${sql.slice(0, 2000)}`);
+    }
+    return rows;
+  } };
+}
+
 /** A workspace in memory with a clock moved by hand. */
 export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z", plugins: readonly AnyPlugin[] = PLUGINS) {
   const clock = { now: new Date(start) };
-  const db = asOnCloudflare(openDb(":memory:"));
+  const db = sameWithoutIndexes(asOnCloudflare(openDb(":memory:")));
   const workspace = new Workspace(db, () => new Date(clock.now), plugins);
   workspace.people.open();
   if (blueprint) call(workspace, owner, "apply", { blueprint });
