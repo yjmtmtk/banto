@@ -361,6 +361,7 @@ export class Requests {
     if (c.kind === "import") return this.home.imports.approved(tx, c);
     const { op, input } = c.steps[0]!;
     const basis = c.basis!;
+    tx.input = input;
     // The person approved this role as it was then.
     if ((op === "invite" || op === "save_member") && basis.rev !== this.home.rev)
       for (const { role } of (input.people as Data[] | undefined) ?? [input])

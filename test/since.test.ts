@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { PUBLIC } from "../src/actors.ts";
 import { BantoError } from "../src/errors.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { dice } from "./dice.ts";
@@ -347,4 +348,57 @@ test("what stays broken is said where a person decides, and the approval is for 
   const { change: prepared, problem } = go("prepare", { steps: [{ op: "update", collection: "items", id, data: { n: 7 } }] });
   assert.equal(problem, undefined);
   assert.equal(go("release", { change: prepared }).stillBroken.length, 2);
+});
+
+test("the same sent twice is saved twice, and only its sender hears of it", () => {
+  const s = open({
+    name: "W",
+    collections: { sales: { fields: { item: { type: "text" }, n: { type: "number" } } }, logs: { fields: { text: { type: "text" } } } },
+    actions: {
+      sell: { input: { item: { type: "text" } }, steps: [{ create: "sales", set: { item: "=input.item" } }] },
+      count: { on: "sales", steps: [{ set: { n: "=coalesce(target.n, 0) + 1" } }] },
+      big: { input: { item: { type: "text" } }, ask: true, steps: [{ create: "sales", set: { item: "=input.item" } }] },
+    },
+    roles: { clerk: { undo: true, can: { sales: true }, run: { sell: true, count: true, big: true } }, public: { can: { logs: { create: true } }, run: { sell: true } } },
+  });
+  const clerk = s.member("cleo", "clerk");
+  const go = (op: string, input: Data, who: Actor = clerk) => s.do(who, op, input) as any;
+  const pen = { collection: "sales", data: { item: "pen", n: 1 } };
+  const first = go("create", pen);
+  assert.equal(first.alike, undefined);
+  const second = go("create", { collection: "sales", data: { n: 1, item: "pen" } });
+  assert.deepEqual([second.alike, go("find", { collection: "sales" }).records.length], [{ change: first.change, at: s.clock.now.toISOString() }, 2]);
+  assert.equal(go("create", { ...pen, data: { item: "pen", n: 2 } }).alike, undefined, "not the same");
+  assert.equal(go("create", pen, owner).alike, undefined, "somebody else");
+  // What was taken back is not there twice.
+  go("undo", { change: second.change });
+  go("undo", { change: first.change });
+  const third = go("create", pen);
+  assert.equal(third.alike, undefined);
+  // The same call again is not another one.
+  const once = go("create", { collection: "sales", data: { item: "cup" }, requestId: "r1" });
+  assert.deepEqual(go("create", { collection: "sales", data: { item: "cup" }, requestId: "r1" }), once);
+  assert.equal(go("create", { collection: "sales", data: { item: "cup" }, requestId: "r2" }).alike.change, once.change);
+  // An action counts if it makes a record. One that adds up may well run again.
+  const sold = go("sell", { item: "ink" });
+  assert.equal(go("sell", { item: "ink" }).alike.change, sold.change);
+  const { id } = third.record;
+  go("count", { id });
+  assert.equal(go("count", { id }).alike, undefined);
+  assert.equal(go("sell", { item: "ink" }, PUBLIC).alike, undefined);
+  assert.equal(go("sell", { item: "ink" }, PUBLIC).alike, undefined);
+  // Also what a person approved.
+  const asked = go("big", { item: "tv" });
+  go("decide", { change: asked.change, approve: true }, owner);
+  const again = go("big", { item: "tv" });
+  assert.equal(again.state, "waiting");
+  assert.equal(go("decide", { change: again.change, approve: true }, owner).state, "done");
+  s.advance(601_000);
+  assert.equal(go("create", pen).alike, undefined, "long ago");
+  assert.ok(s.db.all("SELECT count(*) n FROM journal WHERE said IS NOT NULL")[0]!.n);
+  assert.ok(!JSON.stringify(go("changes", {}, owner)).includes("said"));
+  // What is erased cannot be guessed from what is left of it.
+  go("delete", { collection: "sales", id });
+  go("purge", { collection: "sales", id }, owner);
+  assert.equal(s.db.all("SELECT count(*) n FROM journal WHERE said IS NOT NULL AND tx = ?", third.change)[0]!.n, 0);
 });

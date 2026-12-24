@@ -284,6 +284,7 @@ export class Workspace {
     place: (...given) => on.placeShortcut(...given),
     approves: (...given) => on.requests.approves(...given),
     lastBy: (...given) => on.past.lastBy(...given),
+    undoneBy: (tx) => on.past.undoneBy(tx),
     previewFor: (...given) => on.previewFor(...given),
     namesIn: (...given) => on.namesIn(...given),
     wordsFor: (...given) => on.wordsFor(...given),
@@ -932,7 +933,7 @@ export class Workspace {
     };
     try {
       return this.bearing((again) => this.db.tx(() => {
-        const tx = again(this.begin(actor, op, options.reason, approver));
+        const tx = again({ ...this.begin(actor, op, options.reason, approver), input });
         const { result, around } = this.concluded(tx, fn(tx));
         if (options.preview) {
           tx.answer = result.answer as Data | undefined;
@@ -941,8 +942,8 @@ export class Workspace {
         }
         if (options.preview || tx.asks.length) throw new Rollback(tx);
         const alsoRan = tx.ran.names.size && actor.kind !== "public" ? { alsoRan: [...tx.ran.names] } : {};
-        const response = changesOf(tx).length || tx.notes.length ? { change: tx.id, ...result, ...alsoRan } : result;
-        this.commit(tx);
+        const saved = this.commit(tx);
+        const response = changesOf(tx).length || tx.notes.length ? { change: tx.id, ...result, ...alsoRan, ...saved } : result;
         remember(response);
         return response;
       }));
@@ -2119,13 +2120,16 @@ export class Workspace {
     }
   }
 
-  private commit(tx: Tx) {
+  /** Saves it. Answers what only shows now: that the same was sent a moment ago. */
+  private commit(tx: Tx): Data {
     // Whoever commits has to have asked first. What only shows halfway through long work is not done without an answer.
     if (tx.asks.length && !tx.approver) fail("refused", `A person has to approve this first: ${reasons(tx.asks).join(", ")}`);
     const entries = changesOf(tx);
     // What a link made comes first, so that whoever takes the change back meets it last, when nothing refers to it any more.
     const [made, others] = [true, false].map((first) => entries.filter((e) => tx.made.has(`${e.collection}/${e.record}`) === first)) as [Entry[], Entry[]];
-    this.log(tx, [...tx.notes.map((after) => ({ after })), ...made, ...others]);
+    const said = this.since.said(tx, entries);
+    const twice = this.since.twice(tx, said);
+    this.log(tx, [...tx.notes.map((after) => ({ after })), ...made, ...others], said);
     // What came and went within one change was never there.
     for (const { collection, record, before, after } of tx.entries.values())
       if (!before && !after) {
@@ -2133,25 +2137,26 @@ export class Workspace {
         this.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ?", collection, record);
       }
     this.post.queue({ ...tx, events: tx.silent ? [] : [...entries.map(({ collection, record, before, after }) => ({ event: `${collection}.${!before ? "create" : !after ? "delete" : "update"}`, collection, record })), ...tx.events] });
+    return twice;
   }
 
   /** Writes the journal, many lines at a time. */
-  private log(tx: Tx, list: (Partial<Entry> & { after: Data | null })[]) {
+  private log(tx: Tx, list: (Partial<Entry> & { after: Data | null })[], said: string | null = null) {
     const at = tx.now.toISOString();
     const rows = list.map((e) => [e.collection ?? null, e.record ?? null, e.version ?? null, e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null]);
     const common = [tx.id, at, tx.actor.id, tx.approver, tx.op, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null, tx.actor.kind === "agent" ? (tx.actor.app ?? null) : null, workOf(tx.actor)];
-    let first = tx.undoes ?? null;
+    let first = [tx.undoes ?? null, said];
     for (const part of packed(rows, (r) => r.reduce<number>((n, v) => n + String(v ?? "").length, 0))) {
       // One that is large takes more room inside a list than by itself.
-      const [own, from] = part.length === 1 ? ["?12,?13,?14,?15,?16", ""] : ["j.value->>0,j.value->>1,j.value->>2,j.value->>3,j.value->>4", " FROM json_each(?12) j ORDER BY j.key"];
-      // One row says for all of them what this takes back.
-      const undoes = part.length === 1 ? "?11" : "CASE WHEN j.key = 0 THEN ?11 END";
+      const [own, from] = part.length === 1 ? ["?13,?14,?15,?16,?17", ""] : ["j.value->>0,j.value->>1,j.value->>2,j.value->>3,j.value->>4", " FROM json_each(?13) j ORDER BY j.key"];
+      // One row says for all of them what this takes back, and what was sent.
+      const once = part.length === 1 ? "?11,?12" : "CASE WHEN j.key = 0 THEN ?11 END,CASE WHEN j.key = 0 THEN ?12 END";
       const written = this.db.all(
-        `INSERT INTO journal(tx,at,actor,approver,op,reason,agent,proof,via,work,undoes,collection,record,version,before,after) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,${undoes},${own}${from} RETURNING seq`,
-        ...common, first, ...(part.length === 1 ? part[0]! : [JSON.stringify(part)]));
+        `INSERT INTO journal(tx,at,actor,approver,op,reason,agent,proof,via,work,undoes,said,collection,record,version,before,after) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,${once},${own}${from} RETURNING seq`,
+        ...common, ...first, ...(part.length === 1 ? part[0]! : [JSON.stringify(part)]));
       if (this.mark) this.db.all("INSERT INTO marks(seq,at,mark) VALUES(?,?,?)", Math.min(...written.map((r) => Number(r.seq))), at, this.mark);
       this.mark = null;
-      first = null;
+      first = [null, null];
     }
   }
 

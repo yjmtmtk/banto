@@ -66,6 +66,8 @@ export interface Tx {
   stayed: Places;
   /** The change this takes back. */
   undoes?: string;
+  /** What was sent, where sending it again would make a second record. */
+  input?: Data;
   /** The change put aside earlier that this carries out, or goes on with. */
   of?: string;
   /** What has to come out, because a person saw it. */

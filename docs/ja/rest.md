@@ -25,7 +25,7 @@ const { records, next } = await banto("find", { collection: "news" });
 - **鍵。** ワークスペースの AI に、専用の役割を持つ `agent` のメンバーと、その鍵を頼む。持ち主が承認し、鍵は一度だけ表示される。鍵はサーバーに置き、ページには書かない。`public` の役割でできることは、鍵なしで、どのサイトからでも使える。
 - **読む。** `find` は `where` `search` `sort` `limit` `fields` `expand` `html` を取る。`fields` に `["name", "total"]` のように書くと、その項目だけが返る。次のページは、同じ内容に `cursor`（前の答えの `next`）を足して送る。`next` が `null` なら終わり。`get` は `id` を 1 つ取る。`free_time` は、まだ予約できる時間を答える。`summarize` は数えて合計する。`expand` を使うと、参照が id ではなくレコードで返る。読むだけなら GET でもよい: `/api/find?collection=news&limit=10`。
 - **書く。** `create` は `data`、または 500 件までの `records`。`update` は `id` と `data`、または `{ id, data }` を並べた `records`。1 回の呼び出しは、全部成功するか、何も起きないかのどちらか。`"preview": true` なら、変えずに結果だけを見せる。合計などの計算項目がどう変わるかは `computed` に入る。
-- **送り直す。** 返事が来なかったら、同じ `requestId` で同じ内容を送る。二重には実行されない。
+- **送り直す。** 返事が来なかったら、同じ `requestId` で同じ内容を送る。二重には実行されない。付けずに送っていたときは、2 回目の答えに `alike` が付き、10 分以内にあった 1 回目の `change` が分かる。同じ売上が 2 つあるのは普通なので、どちらも保存する。間違いなら、片方を取り消す。
 - **同時に書く。** 読んだときの `version` を送る。その後に、同じ項目を誰かが変えていれば `conflict` になり、`details` に、誰が、いつ、何に変えたかが出る。ほかの項目だけなら保存され、`meanwhile` にその変更が並ぶ。`delete` と操作では、どの変更でも `conflict` になる。
 - **CSV。** ファイルを送り、その id で `import_csv` を呼びます。終われば答えが返ります。20 秒を超えると `state: "running"` が返るので、その `change` と `wait: 45` で `changes` を呼びます。保存されたのは `done` のときだけです。`export_csv` は、ファイルが流れてくる `url` を返します。
 - **ファイル。** [ファイル](files.md)を見る。`/files/<コレクション>/<id>/<項目>` は、いつもいまのファイルを返す。

@@ -1,12 +1,17 @@
-import { type Glimpse, type Tx } from "./change.ts";
+import { type Entry, type Glimpse, type Tx } from "./change.ts";
 import { fail } from "./errors.ts";
-import { alike } from "./json.ts";
+import { sha256 } from "./ids.ts";
+import { alike, canonical } from "./json.ts";
 import { apart } from "./links.ts";
 import type { Db, SqlRow, SqlValue } from "./sql.ts";
 import type { Actor, Blueprint, Data, Row } from "./types.ts";
 
 /** How many records an answer names. */
 const SHOWN = 20;
+/** Among so many rows of the journal, and so long, something sent twice is looked for. */
+const LATELY = 50;
+const TWICE_MS = 600_000;
+export const LATELY_SAID = `SELECT tx, at FROM (SELECT tx, at, actor, said FROM journal ORDER BY seq DESC LIMIT ${LATELY}) WHERE said = ? AND actor = ? AND at >= ? LIMIT 5`;
 
 /** Something that changed since somebody read it, wrote it or prepared a change to it. */
 export interface Later {
@@ -37,6 +42,7 @@ export interface Witness {
   runsWorkspace(actor: Actor): boolean;
   readable(actor: Actor, collection: string): Set<string>;
   glimpse(actor: Actor, changes: Data[], brief?: boolean): (Glimpse | null)[];
+  undoneBy(tx: string): string | null;
 }
 
 /** What others changed since: whether it stands in the way of a change, and who did what, for the one who hears of it. */
@@ -50,6 +56,22 @@ export class Since {
   at(collection: string, id: string, version: unknown): Data | null {
     const row = this.home.db.all("SELECT after FROM journal WHERE collection = ? AND record = ? AND version = ? ORDER BY seq DESC LIMIT 1", collection, id, version as SqlValue)[0];
     return row?.after ? (JSON.parse(String(row.after)) as Data) : null;
+  }
+
+  /** What the journal keeps of a change that made a record, to know it if it is sent again. A visitor hears nothing of it, so nothing is kept. */
+  said(tx: Tx, entries: Entry[]): string | null {
+    const makes = tx.op === "create" || tx.op.startsWith("run.");
+    return makes && tx.input && tx.actor.kind !== "public" && entries.some((e) => !e.before) ? sha256(canonical([tx.op, tx.input])) : null;
+  }
+
+  /**
+   * The same sent by the same member a moment ago. Two equal sales are nothing unusual, so it is saved like any other and only named. Whoever sent it twice
+   * by mistake, because the first answer never came, can take one back.
+   */
+  twice(tx: Tx, said: string | null): Data {
+    const from = new Date(tx.now.getTime() - TWICE_MS).toISOString();
+    const last = said && this.home.db.all(LATELY_SAID, said, tx.actor.id, from).find((r) => !this.home.undoneBy(String(r.tx)));
+    return last ? { alike: { change: last.tx, at: last.at }, aboutAlike: "You sent exactly this a moment ago too, and both are saved. If one was a mistake, take it back." } : {};
   }
 
   /** The fields someone may read, or null for those who read all. */

@@ -154,7 +154,11 @@ export class Eraser {
     let asked: string[] = [];
     // One for each table that schema.ts says holds words of records. A test looks into all tables for what is left.
     const clear: Record<(typeof COPIES)[number], () => void> = {
-      journal: () => this.home.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id),
+      journal: () => {
+        this.home.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id);
+        // Whoever guesses what was sent could check it with this.
+        this.home.db.all("UPDATE journal SET said = NULL WHERE said IS NOT NULL AND tx IN (SELECT value FROM json_each(?))", JSON.stringify(made));
+      },
       changes: () => {
         const found = this.home.changes.without(id, made);
         asked = found.asked;
