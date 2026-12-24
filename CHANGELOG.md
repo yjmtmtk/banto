@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.19.1
+
+2026-12-25
+
+- Repaired: when a closed record was opened and that was taken back with `undo`, it was closed again with the values of now, such as a corrected price. It now shows again what it showed before. If something in it was changed in between, `undo` says so.
+- Repaired: a blueprint that takes a `lock` off closed records, or makes them show something else, asks a person first, because what they showed is lost with it.
+- Repaired: `stayed` named closed records also to someone who may not read the field that stayed.
+- Repaired: `purge` found the words of a record in what closed ones keep only by the formulas of now. It goes by where the value came from when the record was closed.
+
 ## 0.19.0
 
 2026-12-25
