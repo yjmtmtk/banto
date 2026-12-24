@@ -201,7 +201,7 @@ export function jsonSchema(field: Field): Record<string, unknown> {
   return { ...item, ...(description && item.description ? { description: `${description} (${item.description})` } : base) };
 }
 
-export function objectSchema(fields: Record<string, Field>): Record<string, unknown> {
+function objectSchema(fields: Record<string, Field>): Record<string, unknown> {
   const required = Object.entries(fields)
     .filter(([, f]) => f.required && f.default === undefined)
     .map(([name]) => name);

@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { work } from "../src/http.ts";
+import { work } from "../src/work.ts";
 import { localKeys, openLocal, serve } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import type { Data } from "../src/types.ts";

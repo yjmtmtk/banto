@@ -41,6 +41,15 @@ export interface Sender {
   more(): void;
 }
 
+/** What is on its way to another service, or to a phone. */
+export interface Message {
+  id: string;
+  hook: string;
+  url: string;
+  body: string;
+  attempts: number;
+}
+
 /** What goes out to other services and what comes in from them: hooks and their messages, and the inbox. */
 export class Post {
   private readonly home: Sender;
@@ -87,7 +96,7 @@ export class Post {
     return `whs_${this.home.sign(`hook:${hook}`)}`;
   }
 
-  due() {
+  due(): Message[] {
     // The next attempt is set when a message is taken, so delivery goes on after 2 minutes even if we stop halfway.
     const now = this.home.time();
     const due = this.db.tx(() =>

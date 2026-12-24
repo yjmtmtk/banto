@@ -50,7 +50,7 @@ import { FORMAT } from "./version.ts";
 
 /** What nobody can take back once it is done, and what hands out a way in, which an AI would see in the conversation. An answer alone is not enough for these. */
 const FOR_GOOD = ["purge", "delete_file", "issue_key", "invite"];
-export type Record_ = { id: string } & Data;
+type Record_ = { id: string } & Data;
 /** One write that waits in a prepared set. */
 export interface Planned {
   /** create, update, delete, or run.<action>. */

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mergePatch } from "../src/json.ts";
-import { handle, work } from "../src/http.ts";
+import { handle } from "../src/http.ts";
+import { work } from "../src/work.ts";
 import type { Data } from "../src/types.ts";
 import { PUBLIC } from "../src/actors.ts";
 import { banto, inUse, open, owner, refuses } from "./helpers.ts";

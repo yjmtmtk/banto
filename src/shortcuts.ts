@@ -24,7 +24,7 @@ export interface Desk {
 }
 
 /** One question a card asks. The page can only choose the values of input, never the question. */
-export interface Question {
+interface Question {
   collection: string;
   where?: string;
   /** The name of an input that holds words to search for. */
@@ -46,7 +46,7 @@ export interface Card {
   wide: boolean;
 }
 /** What is on record about one, besides the card. roles is set when it is shared, owner when it is somebody's own. */
-export interface Shortcut {
+interface Shortcut {
   id: string;
   title: string;
   version: number;

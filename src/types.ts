@@ -1,4 +1,4 @@
-export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 export type Data = Record<string, unknown>;
 
 interface FieldBase {
@@ -142,7 +142,7 @@ export interface Role {
   /** The roles they may share a shortcut with, without asking. true is every role but the owner. */
   shortcuts?: boolean | string[];
 }
-export interface Hook {
+interface Hook {
   on: string | string[];
   when?: string;
   url: string;
@@ -261,7 +261,7 @@ export const SYSTEM_FIELDS = {
   updatedAt: "updated_at",
   updatedBy: "updated_by",
 } as const;
-export type SystemField = keyof typeof SYSTEM_FIELDS;
+type SystemField = keyof typeof SYSTEM_FIELDS;
 export const isSystemField = (name: string): name is SystemField =>
   Object.hasOwn(SYSTEM_FIELDS, name);
 export const isComputed = (field: Field) => field.type === "formula" || field.type === "rollup";

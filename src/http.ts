@@ -1,9 +1,8 @@
 import { PUBLIC } from "./actors.ts";
 import { handleDashboard } from "./dashboard.ts";
 import { BantoError, fail } from "./errors.ts";
-import { handleFiles, keep, tidy } from "./files.ts";
+import { handleFiles, keep } from "./files.ts";
 import { sha256 } from "./ids.ts";
-import { runImports } from "./imports.ts";
 import { contentOf, genuine, wayOf } from "./inbox.ts";
 import { asAgent, type Extras, handleMcp } from "./mcp.ts";
 import { spoken, voice } from "./messages.ts";
@@ -13,7 +12,6 @@ import { PAGES, type Pages } from "./pages.ts";
 import { handlePerson } from "./person.ts";
 import { active, apart, CORE_PATH } from "./plugin.ts";
 import { handlePreview } from "./preview.ts";
-import { push } from "./push.ts";
 import { json as plain } from "./reply.ts";
 import { type Blobs, OWN } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
@@ -189,29 +187,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (known && ["owner", "banto"].includes(known.actor.role)) workspace.base = url.origin;
   if (header && !known) fail("unauthorized", "Send it as Authorization: Bearer <key>");
 
-  if (path === "/mcp") {
-    if (request.method !== "POST") return json({ error: { code: "invalid", message: "Use POST" } }, 405, { Allow: "POST" });
-    const from = request.headers.get("Origin");
-    const local = (host: string) => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(host);
-    if (from && local(url.hostname) && !(URL.canParse(from) && local(new URL(from).hostname))) return json({ error: { code: "forbidden", message: "This Origin is not allowed" } }, 403);
-    if (!known) return fail("unauthorized", "A key is needed");
-    const extras: Extras = {
-      base: url.origin,
-      languages: pages.languages,
-      session: request.headers.get("Mcp-Session-Id"),
-      ...(blobs ? {
-        upload: (actor: Actor, input: Data) => {
-          const { name, type, text, base64 } = input as Record<string, unknown>;
-          if (typeof name !== "string" || typeof type !== "string" || (typeof text === "string") === (typeof base64 === "string"))
-            return fail("invalid", "Send name and type, and either text or base64");
-          const body = new Uint8Array(typeof text === "string" ? Buffer.from(text) : Buffer.from(base64 as string, "base64"));
-          return keep(workspace, blobs, actor, name, type, body, body.byteLength);
-        },
-      } : {}),
-    };
-    const reply = await handleMcp(workspace, known.actor, await readJson(request, JSON_MAX), extras, (n) => request.headers.get(n));
-    return reply.body ? json(reply.body, reply.status, reply.session ? { "Mcp-Session-Id": reply.session } : {}) : new Response(null, { status: reply.status, headers: CORS });
-  }
+  if (path === "/mcp") return await converse(request, url, backend, known?.actor);
 
   // Keys given through OAuth are for MCP only. They do not open the API, where they would act as the person. The one of the command line acts as an AI there too.
   if (known && !["all", "cli"].includes(known.scope)) fail("forbidden", "This key only works for MCP");
@@ -236,6 +212,31 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   return json(!known && result.asked ? result : linked(result, url.origin), result.asked ? 202 : 200, !known && request.method === "GET" ? { "Cache-Control": "public, max-age=15" } : {});
 }
 
+/** MCP: one message in, one answer out. */
+async function converse(request: Request, url: URL, { workspace, blobs, pages = PAGES }: Backend, actor: Actor | undefined): Promise<Response> {
+  if (request.method !== "POST") return json({ error: { code: "invalid", message: "Use POST" } }, 405, { Allow: "POST" });
+  const from = request.headers.get("Origin");
+  const local = (host: string) => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(host);
+  if (from && local(url.hostname) && !(URL.canParse(from) && local(new URL(from).hostname))) return json({ error: { code: "forbidden", message: "This Origin is not allowed" } }, 403);
+  if (!actor) return fail("unauthorized", "A key is needed");
+  const extras: Extras = {
+    base: url.origin,
+    languages: pages.languages,
+    session: request.headers.get("Mcp-Session-Id"),
+    ...(blobs ? {
+      upload: (actor: Actor, input: Data) => {
+        const { name, type, text, base64 } = input as Record<string, unknown>;
+        if (typeof name !== "string" || typeof type !== "string" || (typeof text === "string") === (typeof base64 === "string"))
+          return fail("invalid", "Send name and type, and either text or base64");
+        const body = new Uint8Array(typeof text === "string" ? Buffer.from(text) : Buffer.from(base64 as string, "base64"));
+        return keep(workspace, blobs, actor, name, type, body, body.byteLength);
+      },
+    } : {}),
+  };
+  const reply = await handleMcp(workspace, actor, await readJson(request, JSON_MAX), extras, (n) => request.headers.get(n));
+  return reply.body ? json(reply.body, reply.status, reply.session ? { "Mcp-Session-Id": reply.session } : {}) : new Response(null, { status: reply.status, headers: CORS });
+}
+
 /** A notice from another service. It says to the sender only what the sender needs. */
 async function receive(request: Request, name: string, { workspace, secrets = {} }: Backend): Promise<Response> {
   const all = workspace.blueprint.inbox ?? {};
@@ -254,60 +255,4 @@ async function receive(request: Request, name: string, { workspace, secrets = {}
   // Slack asks once whether the address is ours.
   if (inbox.verify === "slack" && sent.type === "url_verification") return json({ challenge: sent.challenge });
   return json(workspace.post.receive(name, sent, mark));
-}
-
-/** Why a message was not sent, in words of our own. */
-class Unsent extends Error {}
-
-/** Sends queued messages and clears files that can go. Whoever runs the workspace calls it regularly. */
-export async function work(backend: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
-  const { workspace } = backend;
-  workspace.tick();
-  const twins = new Map<string, number>();
-  await Promise.all(
-    workspace.post.due().map(async (message) => {
-      let error: string | null = null;
-      let gone = false;
-      const notice = message.url.startsWith("push:");
-      try {
-        if (notice) {
-          const to = workspace.phones.toDevice(message);
-          if (!to) return workspace.phones.dropMessage(message.id);
-          ({ error, gone = false } = await push(workspace, to.device, to.message, send));
-          return workspace.phones.settleNotice(message, error, gone);
-        }
-        const url = message.url.startsWith("$") ? secrets[message.url.slice(1)] : message.url;
-        if (!url) throw new Unsent(`The environment variable ${message.url.slice(1)} is not set`);
-        if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) throw new Unsent("The address is not an http(s) URL");
-        // The same words twice at once get different times, and so different signatures. Otherwise the second would look like a copy.
-        const words = `${message.hook} ${message.body}`;
-        const before = twins.get(words) ?? 0;
-        twins.set(words, before + 1);
-        const at = Math.floor(Date.now() / 1000) - before;
-        const response = await send(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Banto-Message": message.id, "Banto-Signature": `t=${at},v1=${await sign(workspace.post.secretOf(message.hook), `${at}.${message.body}`)}` },
-          body: message.body,
-          redirect: "manual",
-          signal: AbortSignal.timeout(10_000),
-        });
-        await response.body?.cancel();
-        if (response.status >= 300) error = `HTTP ${response.status}`;
-      } catch (e) {
-        // The text of other errors can hold the address, and with it a secret.
-        error = e instanceof Unsent ? e.message : e instanceof Error && e.name === "TimeoutError" ? "No answer within 10 seconds" : "Could not connect";
-      }
-      if (notice) workspace.phones.settleNotice(message, error, gone);
-      else workspace.post.settle(message.id, message.attempts, error);
-    }),
-  );
-  await runImports(workspace);
-  workspace.busy ||= workspace.imports.next() !== null;
-  await tidy(backend);
-}
-
-async function sign(secret: string, text: string) {
-  const bytes = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", bytes.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return Buffer.from(await crypto.subtle.sign("HMAC", key, bytes.encode(text))).toString("hex");
 }

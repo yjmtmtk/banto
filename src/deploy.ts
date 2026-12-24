@@ -19,7 +19,7 @@ interface Place {
   moving?: boolean;
 }
 
-export interface Deployed {
+interface Deployed {
   url: string;
   files: boolean;
   /** Only the first time. */

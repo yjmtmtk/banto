@@ -14,7 +14,7 @@ export const EMPTY: Blueprint = { name: "New workspace", collections: {} };
 const NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 /** Action names become MCP tool names too, so they cannot repeat the standard ones. */
-export const RESERVED = new Set([
+const RESERVED = new Set([
   "describe", "openapi", "check", "guide", "hook_secret", "shortcuts", "save_shortcut", "share_shortcut", "remove_shortcut", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
   "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
   "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "retry", "help", "invite", "join", "ask", "open",
@@ -650,6 +650,6 @@ export const beforeVar = (c: Collection, data: Data | null): Var => ({
 });
 
 /** How long the content of a file stays after its last use ends. */
-export const KEEP_FILES = "90d";
+const KEEP_FILES = "90d";
 export const keepMs = (text: string | undefined) => (text === "forever" ? Infinity : duration(text ?? KEEP_FILES)!);
 

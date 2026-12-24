@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handle } from "../src/http.ts";
 import { lines } from "../src/lines.ts";
-import { work } from "../src/http.ts";
+import { work } from "../src/work.ts";
 import type { Blobs } from "../src/store.ts";
 import type { Data } from "../src/types.ts";
 import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";

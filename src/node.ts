@@ -7,7 +7,7 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { pipeline as pipe, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeStream } from "node:stream/web";
-import { handle, work } from "./http.ts";
+import { handle } from "./http.ts";
 import { underWay } from "./imports.ts";
 import { useMarkdown } from "./markdown.ts";
 import type { Pages } from "./pages.ts";
@@ -16,6 +16,7 @@ import { PLUGINS } from "./plugins.ts";
 import { answerFor, reusable, shared } from "./reuse.ts";
 import type { Db, SqlRow, SqlValue } from "./sql.ts";
 import { type Blobs, type Content, counted, OWN, places } from "./store.ts";
+import { work } from "./work.ts";
 import { Workspace } from "./workspace.ts";
 
 // The types of Workers, where a module cannot be made from bytes, hide this constructor.

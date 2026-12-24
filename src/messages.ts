@@ -706,7 +706,7 @@ const ja: Messages = {
   tooOften: "短い時間に多く送られています。{n} 秒後にもう一度お試しください。",
 };
 
-export const LANGUAGES: Readonly<Record<string, Language>> = { en, ja };
+const LANGUAGES: Readonly<Record<string, Language>> = { en, ja };
 
 export interface Voice {
   /** The language of the words, such as "ja". */

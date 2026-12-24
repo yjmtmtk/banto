@@ -95,7 +95,7 @@ export function walk(nodes: Node[], visit: (e: Element) => boolean | void) {
   for (const n of nodes) if (n.t === "el" && visit(n) !== false) walk(n.children, visit);
 }
 
-export const HOLE = /\{([A-Za-z]\w*(?:\.\w+)*)(?:\|(\w+))?\}/g;
+const HOLE = /\{([A-Za-z]\w*(?:\.\w+)*)(?:\|(\w+))?\}/g;
 /** {name} in a condition. Quotes around it are replaced along with it. */
 export const QUOTED = /(?<q>['"]?)\{([A-Za-z]\w*(?:\.\w+)*)(?:\|\w+)?\}\k<q>/g;
 export const STYLES = ["date", "day", "datetime", "time", "number", "file", "excerpt", "label"];
@@ -105,7 +105,7 @@ const within = (path: string, each: string | undefined) => (each !== undefined &
 /** photos.0 is the first of the photos. */
 const ONE_OF = /^(\w+)\.\d+(?=\.|$)/;
 
-export interface Hole {
+interface Hole {
   /** From the record on. Within data-each="photos", {item} is found as photos, with one. */
   path: string;
   style?: string;

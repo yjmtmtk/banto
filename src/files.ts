@@ -16,7 +16,7 @@ export const partSize = (size: number) => Math.max(PART, Math.ceil(size / 9000 /
 /** Types a browser may open in place. HTML and SVG would run with the rights of the workspace's pages. */
 const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|audio\/|video\/|text\/plain)/;
 
-export interface NewFile {
+interface NewFile {
   id: string;
   name: string;
   type: string;

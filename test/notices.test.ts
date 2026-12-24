@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
 import { test } from "node:test";
-import { handle, work } from "../src/http.ts";
+import { handle } from "../src/http.ts";
+import { work } from "../src/work.ts";
 import { encrypt, servesPush } from "../src/push.ts";
 import type { Data } from "../src/types.ts";
 import { banto, device, inUse, open, owner, refuses } from "./helpers.ts";

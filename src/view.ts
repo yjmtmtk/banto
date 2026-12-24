@@ -19,7 +19,7 @@ export interface Row {
   /** The same thing as it is written in the blueprint, when before and after put a condition into words. Show it too. */
   code?: string;
 }
-export interface View {
+interface View {
   title: string;
   /** Values named by the condition that asked for this confirmation, such as the amount of a refund. */
   key: Row[];

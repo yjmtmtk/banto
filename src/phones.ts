@@ -1,5 +1,6 @@
 import { newId, newSecret, sha256 } from "./ids.ts";
 import { type Messages, voice } from "./messages.ts";
+import type { Message } from "./post.ts";
 import type { Device } from "./push.ts";
 import { type Db, recall } from "./sql.ts";
 import { DAY } from "./time.ts";
@@ -168,7 +169,7 @@ export class Phones {
   }
 
   /** What to send where, for a queued notice. null when the device, the member or the text is gone meanwhile. */
-  toDevice(message: { url: string; body: string }): { device: Device; message: string } | null {
+  toDevice(message: Message): { device: Device; message: string } | null {
     const id = String((JSON.parse(message.body) as Data).notice);
     const row = this.home.db.all("SELECT * FROM devices WHERE id = ?", message.url.slice(5))[0];
     let notice = this.notice(id);
@@ -195,7 +196,7 @@ export class Phones {
   }
 
   /** gone: the device takes nothing any more, because the person turned notices off there or it was stopped here. */
-  settleNotice(message: { id: string; url: string; body: string; attempts: number }, error: string | null, gone = false) {
+  settleNotice(message: Message, error: string | null, gone = false) {
     this.home.db.tx(() => {
       const idOf = (body: unknown) => String((JSON.parse(String(body)) as Data).notice);
       let over = [idOf(message.body)];

@@ -15,7 +15,7 @@ import type { Workspace } from "./workspace.ts";
  * The MCP entrance. Keeps no state.
  * Answers both the 2026-07-28 version, where every request names its version, and the older ones that begin with initialize.
  */
-export const MODERN = "2026-07-28";
+const MODERN = "2026-07-28";
 const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const META = "io.modelcontextprotocol/";
 const SERVER = { name: "banto", title: "Banto", version: VERSION };
