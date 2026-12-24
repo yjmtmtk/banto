@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.20.0
+
+2026-12-25
+
+- `undo` goes by field. It puts back what a change wrote and leaves what others changed beside it. Only when someone changed the same fields since does it refuse, and it says in `details` which records, who, when, to what, and how many others could go back. `leaveChanged: true` takes those back and leaves the rest, for every change and not only for an import.
+- `version` in `update` goes by field too. If others changed only other fields, the update is saved and `meanwhile` says what they did. If they changed the same ones, the refusal says who and to what. Prepared changes go by the same.
+- A record that broke a rule before, because the rule came later or time passed, can be changed again as long as that makes it no worse: the note of an order over its limit, or its amount from 20 to 15 where 10 is allowed. The answer names it under `stillBroken`, and so does the page where a person decides.
+- `undo` works on the newest change of the blueprint, with the questions `apply` would ask. A renamed field gets its old name back.
+
 ## 0.19.1
 
 2026-12-25
