@@ -13,7 +13,6 @@ import type { People } from "./people.ts";
 import type { Phones, Waiting } from "./phones.ts";
 import type { Post } from "./post.ts";
 import { showSize } from "./shelf.ts";
-import type { Offer, Shortcuts } from "./shortcuts.ts";
 import type { Db } from "./sql.ts";
 import { localDate } from "./time.ts";
 import type { Actor, Blueprint, Data, Role, Row } from "./types.ts";
@@ -38,7 +37,6 @@ export interface Counter {
   readonly people: People;
   readonly eraser: Eraser;
   readonly design: Design;
-  readonly shortcuts: Shortcuts;
   readonly phones: Phones;
   readonly post: Post;
   time(): Date;
@@ -58,7 +56,6 @@ export interface Counter {
   concluded(tx: Tx, reply: Data | (() => Data)): { result: Data };
   commit(tx: Tx): void;
   net(tx: Tx): Data[];
-  place(tx: Tx, offer: Offer): Data;
 
   // Showing.
   raw(collection: string, id: unknown): Row | null;
@@ -110,8 +107,6 @@ export class Requests {
   approves(actor: Actor, subject: string[]): boolean {
     if (actor.kind !== "person") return false;
     if (actor.role === "owner") return true;
-    const place = this.home.shortcuts.decides(actor, subject);
-    if (place !== null) return place;
     const approve = this.home.role(actor)?.approve;
     return approve === true || (Array.isArray(approve) && subject.length > 0 && subject.every((s) => approve.includes(s)));
   }
@@ -259,13 +254,6 @@ export class Requests {
     }
   }
 
-  /** What someone who decides about a shared shortcut can try first: the card they were asked about. */
-  offered(person: Actor, id: string): Offer {
-    const c = this.asked(id);
-    if (!c || opOf(c) !== "share_shortcut" || !this.mayAnswer(id, person)) return failTo("noAsk", "not_found", "There is no such request");
-    return c.shown[0]!.shortcut as Offer;
-  }
-
   // ---- Who answers, and how ----
 
   /** A change that a person was asked about. Others are none of the page's business. */
@@ -371,7 +359,8 @@ export class Requests {
     if (op.startsWith("run.") || ["create", "update", "delete"].includes(op)) return this.home.redo(tx, op, input);
     switch (op) {
       case "share_shortcut":
-        return this.home.place(tx, { had: [], losesNames: [], ...(c.shown[0]!.shortcut as Omit<Offer, "had" | "losesNames">) });
+        // Asked by an earlier version. Such a request can still be waiting.
+        return failTo("cardGone", "refused", "Banto has no shortcuts any more");
       case "restore":
         return this.home.past.bringBack(tx, input);
       case "undo":

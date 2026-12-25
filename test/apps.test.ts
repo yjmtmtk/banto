@@ -123,7 +123,7 @@ test("with work it reads and writes as the person may, and what needs a yes wait
 test("whoever signs in, an app never touches the workspace itself", async () => {
   const { access_token: key } = await keyOf("owner");
   assert.equal((await post("/api/find", { collection: "deals" }, key)).body.records[0].cost, 60);
-  for (const [op, input] of Object.entries({ apply: { patch: { name: "x" } }, blueprint: {}, members: {}, issue_key: { member: "aya" }, invite: { member: "aya" }, dump: {}, save_shortcut: { title: "x", html: "x" }, purge: { collection: "deals", id: "x" }, undo: { change: "x" }, decide: { change: "x", approve: true } }))
+  for (const [op, input] of Object.entries({ apply: { patch: { name: "x" } }, blueprint: {}, members: {}, issue_key: { member: "aya" }, invite: { member: "aya" }, dump: {}, purge: { collection: "deals", id: "x" }, undo: { change: "x" }, decide: { change: "x", approve: true } }))
     assert.equal((await post(`/api/${op}`, input, key)).status, 403, op);
   assert.equal((await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }, key)).status, 403);
   const paths = Object.keys(((await (await fetch(`${web.url}/api/openapi`, { headers: { Authorization: `Bearer ${key}` } })).json()) as any).paths);

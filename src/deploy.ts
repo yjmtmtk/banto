@@ -287,7 +287,7 @@ Who may come in stays as it is now, what was erased for good stays erased, and n
       if (Date.now() > until) fail("internal", `${url} did not go back in time`, "Look again in a minute with the same command, without --yes.");
     }
     left = false;
-    return `${url} is as it was at ${at(lost.to)}.${has ? ` The last change it still has is from ${at(has)}.` : ""} Everyone signs in to the dashboard again.${lost.changes ? `\nTo undo this, within 30 days: ${options.base} --back` : ""}`;
+    return `${url} is as it was at ${at(lost.to)}.${has ? ` The last change it still has is from ${at(has)}.` : ""} Everyone shows their device again before a press or an answer in the conversation approves anything.${lost.changes ? `\nTo undo this, within 30 days: ${options.base} --back` : ""}`;
   } catch (e) {
     if (left) say(`It went back but has not opened yet. ${options.base} --back leads to just before`);
     throw e;

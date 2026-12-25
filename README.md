@@ -24,7 +24,7 @@ You answer in the conversation. Once at the start you show it is you, the way yo
 - **Files of any size.** Films and drawings go up in parts and go on after a stop. They live in R2, a folder, or any S3-compatible store such as Backblaze B2, and what nobody uses any more clears itself. See [Files](docs/files.md).
 - **CSV in and out.** Give the AI a file from Excel or an old system. It says which column goes where, tries every row first, and lists what does not fit by line. Banto carries the rows, not the AI: 100,000 take about 15 seconds, and one undo takes them all back. See [Bring records in](docs/guides/import.md).
 - **Work that does itself.** "On the 1st at 9, charge the monthly fees." "When stock falls below 5, make an order." "When Stripe says it is paid, confirm the booking." A time, a change or a notice from another service sets off an action, and a confirmation you set holds there too. See [What runs by itself](docs/blueprint.md#what-runs-by-itself).
-- **People work through their AI, or without one.** Whoever is invited can connect an AI of their own, which does what their role allows. For work done over and over, an AI makes a shortcut: a card on the dashboard of one person or a whole team, which they press without any AI. See [People without an AI](docs/people.md#people-without-an-ai).
+- **People work through their AI.** Whoever is invited can connect an AI of their own, which does what their role allows. Requests and notices reach people without one too. See [People without an AI](docs/people.md#people-without-an-ai).
 - **Your own apps, the same sign-in.** A dashboard you build elsewhere can let people in with this workspace, and work with the records as each of them may. See [Sign-in for your own app](docs/rest.md#sign-in-for-your-own-app).
 - **Websites and apps stay outside.** Banto holds the records and the rules. Your AI builds the site or the app with the best tools of its day, and visitors see only what you opened to them. See [A website](docs/rest.md#a-website).
 - **Your language.** Pages and confirmations follow your device, in English and Japanese, and you can [add others](docs/pages.md). You talk to the AI in any language.
@@ -120,7 +120,7 @@ banto rewind --back --yes                    # undoes that, within 30 days
 ```
 
 - The records, the blueprint, the approvals and the journal go back. It stops exactly before the first change after that moment. Where Banto has no note of it, such as for changes made before version 0.13.0, Cloudflare goes by the clock and can be a minute off; the command says so first, and afterwards says which change is the last one still there.
-- Who may come in stays as it is now: members, keys, registered devices. A key that was stopped stays stopped. Everyone shows their device again for the dashboard.
+- Who may come in stays as it is now: members, keys, registered devices. A key that was stopped stays stopped. Everyone shows their device again before they approve anything with a press or in the conversation.
 - What was erased for good with `purge` or `delete_file` is erased again.
 - Nothing is sent or done twice. Messages, notices, jobs and requests that waited at that moment do not go on by themselves.
 - What was already sent to others cannot be taken back. A workspace put online a minute ago has no history yet.
@@ -169,7 +169,7 @@ Sorting by a field without an index and summarizing everything grow with the num
 - [Files](docs/files.md): sending large ones, clearing up, where they live
 - [People and keys](docs/people.md): the first person, inviting others, stopping someone
 - [Using a workspace from a program](docs/rest.md): REST, and an OpenAPI description made for each workspace and key
-- Guides your AI reads by itself: [setting up](docs/guides/start.md), [bringing records in](docs/guides/import.md) or a whole site over, [making shortcuts](docs/guides/shortcuts.md), and [looking after a workspace](docs/guides/care.md)
+- Guides your AI reads by itself: [setting up](docs/guides/start.md), [bringing records in](docs/guides/import.md) or a whole site over, and [looking after a workspace](docs/guides/care.md)
 - [The pages people see](docs/pages.md): change the look, add a language, build them into your own app
 - [Why it is built this way](docs/design.md): what it protects, and what it does not
 

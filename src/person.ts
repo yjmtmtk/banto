@@ -2,7 +2,8 @@ import { createHash, createPublicKey, createVerify } from "node:crypto";
 import { CONFIRM, NOTIFY, PERSON } from "./assets.gen.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
 import { newSecret, same, sha256 } from "./ids.ts";
-import { heard, lasting, spoken, type Voice, voice } from "./messages.ts";
+import { opOf } from "./changes.ts";
+import { heard, lasting, type Messages, spoken, type Voice, voice } from "./messages.ts";
 import { linked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
 import { type Device, pushKey, servesPush } from "./push.ts";
@@ -94,9 +95,15 @@ function register(workspace: Workspace, url: URL, secret: string, member: Actor,
 }
 
 const COOKIE = "banto-in";
-export const cookie = (url: URL, value: string, seconds: number) => `${COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${url.protocol === "https:" ? "; Secure" : ""}`;
-/** The key a browser keeps of somebody who opened the dashboard. A cookie goes along with whatever is sent, so only our own pages count. */
-export function signedIn(workspace: Workspace, request: Request, url: URL): { person: Actor; connection: string; key: string } | null {
+/** How many requests the page lists at once. The others move up. */
+const WAITS_MAX = 20;
+const cookie = (url: URL, value: string, seconds: number) => `${COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${url.protocol === "https:" ? "; Secure" : ""}`;
+const SIGNED_IN_DAYS = 30;
+/**
+ * The key a browser keeps of somebody who showed there who they are. A cookie goes along with whatever is sent, so only our own pages count.
+ * Its scope is called dashboard, after the page there was until 0.35.0, so that nobody has to come in again.
+ */
+function signedIn(workspace: Workspace, request: Request, url: URL): { person: Actor; connection: string; key: string } | null {
   const key = request.headers.get("Origin") === url.origin ? new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(request.headers.get("Cookie") ?? "")?.[1] : undefined;
   if (!key) return null;
   try {
@@ -129,7 +136,6 @@ function shown(workspace: Workspace, url: URL, id: string, person: Actor | null,
     registered: workspace.people.hasPasskeys(url.hostname),
     ...(waiting ? { changes: slip.changes } : {}),
     ...(slip.problem ? { problem: heard(slip.problem, speak) } : {}),
-    ...(waiting && slip.op === "share_shortcut" ? { tryAt: `/dashboard?try=${slip.id}` } : {}),
   };
 }
 
@@ -139,9 +145,11 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   if (path === "/person.js" && get) return script(PERSON);
   if (path === "/confirm.js" && get) return script(CONFIRM);
   if (path === "/notify.js" && get) return script(NOTIFY);
-  // An iPhone takes notices only from a page on its home screen, and that needs this. The one icon opens the dashboard, with everything on it.
+  // An iPhone takes notices only from a page on its home screen, and that needs this. The id is the one of earlier versions, so that an icon somebody has stays the same app.
   if (path === "/notify.webmanifest" && get)
-    return new Response(JSON.stringify({ id: "/dashboard", name: workspace.blueprint.name, start_url: "/dashboard", scope: "/", display: "standalone" }), { headers: { "Content-Type": "application/manifest+json", "Cache-Control": "no-cache" } });
+    return new Response(JSON.stringify({ id: "/dashboard", name: workspace.blueprint.name, start_url: "/notify", scope: "/", display: "standalone" }), { headers: { "Content-Type": "application/manifest+json", "Cache-Control": "no-cache" } });
+  // Icons and links from before 0.36.0.
+  if (path === "/dashboard" && get) return new Response(null, { status: 302, headers: { Location: "/notify", "Cache-Control": "no-store" } });
   // Lets a passkey made here be used on the other sites the installer named.
   if (path === "/.well-known/webauthn" && get && pages.origins?.length) return json({ origins: [url.origin, ...pages.origins] });
 
@@ -158,21 +166,49 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   const cors: Record<string, string> = id && pages.origins?.includes(from) ? { "Access-Control-Allow-Origin": from, Vary: "Origin" } : {};
   if (get) {
     if (id && pages.ask) return pages.ask(request, id);
-    if (path === "/notify") return page(speak.t("noticeTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "notify", speak, pages, app: workspace.blueprint.name });
+    if (path === "/notify") return page(speak.t("waitsTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "notify", speak, pages, app: workspace.blueprint.name });
     return page(speak.t(id ? "confirmTitle" : "joinTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: id ? "ask" : "join", speak, pages });
   }
   if (request.method !== "POST") return null;
+  let signed = "";
   try {
-    return json(id ? await decide(id) : path === "/notify" ? await notify() : await join(), 200, cors);
+    return json(id ? await decide(id) : path === "/notify" ? await notify() : await join(), 200, signed ? { ...cors, "Set-Cookie": signed } : cors);
   } catch (e) {
     if (!(e instanceof BantoError)) throw e;
     return json(spoken(e, speak), e.status, cors);
   }
 
-  /** Turns notices on or off for one device, and shows one that came. Only to the person it is for. */
+  /** The device showed this person here. What waits for them can then be answered with a press, for as long as an answer in the conversation would do. */
+  function signIn(person: Actor): Actor {
+    const { id, key } = workspace.people.newKey(person.id, deviceName(request.headers.get("User-Agent") ?? "", false), "dashboard", SIGNED_IN_DAYS);
+    const before = signedIn(workspace, request, url);
+    if (before) workspace.people.endKey(before.key);
+    workspace.people.startSession(person, id, person.id);
+    signed = cookie(url, key, SIGNED_IN_DAYS * 86_400);
+    return person;
+  }
+
+  /** What waits for a person, and the notices on this device: turns them on or off, and shows one that came. Only to the person it is for. */
   async function notify() {
     const input = (await read()) as Data;
+    const here = signedIn(workspace, request, url);
+    /** Each opens the page of that one request. Until somebody shows who they are, how they can. */
+    const waiting = (person: Actor | undefined) => (person
+      ? { waits: workspace.requests.forThem(person).slice(0, WAITS_MAX).map((c) => ({ url: `/ask/${c.id}?next=/notify`, what: speak.all[`op_${opOf(c)}` as keyof Messages] ?? workspace.opName(opOf(c)), from: c.asker!.name })) }
+      : { enter: challenge(workspace, "waits"), days: SIGNED_IN_DAYS });
     const site = { workspace: workspace.blueprint.name, registered: workspace.people.hasPasskeys(url.hostname) };
+    if (input.enter === true || input.leave === true) {
+      // Only our own page may sign somebody in or out.
+      if (from !== url.origin) return fail("forbidden", "This only answers its own page");
+      if (input.enter === true) {
+        const person = proven(workspace, url, "waits", input.passkey);
+        workspace.people.speaks(person.id, accept);
+        return { ...site, ...waiting(signIn(person)) };
+      }
+      if (here) workspace.people.endKey(here.key);
+      signed = cookie(url, "", 0);
+      return { ...site, ...waiting(undefined) };
+    }
     const device = typeof input.device === "string" ? workspace.phones.device(input.device) : null;
     const to = (): Omit<Device, "id"> => {
       const s = (input.subscription ?? {}) as { endpoint?: unknown; keys?: Data };
@@ -193,16 +229,17 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
       return { ...site, on: false };
     }
     if (device && input.subscription) workspace.phones.moveDevice(device.id, to());
-    if (device) return { ...site, on: true };
+    if (device) return { ...site, on: true, ...waiting(here?.person) };
     if (input.subscription && input.passkey) {
       const place = to();
       const person = proven(workspace, url, "notify", input.passkey);
       workspace.people.speaks(person.id, accept);
+      if (from === url.origin) signIn(person);
       const secret = workspace.phones.addDevice(person, String((input.passkey as Data).id), deviceName(request.headers.get("User-Agent") ?? "", false), place);
       workspace.phones.greet(person.id, speak.t("noticeFirst"));
       return { ...site, on: true, device: secret };
     }
-    return { ...site, on: false, key: (await pushKey(workspace)).publicKey, challenge: challenge(workspace, "notify") };
+    return { ...site, on: false, key: (await pushKey(workspace)).publicKey, challenge: challenge(workspace, "notify"), ...waiting(here?.person) };
   }
 
   async function join() {
@@ -274,39 +311,30 @@ dl{display:grid;grid-template-columns:fit-content(50%) 1fr;margin:0}dl.key{grid-
 del{color:var(--dim)}del:not(:only-child){text-decoration:none}ins{text-decoration:none;font-weight:650}del+ins::before{content:"→";color:var(--dim);font-weight:400;margin:0 .45em}dd.wide del+ins::before{margin-left:0}
 label{display:block;font-size:var(--small)}input:not([type=hidden]){display:block;width:100%;min-height:calc(var(--t)*3);padding:calc(var(--t)*.625) calc(var(--t)*.875);margin-top:4px;font:inherit;font-size:max(16px,var(--t));color:inherit;background:var(--paper);border:1px solid color-mix(in srgb,var(--ink) 45%,var(--paper));border-radius:var(--inner)}::placeholder{color:var(--dim);opacity:1}
 .row{display:flex;flex-wrap:wrap;gap:calc(var(--t)*.625);margin-top:var(--t)}button,.button{flex:1 1 0;min-width:fit-content;display:grid;place-items:center;font:inherit;line-height:1.4;font-weight:600;min-height:max(48px,calc(var(--t)*3.25));padding:calc(var(--t)*.5) var(--t);border:0;background:var(--press);color:inherit;border-radius:var(--inner);cursor:pointer;text-align:center;text-decoration:none}.go{background:var(--main);color:var(--on-main)}button:disabled{opacity:.5;cursor:default}
+[hidden]{display:none!important}nav{margin-top:var(--t)}nav a{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:var(--t);padding:calc(var(--t)*.75) 0;border-top:1px solid var(--line);text-decoration:none;line-height:1.5}nav b,nav small{grid-column:1}nav small{color:var(--dim);font-size:var(--small)}nav a::after{content:"";grid-area:1/2/span 2;width:.55em;height:.55em;margin-right:3px;border:solid var(--main);border-width:2px 2px 0 0;rotate:45deg}
 @media(hover:hover){button:hover:enabled,.button:hover{filter:brightness(.94)}}.after{margin-top:calc(var(--t)*.75)}.after+.after{margin-top:calc(var(--t)*.25)}
 :focus-visible{outline:3px solid var(--main);outline-offset:2px}.bad{padding:calc(var(--t)*.625) calc(var(--t)*.875);margin:calc(var(--t)*.75) 0 0;border-radius:var(--inner);color:var(--alert);background:color-mix(in srgb,var(--alert) 9%,var(--paper))}.bad:empty{display:none}
 .mark{flex:none;width:calc(var(--t)*3.5);height:calc(var(--t)*3.5);margin:calc(var(--t)*2) 0 calc(var(--t)*.5);border-radius:50%;display:grid;place-items:center;background:var(--fill);color:var(--dim)}.mark::before{content:"";width:32%;border-top:3px solid}.mark.yes{background:var(--main);color:var(--on-main)}.mark.yes::before{width:22%;height:42%;border:solid;border-width:0 3px 3px 0;rotate:45deg;translate:0 -12%}
 code{display:block;font:var(--small)/1.6 ui-monospace,Menlo,monospace;background:var(--fill);border-radius:var(--inner);padding:calc(var(--t)*.75) var(--t)}.big{font-size:calc(var(--t)*1.6);letter-spacing:.08em;text-align:center;margin:var(--t) 0 calc(var(--t)*.5)}details{margin-top:calc(var(--t)*.75)}summary{cursor:pointer;color:var(--dim);font-size:var(--small);padding:calc(var(--t)*.6) 0}
-@media(min-width:600px){body:not(.board){display:grid;place-items:center;min-height:100vh;background:var(--back)}body:not(.board) main{width:min(calc(var(--t)*29),calc(100vw - 32px));min-height:0;margin:24px 0;background:var(--paper);padding:calc(var(--t)*2);border-radius:calc(var(--radius)*1.3)}}`;
-
-/** The dashboard is as wide as its cards. The frame is ours, what is inside a card is not. */
-const BOARD = `body.board{background:var(--back)}.board main{max-width:calc(var(--t)*72);min-height:0;margin:auto;padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-left),env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom))}.board #page{display:block}
-.board #page>header{display:flex;flex-wrap:wrap;align-items:center;gap:calc(var(--t)*.5) var(--t);margin:0 4px var(--t)}.board #page>header>div{flex:1 1 auto}.board h1{margin:0}.board #page>header .button,.board footer button{flex:none;max-width:100%;min-width:0;min-height:44px;font-size:var(--small);padding:8px var(--t)}.board footer{margin-top:calc(var(--t)*1.5);display:grid;justify-content:center}.board footer button{background:none;color:var(--dim)}
-.trying{padding:calc(var(--t)*.75) var(--t);border-radius:var(--radius);background:var(--main);color:var(--on-main)}
-nav:empty{display:none}nav{margin-bottom:var(--t);border-radius:var(--radius);background:var(--paper);overflow:hidden}nav h2{padding:calc(var(--t)*.875) var(--t) calc(var(--t)*.625);margin:0;font-size:var(--small);color:var(--dim)}
-nav a{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:var(--t);padding:calc(var(--t)*.75) var(--t);border-top:1px solid var(--line);text-decoration:none;line-height:1.5}nav b,nav small{grid-column:1}nav small{color:var(--dim);font-size:var(--small)}nav a::after{content:"";grid-area:1/2/span 2;width:.55em;height:.55em;margin-right:3px;border:solid var(--main);border-width:2px 2px 0 0;rotate:45deg}nav a:focus-visible{outline-offset:-3px}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,calc(var(--t)*19)),1fr));gap:var(--t);align-items:start}.cards .wide{grid-column:1/-1}article{background:var(--paper);border-radius:var(--radius);overflow:hidden}
-article header{display:flex;align-items:baseline;gap:8px;padding:calc(var(--t)*.875) var(--t) calc(var(--t)*.25)}article h2{flex:1;margin:0}article header small{color:var(--dim);font-size:var(--small)}article .bad{margin:0 var(--t) calc(var(--t)*.5);font-size:var(--small)}iframe{display:block;width:100%;height:80px;border:0}.none{padding:calc(var(--t)*1.25) var(--t);margin:0;border-radius:var(--radius);background:var(--paper)}
-dialog{border:0;border-radius:calc(var(--radius)*1.3);padding:calc(var(--t)*1.5);max-width:min(calc(var(--t)*26),calc(100vw - 32px));background:var(--paper);color:var(--ink)}dialog h2{font-size:calc(var(--t)*1.15)}dialog::backdrop{background:#0008}`;
+@media(min-width:600px){body{display:grid;place-items:center;min-height:100vh;background:var(--back)}main{width:min(calc(var(--t)*29),calc(100vw - 32px));min-height:0;margin:24px 0;background:var(--paper);padding:calc(var(--t)*2);border-radius:calc(var(--radius)*1.3)}}`;
 
 /** Words the script on the page needs. JSON inside HTML, so "<" must not close the element. */
 const words = (speak: Voice) => JSON.stringify(speak.all).replace(/</g, "\\u003c");
 
-export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect" | "upload" | "notify" | "dashboard"; app?: string; status?: number; target?: URL; /** The one page that may stand in a frame here. */ frame?: string }): Response {
-  const { name, app, status = 200, target, frame, speak, pages } = options;
+export function page(title: string, body: string, options: { speak: Voice; pages: Pages; name?: "ask" | "join" | "connect" | "upload" | "notify"; app?: string; status?: number; target?: URL }): Response {
+  const { name, app, status = 200, target, speak, pages } = options;
   const action = target ? ` ${target.host ? target.origin : target.protocol}` : "";
   // Pictures and fonts from elsewhere are allowed only when the installer added their own look.
   const own = pages.css || pages.logo ? " https: data:" : "";
   return new Response(
     `<!doctype html><html lang="${escape(speak.lang)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="text-scale" content="scale"><meta name="robots" content="noindex"><title>${escape(title)}</title>${app === undefined ? "" : `<link rel="manifest" href="/notify.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="${escape(app)}">`}
-<style>${STYLE}${name === "dashboard" ? BOARD : ""}</style>${pages.css ? `<style>${pages.css.replace(/<\//g, "<\\/")}</style>` : ""}
-<body data-page="${name ?? ""}">${`<main>${pages.logo ? `<img class="logo" src="${escape(pages.logo.src)}" alt="${escape(pages.logo.alt)}">` : ""}<div id="page">${body}</div></main>`}${name ? `<script type="application/json" id="words">${words(speak)}</script><script type="module" src="/${name === "dashboard" ? name : "person"}.js"></script>` : ""}</body></html>`,
+<style>${STYLE}</style>${pages.css ? `<style>${pages.css.replace(/<\//g, "<\\/")}</style>` : ""}
+<body data-page="${name ?? ""}">${`<main>${pages.logo ? `<img class="logo" src="${escape(pages.logo.src)}" alt="${escape(pages.logo.alt)}">` : ""}<div id="page">${body}</div></main>`}${name ? `<script type="application/json" id="words">${words(speak)}</script><script type="module" src="/person.js"></script>` : ""}</body></html>`,
     {
       status,
       headers: {
         "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Vary: "Accept-Language", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self';${app === undefined ? "" : " manifest-src 'self';"}${frame ? ` frame-src ${frame};` : ""} style-src 'unsafe-inline'${own ? " https:" : ""};${own ? ` img-src${own}; font-src${own};` : ""} form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
+        "Content-Security-Policy": `default-src 'none'; script-src 'self'; connect-src 'self';${app === undefined ? "" : " manifest-src 'self';"} style-src 'unsafe-inline'${own ? " https:" : ""};${own ? ` img-src${own}; font-src${own};` : ""} form-action 'self'${action}; frame-ancestors 'none'; base-uri 'none'`,
       },
     },
   );

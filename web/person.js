@@ -6,9 +6,9 @@ import { open as openRequest, post, prove } from "./confirm.js";
 
 // include draw.js
 const show = (...children) => main.replaceChildren(...children.flat(4).filter(Boolean));
-/** Opened from the home screen there is no button of the browser to go back with. So every page here has one, whatever it shows. */
-const fromDashboard = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches || new URLSearchParams(location.search).get("next") === "/dashboard";
-if (fromDashboard) main.before(h("a.back", { href: "/dashboard" }, t("dashboardTitle")));
+/** Opened from the home screen there is no button of the browser to go back with. So every page but the first has one, whatever it shows. */
+const fromList = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches || new URLSearchParams(location.search).get("next") === "/notify";
+if (fromList && location.pathname + location.search !== "/notify") main.before(h("a.back", { href: "/notify" }, t("waitsTitle")));
 const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const base64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const able = () => !!(window.PublicKeyCredential && navigator.credentials);
@@ -24,7 +24,7 @@ const copier = (text, label) => {
 /* ---- One confirmation ---- */
 async function ask() {
   const request = await openRequest(location.href);
-  const back = () => fromDashboard && h("div.row", {}, h("a.button.go", { href: "/dashboard" }, t("toDashboard")));
+  const back = () => fromList && h("div.row", {}, h("a.button.go", { href: "/notify" }, t("waitsBack")));
   const join = () => h("a.button", { href: `/join?next=${encodeURIComponent(location.pathname)}` }, t("register"));
   draw();
 
@@ -49,7 +49,6 @@ async function ask() {
       h("div.said", {}, h("p.sub", {}, v.from), v.reason && h("p.reason", {}, v.reason)),
       v.sections.map((s) => (s.rows.length > 0 || s.note || s.title) && h("section", {}, s.title && h("h2", {}, s.title), h("dl", {}, s.rows.map(pair)), s.note && h("p.sub", {}, s.note))),
       v.stamps.length > 0 && h("p.sub.stamps", {}, t("stamps", { fields: v.stamps.map((r) => r.label).join(t("comma")) })),
-      v.tryAt && h("div.row", {}, h("a.button", { href: v.tryAt }, t("tryShortcut"))),
       h("div.foot", {}, v.hidden ? h("p", {}, t("hidden")) : note,
         // Offered only when it is likely to help: nothing is registered here yet, or the check did not work.
         !v.open && !able() ? elsewhere(t("joinNoBrowser")) : !v.registered ? [h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: join().href }, t("register")))] : [
@@ -84,7 +83,7 @@ function secret(result) {
 /* ---- Registering a device ---- */
 async function join() {
   const next = new URLSearchParams(location.search).get("next");
-  const goesOn = /^\/(ask\/[\w-]+|notify|dashboard(\?card=\w+)?)$/.test(next || "");
+  const goesOn = /^\/(ask\/[\w-]+|notify)$/.test(next || "");
   let key = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search);
   const field = h("input", { type: "password", autocomplete: "off", placeholder: "bnt_…" });
@@ -151,7 +150,7 @@ async function join() {
     const test = h("button", { onclick: async () => { try { await prove("test"); tried.textContent = t("tryOk"); } catch (e) { tried.textContent = excuse(e); } } }, t("tryIt"));
     show(h("p.workspace", {}, who.workspace), h("div.mark.yes"), h("h1", {}, t("joined")),
       h("p", {}, t("joinedNote")),
-      h("p", {}, t("joinedDashboard")), h("div.row", {}, h("a.button.go", { href: "/dashboard" }, t("toDashboard"))),
+      h("p", {}, t("joinedNotices")), h("div.row", {}, h("a.button.go", { href: "/notify" }, t("waitsPage"))),
       h("div.row", {}, test), tried,
       h("section", {}, h("h2", {}, t("joinNext")), h("p", {}, t("joinNextNote")), h("code", {}, mcp), h("div.row", {}, copy)),
       kept.another && second(kept.another));
@@ -194,7 +193,7 @@ async function upload() {
   }
 }
 
-/* ---- Notices on this device ---- */
+/* ---- What waits for this person, and notices on this device ---- */
 async function notify() {
   const id = new URLSearchParams(location.search).get("id");
   const device = localStorage.getItem("banto-device");
@@ -223,6 +222,48 @@ async function notify() {
     return draw(await say({ id }));
   }
 
+  /** The requests this person may decide. Whoever has not shown here lately who they are does that first. */
+  const waiting = (v) => {
+    const place = h("div", {});
+    const wrong = h("p.bad", { role: "alert" });
+    const press = (label, run) => {
+      const b = h("button", { onclick: async () => {
+        b.disabled = true;
+        wrong.textContent = "";
+        try { fill(await run()); } catch (e) { wrong.textContent = excuse(e); }
+        b.disabled = false;
+      } }, label);
+      return b;
+    };
+    const out = press(t("waitsLeave"), () => post("/notify", { leave: true }));
+    const enter = async () => {
+      try { return await post("/notify", { enter: true, passkey: await prove(v.enter) }); } catch (e) {
+        v = await post("/notify", {}).catch(() => v);
+        throw e;
+      }
+    };
+    const fill = (now) => {
+      v = now;
+      out.hidden = !v.waits;
+      place.replaceChildren(...(v.waits
+        ? [v.waits.length ? h("nav", {}, v.waits.map((w) => h("a", { href: w.url }, h("b", {}, w.what), h("small", {}, w.from)))) : h("p", {}, t("waitsNone")), wrong]
+        : [h("p", {}, t("waitsProve", { days: v.days })), wrong, h("div.row", {}, press(t("waitsOpen"), enter))]));
+    };
+    fill(v);
+    // New ones may have come while the page was out of sight.
+    document.addEventListener("visibilitychange", async () => { if (!document.hidden && v.waits) fill(await post("/notify", {}).catch(() => v)); });
+    return [place, out];
+  };
+  /** What waits stands first. Below it, at the thumb, the notices of this device, and the way out. */
+  const both = (v, notices, ...more) => {
+    const [place, out] = waiting(v);
+    const foot = h("div.foot", {}, notices, bad, ...more);
+    const row = foot.querySelector(":scope > .row:last-child") ?? foot.appendChild(h("div.row"));
+    row.prepend(out);
+    show(head(v, t("waitsTitle")), place, foot);
+  };
+  const about = (title, text) => [h("h2", {}, title), h("p.sub", {}, text)];
+
   const registration = await navigator.serviceWorker?.register("/notify.js", { scope: "/notify" }).catch(() => null);
   const manager = registration?.pushManager ?? window.pushManager;
   const current = await manager?.getSubscription().catch(() => null);
@@ -230,12 +271,12 @@ async function notify() {
   if (v.on && current) return on(v);
   // Here from an earlier time, but the browser forgot it: start again.
   const fresh = v.on ? await post("/notify", {}) : v;
-  if (!v.registered) return show(head(v, t("noticeTitle")), h("p", {}, t("registerFirst")), h("div.foot", {}, h("div.row", {}, h("a.button.go", { href: "/join?next=/notify" }, t("register")))));
+  if (!v.registered) return show(head(v, t("waitsTitle")), h("p", {}, t("registerFirst")), h("div.foot", {}, h("div.row", {}, h("a.button.go", { href: "/join?next=/notify" }, t("register")))));
   const phone = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-  if (!manager) return show(head(v, t("noticeTitle")), phone ? [h("p", {}, t("noticeHome")), h("ol", {}, ["noticeHome1", "noticeHome2", "noticeHome3"].map((k) => h("li", {}, t(k))))] : elsewhere(t("noticeNoBrowser")));
+  if (!manager) return both(fresh, phone ? [about(t("noticeTitle"), t("noticeHome")), h("ol", {}, ["noticeHome1", "noticeHome2", "noticeHome3"].map((k) => h("li", {}, t(k))))] : about(t("noticeTitle"), t("noticeNoBrowser")));
   let { challenge, key } = fresh;
   let subscription = null;
-  show(head(v, t("noticeTitle")), h("p", {}, t("noticeWhat")), foot(t("noticeOn"), async () => {
+  both(fresh, about(t("noticeTitle"), t("noticeWhat")), button(t("noticeOn"), async () => {
     if (!subscription) {
       // The browser asks for permission only right after the tap, so this comes first.
       try {
@@ -253,7 +294,7 @@ async function notify() {
   }, true));
 
   function on(v) {
-    show(head(v, t("noticeIsOn")), h("p", {}, t("noticeIsOnNote")), foot(t("noticeOff"), async () => {
+    both(v, about(t("noticeIsOn"), t("noticeIsOnNote")), button(t("noticeOff"), async () => {
       await say({ off: true });
       await current.unsubscribe();
       localStorage.removeItem("banto-device");

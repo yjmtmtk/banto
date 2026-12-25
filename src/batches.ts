@@ -199,6 +199,7 @@ export class Imports {
     const { preview: _, requestId, ...rest } = options;
     // A trial leaves nothing behind that a second call with the same mark could mistake for the real one.
     return this.home.write(actor, "import_csv", input, preview || !requestId ? rest : { ...rest, requestId }, (tx) => {
+      if (data) this.fills(actor, collection, Object.keys(data), key, input.create !== false);
       if (data) this.home.valid(actor, Object.fromEntries(Object.keys(data).filter((n) => Object.hasOwn(fields, n)).map((n) => [n, fields[n]!])), data);
       return this.add(tx, "import_csv", collection, { ...input, name, ...(preview ? { preview } : {}) }, "checking");
     });
@@ -206,6 +207,17 @@ export class Imports {
 
   actorOf(job: Importing): Actor {
     return this.home.asNow(job.actor) ?? fail("refused", "The one who asked is no longer a member of this workspace");
+  }
+
+  /** Whether they may write these fields, before anything is said about their values. Returns those that are filled although only actions change them. */
+  private fills(actor: Actor, collection: string, given: string[], key: string | undefined, create: boolean): string[] {
+    const { fields } = this.home.collection(collection);
+    // Records from before Banto come with their states and settled amounts. After that, only actions change those.
+    const fills = this.home.runsWorkspace(actor) ? given.filter((n) => Object.hasOwn(fields, n) && fields[n]!.locked) : [];
+    if (fills.length && key) fail("forbidden", `${fills.join(", ")} can only be filled in new records`, "Only actions change it later. Leave it out of columns, or leave out key when every row is a new record.");
+    for (const verb of [...(!key || create ? ["create" as const] : []), ...(key ? ["update" as const] : [])])
+      this.home.writable(actor, collection, this.home.need(actor, collection, verb), Object.fromEntries(given.filter((n) => !fills.includes(n)).map((n) => [n, null])));
+    return fills;
   }
 
   /** Counted and understood. From here on only rows can be wrong. */
@@ -218,11 +230,7 @@ export class Imports {
     if (key && !targets.some((t) => t.name === key)) fail("invalid", `No column goes to the key ${key}`);
     const fields = this.home.collection(collection).fields;
     for (const name of given) if (Object.hasOwn(fields, name) && (isComputed(fields[name]!) || isFound(fields[name]))) fail("invalid", `${name} ${isComputed(fields[name]!) ? "is computed" : "finds its record by itself"} and cannot be imported`, "Leave it out of columns.");
-    // Records from before Banto come with their states and settled amounts. After that, only actions change those.
-    const fills = this.home.runsWorkspace(actor) ? given.filter((n) => Object.hasOwn(fields, n) && fields[n]!.locked) : [];
-    if (fills.length && key) fail("forbidden", `${fills.join(", ")} can only be filled in new records`, "Only actions change it later. Leave it out of columns, or leave out key when every row is a new record.");
-    for (const verb of [...(!key || input.create !== false ? ["create" as const] : []), ...(key ? ["update" as const] : [])])
-      this.home.writable(actor, collection, this.home.need(actor, collection, verb), Object.fromEntries(given.filter((n) => !fills.includes(n)).map((n) => [n, null])));
+    const fills = this.fills(actor, collection, given, key, input.create !== false);
     if (!key || input.create !== false) {
       const missing = Object.entries(fields).filter(([n, f]) => f.required && f.default === undefined && !given.includes(n)).map(([n]) => n);
       if (missing.length && !key) fail("invalid", `Every new record needs ${missing.join(", ")}, and no column goes there`, "Add it to columns, or give every row the same value with data.");

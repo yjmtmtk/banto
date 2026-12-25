@@ -45,7 +45,7 @@ export const GOES_BACK: Record<string, string> = {
   files: "goes back, but for what the store has or no longer has", uploads: "goes back; the store refuses what is no longer there", upload_parts: "the same", links: "goes back", file_uses: "goes back",
   changes: "goes back; what waited is withdrawn, what was planned for since is prepared again, and an import goes on", outbox: "goes back; what waited is not sent", notices: "the same", inbox: "goes back; what waited is not dealt with again",
   jobs: "planned anew", sessions: "emptied, so everyone shows their device again",
-  requests: "goes back with what it is about", notes: "goes back", shortcuts: "goes back", shortcut_versions: "goes back", seen: "goes back", rates: "goes back", offsets: "the same at any time",
+  requests: "goes back with what it is about", notes: "goes back", seen: "goes back", rates: "goes back", offsets: "the same at any time",
 };
 const SETTINGS = ["recovered", "push_key", "sign_key", "hook_secret", "base", "files_store"];
 

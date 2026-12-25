@@ -5,7 +5,7 @@ import type { Actor } from "./types.ts";
 
 export const PUBLIC: Actor = { id: "public", name: "Visitor", role: "public", kind: "public" };
 /** The language an error is written in: that of whoever reads the answer themself, else English. */
-export const voiceOf = (actor: Actor | null) => (actor?.kind === "public" || actor?.onPage ? voice(actor.lang) : (english ??= voice("en")));
+export const voiceOf = (actor: Actor | null) => (actor?.kind === "public" ? voice(actor.lang) : (english ??= voice("en")));
 let english: Voice | undefined;
 export const SYSTEM_ACTOR: Actor = { id: "system", name: "Scheduled job", role: "system", kind: "system" };
 /** Whom a file belongs to that is being sent. */

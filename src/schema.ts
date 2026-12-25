@@ -125,12 +125,6 @@ CREATE TABLE IF NOT EXISTS notes (
 );
 CREATE INDEX IF NOT EXISTS notes_open ON notes(held_until) WHERE done_at IS NULL;
 CREATE INDEX IF NOT EXISTS notes_record ON notes(collection, record);
-CREATE TABLE IF NOT EXISTS shortcuts (
-  id TEXT PRIMARY KEY, title TEXT NOT NULL, version INTEGER NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL,
-  owner TEXT, roles TEXT, source TEXT, source_version INTEGER, gone INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS shortcuts_owner ON shortcuts(owner);
-CREATE TABLE IF NOT EXISTS shortcut_versions (id TEXT NOT NULL, version INTEGER NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (id, version));
 CREATE TABLE IF NOT EXISTS seen (work TEXT PRIMARY KEY, connection TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;
@@ -143,10 +137,10 @@ export const NO_COPIES: Record<string, string> = {
   cold: "ids, times and the smallest and largest values. A record that is erased was brought back before, and its file is written anew", carried: "ids and numbers",
   marks: "places in the history that Cloudflare keeps", meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
   uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read",
-  shortcuts: "pages, which get their records when opened", shortcut_versions: "the same",
 };
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "stacks", "cold", "carried", "former", "opened", "changes", "files", "links", "file_uses", "notes", "notices", "shortcuts", "shortcut_versions"] as const;
+/** Until 0.35.0 there were also shortcuts and shortcut_versions. Where they are, they stay as they were, so that going back finds them. Nothing reads them now. */
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "stacks", "cold", "carried", "former", "opened", "changes", "files", "links", "file_uses", "notes", "notices"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {
@@ -165,11 +159,6 @@ export function createSystem(db: Db) {
       "files_gone ON files(id) WHERE gone = 1",
     ]) db.all(`CREATE INDEX IF NOT EXISTS ${index}`);
     gather(db);
-    // From 0.27.0 to 0.33.0 a plugin drew pages that were only looked at for a week. Nothing can draw them any more.
-    if (db.all("SELECT 1 FROM pragma_table_info('shortcuts') WHERE name = 'until'").length)
-      for (const [table, those] of [["shortcut_versions", "id IN (SELECT id FROM shortcuts WHERE until IS NOT NULL)"], ["shortcuts", "until IS NOT NULL"]]) db.all(`DELETE FROM ${table} WHERE ${those}`);
-    // Until 0.10.1 what the AI of the workspace made was its own, where nobody could open it.
-    db.all("UPDATE shortcuts SET owner = (SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1) WHERE owner = 'banto'");
   });
 }
 

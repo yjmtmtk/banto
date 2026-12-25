@@ -106,14 +106,11 @@ Banto does not host applications. A company builds its own dashboard with whatev
 
 An app acts for a person, but Banto cannot see whether the person really pressed something there. So it may do what an AI may: work within the role, wait where a confirmation is set, never approve. There is no client secret. PKCE and the fixed addresses in `returns` do that work, and nobody has a secret to lose.
 
-### A frame for shortcuts, and nothing in it
+### No dashboard, and designs apart from the data
 
-Some work is the same every day, and not everyone has an AI. For that people have a dashboard. Banto still brings no screen: the dashboard is only a frame, and an AI makes what stands in it, for the person or the team who asked. Better AIs make better ones, and Banto does not stand in their way.
+From 0.10 to 0.35 there was a dashboard: a frame for small pages an AI made, with rules of its own for what each may read and do. It is gone. AIs build whole apps by now, and those sign in here with the same rights. What stays is one page with what waits for a person, because an answer must not depend on an app, and notices, because an iPhone takes them only from a page on its home screen.
 
-- **A shortcut says beforehand what it reads and does.** Its page can choose what to look for, but not what to ask. So whoever agrees to share one sees all it can do, and a change to the blueprint names the ones it breaks.
-- **It has the rights of whoever opens it.** Sharing one gives nobody anything. Its writes count as those of an AI, so confirmations hold there.
-- **Its page is a stranger.** Records hold what others wrote, and a page may be made badly. Each runs in an origin of its own, without network, storage, passkeys or a way to the rest of the dashboard. It writes nothing before somebody pressed something in it. One gap is known: browsers have no rule against calls between devices (WebRTC), so a page made to do harm could send out what it shows. Whoever agrees to share one trusts the one who made it that far.
-- **What is shared is a copy.** What the maker changes later is not what somebody agreed to, so it reaches the others only when it is shared again.
+What a better AI does not know by itself is how people go on: they like a view and want it with other data. So the text for AIs says to keep the design apart from the data. How it is drawn, and with what, is up to the AI. Where designs are kept is up to the people: an ordinary collection does it, and the core needs nothing for that.
 
 ### Showing who you are once at the start, then in the conversation
 
@@ -124,7 +121,7 @@ Opening a page for every confirmation would bring back a screen. So we split two
 
 It stays open for 8 hours after the person's last answer (`session`), and at most 24 hours after the device check (`sessionMax`). What the AI does never extends it. It only counts for that one connection, not for another AI of the same person. "Lock it now" ends it at once.
 
-The dashboard goes by the same rule. Opening it with a passkey counts as that once, so the page of a request then takes a press in that browser, for as long as an answer in the conversation would do. The dashboard itself stays signed in for 30 days, but that alone decides nothing. A card cannot press: it has no network, and the page of a request stands in no frame.
+The page with what waits (`/notify`) goes by the same rule. Showing there who you are counts as that once, so the page of a request then takes a press in that browser, for as long as an answer in the conversation would do. The browser stays signed in for 30 days, but that alone decides nothing.
 
 The workspace writes the question from the recorded change. The reason an AI gave is marked as the AI's words, and line breaks and invisible characters in values are removed. A question that is too long to read there, or that contains something the one who asked may not see, goes to the page. An answer only counts for that connection, that call and that one request, and nothing runs if the data moved. The journal records whether it was approved on the device (`faceId`) in the conversation (`chat`) or with a press on the page (`page`).
 
@@ -242,7 +239,7 @@ HTTP    MCP    CLI
           │     design.ts   the blueprint and its changes    past.ts      journal, undo, versions
           │     drafts.ts   prepared changes and previews    eraser.ts    erasing for good
           │     people.ts   members, keys, devices           team.ts      working at the same time
-          │     shelf.ts    files on record                  shortcuts.ts cards of the dashboard
+          │     shelf.ts    files on record
           │     jobs.ts     scheduled work                   post.ts      messages and the inbox
           │     batches.ts  imports, batch by batch          phones.ts    notices on the phone
           │     overlap.ts  taking the same time             links.ts     references that find their record

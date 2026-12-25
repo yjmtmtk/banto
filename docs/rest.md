@@ -69,6 +69,16 @@ For such a check (Cloudflare Turnstile, hCaptcha and the like), or to take a for
 3. **Take the right to create these records from `public`.** Otherwise the way around stays open, and the check protects nothing. The same goes for a widget on the page that no server asks about.
 4. The form sends to that server. It asks the service whether the token is genuine, and only then calls `POST /api/create` here with the key.
 
+## A page, chart or app for people
+
+When somebody wants to see their records in a form of their own, make it outside, with whatever you find best.
+
+- **Always keep the design apart from the data.** The design takes the answer of `find` or `summarize` as it comes, and no figure, name or date out of the records is written into it. People go on to say "now the same with last year" or "for the other shop". Then only the question changes, and the look stays.
+- **Current for whoever opens it.** What several people use, or one uses every day, is an app that [signs in here](#sign-in-for-your-own-app) and asks each time. Everyone sees what their role may see. For a single look, hand over the design with the data beside it, in a part of its own.
+- **Values go in as text, never as HTML.** Records hold what strangers wrote.
+
+A tip, not a rule: a design people like can be kept for everyone in an ordinary collection, for example `templates`, with the design, when to use it, and the question that fills it. Then "put this in the templates" and "show it like the sales one" work with everyone's AI. Make such a collection when somebody asks for it.
+
 ## Sign-in for your own app
 
 Your app can leave its sign-in to the workspace. Ask the AI of the workspace to add it to [`apps`](blueprint.md#apps-signing-in-to-apps-made-elsewhere); the owner approves it once.

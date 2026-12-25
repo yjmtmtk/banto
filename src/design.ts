@@ -14,7 +14,6 @@ import { askNotes, holdsBack, silentTells, spelledOut } from "./reach.ts";
 import { blindTo, cannotCreate, grantOf, readable, showTo, writtenOut } from "./rights.ts";
 import { createCollections } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
-import type { Shortcuts } from "./shortcuts.ts";
 import type { Db } from "./sql.ts";
 import type { Cold } from "./cold.ts";
 import type { Stacks } from "./stacks.ts";
@@ -38,7 +37,6 @@ export interface Basis {
   readonly cold: Cold;
   readonly post: Post;
   readonly phones: Phones;
-  readonly shortcuts: Shortcuts;
   member(id: string): Actor | null;
   /** The people a role or the id of a member stands for, as this blueprint has it. */
   peopleNamed(bp: Blueprint, name: string): { id: string; phone: boolean }[];
@@ -71,6 +69,7 @@ export class Design {
     const lost = Object.entries({ ...bp.collections, ...bp.actions }).flatMap(([name, { approver }]) =>
       approver && !isExpression(approver) && !this.home.peopleNamed(bp, approver).length ? [`The approver of ${name} is "${approver}", but no person has this id or role, so only the owner can approve`] : []);
     const idle = Object.keys(bp.plugins ?? {}).map((name) => `Banto has no plugins any more, so plugins.${name} does nothing. Take it out: { "patch": { "plugins": { "${name}": null } } }`);
+    idle.push(...Object.entries(bp.roles ?? {}).filter(([, role]) => role.shortcuts !== undefined).map(([name]) => `Banto has no shortcuts any more, so roles.${name}.shortcuts does nothing. Take it out: { "patch": { "roles": { "${name}": { "shortcuts": null } } } }`));
     return [...askNotes(bp), ...idle, ...unset, ...lost, ...silentTells(bp), ...new Set(silent)];
   }
 
@@ -78,7 +77,7 @@ export class Design {
   next = (input: Data): Blueprint => this.sent(input).next;
 
   private sent(input: Data): { next: Blueprint; notes: string[] } {
-    const { bp, notes } = input.revision === undefined ? spelledOut(this.written(input)) : { bp: validate(this.revision(Number(input.revision)), this.revision(Number(input.revision)).plugins), notes: [] };
+    const { bp, notes } = input.revision === undefined ? spelledOut(this.written(input)) : { bp: validate(this.revision(Number(input.revision)), this.revision(Number(input.revision))), notes: [] };
     const next = input.show ? structuredClone(bp) : bp;
     for (const [path, roles] of Object.entries((input.show ?? {}) as Record<string, unknown>)) {
       const [collection = "", field = ""] = path.split(".");
@@ -101,7 +100,7 @@ export class Design {
       return fail("invalid", "blueprint is all of it, and this has no name, so it looks like a part", "Send what changes in patch. On the command line: --patch @file.json");
     const rename = (input.rename as Record<string, string> | undefined) ?? {};
     const base = this.renamed(this.home.blueprint, rename);
-    return validate(this.withoutGone((input.blueprint ?? mergePatch(base, patch)) as Blueprint, rename), this.home.blueprint.plugins);
+    return validate(this.withoutGone((input.blueprint ?? mergePatch(base, patch)) as Blueprint, rename), this.home.blueprint);
   }
 
   /** What was removed goes out of what the roles read, too. What was never there is a mistake, and stays for validate() to name. */
@@ -299,7 +298,6 @@ export class Design {
     if (changes.some((c) => c.path.endsWith("keepFiles"))) this.home.shelf.weighFree(tx.now.toISOString());
     if (changes.some((c) => c.path === "archive")) this.home.stacks.replan(), this.home.cold.replan();
     const misfits = this.misfits(tx, old);
-    notes.push(...this.home.shortcuts.broken((id) => this.home.member(id)));
     tx.notes.push({ blueprint: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), ...(misfits.length ? { misfits } : {}) });
     return { revision: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), misfits, ...shown, ...(notes.length ? { notes } : {}) };
   }

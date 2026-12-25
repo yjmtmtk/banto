@@ -105,29 +105,24 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
   const imported = await go(owner, "import_csv", { file: "file_csv2", collection: "jobs", skip: true });
   const own2 = await go(me, "import_csv", { file: "file_csv", collection: "jobs", key: "code", skip: true, preview: true });
 
-  const card = (by: typeof me, title: string) => s.do(by, "save_shortcut", { title, html: `<p>${title}</p>`, data: { q: { collection: "people" } } }).shortcut.id as string;
-  const shortcuts = [card(me, "mine"), card(owner, "hushShortcut"), card(colleague, "hushShortcut of a colleague")];
-  shortcuts.push(s.do(owner, "share_shortcut", { id: card(owner, "for all"), for: ["staff"] }).shortcut.id);
-  s.do(owner, "share_shortcut", { id: shortcuts[1], for: ["owner"] });
-
   const txs = s.db.all("SELECT DISTINCT tx FROM journal").map((r) => String(r.tx));
   const records = [alone, job, shut, theirs, lost, gone, person, other];
   const files = ["file_doc", "file_pic", "file_doc2", "file_csv", "file_csv2"];
   /** What to try for each argument, by its name. */
   const values: Record<string, unknown[]> = {
-    collection: ["jobs", "people", "vault"], id: [...records, ...files, ...shortcuts, "nobody"], change: [...prepared, ...asks, ...txs, imported.change, own2.change, "nobody"], ids: [[job], [job, theirs]],
+    collection: ["jobs", "people", "vault"], id: [...records, ...files, "nobody"], change: [...prepared, ...asks, ...txs, imported.change, own2.change, "nobody"], ids: [[job], [job, theirs]],
     version: [1, 2, 3], compare: [1, 2, true], by: ["owner", "me", { state: "in" }], before: [2, 9], limit: [1, 50], cursor: ["x"], as: ["owner"], wait: [0],
     where: ["note != ''", "secret != ''", "mine.name != ''", "person.name != ''"], search: ["mine", "ushTitle", "ushSecret"], sort: ["note", "secret", "count"],
     fields: [["note"], ["secret"], ["both", "last"]], expand: [["person"], ["doc"]], html: [true, "<p>x</p>"], group: [["note"], ["title"], ["person"], ["person.name"]],
     measures: [{ n: "count()" }, { n: "max(title)" }, { n: { op: "max", field: "title" } }, { n: { op: "max", field: "note" } }],
-    data: [{ note: "n" }, { secret: "x" }, { note: "bad" }, { code: own ? "hushcode" : "b" }, { code: "a1" }, { code: "shut" }, { person: "nobody" }, { person }, { doc: "file_doc2" }, { picture: "file_doc" }, { mine: "boss" }, { name: "n", state: "in", from: "2026-01-06", to: "2026-01-07" }, { cost: "many" }, { last: "x" }, { q: { collection: "jobs", where: "secret != ''" } }, { q: { collection: "jobs", fields: ["note"] } }],
+    data: [{ note: "n" }, { secret: "x" }, { note: "bad" }, { code: own ? "hushcode" : "b" }, { code: "a1" }, { code: "shut" }, { person: "nobody" }, { person }, { doc: "file_doc2" }, { picture: "file_doc" }, { mine: "boss" }, { name: "n", state: "in", from: "2026-01-06", to: "2026-01-07" }, { cost: "many" }, { last: "x" }],
     records: [[{ note: "n" }, { note: "bad" }], [{ id: job, data: { note: "bad" } }], [{ id: theirs, data: { note: "n" } }]],
     state: [...STATES, "in"], note: ["n", ...s.db.all("SELECT id FROM notes").map((r) => String(r.id))], text: ["words"], take: ["1h"], done: [true], over: [true],
     approve: [true, false], action: ["touch"], words: ["w"], name: ["n"], from: ["2026-01-01"], to: ["2026-01-20"], length: ["2d"], amount: [1], hours: [{ open: "09:00", close: "10:00" }], rule: [1, 2], field: ["code", "secret", "note"], value: ["a1", "b", "shut", "hushSecret"],
     steps: [[{ op: "update", collection: "jobs", id: job, data: { note: "x" } }], [{ op: "update", collection: "jobs", id: theirs, data: { secret: "x" } }], [{ op: "ring", id: job }], [{ op: "touch", id: shut, words: "x" }], [{ op: "delete", collection: "people", id: person }], [{ op: "update", collection: "people", id: person, data: { name: "x" } }]],
     drop: [[1]], at: ["2027-01-01T00:00"], round: [1], path: ["/", "roles"], days: [2], topic: ["start", "blueprint", "rest"], unused: [true], largest: [true],
     file: files, header: [1], delimiter: [","], encoding: ["utf-8"], columns: [{ code: "code", note: "note" }, { t: "title" }, { note: "note", who: "person.name" }], key: ["code"], skip: [true], create: [false], clear: [true], dates: ["ymd"], decimal: [","], hooks: [true],
-    guide: [false], title: ["n"], does: [["touch"], ["update people"]], wide: [true], for: [["staff"], ["owner"]],
+    guide: [false], title: ["n"],
     leaveChanged: [true], preview: [true], reason: ["r"], requestId: ["r1"], person: [person],
   };
   return { ...s, go, values };
@@ -167,8 +162,10 @@ for (const setup of [{ journal: true, own: true }, { journal: false, own: true }
       const all = [...attempts(op, s.values)];
       // Of too many, some from everywhere. REACH=100000 tries all.
       const step = Math.max(1, all.length / (lasting(op) ? 150 : Number(process.env.REACH) || 1500));
-      for (let n = 0; n < all.length; n += step) {
-        const input = all[Math.floor(n)]!;
+      // Each value alone is always among them, so that what is found does not hang on how many there are.
+      const some = new Set(all.filter((input) => Object.keys(input).length <= op.required.length + 1));
+      for (let n = 0; n < all.length; n += step) some.add(all[Math.floor(n)]!);
+      for (const input of some) {
         let answer: unknown;
         try {
           if (op.effect === "read" || lasting(op)) answer = await s.go(reader, op.name, input);

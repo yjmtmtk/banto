@@ -2,7 +2,7 @@
 
 [日本語](ja/pages.md)
 
-Banto has pages for five things only: one confirmation (`/ask/<id>`), registering a device (`/join`), turning on and reading notices on a phone (`/notify`), connecting an AI (`/oauth/authorize`, or `/oauth/device` for the command line), and the dashboard (`/dashboard`), a frame around the [shortcuts](people.md#people-without-an-ai) people had made. Whoever runs Banto can change them **in code**. They never come from the blueprint, so an AI cannot restyle, by conversation, the page a person trusts.
+Banto has pages for four things only: one confirmation (`/ask/<id>`), registering a device (`/join`), what waits for a person and the notices on their phone (`/notify`), and connecting an AI or an app (`/oauth/authorize`, or `/oauth/device` for the command line). Whoever runs Banto can change them **in code**. They never come from the blueprint, so an AI cannot restyle, by conversation, the page a person trusts.
 
 With nothing set, you get the standard pages, in light and dark, in English or Japanese.
 
@@ -28,7 +28,7 @@ If you start Banto from your own code, pass the same object: `serve(local, { pag
 | `--radius` `--font` | Corners, typeface |
 | `--scale` | How large everything is, as a factor: `1.1` is a tenth larger |
 
-Text follows what the reader set: the text size of an iPhone, or the font size of the browser. `--scale` multiplies that. Give your own sizes in `calc(var(--t) * 1.2)`, where `--t` is the size of plain text, never in `px`, or they stop following. The shortcuts on the dashboard take over your colours and `--scale`, but not the typeface.
+Text follows what the reader set: the text size of an iPhone, or the font size of the browser. `--scale` multiplies that. Give your own sizes in `calc(var(--t) * 1.2)`, where `--t` is the size of plain text, never in `px`, or they stop following.
 
 Dark colours apply under `prefers-color-scheme: dark`. If you set colours, set both. To stay light on every device, set all of them once, and `color-scheme: light` with them. Pictures, fonts and styles may come from any `https:` address once you set `logo` or `css`. Scripts may not.
 
@@ -80,7 +80,7 @@ export const PAGES: Pages = {
 | `changes` | The same changes as raw data |
 | `hidden` | `true` when part of it is not shown to the one who asked. Call `request.reveal()` first |
 | `session` | How long this approval lets the person answer in the conversation, or `null` |
-| `open` | `true` when the person opened the dashboard here with their device lately. `approve()` and `decline()` then need no passkey. Never on another site |
+| `open` | `true` when the person showed here with their device lately who they are. `approve()` and `decline()` then need no passkey. Never on another site |
 | `registered` | Whether any device is registered here. If not, link to `/join?next=/ask/<id>` |
 | `result` | After approval. A new key or invitation is here, once |
 

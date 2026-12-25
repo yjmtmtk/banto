@@ -20,7 +20,7 @@ const NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 /** Action names become MCP tool names too, so they cannot repeat the standard ones. */
 const RESERVED = new Set([
-  "describe", "openapi", "check", "guide", "hook_secret", "shortcuts", "save_shortcut", "share_shortcut", "remove_shortcut", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
+  "describe", "openapi", "check", "guide", "hook_secret", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
   // Those from before 0.21.0 stay taken: whoever still calls them hears what they are called now.
   "changes", "import_status", "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
   "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "retry", "help", "invite", "join", "ask", "open",
@@ -52,7 +52,7 @@ const kindOf = (value: unknown) =>
  * Checks a blueprint. Returns every mistake at once, because one at a time costs an AI many round trips.
  * Expressions are compiled to SQL here, so unknown names and typos are found before anything runs.
  */
-export function validate(input: unknown, had: Blueprint["plugins"] = {}): Blueprint {
+export function validate(input: unknown, had?: Blueprint): Blueprint {
   const problems: Problem[] = [];
   const bad = (field: string, message: string) => void problems.push({ field, message });
 
@@ -340,8 +340,8 @@ export function validate(input: unknown, had: Blueprint["plugins"] = {}): Bluepr
     }
     if (role.approve !== undefined && typeof role.approve !== "boolean" && !Array.isArray(role.approve))
       bad(`${at}.approve`, "must be true or an array of collection and action names");
-    if (role.shortcuts !== undefined && typeof role.shortcuts !== "boolean" && !Array.isArray(role.shortcuts)) bad(`${at}.shortcuts`, "must be true or an array of roles");
-    else if (Array.isArray(role.shortcuts)) for (const r of role.shortcuts) if (r === "public" || !Object.hasOwn(bp.roles ?? {}, r)) bad(`${at}.shortcuts`, `there is no role "${String(r)}" with people who sign in${r === "owner" ? ". What the owner sees, the owner says" : ""}`);
+    // Until 0.35.0 there were shortcuts. Like the settings of plugins, what a role says about them may stay as it was.
+    if (role.shortcuts !== undefined && !alike(role.shortcuts, had?.roles?.[name]?.shortcuts ?? null)) bad(`${at}.shortcuts`, "there are no shortcuts any more. What people use without an AI is an app made outside: see the guide rest");
     if (role.upload !== undefined && typeof role.upload !== "boolean" && fileSize(role.upload) === null) bad(`${at}.upload`, "is true, or the largest file, such as 50mb or 2gb");
     if (role.limit !== undefined && !parseLimit(role.limit)) bad(`${at}.limit`, "is written like 10/minute (second minute hour day)");
   }
@@ -435,7 +435,7 @@ export function validate(input: unknown, had: Blueprint["plugins"] = {}): Bluepr
     if (stay !== undefined && !(duration(stay) !== null && duration(stay)! >= MINUTE && duration(stay)! <= 90 * DAY)) bad(`${at}.stay`, 'is how long a sign-in lasts, such as "8h" or "30d". 90d at most');
   }
   // Until 0.34.0 there were plugins. Settings of one do nothing now. As they were, they must not stand in the way of every other change.
-  for (const [name, config] of entries("plugins", bp.plugins, NAME)) if (!Object.hasOwn(had, name) || !alike(config, had[name])) bad(`plugins.${name}`, "there are no plugins any more. A website or an app is made outside and uses the API: see the guide rest");
+  for (const [name, config] of entries("plugins", bp.plugins, NAME)) if (!Object.hasOwn(had?.plugins ?? {}, name) || !alike(config, had!.plugins![name])) bad(`plugins.${name}`, "there are no plugins any more. A website or an app is made outside and uses the API: see the guide rest");
   // Compiling expressions over a broken shape would only list follow-on mistakes.
   if (problems.length) throwProblems(problems);
   expressions(bp, bad);

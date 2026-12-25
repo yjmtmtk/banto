@@ -3,7 +3,7 @@ import { voiceOf, workOf } from "./actors.ts";
 import { type Books, Imports } from "./batches.ts";
 import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, wellNamed } from "./blueprint.ts";
 import { add, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Places, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
-import { Changes, opOf } from "./changes.ts";
+import { Changes } from "./changes.ts";
 import { type Basis, Design } from "./design.ts";
 import { liftAsks } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
@@ -32,7 +32,6 @@ import { createCollections, createSystem, formerly, namesOf, rowOf, stagesOf, SY
 import { type Counter, Requests, ROLE } from "./requests.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { type Keeper, Shelf } from "./shelf.ts";
-import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { type Cellar, Stacks } from "./stacks.ts";
 import { type Bound, Cold, type Page, type Store } from "./cold.ts";
 import { Since, type Witness } from "./since.ts";
@@ -218,7 +217,6 @@ export class Workspace {
     get eraser() { return on.eraser; },
     get design() { return on.design; },
     get post() { return on.post; },
-    get shortcuts() { return on.shortcuts; },
     time: () => on.clock(),
     sign: (text) => on.sign(text),
     wake: () => on.wake?.(),
@@ -227,14 +225,12 @@ export class Workspace {
     used: () => on.design.used(),
 
     member: (id) => on.people.member(id),
-    personOf: (actor) => on.people.personOf(actor),
     speaks: (member) => on.people.speaks(member),
     asNow: (who) => on.asNow(who),
     role: (actor) => on.role(actor),
     isOwner: (actor) => on.isOwner(actor),
     runsWorkspace: (actor) => on.runsWorkspace(actor),
     grant: (...given) => on.grant(...given),
-    runGrant: (...given) => on.runGrant(...given),
     need: (...given) => on.need(...given),
     readable: (...given) => on.readable(...given),
     writable: (...given) => on.writable(...given),
@@ -250,8 +246,6 @@ export class Workspace {
     few: (...given) => on.few(...given),
     collection: (name) => on.collection(name),
     action: (name) => on.action(name),
-    find: (actor, input, vars) => on.find(actor, input, undefined, vars),
-    summarize: (...given) => on.summarize(...given),
     select: (...given) => on.select(...given),
     visible: (actor, collection, id) => on.visible(actor, collection, id),
     quotes: (...given) => on.quotes(...given),
@@ -291,7 +285,6 @@ export class Workspace {
     assertSame: (...given) => on.requests.assertSame(...given),
     perform: (...given) => on.requests.perform(...given),
     concluded: (...given) => on.concluded(...given),
-    place: (...given) => on.placeShortcut(...given),
     approves: (...given) => on.requests.approves(...given),
     lastBy: (...given) => on.past.lastBy(...given),
     undoneBy: (tx) => on.past.undoneBy(tx),
@@ -305,7 +298,6 @@ export class Workspace {
     opName: (op) => on.opName(op),
     decidedSince: (...given) => on.requests.decidedSince(...given),
     waitingFor: (...given) => on.requests.waitingFor(...given),
-    awaited: (shortcut) => on.changes.waiting().filter((c) => opOf(c) === "share_shortcut").flatMap((c) => (c.shown as { shortcut?: Offer }[]).flatMap(({ shortcut: s }) => (s?.source === shortcut ? [s.version] : []))),
     prepared: (actor) => on.drafts.those(actor),
     sharesPrepared: (...given) => on.drafts.shared(...given),
     importsSince: (...given) => on.imports.since(...given),
@@ -314,7 +306,7 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Witness & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store)(this);
+  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store)(this);
 
   readonly changes = new Changes(this.own);
   readonly requests = new Requests(this.own);
@@ -323,7 +315,6 @@ export class Workspace {
   readonly locks = new Locks(this.own);
   readonly people = new People(this.own);
   readonly shelf = new Shelf(this.own);
-  readonly shortcuts = new Shortcuts(this.own);
   readonly phones = new Phones(this.own);
   readonly post = new Post(this.own);
   readonly jobs = new Jobs(this.own);
@@ -616,7 +607,7 @@ export class Workspace {
 
   /** The one place that reads with permissions. Lists, single records, expanded references and the answer after a write all come through here. */
   private select(
-    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string; ids?: string[]; page?: Page }, options: { html?: boolean; list?: boolean; limit?: number; only?: string[] | undefined; vars?: Record<string, Var> } = {},
+    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string; ids?: string[]; page?: Page }, options: { html?: boolean; list?: boolean; limit?: number; only?: string[] | undefined } = {},
   ): (Record_ & { $sort?: SqlValue[] })[] {
     const fields = this.collection(collection).fields;
     const all = this.readable(actor, collection);
@@ -627,7 +618,6 @@ export class Workspace {
     const now = this.clock();
     const s = this.userScope(actor, collection, "r", params, now);
     if (options.list) s.few = this.few;
-    Object.assign(s.vars, options.vars);
     const bounds: Bound[] = [];
     if (this.cold.has(collection)) s.bounds = (b) => void bounds.push(b);
     const system = Object.keys(SYSTEM_FIELDS).filter((f) => readable.has(f));
@@ -692,7 +682,7 @@ export class Workspace {
     }
   }
 
-  find(actor: Actor, input: Data, limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX), vars: Record<string, Var> = {}) {
+  find(actor: Actor, input: Data, limit = Math.min(Math.max(1, Number(input.limit ?? PAGE)), PAGE_MAX)) {
     const { collection, where, search, expand, html } = input as {
       collection: string; where?: string; search?: string; expand?: string[]; html?: boolean;
     };
@@ -745,7 +735,7 @@ export class Workspace {
         const last = (found: unknown) => { const rows = found as SqlRow[]; return rows.length > limit ? rows.at(-1)!.$s0 : undefined; };
         return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}`, page: { field: sort[0]!.name, desc: sort[0]!.desc, last } };
       },
-      { html: html === true, list: true, limit: limit + 1, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined, vars },
+      { html: html === true, list: true, limit: limit + 1, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined },
     );
     const more = rows.length > limit;
     const records = rows.slice(0, limit);
@@ -828,7 +818,7 @@ export class Workspace {
     return { html: own.filter(([, f]) => f.type === "markdown").map(([n]) => n), labels, zone: this.zone };
   }
 
-  summarize(actor: Actor, input: Data, vars: Record<string, Var> = {}) {
+  summarize(actor: Actor, input: Data) {
     const { collection, where } = input as { collection: string; where?: string };
     this.need(actor, collection, "read");
     const groups = [input.group ?? []].flat() as string[];
@@ -841,7 +831,6 @@ export class Workspace {
     // Whether the table of values is asked which records have one of them.
     let values = false;
     s.few = (...of) => this.few(...of) && (values = true);
-    Object.assign(s.vars, vars);
     const bounds: Bound[] = [];
     if (this.cold.has(collection)) s.bounds = (b) => void bounds.push(b);
     const names = [...groups, ...Object.keys(measures)];
@@ -2334,35 +2323,6 @@ export class Workspace {
 
   revokeKey(actor: Actor, input: Data, options: WriteOptions) {
     return this.entrust(actor, "revoke_key", input, options, (tx) => this.people.revoke(tx, input));
-  }
-
-  // ---- Shortcuts ----
-
-  /** One's own is seen by nobody else and does only what they may do anyway, so nobody is asked and the journal has nothing to tell. */
-  saveShortcut(actor: Actor, input: Data, options: WriteOptions) {
-    return this.write(actor, "save_shortcut", input, options, () => this.shortcuts.save(actor, input));
-  }
-
-  shareShortcut(actor: Actor, input: Data, options: WriteOptions) {
-    return this.write(actor, "share_shortcut", input, options, (tx) => {
-      const offer = this.shortcuts.offer(actor, input);
-      if (!this.shortcuts.mayPlace(actor, this.shortcuts.concerned(offer))) tx.asks.push({ why: this.opName("share_shortcut") });
-      return this.placeShortcut(tx, offer);
-    });
-  }
-
-  private placeShortcut(tx: Tx, offer: Offer): Data {
-    for (const subject of this.shortcuts.subjects(this.shortcuts.concerned(offer))) tx.subjects.add(subject);
-    tx.notes.push({ shortcut: offer });
-    return this.shortcuts.place(tx.actor, offer);
-  }
-
-  removeShortcut(actor: Actor, input: Data, options: WriteOptions) {
-    return this.write(actor, "remove_shortcut", input, options, (tx) => {
-      const { id, title, roles } = this.shortcuts.remove(actor, input);
-      if (roles) tx.notes.push({ removedShortcut: id, title, for: roles });
-      return { removed: id };
-    });
   }
 
   // ---- Where it is ----

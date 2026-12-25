@@ -163,7 +163,7 @@ export interface Role {
   /** May send files. A size such as "50mb" is the largest file they may send. */
   upload?: boolean | string;
   limit?: string;
-  /** The roles they may share a shortcut with, without asking. true is every role but the owner. */
+  /** Whom they could share shortcuts with, which there were until 0.35.0. It does nothing. */
   shortcuts?: boolean | string[];
 }
 interface Hook {
@@ -275,8 +275,6 @@ export interface Actor {
   origin?: string;
   /** Accept-Language of a visitor of a site. Members and programs get English. */
   lang?: string;
-  /** A member who reads the answer on a page, and so in their language. */
-  onPage?: boolean;
   /** An app made elsewhere does this for them. It works with records, and never touches the blueprint, people or keys. */
   outside?: true;
   /** Which connection it came from. A device check only counts for this one. */

@@ -1,5 +1,4 @@
 import { PUBLIC } from "./actors.ts";
-import { handleDashboard } from "./dashboard.ts";
 import { BantoError, fail } from "./errors.ts";
 import { handleFiles, keep } from "./files.ts";
 import { sha256 } from "./ids.ts";
@@ -153,8 +152,6 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
 
   const person = await handlePerson(workspace, request, url, () => readJson(request, 64 * 1024), pages, recover);
   if (person) return person;
-  const dashboard = await handleDashboard(workspace, request, url, () => readJson(request, JSON_MAX), pages);
-  if (dashboard) return dashboard;
   const oauth = await handleOauth(workspace, request, url, pages, origin);
   if (oauth) return oauth;
 
@@ -175,7 +172,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   }
   const known = key ? workspace.people.authenticate(key) : null;
   if (known?.scope === "join") fail("forbidden", "This is an invitation. It only registers a device at /join");
-  if (known?.scope === "dashboard") fail("forbidden", "This only opens the dashboard");
+  if (known?.scope === "dashboard") fail("forbidden", "This only opens the pages of the person it belongs to");
   // On one's own computer the address is whatever the caller wrote. Links in messages to others go by those who run the workspace.
   if (known && ["owner", "banto"].includes(known.actor.role)) workspace.base = url.origin;
   if (header && !known) fail("unauthorized", "Send it as Authorization: Bearer <key>");

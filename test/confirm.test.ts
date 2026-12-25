@@ -204,7 +204,7 @@ test("the page and the question follow the person's language, and fall back to E
 }));
 
 test("the size of text on every page is the reader's: none is fixed in px", async () => {
-  const files = ["src/person.ts", "web/card.js"].map((path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
+  const files = ["src/person.ts"].map((path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
   for (const text of files) {
     // A field may have a floor: below 16px an iPhone zooms into it.
     const sizes = [...text.matchAll(/font(?:-size)?:([^;}`]+)/g)].map((m) => m[1]!).filter((size) => !size.includes("max(16px,var(--t))"));

@@ -29,11 +29,10 @@ First [put it online](../README.md#on-cloudflare). On this computer only, the li
 
 ## People without an AI
 
-Everyone who registered a device has a dashboard at `/dashboard`. It holds their shortcuts: small pages for work done over and over, such as counting stock or clocking in. An AI makes them once, and nobody needs an AI to use them. A manager can make some for the whole team, and someone with an AI can make their own. Say "make a shortcut for counting the stock, for everyone at the front desk".
+Whoever registered a device can decide requests and get notices without an AI. Both are on one page, `/notify`: what waits for this person, and the notices for this device. Added to the home screen, it is one icon.
 
-- They open it with the device they registered. It stays open for 30 days on that device.
-- A shortcut does what the role of whoever opens it allows, and no more. What needs a confirmation needs it there too.
-- What waits for this person's confirmation stands at the top, and notices are turned on there. Added to the home screen, it is one icon for all of it.
+- They show with the device that it is them. After that they stay signed in there for 30 days, and for a while a press is enough to decide ([how long](blueprint.md#roles-who-may-do-what)).
+- For work done over and over without an AI, such as counting stock or clocking in, have an app made outside. People sign in to it with the same device, and it does what their role allows. See [A page, chart or app for people](rest.md#a-page-chart-or-app-for-people).
 - **One device, one account.** A tablet everybody uses is a member of its own, such as "Shop tablet", with a role that does what is done there. Invite it like a person and open the link on the tablet. The journal then says that the tablet did it. What must have a name, people do on their own phone.
 
 ## Someone who builds, but does not own
