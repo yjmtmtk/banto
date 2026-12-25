@@ -13,8 +13,7 @@ import { login, logout, WAIT, workspacesKnown, workspaceUrl } from "./login.ts";
 import { hasLocal, localKeys, openLocal, serve } from "./node.ts";
 import { isAsked, STANDARD, WAIT_MAX } from "./ops.ts";
 import { speak } from "./stdio.ts";
-import { PLUGINS } from "./plugins.ts";
-import { exportTo, importFrom, send, sendFile } from "./transfer.ts";
+import { exportTo, importFrom, sendFile } from "./transfer.ts";
 import type { Data, Field } from "./types.ts";
 import { follow, upgrade } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
@@ -65,7 +64,6 @@ CSV:  banto read-csv customers.csv customers        headings, first rows, which 
       banto import-csv customers.csv customers --key code --columns '{"No.":"code","Name":"name"}' --preview
       banto export-csv customers --out customers.csv
 Files: banto upload film.mp4     any size; after a stop, run it again to go on (--link sends with a link from upload_link)
-${PLUGINS.flatMap((p) => Object.values(p.commands ?? {}).map((c) => c.help)).join("\n")}
 
 Which workspace
   In the folder of a workspace, that workspace, with the key of banto, the AI. --owner uses the owner's key.
@@ -295,13 +293,6 @@ const USE: Record<string, (call: Call, workspace: Connection) => Promise<unknown
   upload, open: firstKeys, wait, draw, export: takeOut,
   import: async ({ rest }, workspace) => print(await importFrom(workspace.request, rest[0] ?? fail("invalid", "A file name is needed"))),
 };
-for (const { commands = {} } of PLUGINS) for (const [name, { run }] of Object.entries(commands)) USE[name] = async (call, workspace) => {
-  const { op, answer } = await run({
-    words: call.rest, yes: call.flags.yes === true, local: !!workspace.local,
-    ask: (name, input) => api(workspace.request, name, input), send: (file) => send(workspace.request, file),
-  });
-  return op ? await tell(op, {}, answer as Data, call, workspace) : print(answer);
-};
 
 /** Which operation a command means, and what goes to it: words by their place, --flags, and name=value as fields. */
 async function inputOf(command: string, { rest, flags, pairs }: Call, workspace: Connection): Promise<{ name: string; input: Data }> {
@@ -349,7 +340,7 @@ async function inputOf(command: string, { rest, flags, pairs }: Call, workspace:
 
 /** Any other command is an operation, or an action of the blueprint. */
 async function operate(call: Call, workspace: Connection) {
-  const { command, rest, flags } = call;
+  const { command, rest, flags, folder } = call;
   if (command === "read-csv" || command === "import-csv") {
     const path = rest[0];
     // A file on this computer goes in first. The rows never pass through the AI.
@@ -373,11 +364,6 @@ async function operate(call: Call, workspace: Connection) {
     await pipeline(Readable.fromWeb(response.body as unknown as NodeStream), createWriteStream(out));
     return print({ saved: out, ...(result.rows === undefined ? {} : { rows: result.rows }), headings: result.headings });
   }
-  return tell(name, input, result, call, workspace);
-}
-
-/** Prints what an operation answered, and says how to go on when it waits for a person. */
-async function tell(name: string, input: Data, result: Data, { folder }: Call, workspace: Connection) {
   const asked = isAsked(name, result);
   const unknown = workspace.local && asked && !workspace.local.workspace.people.hasPasskeys("localhost");
   if (unknown) {

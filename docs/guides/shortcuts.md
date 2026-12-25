@@ -2,12 +2,10 @@
 
 For work someone does over and over: counting stock, clocking in, the next customer on the round. A shortcut is a card on the person's dashboard (`/dashboard`). They open it with their device and press buttons. No AI runs then, so it is quick and costs nothing. People without an AI can use it too.
 
-Only to show something, such as a table, a chart or a calendar, you need no page: with the plugin `view` in use, `show_view` draws it, and `save_shortcut` takes the same `view` instead of `html`. See the guide `view`.
-
 You make the page, Banto keeps it. Make one when the person asks for it, not on your own.
 
 1. `describe`: the names of collections, fields and actions, and what this person may do.
-2. `save_shortcut`: only they see it. Give them the link and ask them to try it. Change it with its `id` until they like it.
+2. `save_shortcut`: only they see it. Give them the link and ask them to try it: `/dashboard`, or `/dashboard?card=<id>` for this one alone. Change it with its `id` until they like it.
 3. "Everyone in the shop should have this": `share_shortcut` with `for: ["staff"]`. When this person may not decide that, someone who may is asked and can try the card first. The card has to work for every role that gets it, so its conditions use only what that role may read.
 
 To see what the card reads for somebody else, the owner and banto pass `"as": "<member id>"` with the `id` to `shortcuts`. Whether they may do what it does, the actions themselves tell with `as` (see roles in [blueprint](../blueprint.md)).

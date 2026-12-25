@@ -150,7 +150,7 @@ export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys
 export function createSystem(db: Db) {
   db.tx(() => {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
-    for (const [name, column, type] of [["files", "used", "INTEGER"], ["files", "store", "TEXT"], ["files", "free_at", "TEXT"], ["files", "due_at", "TEXT"], ["files", "gone_at", "TEXT"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["members", "lang", "TEXT"], ["jobs", "due", "TEXT"], ["jobs", "after", "TEXT"], ["jobs", "last_at", "TEXT"], ["jobs", "schedule", "TEXT"], ["jobs", "own_at", "TEXT"], ["jobs", "tally", "TEXT"], ["outbox", "record", "TEXT"], ["notices", "tx", "TEXT"], ["journal", "undoes", "TEXT"], ["journal", "said", "TEXT"], ["shortcuts", "until", "TEXT"]] as const)
+    for (const [name, column, type] of [["files", "used", "INTEGER"], ["files", "store", "TEXT"], ["files", "free_at", "TEXT"], ["files", "due_at", "TEXT"], ["files", "gone_at", "TEXT"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["members", "lang", "TEXT"], ["jobs", "due", "TEXT"], ["jobs", "after", "TEXT"], ["jobs", "last_at", "TEXT"], ["jobs", "schedule", "TEXT"], ["jobs", "own_at", "TEXT"], ["jobs", "tally", "TEXT"], ["outbox", "record", "TEXT"], ["notices", "tx", "TEXT"], ["journal", "undoes", "TEXT"], ["journal", "said", "TEXT"]] as const)
       if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} ${type}`);
     // After the columns they need. These serve what runs all the time: looking for work, and the journal of one collection.
     for (const index of [
@@ -164,6 +164,9 @@ export function createSystem(db: Db) {
       "files_gone ON files(id) WHERE gone = 1",
     ]) db.all(`CREATE INDEX IF NOT EXISTS ${index}`);
     gather(db);
+    // From 0.27.0 to 0.33.0 a plugin drew pages that were only looked at for a week. Nothing can draw them any more.
+    if (db.all("SELECT 1 FROM pragma_table_info('shortcuts') WHERE name = 'until'").length)
+      for (const [table, those] of [["shortcut_versions", "id IN (SELECT id FROM shortcuts WHERE until IS NOT NULL)"], ["shortcuts", "until IS NOT NULL"]]) db.all(`DELETE FROM ${table} WHERE ${those}`);
     // Until 0.10.1 what the AI of the workspace made was its own, where nobody could open it.
     db.all("UPDATE shortcuts SET owner = (SELECT id FROM members WHERE role = 'owner' AND disabled = 0 ORDER BY created_at LIMIT 1) WHERE owner = 'banto'");
   });

@@ -9,6 +9,7 @@ import { localKeys, openLocal } from "../src/node.ts";
 import { type ErrorCode, STATUS } from "../src/errors.ts";
 import { heard, voice } from "../src/messages.ts";
 import { call } from "../src/ops.ts";
+import { createSystem } from "../src/schema.ts";
 import type { Data } from "../src/types.ts";
 import { as, device, open, owner, refuses } from "./helpers.ts";
 
@@ -479,4 +480,42 @@ test("after the device showed a person, a press decides for as long as in the co
   assert.equal((await o.send(five, {})).body.open, true);
   assert.ok(t.do(banto, "end_session", {}).ended > 0);
   assert.equal((await o.send(five, {})).body.open, undefined);
+});
+
+test("references come with their names, Markdown as HTML, and what is for later only when it is asked for", async () => {
+  const t = cafeOpen();
+  const milk = t.do(owner, "find", { collection: "items", where: "name == 'Milk'" }).records[0].id;
+  t.do(owner, "create", { collection: "counts", data: { item: milk, n: 2 } });
+  const read = { collection: "counts", names: ["item"] };
+  const id = t.do(t.mori, "save_shortcut", { ...card, data: { now: read, after: { ...read, later: true } } }).shortcut.id;
+  const b = browser(t);
+  const [shown] = (await b.enter("mori")).body.cards;
+  assert.deepEqual([shown.data.now[0].item, shown.data.after], [{ id: milk, name: "Milk" }, undefined]);
+  assert.equal((await b.board({ card: id, load: "after" })).rows[0].item.name, "Milk");
+  assert.deepEqual((await b.board({ only: id })).cards.map((c: Data) => c.id), [id], "its link shows it alone");
+  refuses("invalid", () => t.do(t.mori, "save_shortcut", { ...card, data: { now: { ...read, names: ["n"] } } }), /no reference or member/);
+});
+
+test("a card from the plugin view, which is gone, says so, and an AI can write it anew", async () => {
+  const t = cafeOpen();
+  const [id, other] = [t.mine(), t.mine(t.ken, { title: "Other" })];
+  // As 0.27.0 to 0.33.0 left it: one that was kept, and one that was only looked at.
+  t.db.all("ALTER TABLE shortcuts ADD COLUMN until TEXT");
+  t.db.all("UPDATE shortcut_versions SET body = ? WHERE id = ?", JSON.stringify({ title: "Stock", html: "", data: {}, does: [], view: [{ show: "table", of: "items" }] }), id);
+  const looked = t.mine(t.ken, { title: "Looked at" });
+  t.db.all("UPDATE shortcuts SET until = '2099-01-01' WHERE id = ?", looked);
+  createSystem(t.db);
+  assert.deepEqual(t.db.all("SELECT id FROM shortcut_versions WHERE id = ?", looked), []);
+  const b = browser(t);
+  const { cards } = (await b.enter("ken")).body;
+  assert.deepEqual(cards.map((c: Data) => [c.id, !!c.problem]), [[other, false], [id, true]]);
+  assert.match(cards[1].problem, /AI に作ってもらって/);
+  assert.equal((await b.board({ only: looked })).error.code, "not_found");
+  const { shortcut } = t.do(t.ken, "shortcuts", { id });
+  assert.deepEqual(shortcut.view, [{ show: "table", of: "items" }]);
+  assert.match(shortcut.broken[0], /plugin view, which Banto no longer has/);
+  assert.match(JSON.stringify(t.do(owner, "apply", { patch: { description: "x" } })), /does not work with this: It was made with the plugin view/);
+  refuses("invalid", () => t.do(owner, "share_shortcut", { id: t.do(t.agent(t.ken), "save_shortcut", { id, title: "x" }).shortcut.id, for: ["staff"] }));
+  t.do(t.agent(t.ken), "save_shortcut", { ...card, id });
+  assert.deepEqual([t.do(t.ken, "shortcuts", { id }).shortcut.view, (await b.board()).cards.some((c: Data) => c.problem)], [undefined, false]);
 });

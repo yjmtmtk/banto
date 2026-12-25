@@ -15,7 +15,6 @@
   "scripts": {
     "banto": "node src/cli.ts",
     "assets": "node scripts/assets.ts",
-    "catalogue": "node scripts/catalogue.ts",
     "md2html": "node scripts/md2html.ts",
     "check": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",

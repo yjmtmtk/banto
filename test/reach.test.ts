@@ -18,7 +18,7 @@ const colleague = as("staff", "colleague");
 async function world({ journal, own, approve = false }: { journal: boolean; own: boolean; approve?: boolean }) {
   const mine = own ? { where: "mine == actor.id" } : {};
   const s = open({
-    name: "x", plugins: { view: {} },
+    name: "x",
     collections: {
       jobs: {
         sort: "-cost",
@@ -128,11 +128,6 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
     drop: [[1]], at: ["2027-01-01T00:00"], round: [1], path: ["/", "roles"], days: [2], topic: ["start", "blueprint", "rest"], unused: [true], largest: [true],
     file: files, header: [1], delimiter: [","], encoding: ["utf-8"], columns: [{ code: "code", note: "note" }, { t: "title" }, { note: "note", who: "person.name" }], key: ["code"], skip: [true], create: [false], clear: [true], dates: ["ymd"], decimal: [","], hooks: [true],
     guide: [false], title: ["n"], does: [["touch"], ["update people"]], wide: [true], for: [["staff"], ["owner"]],
-    view: [[{ show: "table", of: "jobs" }], [{ show: "cards", of: "jobs", image: "picture" }], [{ show: "table", of: "people" }], [{ show: "table", of: "vault" }], [{ show: "table", of: "jobs", fields: ["secret"] }], [{ show: "table", of: "jobs", where: "secret != ''" }],
-      [{ show: "bars", of: "jobs", by: "person" }], [{ show: "bars", of: "jobs", by: "secret" }], [{ show: "bars", of: "jobs", by: "person.name" }], [{ show: "numbers", of: "jobs", measures: { n: "max(title)" } }], [{ show: "calendar", of: "people" }], [{ show: "board", of: "jobs" }],
-      [{ show: "record", of: "jobs", with: ["vault"] }], [{ show: "record", of: "people", with: ["jobs"] }], [{ show: "feed", of: "jobs" }], [{ show: "progress", of: "jobs", value: "cost", goal: 9 }], [{ show: "matrix", of: "jobs", by: "person", across: "mine" }], [{ show: "matrix", of: "jobs", by: "person.name", across: "secret" }],
-      [{ show: "bars", of: "jobs", by: "mine", split: "person" }], [{ show: "bars", of: "jobs", by: "mine", split: "both" }], [{ show: "gantt", of: "people", from: "from", to: "to" }], [{ show: "gantt", of: "jobs", from: "createdAt", to: "updatedAt", lane: "person" }], [{ show: "week", of: "jobs", from: "createdAt" }],
-      [{ show: "numbers", of: "jobs", than: { x: "secret != ''" } }], [{ show: "calendar", of: "people", by: "from", to: "to" }], [{ show: "gantt", of: "jobs", from: "createdAt", to: "updatedAt", value: "cost", goal: 9 }], [{ show: "gantt", of: "jobs", from: "createdAt", to: "updatedAt", after: "twin" }]],
     leaveChanged: [true], preview: [true], reason: ["r"], requestId: ["r1"], plugin: ["site"], person: [person],
   };
   return { ...s, go, values };
@@ -183,13 +178,6 @@ for (const setup of [{ journal: true, own: true }, { journal: false, own: true }
             try {
               s.db.tx(() => {
                 answer = call(s.workspace, reader, op.name, input);
-                // What they then see on the screen counts too, and what a tap on a record brings.
-                const { view } = answer as { view?: { id: string } };
-                if (op.name === "show_view" && view) {
-                  const card = s.workspace.shortcuts.drawn(reader, s.workspace.shortcuts.open(reader, view.id).card);
-                  const taps = Object.keys(card.data).filter((n) => /^(one|with)/.test(n)).flatMap((n) => s.values.id!.map((id) => s.workspace.shortcuts.ask(reader, card, n, { id }).rows));
-                  answer = [answer, card.html, s.workspace.shortcuts.answers(reader, card).data, taps];
-                }
                 throw back;
               });
             } catch (e) {

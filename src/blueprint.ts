@@ -20,7 +20,7 @@ const NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 /** Action names become MCP tool names too, so they cannot repeat the standard ones. */
 const RESERVED = new Set([
-  "describe", "openapi", "check", "guide", "hook_secret", "shortcuts", "save_shortcut", "share_shortcut", "remove_shortcut", "show_view", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
+  "describe", "openapi", "check", "guide", "hook_secret", "shortcuts", "save_shortcut", "share_shortcut", "remove_shortcut", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
   // Those from before 0.21.0 stay taken: whoever still calls them hears what they are called now.
   "changes", "import_status", "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
   "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "retry", "help", "invite", "join", "ask", "open",
@@ -52,7 +52,7 @@ const kindOf = (value: unknown) =>
  * Checks a blueprint. Returns every mistake at once, because one at a time costs an AI many round trips.
  * Expressions are compiled to SQL here, so unknown names and typos are found before anything runs.
  */
-export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Blueprint {
+export function validate(input: unknown, plugins: readonly AnyPlugin[] = [], had: Blueprint["plugins"] = {}): Blueprint {
   const problems: Problem[] = [];
   const bad = (field: string, message: string) => void problems.push({ field, message });
 
@@ -436,6 +436,8 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   }
   for (const [name, config] of entries("plugins", bp.plugins, NAME)) {
     const plugin = plugins.find((p) => p.name === name);
+    // One that Banto had and no longer has does nothing. It must not stand in the way of every other change.
+    if (!plugin && Object.hasOwn(had, name)) continue;
     if (!plugin) bad(`plugins.${name}`, `this plugin is not installed (you can use: ${plugins.map((p) => p.name).join(", ") || "none"})`);
     else if (kindOf(config) !== "object") bad(`plugins.${name}`, "must be an object");
     // A plugin cannot check its settings against broken collections.

@@ -74,14 +74,16 @@ export class Design {
     });
     const lost = Object.entries({ ...bp.collections, ...bp.actions }).flatMap(([name, { approver }]) =>
       approver && !isExpression(approver) && !this.home.peopleNamed(bp, approver).length ? [`The approver of ${name} is "${approver}", but no person has this id or role, so only the owner can approve`] : []);
-    return [...askNotes(bp), ...unset, ...lost, ...silentTells(bp), ...new Set(silent), ...active(this.home.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
+    const idle = Object.keys(bp.plugins ?? {}).filter((name) => !this.home.plugins.some((p) => p.name === name))
+      .map((name) => `The plugin ${name} is not installed any more, so plugins.${name} does nothing. Take it out: { "patch": { "plugins": { "${name}": null } } }`);
+    return [...askNotes(bp), ...idle, ...unset, ...lost, ...silentTells(bp), ...new Set(silent), ...active(this.home.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
   }
 
   /** The blueprint that is sent: all of it, a patch, or an earlier revision. As it will be stored, with what the roles read written out. */
   next = (input: Data): Blueprint => this.sent(input).next;
 
   private sent(input: Data): { next: Blueprint; notes: string[] } {
-    const { bp, notes } = input.revision === undefined ? spelledOut(this.written(input)) : { bp: validate(this.revision(Number(input.revision)), this.home.plugins), notes: [] };
+    const { bp, notes } = input.revision === undefined ? spelledOut(this.written(input)) : { bp: validate(this.revision(Number(input.revision)), this.home.plugins, this.revision(Number(input.revision)).plugins), notes: [] };
     const next = input.show ? structuredClone(bp) : bp;
     for (const [path, roles] of Object.entries((input.show ?? {}) as Record<string, unknown>)) {
       const [collection = "", field = ""] = path.split(".");
@@ -104,7 +106,7 @@ export class Design {
       return fail("invalid", "blueprint is all of it, and this has no name, so it looks like a part", "Send what changes in patch. On the command line: --patch @file.json");
     const rename = (input.rename as Record<string, string> | undefined) ?? {};
     const base = this.renamed(this.home.blueprint, rename);
-    return validate(this.withoutGone((input.blueprint ?? mergePatch(base, patch)) as Blueprint, rename), this.home.plugins);
+    return validate(this.withoutGone((input.blueprint ?? mergePatch(base, patch)) as Blueprint, rename), this.home.plugins, this.home.blueprint.plugins);
   }
 
   /** What was removed goes out of what the roles read, too. What was never there is a mistake, and stays for validate() to name. */

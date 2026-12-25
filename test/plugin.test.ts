@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { handle } from "../src/http.ts";
 import type { Plugin } from "../src/plugin.ts";
 import { PLUGINS } from "../src/plugins.ts";
+import { call } from "../src/ops.ts";
+import { Workspace } from "../src/workspace.ts";
 import type { Data } from "../src/types.ts";
 import { banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
@@ -61,4 +63,23 @@ test("a plugin cannot take paths of the core or read hidden data, and always run
   assert.equal(own.headers.get("Set-Cookie"), null);
   for (const path of ["/join", "/ask/ask_x", "/api/describe", "/person.js", "/health"]) assert.ok(!(await get(t, path)).text.includes("<script>x"), path);
   assert.equal((await get(t, "/peek")).status, 403);
+});
+
+test("a plugin that Banto no longer has stands in nobody's way", async () => {
+  const gone: Plugin = { name: "gone", summary: "", guide: "", check: () => {} };
+  const old = open(preset("booking"), undefined, [...PLUGINS, gone]);
+  old.do(banto, "apply", { patch: { plugins: { gone: { color: "red" } } } });
+  inUse(old.workspace);
+  const workspace = new Workspace(old.db, () => old.clock.now, PLUGINS);
+  const act = (input: Data) => call(workspace, banto, "apply", input) as Data;
+  const before = workspace.rev;
+  assert.ok(call(workspace, banto, "describe", {}));
+  assert.match(JSON.stringify(act({ patch: { description: "x" } }).notes), /plugin gone is not installed any more/);
+  assert.equal(workspace.blueprint.description, "x");
+  refuses("invalid", () => act({ patch: { plugins: { other: {} } } }));
+  assert.notEqual(act({ patch: { plugins: { gone: null } } }).state, "waiting", "nobody has to be asked about what does nothing");
+  assert.deepEqual(workspace.blueprint.plugins ?? {}, {});
+  refuses("invalid", () => act({ patch: { plugins: { gone: {} } } }));
+  assert.notEqual(act({ revision: before }).state, "waiting", "an earlier blueprint that had it can come back");
+  assert.equal(workspace.blueprint.description, old.workspace.blueprint.description);
 });

@@ -266,7 +266,7 @@ export class Workspace {
     glimpse: (...given) => on.glimpse(...given),
     changesIn: (...given) => on.past.changesIn(...given),
     file: (...given) => on.shelf.get(...given),
-    shows: (file, type) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file, type)),
+    shows: (file) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file)),
 
     write: (...given) => on.write(...given),
     begin: (...given) => on.begin(...given),
@@ -2340,11 +2340,6 @@ export class Workspace {
   /** One's own is seen by nobody else and does only what they may do anyway, so nobody is asked and the journal has nothing to tell. */
   saveShortcut(actor: Actor, input: Data, options: WriteOptions) {
     return this.write(actor, "save_shortcut", input, options, () => this.shortcuts.save(actor, input));
-  }
-
-  /** A view to look at now. Nothing of the workspace changes, so there is nothing to tell here either. */
-  showView(actor: Actor, input: Data, options: WriteOptions) {
-    return this.write(actor, "show_view", input, options, () => this.shortcuts.show(actor, input));
   }
 
   shareShortcut(actor: Actor, input: Data, options: WriteOptions) {

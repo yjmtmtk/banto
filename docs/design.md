@@ -17,6 +17,13 @@ In femtocms every record has a draft and a published state, and the kinds of rol
 | Screens for people | None | None. People answer in the conversation. Only once at the start does a small page check that it is them |
 | Runs on | Cloudflare | Node.js and Cloudflare |
 
+## What gets built
+
+- **What loses its meaning as AIs get smarter and faster is left out.** Ready-made screens, shortcuts for things an AI will soon do by itself, help with what it now gets wrong: they cost something forever and are worth less every year.
+- **What gets better as AIs get better is built.** Records that hold, rules nobody gets around, confirmations, a journal, undo, and a clear answer when something is refused. The more an AI can do, the more these let it do.
+
+So the question for each addition is what a much better AI would make of it. An example: the plugin `view` drew ready-made tables, charts and maps, so that an AI had to write only a few lines. It was good at that, and it was taken out, because writing the page itself gets quicker and better with every AI. The frame that keeps such pages and holds them to the rights of whoever opens them stayed.
+
 ## Six decisions
 
 ### 1. The blueprint is data that can change while running
@@ -107,9 +114,6 @@ Some work is the same every day, and not everyone has an AI. For that people hav
 - **It has the rights of whoever opens it.** Sharing one gives nobody anything. Its writes count as those of an AI, so confirmations hold there.
 - **Its page is a stranger.** Records hold what others wrote, and a page may be made badly. Each runs in an origin of its own, without network, storage, passkeys or a way to the rest of the dashboard. It writes nothing before somebody pressed something in it. One gap is known: browsers have no rule against calls between devices (WebRTC), so a page made to do harm could send out what it shows. Whoever agrees to share one trusts the one who made it that far.
 - **What is shared is a copy.** What the maker changes later is not what somebody agreed to, so it reaches the others only when it is shared again.
-- **Showing something is common enough to be ready.** A person who says "show me" should not wait while an AI writes a page. The plugin `view` draws tables, charts and calendars from a few lines. The core knows none of these displays. It keeps the lines and asks the plugin for the page whenever somebody opens it, so what was made once follows the blueprint, and gets better with the plugin.
-- **A map asks one server, and only if the workspace turned it on.** Every other card stays closed to the network. The page of a map may reach that one server because the plugin wrote it, not an AI, so nothing of a record can travel along in an address. Leaflet draws it, since moving a map with two fingers is hard to get right, and it is in the repository like any other file, so there is still nothing to install. The streets of the standard map are drawn by about 400 lines of our own (`web/view/ground.js`), from data and not from pictures: that gives light and dark, names in the language of the reader, and a copy of one's own that is a single file. A library for it would weigh five times as much as everything else a map needs. The copy is that one file in the workspace, and the browser reads the pieces it needs from it, so neither a server for maps nor a table is there to look after.
-- **A view may be passed on by its link, a page an AI wrote may not.** A view is made by the plugin, only reads, and reads with the rights of whoever opens it. The link cannot be guessed and shows nothing without signing in. So sending it to a colleague needs nobody's yes. It disappears after 7 days, because most of them are looked at once.
 
 ### Showing who you are once at the start, then in the conversation
 
@@ -225,7 +229,7 @@ Every business has a file from Excel, so reading one is part of the core. The AI
 ## Shape
 
 ```
-plugins (site, view…)
+plugins (site…)
   │  as a visitor without a key
 HTTP    MCP    CLI
   └──────┴──────┘

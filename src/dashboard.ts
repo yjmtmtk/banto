@@ -1,11 +1,10 @@
 import { CARD, DASHBOARD } from "./assets.gen.ts";
-import { BantoError, fail } from "./errors.ts";
+import { fail } from "./errors.ts";
 import { asAgent } from "./mcp.ts";
 import { heard, type Messages, voice } from "./messages.ts";
 import { opOf } from "./changes.ts";
 import { call, isAsked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
-import type { Reach } from "./plugin.ts";
 import { challenge, cookie, deviceName, page, proven, script, signedIn } from "./person.ts";
 import { escape, json } from "./reply.ts";
 import { type Card, Shortcuts } from "./shortcuts.ts";
@@ -23,21 +22,15 @@ const DAYS = 30;
 const PATH = "/dashboard";
 
 
-/**
- * The same for every card and nothing secret. The frame hands over the content once it is there.
- * One that a plugin drew may read and show what the servers give that the workspace named, such as those of a map. No page of an AI gets this one: it could tell those servers what it shows.
- * Should one lead its frame here itself, it is gone by then, and the dashboard hands nothing to what follows it.
- */
-const cardPage = (url: URL, reach: Reach | null) => {
-  const [pictures, reads] = [reach?.pictures ?? [], reach?.reads ?? []].map((names) => names.map((name) => (name.startsWith("/") ? url.origin + name : name)));
-  return new Response(`<!doctype html><meta charset="utf-8"><script>${CARD}</script>`, {
+/** The same for every card and nothing secret. The frame hands over the content once it is there. */
+const cardPage = (url: URL) =>
+  new Response(`<!doctype html><meta charset="utf-8"><script>${CARD}</script>`, {
     headers: {
       "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-DNS-Prefetch-Control": "off",
       "Permissions-Policy": "publickey-credentials-get=(), publickey-credentials-create=(), geolocation=(), camera=(), microphone=()",
-      "Content-Security-Policy": `sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: ${[`${url.origin}/files/`, ...pictures!].join(" ")}; media-src blob: ${url.origin}/files/; font-src data:; ${reads!.length ? `connect-src ${reads!.join(" ")}; ` : ""}base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
+      "Content-Security-Policy": `sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: ${url.origin}/files/; media-src blob: ${url.origin}/files/; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
     },
   });
-};
 
 export async function handleDashboard(workspace: Workspace, request: Request, url: URL, read: () => Promise<unknown>, pages: Pages): Promise<Response | null> {
   const path = url.pathname;
@@ -46,7 +39,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
   const seen = { onPage: true, ...(accept ? { lang: accept } : {}) };
   if (request.method === "GET") {
     if (path === "/dashboard.js") return script(DASHBOARD);
-    if (path === `${PATH}/card`) return cardPage(url, url.searchParams.has("pictures") ? workspace.shortcuts.reaches() : null);
+    if (path === `${PATH}/card`) return cardPage(url);
     if (path === PATH) return page(speak.t("dashboardTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "dashboard", frame: `${url.origin}${PATH}/card`, speak, pages, app: workspace.blueprint.name });
     return null;
   }
@@ -85,16 +78,10 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     return workspace.shortcuts.of(person).map((s) => ({ id: s.id, title: s.title, card: workspace.shortcuts.card(s.id, s.version), shared: !s.owner }));
   }
 
-  /** The card with what it reads. One that cannot be drawn for this person says so in its place, and the others go on. */
-  function filled(person: Actor, written: Card): { card: Card; answers: Data } {
-    try {
-      const card = workspace.shortcuts.drawn(person, written);
-      const { problem, ...rest } = workspace.shortcuts.answers(person, card);
-      return { card, answers: problem ? { ...rest, problem: written.view === undefined ? heard(problem, speak) : speak.t("dashboardNoView") } : rest };
-    } catch (e) {
-      if (!(e instanceof BantoError)) throw e;
-      return { card: { ...written, html: "" }, answers: { data: {}, more: [], problem: speak.t("dashboardNoView") } };
-    }
+  function answers(person: Actor, card: Card): Data {
+    if (card.view !== undefined) return { data: {}, more: [], problem: speak.t("dashboardNoView") };
+    const { problem, ...rest } = workspace.shortcuts.answers(person, card);
+    return problem ? { ...rest, problem: heard(problem, speak) } : rest;
   }
 
   function board(person: Actor, input: Data): Data {
@@ -103,11 +90,11 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
       workspace: workspace.blueprint.name, name: person.name,
       // Shown only while there are some. Each opens the page of that one request.
       waits: input.try || input.only ? [] : workspace.requests.forThem(person).slice(0, 5).map((c) => ({ url: `/ask/${c.id}?next=${PATH}`, what: speak.all[`op_${opOf(c)}` as keyof Messages] ?? workspace.opName(opOf(c)), from: c.asker!.name })),
-      cards: cards(person, input).map(({ id, title, card: written, shared }) => {
-        const { card, answers } = filled(person, written);
+      cards: cards(person, input).map(({ id, title, card, shared }) => ({
+        id, ...answers(person, card),
         // Only what may have changed since.
-        return { id, ...answers, ...(fresh ? {} : { title, shared, html: card.html, wide: card.wide === true, ...(card.view !== undefined && card.pictures ? { pictures: true } : {}) }) };
-      }),
+        ...(fresh ? {} : { title, shared, html: card.html, wide: card.wide === true }),
+      })),
     };
   }
 
@@ -116,8 +103,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     const trying = typeof input.try === "string";
     const found = trying ? cards(person, input).find((c) => c.id === input.card) : undefined;
     if (trying && !found) return fail("not_found", "This shortcut is no longer there");
-    const { title, card: written } = found ?? (({ shortcut, card }) => ({ title: shortcut.title, card }))(workspace.shortcuts.open(person, input.card));
-    const card = workspace.shortcuts.drawn(person, written);
+    const { title, card } = found ?? (({ shortcut, card }) => ({ title: shortcut.title, card }))(workspace.shortcuts.open(person, input.card));
     const given = (input.input ?? {}) as Data;
     if (typeof given !== "object" || Array.isArray(given)) return fail("invalid", "input is an object");
     if (typeof input.load === "string") return workspace.shortcuts.ask(person, card, input.load, given) as unknown as Data;

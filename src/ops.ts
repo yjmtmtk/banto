@@ -71,7 +71,6 @@ const AS_OTHERS = new Set(["describe", "find", "get", "summarize", "free_time", 
 const LOOK_AS = { as: text("For the owner and banto, to check a role: answers as this member would see it, or as a visitor with public") };
 const TRY_AS = { as: text("For the owner and banto, to check a role: only tries it, as this member, or as a visitor with public. Never saves") };
 
-const drawing = (workspace: Workspace) => active(workspace.plugins, workspace.blueprint).find(({ plugin }) => plugin.cards)?.plugin;
 const signsIn = (_: Workspace, actor: Actor) => actor.kind !== "public";
 const owner = (_: Workspace, actor: Actor) => actor.role === "owner" && actor.kind === "person";
 const verb = (...verbs: ("read" | "create" | "update" | "delete")[]) => (workspace: Workspace, actor: Actor) =>
@@ -287,18 +286,12 @@ export const STANDARD: Op[] = [
     id: text("id of the shortcut"), version: number("With id, an earlier version", 1), as: text("For the owner and banto: what this member has on their dashboard, or with id also what the card reads for them"), guide: flag("Return the guide"),
   }, [], signsIn, (workspace, actor, input) => (input.guide ? { guide: GUIDES.shortcuts } : { ...workspace.shortcuts.list(actor, input), path: "/dashboard" }), { args: ["id"] }),
 
-  op("save_shortcut", "Make a shortcut", "Makes a shortcut for the person you work for, or changes it. Only they see it, and it does only what they may do. Read shortcuts with guide: true first. With the id from show_view and nothing else, keeps that view on the dashboard. With the id of a shared one, changes a copy of their own, which share_shortcut then puts in its place.", "write", {
+  op("save_shortcut", "Make a shortcut", "Makes a shortcut for the person you work for, or changes it. Only they see it, and it does only what they may do. Read shortcuts with guide: true first. With the id of a shared one, changes a copy of their own, which share_shortcut then puts in its place.", "write", {
     id: text("id of the shortcut to change. Left out, makes a new one"), title: text("A few words, such as Count the stock"), html: text("What the card shows: HTML with its style and script inside"),
     data: object('What it reads, each with a name: { "items": { "collection": "items", "where": "stock < min", "sort": "name" } }'),
     does: strings('What it may do: "create counts", "update items", "delete …", or the name of an action'), wide: flag("true takes the whole width"),
-    view: { type: "array", items: { type: "object" }, description: "Instead of html, data and does, when a plugin such as view is in use: a ready-made display, written as for show_view" },
     version: number("Start from this earlier version", 1),
   }, [], signsIn, (workspace, actor, input, options) => workspace.saveShortcut(actor, input, options)),
-
-  op("show_view", "Show it on a screen", "For when a person wants to see something on a screen: makes a page with ready-made displays and returns its link, without you writing any HTML. It only shows, is always up to date, and is gone after 7 days. save_shortcut with its id keeps it on the dashboard.", "write", {
-    title: text("A few words above it, such as Orders this month"), view: { type: "array", items: { type: "object" }, description: "What to show" }, wide: flag("Whether it takes the whole width once it is on the dashboard"),
-    id: text("id of a view from before, to change it. Its link stays. Left out, makes a new one"),
-  }, [], (workspace, actor) => signsIn(workspace, actor) && !!drawing(workspace), (workspace, actor, input, options) => workspace.showView(actor, input, options)),
 
   op("share_shortcut", "Share a shortcut", "Puts a shortcut as it is now on the dashboards of everyone with these roles. It runs with the rights of whoever opens it. When this person may not decide it, someone who may is asked. Later changes to one's own reach the others only when it is shared again.", "write",
     { id: text("id of the shortcut"), for: strings("The roles that get it. Left out, those that have it already. The shortcut has to work for all of them") }, ["id"], signsIn, (workspace, actor, input, options) => workspace.shareShortcut(actor, input, options)),
@@ -407,7 +400,7 @@ function custom(workspace: Workspace, actor: Actor): Op[] {
 }
 
 export const available = (workspace: Workspace, actor: Actor): Op[] => [
-  ...STANDARD.filter((o) => o.open(workspace, actor) && (!actor.outside || OUTSIDE.has(o.name))).map((o) => (o.name === "show_view" ? { ...o, input: { ...o.input, view: { ...o.input.view, description: drawing(workspace)!.cards!.how } } } : o)),
+  ...STANDARD.filter((o) => o.open(workspace, actor) && (!actor.outside || OUTSIDE.has(o.name))),
   ...custom(workspace, actor),
 ];
 

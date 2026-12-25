@@ -42,7 +42,7 @@ export interface Keeper {
   /** Whether they may see these prepared changes. */
   sharesPrepared(actor: Actor, id: string): boolean;
   /** Whether a plugin shows the file to everyone, such as a picture on a page of the site. */
-  shows(file: string, type: string): boolean;
+  shows(file: string): boolean;
   countWrite(actor: Actor, op?: string, count?: number): void;
   sign(text: string): string;
 }
@@ -264,10 +264,7 @@ export class Shelf {
   }
 
   /** Whether a plugin shows it to everyone. */
-  shown(id: string): boolean {
-    const file = id && this.db.all("SELECT type FROM files WHERE id = ?", id)[0];
-    return !!file && this.home.shows(id, String(file.type));
-  }
+  shown = (id: string): boolean => !!id && this.home.shows(id);
 
   /** A file is visible to whoever can read the field that uses it, and to the one who uploaded it. */
   canOpen(actor: Actor, id: string): boolean {
