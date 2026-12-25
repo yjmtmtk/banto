@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.34.0
+
+2026-12-26
+
+- The plugin `view` is no longer part of Banto, nor are `show_view` and `banto map`. An AI writes the page itself, and shortcuts keep it as before. A workspace that used `view` goes on: the setting does nothing, and a card made with it says on the dashboard to ask the AI for it again. The AI still sees what it showed. Pages that were only made to look at for 7 days are gone.
+- A plugin that Banto no longer has does not stand in the way of other changes. The AI is told to take its setting out.
+
 ## 0.33.0
 
 2026-12-26
