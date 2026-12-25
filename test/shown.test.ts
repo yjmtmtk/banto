@@ -266,3 +266,32 @@ test("a remark added later does not take over what a record is called", () => {
   assert.equal(title("orders", { series, who: "Lin", pet }), "Koko");
   for (const no of ["nothing", "nights"]) refuses("invalid", () => s.do(owner, "plan", { patch: { collections: { stays: { title: no } } } }));
 });
+
+test("a new name reaches every place that names the field by itself", () => {
+  const s = open({
+    name: "x",
+    collections: {
+      rooms: { fields: { name: text, total: { type: "rollup", from: "stays", via: "room", op: "sum", field: "beds" } } },
+      shut: { fields: { first: { type: "date" }, last: { type: "date" } } },
+      bills: { fields: { state: text }, lock: { when: "state == 'sent'", with: ["stays.bill"] } },
+      stays: {
+        title: "guest", sort: "-from,guest", index: [["guest", "-from"]], unique: [["guest", "from"], { fields: ["room", "guest"], message: "no" }],
+        noOverlap: [{ by: ["room"], from: "from", to: "till", max: 3, amount: "beds", message: "full", closed: { in: "shut", from: "first", to: "last" } }],
+        fields: { room: { type: "ref", to: "rooms" }, guest: text, from: { type: "date" }, till: { type: "date" }, beds: { type: "number" }, bill: { type: "ref", to: "bills" }, note: text },
+        lock: { when: "note == 'done'", except: ["note"] },
+      },
+    },
+    actions: { book: { input: { who: text }, steps: [{ create: "stays", set: { guest: "=input.who", beds: 1 } }, { find: "stays", where: "note == null", sort: "-guest", as: "one" }] } },
+    roles: { staff: { can: { stays: { read: { fields: ["guest", "room"] } } } } },
+  });
+  // Every stored field but those that stand in an expression, all at once, and nothing of them is left.
+  const names = ["stays.room", "stays.guest", "stays.from", "stays.till", "stays.beds", "stays.bill", "shut.first", "shut.last"];
+  s.do(owner, "apply", { rename: Object.fromEntries(names.map((n) => [n, `${n.split(".")[1]}New`])) });
+  const { collections, actions, roles } = s.do(owner, "blueprint").blueprint;
+  const left = JSON.stringify([Object.values(collections).map((c) => ({ ...(c as Data), noOverlap: null })), actions.book.steps, roles]).match(/\b(room|guest|till|beds|bill)\b/g);
+  assert.equal(left, null);
+  assert.deepEqual(collections.stays.noOverlap[0], { by: ["roomNew"], from: "fromNew", to: "tillNew", max: 3, amount: "bedsNew", message: "full", closed: { in: "shut", from: "firstNew", to: "lastNew" } });
+  assert.deepEqual([collections.stays.sort, collections.stays.title, collections.bills.lock.with], ["-fromNew,guestNew", "guestNew", ["stays.billNew"]]);
+  s.do(owner, "book", { who: "Lin" });
+  assert.equal(s.do(owner, "find", { collection: "stays" }).records[0].guestNew, "Lin");
+});

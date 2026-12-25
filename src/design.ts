@@ -125,7 +125,8 @@ export class Design {
       out.collections[collection]!.fields = Object.fromEntries(
         Object.entries(fields).map(([n, f]) => [n === field ? to : n, f]));
     }
-    return listsIn(out, (collection, name) => rename[`${collection}.${name}`] ?? name);
+    const now = (collection: string, name: string) => rename[`${collection}.${name}`] ?? name;
+    return listsIn(plainIn(out, now), now);
   }
 
   /** Whether a field of this name was in the blueprint before, and this role did not see it. Records and the journal can still hold what was in it. */
@@ -334,4 +335,34 @@ function listsIn(bp: Blueprint, name: (collection: string, field: string) => str
   if (!bp || typeof bp !== "object" || !bp.roles) return bp;
   return { ...bp, roles: each(bp.roles, (_, role) => role && typeof role === "object" && role.can ? { ...role, can: each(role.can, (collection, can) => each(can, (_, p) =>
     p && typeof p === "object" && Array.isArray(p.fields) ? { ...p, fields: p.fields.flatMap((f: unknown) => (typeof f === "string" ? name(collection, f) ?? [] : [f])) } : p)) } : role) };
+}
+
+/** The blueprint with other names of fields, wherever a field stands by its name alone. What stands in an expression, whoever renames writes anew. */
+function plainIn(bp: Blueprint, name: (collection: string, field: string) => string): Blueprint {
+  const order = (c: string, sort: string) => sort.split(",").map((k) => k.replace(/^(\s*-?)([^\s]+)/, (_, minus: string, f: string) => minus + name(c, f))).join(",");
+  const sorted = <T extends { sort?: string }>(c: string | undefined, one: T): T => (c && one.sort !== undefined ? { ...one, sort: order(c, one.sort) } : one);
+  const all = (c: string, list: string[]) => list.map((f) => order(c, f));
+  const some = <T extends object>(c: string, one: T, keys: (keyof T)[]): T => ({ ...one, ...Object.fromEntries(keys.filter((k) => typeof one[k] === "string").map((k) => [k, name(c, one[k] as string)])) });
+  const collections = Object.fromEntries(Object.entries(bp.collections).map(([c, def]) => [c, {
+    ...sorted(c, some(c, def, ["title"])),
+    fields: Object.fromEntries(Object.entries(def.fields).map(([f, field]) => [f, field.type === "rollup" ? some(field.from, field, ["via", "field"]) : field.type === "ref" ? sorted(field.to, field) : field])),
+    ...(def.index ? { index: def.index.map((one) => all(c, one)) } : {}),
+    ...(def.unique ? { unique: def.unique.map((u) => (Array.isArray(u) ? all(c, u) : { ...u, fields: all(c, u.fields) })) } : {}),
+    ...(def.noOverlap ? { noOverlap: def.noOverlap.map((o) => ({ ...some(c, o, ["from", "to", "amount"]), ...(o.by ? { by: all(c, o.by) } : {}), ...(o.closed ? { closed: some(o.closed.in, o.closed, ["from", "to"]) } : {}) })) } : {}),
+    ...(def.lock ? { lock: {
+      ...def.lock, ...(def.lock.except ? { except: all(c, def.lock.except) } : {}),
+      ...(def.lock.with ? { with: def.lock.with.map((w) => { const [from = "", via = ""] = w.split("."); return `${from}.${name(from, via)}`; }) } : {}),
+    } } : {}),
+  }]));
+  const actions = bp.actions && Object.fromEntries(Object.entries(bp.actions).map(([a, action]) => [a, {
+    ...action, steps: action.steps.map((s) => {
+      const to = s.create ?? s.update ?? action.on;
+      return {
+        ...sorted(s.find, s),
+        ...(s.set && to && bp.collections[to] ? { set: Object.fromEntries(Object.entries(s.set).map(([f, v]) => [name(to, f), v])) } : {}),
+        ...(s.each && typeof s.each === "object" ? { each: sorted(s.each.from, s.each) } : {}), ...(s.list ? { list: sorted(s.list.from, s.list) } : {}),
+      };
+    }),
+  }]));
+  return { ...bp, collections, ...(actions ? { actions } : {}) } as Blueprint;
 }

@@ -239,7 +239,8 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
         bad(`${at}.index[${i}]`, 'must be up to 6 stored fields with one value each: first those compared with ==, then the order, such as ["group", "-price"]');
     });
     const named = c.title === undefined ? undefined : Object.hasOwn(c.fields, c.title) ? c.fields[c.title]! : null;
-    if (named === null || (named && named.type !== "text" && (named.type !== "ref" || named.multiple))) bad(`${at}.title`, "must be a text field of this collection, or a ref to one record");
+    if (named === null) bad(`${at}.title`, `there is no field ${c.title}`);
+    else if ( named && named.type !== "text" && (named.type !== "ref" || named.multiple)) bad(`${at}.title`, "must be a text field of this collection, or a ref to one record");
     for (const key of (c.sort ?? "").split(",").filter(Boolean)) {
       const field = key.trim().replace(/^-/, "");
       if (!c.fields[field] && !isSystemField(field)) bad(`${at}.sort`, `there is no field ${field}`);
