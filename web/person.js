@@ -266,7 +266,9 @@ async function notify() {
 function connect() {
   const form = main.querySelector("form");
   const button = main.querySelector("[data-prove]");
-  button?.addEventListener("click", async () => {
+  if (!button) return;
+  button.disabled = false;
+  button.addEventListener("click", async () => {
     try {
       form.elements.passkey.value = JSON.stringify(await prove(button.dataset.prove));
       form.elements.decision.value = "yes";

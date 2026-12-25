@@ -68,6 +68,7 @@ test("an app made elsewhere hears who signed in, in a form that anyone can check
   const meta = (await (await fetch(`${web.url}/.well-known/openid-configuration`)).json()) as any;
   const { html, to } = await enter("aya");
   assert.ok(html.includes("Sales board") && html.includes("sales.example"));
+  for (const [button] of html.matchAll(/<button type="button"[^>]*>/g)) assert.match(button, / disabled/, "a button that needs the script waits for it, or a quick press is lost");
   assert.deepEqual([to!.origin + to!.pathname, to!.searchParams.get("state"), to!.searchParams.get("iss")], [back, "s1", web.url]);
   const { body } = await swap(to!.searchParams.get("code")!);
   assert.equal(body.expires_in, 86_400);
