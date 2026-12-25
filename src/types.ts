@@ -234,7 +234,7 @@ export interface Blueprint {
   /** How long a file stays after its last use ends, such as "90d", or "forever". */
   keepFiles?: string;
   /** What is old and moves out of the database into files. */
-  archive?: { /** How long rows of the journal stay in it, such as "365d". */ journal?: string };
+  archive?: { /** How long rows of the journal stay in it, such as "365d". */ journal?: string; /** Records that are done with, by collection: when holds, and nobody has changed them for as long as after says. */ records?: Record<string, { after: string; when?: string }> };
   collections: Record<string, Collection>;
   actions?: Record<string, Action>;
   roles?: Record<string, Role>;

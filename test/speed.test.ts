@@ -110,7 +110,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["purge", 21, () => s.do(owner, "purge", { collection: "bookings", id })],
     ["telling a person", 14, () => s.do(ai, "ring", { id: sessions[2] })],
     ["messages", 9, () => s.do(ai, "messages")],
-    ["the regular round", 21, () => s.workspace.tick()],
+    ["the regular round", 22, () => s.workspace.tick()],
     ["the next wake", 8, () => s.workspace.nextWake()],
   ];
   // Once a minute, a read also looks whether a job is late.

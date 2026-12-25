@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS stacks (
 );
 CREATE INDEX IF NOT EXISTS stacks_last ON stacks(last);
 CREATE INDEX IF NOT EXISTS stacks_erase ON stacks(id) WHERE erase != '[]';
+CREATE TABLE IF NOT EXISTS cold (
+  id TEXT PRIMARY KEY, file TEXT NOT NULL, collection TEXT NOT NULL, at TEXT NOT NULL, count INTEGER NOT NULL, hash TEXT NOT NULL, ranges TEXT NOT NULL,
+  renames TEXT NOT NULL DEFAULT '[]', out TEXT NOT NULL DEFAULT '[]', stained INTEGER NOT NULL DEFAULT 0, back TEXT, marks TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cold_collection ON cold(back, collection);
+CREATE TABLE IF NOT EXISTS carried (total TEXT NOT NULL, id TEXT NOT NULL, part INTEGER NOT NULL, value NOT NULL, PRIMARY KEY (total, id, part));
 CREATE TABLE IF NOT EXISTS former (
   seq INTEGER NOT NULL, collection TEXT NOT NULL, record TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, left INTEGER NOT NULL, at TEXT NOT NULL, before TEXT NOT NULL,
   PRIMARY KEY (seq, field)
@@ -132,12 +138,13 @@ export const COPIES = ["changes", "outbox", "journal", "former", "opened", "requ
 /** The others, and why nothing of a record gets there. A new table belongs in one of the two lists; a test asks for it. */
 export const NO_COPIES: Record<string, string> = {
   stacks: "ids and times. The files it lists hold words, and are cleared together with former",
+  cold: "ids, times and the smallest and largest values. A record that is erased was brought back before, and its file is written anew", carried: "ids and numbers",
   marks: "places in the history that Cloudflare keeps", meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
   uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read",
   shortcuts: "pages, which get their records when opened", shortcut_versions: "the same",
 };
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "stacks", "former", "opened", "changes", "files", "links", "file_uses", "notes", "notices", "shortcuts", "shortcut_versions"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "stacks", "cold", "carried", "former", "opened", "changes", "files", "links", "file_uses", "notes", "notices", "shortcuts", "shortcut_versions"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {

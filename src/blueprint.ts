@@ -1,3 +1,4 @@
+import { RECORDS_MIN, staysHere } from "./cold.ts";
 import { JOURNAL_MIN } from "./stacks.ts";
 import { BantoError, fail } from "./errors.ts";
 import { actorVar, compile, computeAll, daysOf, namesNobody, scope, type Scope, sentVar, type Var } from "./expr.ts";
@@ -345,8 +346,13 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   }
   for (const [at, value] of [["keepFiles", bp.keepFiles], ...Object.entries(bp.collections).map(([n, c]) => [`collections.${n}.keepFiles`, c?.keepFiles])] as [string, unknown][])
     if (typeof value === "string" && !(keepMs(value) >= DAY)) bad(at, "is written like 90d, at least 1d, or forever");
-  if (bp.archive !== undefined && shape("archive", bp.archive, { journal: "string" }) && bp.archive.journal !== undefined && !((duration(bp.archive.journal) ?? 0) >= JOURNAL_MIN))
+  if (bp.archive !== undefined && shape("archive", bp.archive, { journal: "string", records: "object" }) && bp.archive.journal !== undefined && !((duration(bp.archive.journal) ?? 0) >= JOURNAL_MIN))
     bad("archive.journal", "is written like 365d, at least 90d");
+  for (const [name, value] of entries("archive.records", bp.archive?.records, NAME)) {
+    const at = `archive.records.${name}`;
+    if (!shape(at, value, { after: "string", when: "string" }, ["after"])) continue;
+    if (!((duration((value as { after: string }).after) ?? 0) >= RECORDS_MIN)) bad(`${at}.after`, "is written like 90d, at least 30d");
+  }
   for (const key of ["session", "sessionMax"] as const) {
     const ms = typeof bp[key] === "string" ? duration(bp[key]) : 0;
     if (ms === null || ms < 0 || ms > SESSION_MAX_MS) bad(key, "is written like 8h, from 0m to 7d");
@@ -536,6 +542,11 @@ export function expressions(bp: Blueprint, bad: (field: string, message: string)
   }
   if (!hears) checkLinks(bp, bad);
   if (!hears) checkLocks(bp, bad);
+  for (const [name, rule] of Object.entries(bp.archive?.records ?? {})) {
+    const why = staysHere(bp, name);
+    if (why && !hears) bad(`archive.records.${name}`, `cannot be: ${why}`);
+    if (rule?.when && bp.collections[name]) attempt(`archive.records.${name}.when`, rule.when, row(name));
+  }
   for (const [name, a] of Object.entries(bp.actions ?? {})) {
     const at = `actions.${name}`;
     const input: Var = { kind: "value", value: {}, fields: a.input ?? {} };

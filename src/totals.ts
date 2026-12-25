@@ -12,8 +12,27 @@ const adds = ({ field }: Kept) => field.op === "sum" || field.op === "count";
 /** A record a total counts, as an expression sees it: the row, where its own totals are, and what the statement reads it from. */
 interface Side { alias: string; totals?: Scope["totals"]; from?: string }
 
+/** While records only move between the database and the archive, nothing is counted. See cold.ts. */
+const LAID = " WHEN NOT EXISTS (SELECT 1 FROM meta WHERE key = 'laid')";
+
+/** Notes what records that go to the archive (1) or come back (-1) give to the totals over them, for when those are counted anew. */
+export function carry(db: Db, bp: Blueprint, collection: string, ids: string[], sign: 1 | -1) {
+  const list = JSON.stringify(ids);
+  for (const { collection: at, name, field } of keptOf(bp).values()) {
+    if (field.from !== collection || !adds({ collection: at, name, field })) continue;
+    const s = () => scope({ blueprint: bp, params: new Literals(), now: new Date(0), row: { collection, alias: "t0" } });
+    const value = field.field ? compile(field.field, s(), field.op === "sum") : "1";
+    const v = field.where ? `CASE WHEN ${condition(field.where, s())} THEN ${value} END` : value;
+    const parts = field.op === "sum" ? partsIn("v") : ["(v IS NOT NULL)"];
+    db.all(`INSERT INTO carried(total, id, part, value) SELECT '${at}.${name}', p, n.value, ${sign} * sum(CASE n.value ${parts.map((part, i) => `WHEN ${i} THEN ${part}`).join(" ")} END) AS s` +
+      ` FROM (SELECT ${column(bp, collection, "t0", field.via)} AS p, ${v} AS v FROM ${table(collection)} t0 WHERE t0.id IN (SELECT value FROM json_each(?)) AND t0.deleted_at IS NULL LIMIT -1), json_each('${JSON.stringify(parts.map((_, i) => i))}') n` +
+      ` WHERE p IS NOT NULL GROUP BY p, n.value HAVING s != 0 ON CONFLICT(total, id, part) DO UPDATE SET value = value + excluded.value`, list);
+  }
+  if (sign < 0) db.all("DELETE FROM carried WHERE value = 0");
+}
+
 /** Everything as it should be: the tables, those that others are made of first, and the triggers. */
-function wanted(bp: Blueprint) {
+function wanted(bp: Blueprint, cold: Set<string>) {
   const kept = [...keptOf(bp).values()];
   const partsFor = ({ collection, name, field }: Kept): string[] => (field.op === "sum" ? partsOf(dbName(bp, collection, name)) : [`"${dbName(bp, collection, name)}"`]);
   const about = (collection: string, { alias, totals }: Side): Scope =>
@@ -79,7 +98,7 @@ function wanted(bp: Blueprint) {
     const name = `k:${from}.${dbName(bp, from, via)}>${collection}`;
     const at = tables.get(collection)!;
     const trigger = (suffix: string, on: string, was: Side | null, is: Side | null, some = totals) =>
-      triggers.set(`${name}:${suffix}`, { target: collection, sql: `CREATE TRIGGER "${name}:${suffix}" AFTER ${on} BEGIN ${turn(some, was, is).join("; ")}; END` });
+      triggers.set(`${name}:${suffix}`, { target: collection, sql: `CREATE TRIGGER "${name}:${suffix}" AFTER ${on}${cold.has(from) && (suffix === "new" || suffix === "gone") ? LAID : ""} BEGIN ${turn(some, was, is).join("; ")}; END` });
     const [was, is] = [{ alias: "old" }, { alias: "new" }];
     trigger("new", `INSERT ON ${table(from)}`, null, is);
     trigger("changed", `UPDATE ON ${table(from)}`, was, is);
@@ -118,7 +137,7 @@ function wanted(bp: Blueprint) {
  * earlier version. The others are counted anew.
  */
 export function createTotals(db: Db, bp: Blueprint) {
-  const { tables, triggers } = wanted(bp);
+  const { tables, triggers } = wanted(bp, new Set([...Object.keys(bp.archive?.records ?? {}), ...db.all("SELECT DISTINCT collection FROM cold WHERE back IS NULL").map((r) => String(r.collection))]));
   const there = db.all("SELECT type, name, sql FROM sqlite_master WHERE name LIKE 'k:%' AND type IN ('table', 'trigger')");
   const written = new Map(there.map((r) => [String(r.name), String(r.sql)]));
   const stale = new Set([...tables.keys()].filter((name) => !written.has(`k:${name}`)));
@@ -140,6 +159,12 @@ export function createTotals(db: Db, bp: Blueprint) {
     for (const from of made) fill(from);
     db.all(`CREATE TABLE ${totalsOf(name)} (id TEXT PRIMARY KEY, ${columns.join(", ")}) WITHOUT ROWID`);
     for (const statement of statements) db.all(statement);
+    for (const { total, part } of db.all("SELECT DISTINCT total, part FROM carried WHERE total >= ?1 || '.' AND total < ?1 || '/'", name)) {
+      const kept = keptOf(bp).get(String(total));
+      if (!kept) continue;
+      const at = kept.field.op === "sum" ? partsOf(dbName(bp, name, kept.name))[Number(part)]! : `"${dbName(bp, name, kept.name)}"`;
+      db.all(`INSERT INTO ${totalsOf(name)}(id, ${at}) SELECT id, value FROM carried WHERE total = ? AND part = ? ON CONFLICT(id) DO UPDATE SET ${at} = ${at} + excluded.${at}`, total!, part!);
+    }
   };
   for (const name of tables.keys()) fill(name);
   const now = new Set(db.all("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'k:%'").map((r) => String(r.name)));

@@ -367,3 +367,48 @@ test("old rows of the journal move to R2 on workerd, and are read, taken back an
     await mf.dispose();
   }
 });
+
+test("records move to R2 on workerd, and are counted, found and changed as before", async () => {
+  const s = open({
+    name: "x", archive: { records: { lines: { after: "30d", when: "paid" } } },
+    collections: { orders: { fields: { n: { type: "number" }, sum: { type: "rollup", from: "lines", via: "order", op: "sum", field: "amount" } } }, lines: { fields: { order: { type: "ref", to: "orders" }, day: { type: "date" }, qty: { type: "number" }, amount: { type: "formula", expr: "qty * 1.1" }, paid: { type: "boolean" }, tags: { type: "select", options: ["a", "b"], multiple: true } } } },
+  }, "2026-01-01T00:00:00.000Z");
+  const orders = s.do(owner, "create", { collection: "orders", records: Array.from({ length: 20 }, (_, n) => ({ n })) }).ids as string[];
+  const lines: string[] = [];
+  for (let i = 0; i < 14; i++) lines.push(...s.do(owner, "create", { collection: "lines", records: Array.from({ length: 500 }, (_, n) => ({ order: orders[n % 20], day: `2026-01-${10 + i}`, qty: 1 + (n % 7), paid: i < 12, tags: ["a"] })) }).ids);
+  const [sums, january] = [s.do(owner, "find", { collection: "orders", sort: "n" }).records, s.do(owner, "summarize", { collection: "lines", where: "day <= '2026-01-14'", measures: { n: "count()", s: "sum(amount)" } }).rows];
+  const tables: Record<string, unknown[]> = {};
+  for (const table of (s.do(owner, "dump") as { tables: string[] }).tables)
+    for (let offset: number | null = 0; offset !== null; ) {
+      const page = s.do(owner, "dump", { table, offset }) as { rows: unknown[]; next: number | null };
+      (tables[table] ??= []).push(...page.rows);
+      offset = page.next;
+    }
+  delete tables.keys;
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
+  }));
+  try {
+    let key = "0123456789abcdef-setup";
+    const post = async (op: string, body: unknown) => (await (await mf.dispatchFetch(`http://workspace.example/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body) })).json()) as any;
+    key = (await post("open", {})).owner;
+    const loaded = await post("load", { tables });
+    assert.equal(loaded.loaded, 7020, JSON.stringify(loaded));
+    const bucket = await mf.getR2Bucket("FILES");
+    for (let i = 0; i < 100 && !(await bucket.list()).objects.length; i++) await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 2000));
+    const left = (await post("dump", { table: "cold" })).rows;
+    assert.equal(left.reduce((n: number, r: any) => n + r.count, 0), 6000, JSON.stringify(left).slice(0, 300));
+    assert.deepEqual((await post("find", { collection: "orders", sort: "n" })).records, sums);
+    assert.deepEqual((await post("summarize", { collection: "lines", where: "day <= '2026-01-14'", measures: { n: "count()", s: "sum(amount)" } })).rows, january);
+    assert.equal((await post("summarize", { collection: "lines", where: "has(tags, 'a')" })).rows[0].count, 7000);
+    const { change } = await post("update", { collection: "lines", id: lines[0], data: { qty: 101 } });
+    assert.ok(change);
+    assert.equal((await post("get", { collection: "orders", id: orders[0] })).record.sum, Math.round((sums[0].sum + 110) * 10) / 10);
+    await post("undo", { change });
+    assert.deepEqual((await post("find", { collection: "orders", sort: "n" })).records, sums);
+  } finally {
+    await mf.dispose();
+  }
+});

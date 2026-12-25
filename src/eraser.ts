@@ -10,6 +10,7 @@ import { alike } from "./json.ts";
 import { type Kept, putBack } from "./rewind.ts";
 import { COPIES } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
+import type { Cold } from "./cold.ts";
 import type { Stacks } from "./stacks.ts";
 import { type Db, remember } from "./sql.ts";
 import type { Actor, Blueprint, Collection, Data, Row } from "./types.ts";
@@ -28,6 +29,7 @@ export interface Ground {
   readonly jobs: Jobs;
   readonly locks: Locks;
   readonly stacks: Stacks;
+  readonly cold: Cold;
   time(): Date;
   /** Reads the blueprint again. */
   forget(): void;
@@ -146,6 +148,7 @@ export class Eraser {
     if (!again) this.home.collection(collection);
     const row = this.home.raw(collection, id);
     if (!row && !again) return fail("not_found", `There is no "${id}" in ${collection}`);
+    this.home.cold.back(collection, [id]);
     if (row && !row.deletedAt && !again) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
     // Earlier versions of the record may have used other files. They go too.
     this.home.db.all("DELETE FROM file_uses WHERE collection = ? AND record >= ? AND record < ?", `~${collection}`, `${id}/`, `${id}0`);
@@ -169,7 +172,7 @@ export class Eraser {
         this.home.drafts.lessened(found.sets, tx.now.toISOString());
       },
       // And the files of the archive.
-      former: () => this.home.stacks.without(collection, id),
+      former: () => (this.home.stacks.without(collection, id), this.home.cold.without(collection, id)),
       opened: () => this.home.locks.without(collection, id),
       requests: () => this.home.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id),
       notes: () => this.home.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id),

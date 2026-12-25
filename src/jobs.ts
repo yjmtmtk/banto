@@ -1,3 +1,4 @@
+import { type Bound, type Cold } from "./cold.ts";
 import { SYSTEM_ACTOR } from "./actors.ts";
 import { KEEP_REQUESTS_MS, type WriteOptions } from "./change.ts";
 import type { Changes } from "./changes.ts";
@@ -23,6 +24,7 @@ interface Tally {
 
 /** What this needs of the workspace. */
 export interface Works {
+  readonly cold: Cold;
   readonly db: Db;
   readonly blueprint: Blueprint;
   readonly zone: string;
@@ -108,9 +110,10 @@ export class Jobs {
     let found: SqlRow[] = [{ id: null }];
     if (on) {
       const params = new Params();
-      const where = condition(job.where!, { ...make(params), few: this.home.few });
+      const bounds: Bound[] = [];
+      const where = condition(job.where!, { ...make(params), few: this.home.few, bounds: (b) => void bounds.push(b) });
       // The + keeps SQLite from walking along the ids where an index on the condition finds the few it needs.
-      found = this.home.query(`SELECT r.id, r.updated_at FROM ${table(on)} r WHERE r.deleted_at IS NULL AND +r.id > ${params.add(row.after ?? "")} AND (${where}) ORDER BY +r.id LIMIT ${JOB_BATCH}`, params);
+      found = this.home.cold.reach(on, () => this.home.cold.settle(bounds, params), () => this.home.query(`SELECT r.id, r.updated_at FROM ${table(on)} r WHERE r.deleted_at IS NULL AND +r.id > ${params.add(row.after ?? "")} AND (${where}) ORDER BY +r.id LIMIT ${JOB_BATCH}`, params));
     }
     // A person who has not answered yet, or said no to a record that is still the same, is not asked again.
     const held = this.home.changes.byItself(`run.${job.run}`, new Date(now.getTime() - KEEP_REQUESTS_MS).toISOString()).map((c) => ({ ...c.steps[0]!.input, waits: c.state === "waiting", at: c.decidedAt }) as { id?: string; input?: Data; waits: boolean; at: string | null });

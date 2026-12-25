@@ -312,6 +312,8 @@ export interface Scope {
   clock?: () => void;
   /** Works everything out as it is now, also what a closed record keeps. */
   live?: boolean;
+  /** Hears of comparisons without which a condition cannot hold: of a field of the record itself with something that is the same for all records. */
+  bounds?: (bound: { field: string; op: string; sqls: string[] }) => void;
   /** We are inside a condition. */
   asked?: boolean;
   /** Whoever hears the outcome chooses what is compared, so what this expression compares itself is as good as told. */
@@ -447,6 +449,8 @@ export const needsOf = (sqls: string[]) => [...SYSTEM_COLUMNS, ...columnsIn(sqls
 const isField = (sql: string) => /^(json_extract\(\w+\.data,'\$\.\w+'\)|\w+\."f:[\w~]+")$/.test(sql);
 const plain = (sql: string, other: string) => (isField(other) && !isField(sql) && !sql.startsWith("json_extract(") ? `+${sql}` : sql);
 
+/** The same comparison from the other side. */
+const FLIPPED: Record<string, string> = { "<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==" };
 const YES_NO = new Set(["empty", "contains", "startsWith", "has"]);
 const CONDITIONS = new Set(["==", "!=", "<", "<=", ">", ">=", "in", "and", "or"]);
 
@@ -500,6 +504,19 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
     broken(source, what, names.length ? `Names you can use: ${names.join(", ")}` : undefined);
 
   let { frame, asked = false } = s;
+  /** The parts that all have to hold. */
+  const demands = new Set<Node>();
+  if (chooses && s.bounds && !s.inside && s.row) {
+    const walk = (n: Node): unknown => (n.t === "binary" && n.op === "and" ? (walk(n.left), walk(n.right)) : demands.add(n));
+    walk(node);
+  }
+  function bound(field: Node, op: string, sqls: string[]) {
+    const { collection, alias } = s.row!;
+    if (field.t !== "path" || field.path.length !== 1 || sqls.some((sql) => new RegExp(`\\b${alias}\\.|"#`).test(sql))) return;
+    const [name] = field.path as [string];
+    const def = s.blueprint.collections[collection]?.fields[name];
+    if (def ? !isComputed(def) && !holdsSeveral(def) && def.type !== "list" && def.type !== "json" : isSystemField(name)) s.bounds!({ field: name, op, sqls });
+  }
   /** What is in a condition tells yes or no, not its value. */
   function asking<T>(write: () => T): T {
     const outer = asked;
@@ -931,8 +948,11 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
             const type = together([n.left, ...n.right.items], timed);
             const left = beside(n.left, type, false);
             if (!n.right.items.length) return "0";
-            return `(${left} IN (${n.right.items.map((a) => beside(a, type, false)).join(",")}))`;
+            const items = n.right.items.map((a) => beside(a, type, false));
+            if (demands.has(n)) bound(n.left, "==", items);
+            return `(${left} IN (${items.join(",")}))`;
           }
+          if (demands.has(n)) bound(n.left, "in", [`(SELECT json_group_array(value) FROM ${rowsOf(n.right)})`]);
           return holds(n.right, n.left);
         }
         if (n.op === "and" || n.op === "or") return joined(n.op, n);
@@ -949,6 +969,7 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
         const b = compares ? beside(n.right, type, ordered) : emit(n.right, part(n.right));
         const left = compares ? plain(a, b) : a;
         const right = compares ? plain(b, a) : b;
+        if (demands.has(n) && FLIPPED[n.op]) bound(n.left, n.op, [b]), bound(n.right, FLIPPED[n.op]!, [a]);
         if (n.op === "==") return `(${left} IS ${right})`;
         if (n.op === "!=") return `(${left} IS NOT ${right})`;
         if (n.op === "&") return `(coalesce(${written(n.left, left)},'') || coalesce(${written(n.right, right)},''))`;

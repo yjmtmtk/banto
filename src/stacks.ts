@@ -2,6 +2,7 @@ import { change } from "./change.ts";
 import { BantoError, fail } from "./errors.ts";
 import { newId, sha256 } from "./ids.ts";
 import { type Db, packed, recall, remember, type SqlRow, type SqlValue } from "./sql.ts";
+import type { Cold } from "./cold.ts";
 import type { Shelf } from "./shelf.ts";
 import { type Blobs, type Content } from "./store.ts";
 import { DAY, duration, HOUR } from "./time.ts";
@@ -88,7 +89,7 @@ async function through(body: Content, how: GenericTransformStream): Promise<Uint
 }
 type GenericTransformStream = { readable: ReadableStream; writable: WritableStream };
 export const pack = (text: string) => through(new TextEncoder().encode(text), new CompressionStream("gzip"));
-const unpack = async (body: Content) => new TextDecoder().decode(await through(body, new DecompressionStream("gzip")));
+export const unpack = async (body: Content) => new TextDecoder().decode(await through(body, new DecompressionStream("gzip")));
 export const textOf = (lines: Line[]) => lines.map((r) => JSON.stringify(COLUMNS.map((c) => r[c] ?? null))).join("\n");
 /** Only what concerns the matter. Most lines are passed over without reading them. */
 const linesOf = (text: string, about: About = {}): Line[] => {
@@ -137,9 +138,12 @@ const concerns = ({ collection, id, by, tx }: About, l: Line) =>
 export class Away extends BantoError {
   readonly about: About;
   readonly stacks: Stack[];
-  constructor(about: About, stacks: Stack[]) {
+  /** Another way to get what is missing. See cold.ts. */
+  readonly get: ((read: Map<string, SqlRow[]>) => Promise<void>) | undefined;
+  constructor(about: About, stacks: Stack[], get?: (read: Map<string, SqlRow[]>) => Promise<void>) {
     super("refused", "This is in the archive, which cannot be read from here", "Ask an AI that is connected to the workspace.");
     this.about = about;
+    this.get = get;
     this.stacks = stacks;
   }
 }
@@ -151,6 +155,7 @@ export interface Cellar {
   readonly db: Db;
   readonly blueprint: Blueprint;
   readonly shelf: Shelf;
+  readonly cold: Cold;
   time(): Date;
   wake(): void;
   /** Fields whose earlier values lead to a record. See former() in workspace.ts. */
@@ -183,10 +188,13 @@ export class Stacks {
 
   /** Only there while whoever asks can wait for files: what was read for this question. */
   private open: Map<string, Line[]> | null = null;
+  get opened() {
+    return this.open;
+  }
 
   /** Runs what is synchronous. When that needs files, gets them and runs it again. */
   async reaching<T>(run: () => T): Promise<Awaited<T>> {
-    if (!this.any()) return await run();
+    if (!this.any() && !this.home.cold.any()) return await run();
     const read = new Map<string, Line[]>();
     for (;;) {
       let result: T;
@@ -195,6 +203,11 @@ export class Stacks {
         result = run();
       } catch (e) {
         if (!(e instanceof Away)) throw e;
+        if (e.get) {
+          this.open = null;
+          await e.get(read);
+          continue;
+        }
         // They arrive together, but are unpacked one after the other, because all of them would not fit into memory.
         const packed = await Promise.all(e.stacks.map(async (s) => new Uint8Array(await new Response((await this.content(s)) as BodyInit).arrayBuffer())));
         for (const [i, s] of e.stacks.entries()) read.set(placeOf(e.about, s), this.asNow(s, linesOf(await this.checked(s, packed[i]!), e.about)));
@@ -471,28 +484,30 @@ export class Stacks {
 }
 
 /** From here on only an engine that knows the archive may open this workspace. */
-const mark = (db: Db) => remember(db, "format", String(Math.max(ARCHIVED, Number(recall(db, "format") ?? 0))));
+export const mark = (db: Db) => remember(db, "format", String(Math.max(ARCHIVED, Number(recall(db, "format") ?? 0))));
 
 /**
  * The database went back in time, the store did not. What files written since hold is in the journal again, so they only wait. One that was
  * written anew because something was erased takes the place of the old one, which is gone.
  */
-export function stacksAfter(db: Db, now: SqlRow[], at: string) {
+export function stacksAfter(db: Db, now: SqlRow[], at: string, name: "stacks" | "cold" = "stacks") {
   for (const row of now) {
-    if (db.all("SELECT 1 FROM stacks WHERE id = ?", row.id!).length) db.all("UPDATE stacks SET file = ?, hash = ?, erase = ? WHERE id = ?", row.file!, row.hash!, row.erase!, row.id!);
-    else {
+    if (db.all(`SELECT 1 FROM ${name} WHERE id = ?`, row.id!).length) {
+      const left = name === "stacks" ? "erase" : "stained";
+      db.all(`UPDATE ${name} SET file = ?, hash = ?, ${left} = ? WHERE id = ?`, row.file!, row.hash!, row[left]!, row.id!);
+    } else {
       const names = Object.keys(row);
-      db.all(`INSERT INTO stacks(${names.join()}) VALUES(${names.map(() => "?").join()})`, ...names.map((n) => (n === "back" ? row.back ?? at : row[n]!)));
+      db.all(`INSERT INTO ${name}(${names.join()}) VALUES(${names.map(() => "?").join()})`, ...names.map((n) => (n === "back" ? row.back ?? at : row[n]!)));
     }
     db.all("DELETE FROM links WHERE collection = '' AND record = ? AND field = '~archive'", row.id!);
     db.all("INSERT INTO links(collection,record,field,file) VALUES('',?,'~archive',?)", row.id!, row.file!);
   }
-  db.all("DELETE FROM meta WHERE key = 'stacks_next'");
+  db.all("DELETE FROM meta WHERE key = 'stacks_next' OR key LIKE 'cold!_%' ESCAPE '!'");
   if (now.length) mark(db);
 }
 
 /** Moves what is old enough, one file after the other, and rewrites files that have something that was erased. Whoever runs the workspace calls it regularly. */
-export async function shelve({ stacks, shelf, time }: { stacks: Stacks; shelf: Shelf; time: () => Date }, blobs: Blobs | null, budget = 10_000) {
+export async function shelve({ stacks, cold, shelf, time }: { stacks: Stacks; cold: Cold; shelf: Shelf; time: () => Date }, blobs: Blobs | null, budget = 10_000) {
   if (!blobs || shelf.resting() || shelf.unproven === blobs.name) return;
   const until = Date.now() + budget;
   const write = async (text: string) => {
@@ -511,6 +526,25 @@ export async function shelve({ stacks, shelf, time }: { stacks: Stacks; shelf: S
       if (stained) {
         const text = await stacks.cleaned(stained);
         stacks.replace(stained, text, await write(text), blobs.name);
+        continue;
+      }
+      const spoilt = cold.stained();
+      if (spoilt) {
+        const text = await cold.cleaned(spoilt);
+        cold.replace(spoilt, text, await write(text), blobs.name);
+        continue;
+      }
+      const unwanted = cold.unwanted();
+      if (unwanted) {
+        await cold.bring(unwanted);
+        continue;
+      }
+      const batch = cold.next();
+      if (batch) {
+        const file = await write(batch.text);
+        if (cold.move(batch, file, blobs.name)) continue;
+        await blobs.delete(file.id);
+        shelf.endUpload(file.id);
         continue;
       }
       const load = stacks.next();

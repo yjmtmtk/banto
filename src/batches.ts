@@ -1,3 +1,4 @@
+import type { Cold } from "./cold.ts";
 import { workOf } from "./actors.ts";
 import { add, changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { type Change, type Changes, type Patch, type State } from "./changes.ts";
@@ -56,6 +57,7 @@ const whyLeft = (left: Misfit[]) => left.slice(0, 100).map(({ record, problem })
 
 /** What this needs of the workspace: to write records the way any change does, and to look first. */
 export interface Books {
+  readonly cold: Cold;
   readonly db: Db;
   readonly blueprint: Blueprint;
   readonly rev: number;
@@ -292,6 +294,7 @@ export class Imports {
     const found = new Map<unknown, Row>();
     if (key) {
       const keys = rows.map((r) => r.key).filter((k) => k !== undefined) as SqlValue[];
+      if (key === "id") this.home.cold.back(collection, keys.map(String));
       for (const r of this.db.all(`SELECT ${needsOf([])} FROM ${table(collection)} r WHERE r.deleted_at IS NULL AND ${key === "id" ? "r.id" : column(this.home.blueprint, collection, "r", key)} IN (SELECT value FROM json_each(?))`, JSON.stringify(keys))) {
         const row = rowOf(r);
         found.set(key === "id" ? row.id : row.data[key], row);

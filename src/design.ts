@@ -17,6 +17,7 @@ import { createCollections } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
 import type { Shortcuts } from "./shortcuts.ts";
 import type { Db } from "./sql.ts";
+import type { Cold } from "./cold.ts";
 import type { Stacks } from "./stacks.ts";
 import { type Actor, type Blueprint, type Data, isComputed, isFound, isSystemField } from "./types.ts";
 
@@ -36,6 +37,7 @@ export interface Basis {
   readonly links: Links;
   readonly locks: Locks;
   readonly stacks: Stacks;
+  readonly cold: Cold;
   readonly post: Post;
   readonly phones: Phones;
   readonly shortcuts: Shortcuts;
@@ -277,6 +279,7 @@ export class Design {
       for (const col of ["before", "after"])
         this.home.db.all(`UPDATE journal SET ${col} = ${move(col)} WHERE collection = ? AND ${has(col)}`, collection);
       this.home.stacks.rename(collection, field, to);
+      this.home.cold.rename(collection, field, to);
       this.home.db.all("UPDATE links SET field = ? WHERE collection = ? AND field = ?", to, collection, field);
       this.home.db.all("UPDATE OR IGNORE links SET field = ? WHERE collection = ? AND field = ?", `~${to}`, collection, `~${field}`);
     }
@@ -284,6 +287,7 @@ export class Design {
     const body = JSON.stringify(next);
     if (Buffer.byteLength(body) > 1_500_000) fail("too_large", "The blueprint can be at most 1.5 MB, pages included", "Upload pictures and large parts as files and use them as /files/<id>.");
     this.home.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", rev, tx.now.toISOString(), tx.actor.id, tx.reason, body);
+    this.home.cold.fits(old, next);
     createCollections(this.home.db, next, this.home.namesOf(next));
     this.home.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
     this.home.jobs.plan(next, tx.now);
@@ -296,7 +300,7 @@ export class Design {
     if (!this.home.isOwner(tx.actor) && !tx.approver) tx.asks.push(...lost.map((why) => ({ why: `blueprint: ${why}` })));
     this.home.shelf.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles"))) this.home.shelf.weighFree(tx.now.toISOString());
-    if (changes.some((c) => c.path === "archive")) this.home.stacks.replan();
+    if (changes.some((c) => c.path === "archive")) this.home.stacks.replan(), this.home.cold.replan();
     const misfits = this.misfits(tx, old);
     notes.push(...this.home.shortcuts.broken((id) => this.home.member(id)));
     tx.notes.push({ blueprint: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), ...(misfits.length ? { misfits } : {}) });

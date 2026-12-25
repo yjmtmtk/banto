@@ -9,7 +9,7 @@ import { liftAsks } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
 import { Eraser, type Ground } from "./eraser.ts";
 import { BantoError, fail, failTo, refuse } from "./errors.ts";
-import { actorVar, column, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, type Node, pathsOf, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
+import { actorVar, column, columnsOf, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, type Node, pathsOf, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
@@ -35,6 +35,7 @@ import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from 
 import { type Keeper, Shelf } from "./shelf.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
 import { type Cellar, Stacks } from "./stacks.ts";
+import { type Bound, Cold, type Page, type Store } from "./cold.ts";
 import { Since, type Witness } from "./since.ts";
 import { type Broke, Broken, measure, placeOf } from "./worse.ts";
 import { lengthOf, openHours, timeOf } from "./spans.ts";
@@ -53,6 +54,7 @@ import {
   type Role,
   type Row,
   type Step,
+  isSystemField,
   SYSTEM_FIELDS,
   type Trigger,
   type Unique,
@@ -212,6 +214,8 @@ export class Workspace {
     get requests() { return on.requests; },
     get past() { return on.past; },
     get stacks() { return on.stacks; },
+    get cold() { return on.cold; },
+    get archived() { return on.archived; },
     get people() { return on.people; },
     get eraser() { return on.eraser; },
     get design() { return on.design; },
@@ -315,7 +319,7 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Witness & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar)(this);
+  }) satisfies Reader & Witness & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store)(this);
 
   readonly changes = new Changes(this.own);
   readonly requests = new Requests(this.own);
@@ -334,6 +338,7 @@ export class Workspace {
   readonly eraser = new Eraser(this.own);
   readonly past = new Past(this.own);
   readonly stacks = new Stacks(this.own);
+  readonly cold = new Cold(this.own);
   readonly since = new Since(this.own);
   readonly design = new Design(this.own);
   private readonly overlaps = new Overlaps(this.own);
@@ -346,12 +351,20 @@ export class Workspace {
    */
   get rev(): number {
     if (this.known === null) {
-      this.known = Number(this.db.all("SELECT coalesce(max(rev),0) n FROM blueprints")[0]!.n);
+      // Which collections have records in the archive is needed as often, so it comes along.
+      const row = this.db.all("SELECT coalesce(max(rev),0) n, (SELECT group_concat(DISTINCT collection) FROM cold WHERE back IS NULL) away FROM blueprints")[0]!;
+      this.known = Number(row.n);
+      this.away = new Set(row.away === null ? [] : String(row.away).split(","));
       queueMicrotask(() => (this.known = null));
     }
     return this.known;
   }
   private known: number | null = null;
+  private away = new Set<string>();
+  /** The collections with records in the archive. */
+  get archived(): ReadonlySet<string> {
+    return void this.rev, this.away;
+  }
 
   private forget() {
     this.loaded = null;
@@ -521,7 +534,7 @@ export class Workspace {
     Number(this.db.all(`SELECT count(*) n FROM (SELECT 1 FROM ${valuesOf(this.blueprint, collection, field)} WHERE value = ? LIMIT ${FEW + 1})`, value)[0]!.n) <= FEW;
 
   private policy(
-    actor: Actor, collection: string, verb: Verb, alias: string, params: Params, now: Date, state?: Scope["state"], few?: Scope["few"], bare = false,
+    actor: Actor, collection: string, verb: Verb, alias: string, params: Params, now: Date, state?: Scope["state"], few?: Scope["few"], bare = false, bounds?: Scope["bounds"],
   ): string | null {
     const grant = this.grant(actor, collection, verb);
     if (!grant) return "0";
@@ -537,6 +550,7 @@ export class Workspace {
         ...(state ? { state } : {}),
         ...(few ? { few } : {}),
         ...(bare ? { bare: alias } : {}),
+        ...(bounds ? { bounds } : {}),
       }),
     );
   }
@@ -590,13 +604,14 @@ export class Workspace {
   private holds = (condition: string, ...rest: [make: (params: Params) => Scope, record?: Subject]) => this.evaluate([condition], ...rest)[0] === 1;
 
   private raw(collection: string, id: unknown): Row | null {
-    const r = this.db.all(`SELECT ${needsOf([])} FROM ${table(collection)} r WHERE id = ?`, String(id))[0];
+    const read = () => this.db.all(`SELECT ${needsOf([])} FROM ${table(collection)} r WHERE id = ?`, String(id))[0];
+    const r = read() ?? this.cold.reach(collection, () => [{ field: "id", op: "==", values: [String(id)] }], read);
     return r ? rowOf(r) : null;
   }
 
   /** The one place that reads with permissions. Lists, single records, expanded references and the answer after a write all come through here. */
   private select(
-    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string }, options: { html?: boolean; list?: boolean; limit?: number; only?: string[] | undefined; vars?: Record<string, Var> } = {},
+    actor: Actor, collection: string, clause: (params: Params, s: Scope) => { where: string; extra?: string; order?: string; ids?: string[]; page?: Page }, options: { html?: boolean; list?: boolean; limit?: number; only?: string[] | undefined; vars?: Record<string, Var> } = {},
   ): (Record_ & { $sort?: SqlValue[] })[] {
     const fields = this.collection(collection).fields;
     const all = this.readable(actor, collection);
@@ -608,6 +623,8 @@ export class Workspace {
     const s = this.userScope(actor, collection, "r", params, now);
     if (options.list) s.few = this.few;
     Object.assign(s.vars, options.vars);
+    const bounds: Bound[] = [];
+    if (this.cold.has(collection)) s.bounds = (b) => void bounds.push(b);
     const system = Object.keys(SYSTEM_FIELDS).filter((f) => readable.has(f));
     const visible = Object.entries(fields).filter(([name]) => readable.has(name));
     // The limit is for what a caller writes. The computed fields are the workspace's own, and a record always has to be readable.
@@ -615,15 +632,18 @@ export class Workspace {
     const computed = visible.filter(([, f]) => isComputed(f)).map(([name]) => name);
     const { values, needs, from } = computeAll(computed, own);
     Object.assign(s.state, { lookups: 0, size: 0, length: 0, steps: 0, walks: 0 });
-    const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
-    const { where, extra = "", order = "" } = clause(params, s);
+    const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few, false, s.bounds);
+    const { where, extra = "", order = "", ids, page } = clause(params, s);
     const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr, this.blueprint, collection)).map(([name]) => name));
     // The rows are chosen and put in order first. Only for those that come out is anything computed.
     const chosen = `(SELECT ${needs}${extra} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order || " LIMIT -1"})`;
     const sorts = [...extra.matchAll(/ AS ("\$s\d+")/g)].map((m) => m[1]!);
     const columns = [...system.map((f) => `${column(this.blueprint, collection, "r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), 'r.data AS "$data"', ...sorts];
     const sql = `SELECT ${columns.join(", ")} FROM ${from(chosen)} r`;
-    const rows = this.asked(actor, collection, sql, params);
+    const limits = () => [...this.cold.settle(bounds, params), ...(ids ? [{ field: "id", op: "==", values: ids }] : [])];
+    // Most of them are here.
+    const present = ids && this.cold.has(collection) && this.db.all(`SELECT count(*) n FROM ${table(collection)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids))[0]!.n === new Set(ids).size;
+    const rows = present ? this.asked(actor, collection, sql, params) : this.cold.reach(collection, limits, () => this.asked(actor, collection, sql, params), page);
     return rows.map((row) => {
       const data = JSON.parse(String(row.$data)) as Data;
       const out: Record_ & { $sort?: SqlValue[] } = { id: String(row.id) };
@@ -640,7 +660,7 @@ export class Workspace {
 
   private visible(actor: Actor, collection: string, id: string, options: { html?: boolean; only?: string[] | undefined } = {}): Record_ | null {
     if (!this.grant(actor, collection, "read")) return null;
-    return this.select(actor, collection, (p) => ({ where: `r.id = ${p.add(id)}` }), options)[0] ?? null;
+    return this.select(actor, collection, (p) => ({ where: `r.id = ${p.add(id)}`, ids: [String(id)] }), options)[0] ?? null;
   }
 
   private expand(actor: Actor, collection: string, records: Record_[], names: string[] | undefined) {
@@ -654,7 +674,7 @@ export class Workspace {
       const ids = [...new Set(records.flatMap((r) => (r[name] ?? []) as string | string[]))];
       const found = new Map(
         ids.length && this.grant(actor, field.to, "read")
-          ? this.select(actor, field.to, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(ids)})` })).map((r) => [r.id, r])
+          ? this.select(actor, field.to, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(ids)})`, ids })).map((r) => [r.id, r])
           : [],
       );
       // What they cannot see is returned as if it were not there.
@@ -716,7 +736,9 @@ export class Workspace {
           conditions.push(`(${clauses.join(" OR ")})`);
         }
         const order = keys.map((k, i) => `${k} ${sort[i]!.desc ? "DESC" : "ASC"}`).join(", ");
-        return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}` };
+        if (after && after[0] !== null && (isSystemField(sort[0]!.name) || columnsOf(this.blueprint, collection).has(sort[0]!.name))) s.bounds?.({ field: sort[0]!.name, op: sort[0]!.desc ? "<=" : ">=", sqls: [p.add(after[0])] });
+        const last = (found: unknown) => { const rows = found as SqlRow[]; return rows.length > limit ? rows.at(-1)!.$s0 : undefined; };
+        return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}`, page: { field: sort[0]!.name, desc: sort[0]!.desc, last } };
       },
       { html: html === true, list: true, limit: limit + 1, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined, vars },
     );
@@ -805,6 +827,8 @@ export class Workspace {
     const s = this.userScope(actor, collection, "r", params, now);
     s.few = this.few;
     Object.assign(s.vars, vars);
+    const bounds: Bound[] = [];
+    if (this.cold.has(collection)) s.bounds = (b) => void bounds.push(b);
     const names = [...groups, ...Object.keys(measures)];
     const fields = this.collection(collection).fields;
     // A field with several values counts once in the group of each value.
@@ -840,7 +864,7 @@ export class Workspace {
         return `${/sum|avg/.test(call[1]!) ? summed(inner, collection, this.blueprint, sql) : sql} AS m${i}`;
       }),
     ];
-    const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few);
+    const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few, false, s.bounds);
     const filter = where ? ` AND (${condition(where, s)})` : "";
     const sort = String(input.sort ?? "");
     const wanted = names.indexOf(sort.replace(/^-/, ""));
@@ -854,7 +878,7 @@ export class Workspace {
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
         ` LIMIT 1000`;
-    const rows = this.asked(actor, collection, sql, params);
+    const rows = this.cold.reach(collection, () => this.cold.settle(bounds, params), () => this.asked(actor, collection, sql, params));
     return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, yesNo[i] && v !== null ? v === 1 : v]))) };
   }
 
@@ -1075,7 +1099,7 @@ export class Workspace {
       const names = Object.keys(fields).filter((n) => isComputed(fields[n]!));
       if (!names.length || !this.grant(actor, collection, "read")) continue;
       const ids = some.filter((p) => p.collection === collection).map((p) => p.id);
-      for (const r of this.select(actor, collection, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(ids)})` })))
+      for (const r of this.select(actor, collection, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(ids)})`, ids })))
         found.set(`${collection}/${r.id}`, Object.fromEntries(names.filter((n) => n in r).map((n) => [n, r[n]])));
     }
     return found;
@@ -1221,7 +1245,8 @@ export class Workspace {
           ? `(SELECT json_extract(j.value,'$.id') AS id, 1 AS version, ${params.add(at)} AS created_at, ${params.add(by)} AS created_by, ${params.add(at)} AS updated_at, ${params.add(by)} AS updated_by, NULL AS deleted_at, json_extract(j.value,'$.data') AS data FROM ${params.each(some.map((i) => ({ id: changes[i]!.record, data: changes[i]!.after ?? {} })))} j) r WHERE 1`
           : `${table(collection)} r WHERE r.deleted_at IS NULL AND r.id IN (SELECT value FROM ${params.each(some.map((i) => changes[i]!.record))})`;
         const policy = this.policy(actor, collection, "read", "r", params, now, undefined, undefined, fresh);
-        const found = new Set(this.query(`SELECT r.id AS id FROM ${from}${policy ? ` AND (${policy})` : ""}`, params).map((r) => r.id));
+        const ask = () => this.query(`SELECT r.id AS id FROM ${from}${policy ? ` AND (${policy})` : ""}`, params);
+        const found = new Set((fresh ? ask() : this.ofIds(collection, some.map((i) => String(changes[i]!.record)), ask)).map((r) => r.id));
         for (const i of some) if (found.has(String(changes[i]!.record))) seen.add(i);
       }
     return seen;
@@ -1285,11 +1310,14 @@ export class Workspace {
   }
 
   /** Records by their ids, deleted ones too. For a reader, only those they may see. */
+  /** Rows of these ids, to say more about something else. That is not worth a refusal, so whoever cannot wait for the archive goes without. */
+  private ofIds = (collection: string, ids: string[], ask: () => SqlRow[]) => (this.stacks.opened ? this.cold.reach(collection, () => [{ field: "id", op: "==", values: ids }], ask) : ask());
+
   private rowsFor(limited: Actor | null, collection: string, ids: string[]): { id: string; data: Data }[] {
     const params = new Params();
     const where = `r.id IN (SELECT value FROM ${params.each(ids)})`;
     const policy = limited && this.policy(limited, collection, "read", "r", params, this.clock());
-    return this.query(`SELECT r.id AS id, r.data AS data FROM ${table(collection)} r WHERE ${where}${limited ? ` AND r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}` : ""}`, params)
+    return this.ofIds(collection, ids, () => this.query(`SELECT r.id AS id, r.data AS data FROM ${table(collection)} r WHERE ${where}${limited ? ` AND r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}` : ""}`, params))
       .map((row) => ({ id: String(row.id), data: JSON.parse(String(row.data)) as Data }));
   }
 
@@ -1324,6 +1352,8 @@ export class Workspace {
       use();
       return before.version;
     }
+    // Whatever is written is in the database, so that everything after this finds it.
+    if (before) this.cold.back(collection, [id]);
     const version = known?.version ?? (before?.version ?? 0) + 1;
     if (before && !tx.was.has(key)) tx.was.set(key, before);
     this.db.all(
@@ -1583,7 +1613,7 @@ export class Workspace {
     }
     const stayed = [...seen].flatMap(([collection, all]) => {
       const some = [...all].slice(0, PAGE_MAX);
-      const ids = this.select(tx.actor, collection, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(some)})` }), { only: [] }).map((r) => r.id);
+      const ids = this.select(tx.actor, collection, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(some)})`, ids: some }), { only: [] }).map((r) => r.id);
       return ids.length ? [{ collection, records: this.runsWorkspace(tx.actor) ? all.size : ids.length, ids: ids.slice(0, STAYED_SHOWN) }] : [];
     });
     return stayed.length ? { stayed, aboutStayed: "These are closed, so they go on showing what they showed." } : {};
@@ -1657,6 +1687,7 @@ export class Workspace {
     const items = ((input.records ?? (input.ids as string[] | undefined)?.map((id) => ({ id })) ?? [input]) as { id: string; version?: number; data?: Data }[]);
     if (!items.length || items.length > PAGE_MAX) fail("invalid", `One call takes 1 to ${PAGE_MAX} records`);
     const look = this.lookup(tx.actor);
+    this.cold.back(collection, items.map((i) => String(i.id)));
     return this.each(items, ({ id, version, data, ...rest }) => {
       if (input.records && (typeof id !== "string" || !data || typeof data !== "object" || Array.isArray(data) || Object.keys(rest).length)) fail("invalid", "Each of records is { id, data } and may have version");
       const row = this.target(tx, collection, id, op === "update" ? undefined : version, grant);
@@ -1693,12 +1724,17 @@ export class Workspace {
     return items.map((value) => ({ kind: "value", value, fields }));
   }
 
+  /** Asks for records of a collection by a condition of the blueprint, those in the archive included. */
+  private among<T>(collection: string, make: (params: Params) => Scope, ask: (params: Params, s: Scope, query: (sql: string) => SqlRow[]) => T): T {
+    const params = new Params();
+    const bounds: Bound[] = [];
+    const s = { ...make(params), few: this.few, ...(this.cold.has(collection) ? { bounds: (b: Bound) => void bounds.push(b) } : {}) };
+    return ask(params, s, (sql) => this.cold.reach(collection, () => this.cold.settle(bounds, params), () => this.query(sql, params)));
+  }
+
   /** The records a step works on. Never only a part of them. */
   private matching(collection: string, where: string | undefined, make: (params: Params) => Scope, sort?: string): string[] {
-    const params = new Params();
-    const s = make(params);
-    const chosen = where ? ` AND (${condition(where, { ...s, few: this.few })})` : "";
-    const ids = this.query(`SELECT r.id FROM ${table(collection)} r WHERE r.deleted_at IS NULL${chosen} ORDER BY ${this.orderBy(collection, s, sort)} LIMIT ${STEP_MAX + 1}`, params);
+    const ids = this.among(collection, make, (_, s, query) => query(`SELECT r.id FROM ${table(collection)} r WHERE r.deleted_at IS NULL${where ? ` AND (${condition(where, s)})` : ""} ORDER BY ${this.orderBy(collection, s, sort)} LIMIT ${STEP_MAX + 1}`));
     if (ids.length > STEP_MAX) fail("too_large", `One step can work on at most ${STEP_MAX} records of ${collection}`, "Do a part at a time, with a narrower where. What is already done should no longer match.");
     return ids.map((r) => String(r.id));
   }
@@ -1831,10 +1867,7 @@ export class Workspace {
     const set = step.set ?? {};
     if (step.create) {
       if (step.unless) {
-        const params = new Params();
-        const s = make(extra, step.create)(params);
-        const where = condition(step.unless, s);
-        const there = this.query(`SELECT r.id FROM ${table(step.create)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${this.orderBy(step.create, s)} LIMIT 1`, params)[0];
+        const there = this.among(step.create, make(extra, step.create), (_, s, query) => query(`SELECT r.id FROM ${table(step.create!)} r WHERE r.deleted_at IS NULL AND (${condition(step.unless!, s)}) ORDER BY ${this.orderBy(step.create!, s)} LIMIT 1`))[0];
         if (there) return void (step.as && name(step.as, step.create, String(there.id)));
       }
       const id = this.make(tx, step.create, values(step.create, set));
@@ -1842,17 +1875,14 @@ export class Workspace {
       return;
     }
     if (step.find) {
-      const params = new Params();
-      const s = make(extra, step.find)(params);
-      const where = condition(step.where!, { ...s, few: this.few });
-      const order = this.orderBy(step.find, s, step.sort);
-      const there = this.query(`SELECT r.id FROM ${table(step.find)} r WHERE r.deleted_at IS NULL AND (${where}) ORDER BY ${order} LIMIT 1`, params)[0];
+      const there = this.among(step.find, make(extra, step.find), (_, s, query) => query(`SELECT r.id FROM ${table(step.find!)} r WHERE r.deleted_at IS NULL AND (${condition(step.where!, s)}) ORDER BY ${this.orderBy(step.find!, s, step.sort)} LIMIT 1`))[0];
       if (!there && step.message) refuse(step.message, this.quotes(tx.actor, `${place}.where`) && this.grant(tx.actor, step.find, "read") ? `No record in ${step.find} where ${step.where}` : undefined);
       return name(step.as!, step.find, there ? String(there.id) : null);
     }
     const other = step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
     let targets = target ? [target] : [];
     if (other) targets = this.matching(other, step.where, make(extra, other), "createdAt").map((id) => ({ collection: other, id }));
+    if (other) this.cold.back(other, targets.map((t) => t.id));
     for (const t of targets) {
       const row = this.raw(t.collection, t.id);
       if (!row || row.deletedAt) continue;
@@ -1871,11 +1901,7 @@ export class Workspace {
     const records = record ? [record.id] : [];
     if (step.list) {
       const { from, where, line, sort } = step.list;
-      const params = new Params();
-      const s = make(extra, from)(params);
-      const shown = isExpression(line) ? compile(line.slice(1), s) : params.add(line);
-      const order = this.orderBy(from, s, sort);
-      const rows = this.query(`SELECT r.id AS id, ${shown} AS line, count(*) OVER () AS n FROM ${table(from)} r WHERE r.deleted_at IS NULL AND (${condition(where, { ...s, few: this.few })}) ORDER BY ${order} LIMIT ${LINES_MAX}`, params);
+      const rows = this.among(from, make(extra, from), (params, s, query) => query(`SELECT r.id AS id, ${isExpression(line) ? compile(line.slice(1), s) : params.add(line)} AS line, count(*) OVER () AS n FROM ${table(from)} r WHERE r.deleted_at IS NULL AND (${condition(where, s)}) ORDER BY ${this.orderBy(from, s, sort)} LIMIT ${LINES_MAX}`));
       // Nothing on the list is nothing to tell.
       if (!rows.length) return;
       lines.push(...rows.map((r) => String(r.line ?? "")));
@@ -2128,7 +2154,7 @@ export class Workspace {
         if (def.type !== "ref" || def.to !== collection) continue;
         const wanted = "IN (SELECT value FROM json_each(?))";
         const using = def.multiple ? `${valuesOf(this.blueprint, name, field)} WHERE value ${wanted}` : `${table(name)} r WHERE r.deleted_at IS NULL AND ${column(this.blueprint, name, "r", field)} ${wanted}`;
-        const count = Number(this.db.all(`SELECT count(*) n FROM ${using}`, JSON.stringify(ids))[0]!.n);
+        const count = this.cold.reach(name, () => [{ field, op: "==", values: ids }], () => Number(this.db.all(`SELECT count(*) n FROM ${using}`, JSON.stringify(ids))[0]!.n));
         if (count) found.push({ name, field, count });
       }
     return found;
@@ -2408,6 +2434,7 @@ export class Workspace {
     this.db.all("DELETE FROM seen WHERE at < ?", ago(90 * DAY));
     this.shelf.sweep(now);
     this.stacks.sweep(now);
+    this.cold.sweep(now);
   }
 
   private tidied = 0;
@@ -2423,7 +2450,7 @@ export class Workspace {
       "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL)",
     )[0];
     const change = this.changes.nextDue();
-    const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake(), ...[this.stacks.nextWake() ?? []].flat()];
+    const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake(), ...[this.stacks.nextWake() ?? []].flat(), ...[this.cold.nextWake() ?? []].flat()];
     return times.length ? Math.min(...times) : null;
   }
 
