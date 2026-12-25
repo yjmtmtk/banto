@@ -27,12 +27,10 @@ const tiled = (all, codes) => (view) => {
     const order = [...known].sort((a, b) => b[1] - a[1]);
     says.textContent = usual = order.length ? said(order[0][0]) : "";
     const label = (p) => (codes ? (ja ? p.a.replace(/(?<=..)[都府県]$/, "") : p.b.slice(0, 3)) : p.a);
-    return [h(`div.tilemap${codes ? ".japan" : ""}`, {}, places.map((p) => { const v = known.get(p) ?? 0; return h("i", { "data-says": said(p), title: said(p), style: `grid-area:${p.y + 1}/${p.x + 1};--part:${v > 0 ? Math.round(16 + (62 * v) / high) : 0}%` }, h("span", {}, label(p))); })),
-      h("ol.rank", {}, order.slice(0, 10).map(([p, v]) => h("li", {}, h("span", {}, name(p)), h("b", {}, measured(m, v))))), lost.length > 0 && h("p.dim", {}, t.nowhere([...new Set(lost)].slice(0, 12).join(ja ? "、" : ", ")))];
+    return [h(`div.tilemap${codes ? ".japan" : ""}`, {}, places.map((p) => { const v = known.get(p) ?? 0; return h(`i${v > high * 0.55 ? ".dark1" : ""}`, { "data-says": said(p), title: said(p), style: `grid-area:${p.y + 1}/${p.x + 1};--part:${v > 0 ? Math.round(16 + (72 * v) / high) : 0}%` }, h("span", { style: `--n:${wideOf(label(p))}` }, label(p))); })),
+      ranking(order.slice(0, 10).map(([p, v]) => [name(p), measured(m, v)])), lost.length > 0 && h("p.dim", {}, t.nowhere([...new Set(lost)].slice(0, 12).join(ja ? "、" : ", ")))];
   });
-  const say = (e) => { const cell = e.target.closest("[data-says]"); if (cell) says.textContent = cell.dataset.says; };
-  part.box.addEventListener("pointerover", say);
-  part.box.addEventListener("click", say);
+  telling(part.box, says, () => usual);
   part.box.classList.add("country");
   part.el.prepend(says);
   return part;
@@ -40,54 +38,45 @@ const tiled = (all, codes) => (view) => {
 
 const labelsMost = 40;
 /** Where each lies, as far apart as they are. North is above. */
-function places(view) {
-  const { pick, el: holder } = pickable(view);
-  let rows = [];
-  const { el, again } = sized((box, width, size) => {
-    const [lng, lat] = [(r) => r[view.x.name], (r) => r[view.y.name]];
-    const up = (v) => (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (Math.max(-85, Math.min(85, v)) * Math.PI) / 360));
-    const [xs, ys] = [rows.map(lng), rows.map((r) => up(lat(r)))];
-    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    const pad = size * 3;
-    const scale = Math.min((width - 2 * pad) / (x1 - x0 || 1e-9), 520 / (y1 - y0 || 1e-9), 4e5);
-    const height = Math.max(240, (y1 - y0) * scale + 2 * pad);
-    const x = (v) => width / 2 + (v - (x0 + x1) / 2) * scale;
-    const y = (v) => height / 2 - (up(v) - (y0 + y1) / 2) * scale;
-    const svg = svgOf(width, height, view.title);
-    svg.append(s("rect", { class: "ground", width, height, rx: 12 }));
-    // How far it is, in a round number.
-    const metre = (scale * 360) / (40075016.7 * Math.cos((lat(rows[0]) * Math.PI) / 180));
-    const ten = 10 ** Math.floor(Math.log10((width * 0.25) / metre));
-    const long = [5, 2, 1].map((n) => n * ten).find((n) => n * metre <= width * 0.25) ?? ten;
-    svg.append(s("path", { class: "scale1", d: `M${size} ${height - size * 1.6}v6h${long * metre}v-6` }), s("text", { x: size + 4, y: height - size * 1.6 }, long >= 1000 ? `${numbers.format(long / 1000)} km` : `${numbers.format(long)} m`), s("text", { x: width - size * 1.6, y: size * 1.6, "text-anchor": "middle" }, "N"), s("path", { class: "scale1", d: `M${width - size * 1.6} ${size * 3.6}v${-size * 1.6}m-4 5l4 -5l4 5` }));
-    const taken = [];
-    const names = [];
-    for (const r of rows) {
-      const [px, py] = [x(lng(r)), y(lat(r))];
-      const dot = s("circle", { class: `pin ${hue(view, r)}`, r: rows.length > 300 ? 4 : 7, cx: px, cy: py, "data-id": r.id }, s("title", {}, titleOf(view, r)));
-      dot.addEventListener("click", (e) => pick.press(r, e.currentTarget));
-      svg.append(dot);
-      if (rows.length > labelsMost) continue;
-      const name = cutTo(titleOf(view, r), 12);
-      const w = wideOf(name) * size;
-      const left = px + 11 + w > width - 4 ? px - 11 - w : px + 11;
-      const here = [left, py - size * 0.7, left + w, py + size * 0.7];
-      if (taken.some((o) => o[0] < here[2] && o[2] > here[0] && o[1] < here[3] && o[3] > here[1])) continue;
-      taken.push(here);
-      names.push(s("text", { class: "ink halo", x: left, y: py + size * 0.35 }, name));
-    }
-    svg.append(...names);
-    box.replaceChildren(svg);
-    pick.mark();
-  });
-  holder.prepend(el);
-  const part = complete(view, "div", (all) => { rows = all.filter((r) => Math.abs(r[view.x.name] ?? 999) <= 180 && Math.abs(r[view.y.name] ?? 999) <= 90); el.hidden = !rows.length; if (rows.length) again(); return rows.length ? [h("span", {})] : []; });
-  return { ...part, el: h("div", {}, h("div", {}, legendOf(view)), holder, part.el) };
-}
+const places = (view) => whole(view, pictured(view, (all) => all.filter((r) => Math.abs(r[view.x.name] ?? 999) <= 180 && Math.abs(r[view.y.name] ?? 999) <= 90), (rows, width, size, pick) => {
+  const [lng, lat] = [(r) => r[view.x.name], (r) => r[view.y.name]];
+  const up = (v) => (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (Math.max(-85, Math.min(85, v)) * Math.PI) / 360));
+  const [xs, ys] = [rows.map(lng), rows.map((r) => up(lat(r)))];
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const pad = size * 3;
+  const scale = Math.min((width - 2 * pad) / (x1 - x0 || 1e-9), 520 / (y1 - y0 || 1e-9), 4e5);
+  const height = Math.max(240, (y1 - y0) * scale + 2 * pad);
+  const x = (v) => width / 2 + (v - (x0 + x1) / 2) * scale;
+  const y = (v) => height / 2 - (up(v) - (y0 + y1) / 2) * scale;
+  const svg = svgOf(width, height, view.title);
+  svg.append(s("rect", { class: "ground", width, height, rx: 12 }));
+  // How far it is, in a round number.
+  const metre = (scale * 360) / (40075016.7 * Math.cos((lat(rows[0]) * Math.PI) / 180));
+  const ten = 10 ** Math.floor(Math.log10((width * 0.25) / metre));
+  const long = [5, 2, 1].map((n) => n * ten).find((n) => n * metre <= width * 0.25) ?? ten;
+  svg.append(s("path", { class: "scale1", d: `M${size} ${height - size * 1.6}v6h${long * metre}v-6` }), s("text", { x: size + 4, y: height - size * 1.6 }, long >= 1000 ? `${numbers.format(long / 1000)} km` : `${numbers.format(long)} m`), s("text", { x: width - size * 1.6, y: size * 1.6, "text-anchor": "middle" }, "N"), s("path", { class: "scale1", d: `M${width - size * 1.6} ${size * 3.6}v${-size * 1.6}m-4 5l4 -5l4 5` }));
+  const taken = [];
+  const names = [];
+  for (const r of rows) {
+    const [px, py] = [x(lng(r)), y(lat(r))];
+    const dot = s("circle", { class: `pin ${hue(view, r)}`, r: rows.length > 300 ? 4 : 7, cx: px, cy: py, "data-id": r.id }, s("title", {}, titleOf(view, r)));
+    dot.addEventListener("click", (e) => pick.press(r, e.currentTarget));
+    svg.append(dot);
+    if (rows.length > labelsMost) continue;
+    const name = cutTo(titleOf(view, r), 12);
+    const w = wideOf(name) * size;
+    const left = px + 11 + w > width - 4 ? px - 11 - w : px + 11;
+    const here = [left, py - size * 0.7, left + w, py + size * 0.7];
+    if (taken.some((o) => o[0] < here[2] && o[2] > here[0] && o[1] < here[3] && o[3] > here[1])) continue;
+    taken.push(here);
+    names.push(s("text", { class: "ink halo", x: left, y: py + size * 0.35 }, name));
+  }
+  svg.append(...names);
+  return svg;
+}, { pick: pickable(view), keys: h("div", {}, legendOf(view)) }));
 
 Object.assign(kinds, { japan: tiled(JAPAN, true), usa: tiled(USA, false), places });
 css.push(`
-.saying{margin:0 0 .5em;font-weight:600;font-variant-numeric:tabular-nums;font-size:1.15em}.country{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19em),1fr));gap:1em 2em;align-items:start}.tilemap{display:grid;grid-template-columns:repeat(11,1fr);gap:3px;max-width:36em}.tilemap.japan{grid-template-columns:repeat(14,1fr);gap:2px}.tilemap i{aspect-ratio:1;display:grid;place-items:center;border-radius:4px;font-style:normal;background:color-mix(in srgb,var(--main) var(--part),color-mix(in srgb,var(--ink) 6%,var(--card)));cursor:pointer;overflow:hidden}.tilemap i:hover{outline:2px solid var(--ink)}.tilemap span{font-size:.75em;line-height:1.05;text-align:center;overflow-wrap:anywhere}.japan span{font-size:clamp(.6em,1.6cqi,.75em)}
-.rank{margin:0;padding-left:2em}.rank li{padding:.3em 0;border-bottom:1px solid var(--line)}.rank li::marker{color:var(--dim)}.rank span{display:inline-block;width:calc(100% - 9em)}.rank b{display:inline-block;width:9em;text-align:right;font-variant-numeric:tabular-nums}
+.saying{font-size:1.15em}.country{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19em),1fr));gap:1em 2em;align-items:start}.tilemap{display:grid;grid-template-columns:repeat(11,1fr);gap:3px;max-width:36em}.tilemap.japan{grid-template-columns:repeat(14,1fr);gap:2px}.tilemap i{aspect-ratio:1;display:grid;place-items:center;border-radius:4px;font-style:normal;background:color-mix(in srgb,var(--main) var(--part),color-mix(in srgb,var(--ink) 6%,var(--card)));cursor:pointer;overflow:hidden}.tilemap i:hover{outline:2px solid var(--ink)}.tilemap span{font-size:min(.8em,calc(84cqi/11/var(--n)));white-space:nowrap}.japan span{font-size:min(.8em,calc(88cqi/14/2));white-space:normal;overflow-wrap:anywhere;max-width:2em;line-height:1.05;text-align:center}@container(min-width:40em){.japan span{max-width:none}}.tilemap .dark1{color:var(--on-main)}
 .ground{fill:color-mix(in srgb,var(--ink) 4%,var(--card))}.scale1{fill:none;stroke:var(--dim);stroke-width:1.5}.pin{fill:currentColor;stroke:var(--card);stroke-width:2}
 `);

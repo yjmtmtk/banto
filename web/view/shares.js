@@ -77,25 +77,33 @@ function nested(view, rows) {
   list.forEach((one, i) => { one.tone = view.by.options ? tone(view.by, one.raw) : i < 7 ? `c${i}` : "c7"; one.inside.sort((a, b) => b.v - a.v); });
   return { list, all: list.reduce((n, one) => n + one.v, 0) };
 }
-function treemap(view) {
-  let list = [];
+/** The name in as many lines as there is room for, and the amount below it when it fits. */
+const inside = (m) => (o, size) => {
+  const room = (o.w - size) / size / 1.05;
+  const lines = Math.floor((o.h / size - 0.6) / 1.4);
+  if (room < 2 || lines < 1) return null;
+  const said = lines > 1 ? fitted(m, o.v, room) : "";
+  const most = lines - (said ? 1 : 0);
+  // One letter less in each line, since words are not broken anywhere.
+  const need = Math.ceil(wideOf(o.name) / Math.max(1, room - (wideOf(o.name) > room ? 1 : 0)));
+  return [h("b", { style: `-webkit-line-clamp:${Math.min(most, need)}` }, o.name), said && h("span", {}, said)];
+};
+const treemap = (view) => {
   const keys = h("div", {});
   const [m] = view.measures;
-  const { el, again } = sized((box, width) => {
+  const said = inside(m);
+  const read = (rows) => {
+    const list = view.split ? nested(view, rows).list : rows.filter((r) => Number(r[m.name] ?? 0) > 0).map((r) => ({ name: groupName(view, r), v: r[m.name], tone: "c0" }));
+    keys.replaceChildren(...(view.split && list.length ? [keysOf(list.slice(0, 8).map((g) => [g.name, g.tone]))] : []));
+    return list;
+  };
+  return pictured(view, read, (list, width, size) => {
     const height = Math.round(Math.min(460, Math.max(280, width * 0.62)));
     const tiles = view.split ? squares(list, 0, 0, width, height).flatMap((g) => squares(g.inside.map((o) => ({ ...o, tone: g.tone, group: g.name })), g.x + 1, g.y + 1, g.w - 2, g.h - 2)) : squares(list, 0, 0, width, height);
     const high = Math.max(...list.map((o) => o.v)) || 1;
-    box.replaceChildren(h("div.tiles", { style: `height:${height}px` }, tiles.map((o) => h(`div.${o.tone}`, { title: `${o.group ? `${o.group} ` : ""}${o.name} ${measured(m, o.v)}`, style: `left:${o.x}px;top:${o.y}px;width:${o.w}px;height:${o.h}px;--deep:${view.split ? 34 : Math.round(16 + (44 * o.v) / high)}%` }, o.w > 44 && o.h > 22 && [h("b", {}, o.name), o.h > 42 && h("span", {}, measured(m, o.v))]))));
-  });
-  const note = h("p.dim", {});
-  return { el: h("div", {}, keys, el, note), show(rows, more) {
-    list = view.split ? nested(view, rows).list : rows.filter((r) => Number(r[m.name] ?? 0) > 0).map((r) => ({ name: groupName(view, r), v: r[m.name], tone: "c0" }));
-    keys.replaceChildren(...(view.split && list.length ? [keysOf(list.slice(0, 8).map((g) => [g.name, g.tone]))] : []));
-    el.hidden = !list.length;
-    note.textContent = !list.length ? t.none : more ? t.rest : "";
-    again();
-  } };
-}
+    return h("div.tiles", { style: `height:${height}px` }, tiles.map((o) => h(`div.${o.tone}`, { title: `${o.group ? `${o.group} ` : ""}${o.name} ${measured(m, o.v)}`, style: `left:${o.x}px;top:${o.y}px;width:${o.w}px;height:${o.h}px;--deep:${view.split ? 34 : Math.round(16 + (44 * o.v) / high)}%` }, said(o, size))));
+  }, { keys });
+};
 const sunburst = (view) => plain("div.pie", (rows) => {
   const { list, all } = nested(view, rows);
   if (!list.length) return [];
@@ -138,33 +146,23 @@ function packed(radii) {
   }
   return out;
 }
-function bubbles(view) {
-  let list = [];
+const bubbles = (view) => pictured(view, (rows) => rows.filter((r) => Number(r[view.measures[0].name] ?? 0) > 0).map((r) => ({ name: groupName(view, r), v: r[view.measures[0].name] })).sort((a, b) => b.v - a.v), (list, width, size) => {
   const [m] = view.measures;
-  const { el, again } = sized((box, width, size) => {
-    const high = list[0].v;
-    const at = packed(list.map((o) => Math.max(7, 100 * Math.sqrt(o.v / high))));
-    const [l, r, a, b] = [Math.min(...at.map((c) => c.x - c.r)), Math.max(...at.map((c) => c.x + c.r)), Math.min(...at.map((c) => c.y - c.r)), Math.max(...at.map((c) => c.y + c.r))];
-    const scale = Math.min(width / (r - l), 480 / (b - a), 1.1);
-    const svg = svgOf(width, (b - a) * scale + 4, view.title);
-    at.forEach((c, i) => {
-      const [x, y, radius] = [width / 2 + (c.x - (l + r) / 2) * scale, 2 + (c.y - a) * scale, c.r * scale];
-      const g = s("g", {}, s("title", {}, `${list[i].name} ${measured(m, list[i].v)}`), s("circle", { class: "bubble c0", cx: x, cy: y, r: radius }));
-      const name = cutTo(list[i].name, (1.75 * radius) / size);
-      if (radius > size * 1.4 && name) g.append(s("text", { class: "ink strong", x, y: y + (radius > size * 2 ? -0.1 : 0.35) * size, "text-anchor": "middle" }, name));
-      if (radius > size * 2) g.append(s("text", { x, y: y + size * 1.15, "text-anchor": "middle" }, cutTo(measured(m, list[i].v), (1.8 * radius) / size)));
-      svg.append(g);
-    });
-    box.replaceChildren(svg);
+  const at = packed(list.map((o) => Math.max(7, 100 * Math.sqrt(o.v / list[0].v))));
+  const [l, r, a, b] = [Math.min(...at.map((c) => c.x - c.r)), Math.max(...at.map((c) => c.x + c.r)), Math.min(...at.map((c) => c.y - c.r)), Math.max(...at.map((c) => c.y + c.r))];
+  const scale = Math.min(width / (r - l), 480 / (b - a), 1.1);
+  const svg = svgOf(width, (b - a) * scale + 4, view.title);
+  at.forEach((c, i) => {
+    const [x, y, radius] = [width / 2 + (c.x - (l + r) / 2) * scale, 2 + (c.y - a) * scale, c.r * scale];
+    const g = s("g", {}, s("title", {}, `${list[i].name} ${measured(m, list[i].v)}`), s("circle", { class: "bubble c0", cx: x, cy: y, r: radius }));
+    const name = radius > size * 1.2 ? cutTo(list[i].name, (1.85 * radius) / size) : "";
+    const said = name && radius > size * 1.7 ? fitted(m, list[i].v, (1.75 * radius) / size) : "";
+    if (name) g.append(s("text", { class: "ink strong", x, y: y + (said ? -0.1 : 0.35) * size, "text-anchor": "middle" }, name));
+    if (said) g.append(s("text", { class: "ink", x, y: y + size * 1.15, "text-anchor": "middle" }, said));
+    svg.append(g);
   });
-  const below = h("div", {});
-  return { el: h("div", {}, el, below), show(rows, more) {
-    list = rows.filter((r) => Number(r[m.name] ?? 0) > 0).map((r) => ({ name: groupName(view, r), v: r[m.name] })).sort((a, b) => b.v - a.v);
-    el.hidden = !list.length;
-    below.replaceChildren(...(list.length ? [asTable(view, rows), more && h("p.dim", {}, t.rest)].filter(Boolean) : [h("p.dim", {}, t.none)]));
-    if (list.length) again();
-  } };
-}
+  return svg;
+}, { below: (rows) => asTable(view, rows) });
 const words = (view) => plain("div.words", (rows) => {
   const [m] = view.measures;
   const list = rows.map((r) => ({ name: groupName(view, r), v: Number(r[m.name] ?? 0), id: place(r[view.by.name]) })).filter((o) => o.v > 0 && o.id);
@@ -179,7 +177,7 @@ css.push(`
 .pie{display:flex;flex-wrap:wrap;gap:1em 2em;align-items:center;justify-content:center}.ring1{position:relative;flex:0 1 13em;max-width:100%}.ring1.two{flex-basis:16em}.ring1 svg{width:100%;height:auto}.ring1>div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;text-align:center}.ring1>div .dim{max-width:6.5em;line-height:1.3}.ring1 strong{font-size:1.4em;line-height:1.3}.two strong{font-size:1.15em}.ring1 small{font-size:.65em;font-weight:500;margin-left:.15em}.slice{fill:currentColor;stroke:var(--card);stroke-width:1.5}.pale{fill-opacity:.55}.pale2{fill-opacity:.38}
 .parts1{list-style:none;margin:0;padding:0;flex:1 1 16em;max-width:30em}.parts1 li{display:grid;grid-template-columns:.8em 1fr auto 3.4em;gap:.6em;align-items:center;padding:.35em 0;border-bottom:1px solid var(--line)}.parts1 li:last-child{border:0}.parts1 i{width:.8em;height:.8em;border-radius:3px;background:currentColor}.parts1 b,.parts1 small{text-align:right;font-variant-numeric:tabular-nums}.parts1 small{color:var(--dim);font-size:.875em}
 .waffle{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;flex:0 1 14em;aspect-ratio:1}.waffle i{background:currentColor;border-radius:3px}
-.tiles{position:relative}.tiles>div{position:absolute;overflow:hidden;padding:.35em .5em;line-height:1.3;background:color-mix(in srgb,currentColor var(--deep),var(--card));border:1px solid var(--card);border-radius:5px}.tiles b,.tiles span{display:block;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:1.05em}.tiles span{font-size:.95em;opacity:.8}
+.tiles{position:relative}.tiles>div{position:absolute;overflow:hidden;padding:.35em .5em;line-height:1.3;background:color-mix(in srgb,currentColor var(--deep),var(--card));border:1px solid var(--card);border-radius:5px}.tiles b,.tiles span{display:block;color:var(--ink);overflow:hidden;font-size:1.05em}.tiles b{display:-webkit-box;-webkit-box-orient:vertical;overflow-wrap:anywhere;word-break:auto-phrase}.tiles span{font-size:1em;opacity:.8;white-space:nowrap}
 .mosaic>div{display:flex;gap:2px;height:20em}.mosaic section{display:flex;flex-direction:column;min-width:0;text-align:center;font-size:.8125em}.mosaic section>div{flex:1;display:flex;flex-direction:column;gap:2px;border-radius:6px;overflow:hidden;margin-bottom:.35em}.mosaic i{background:color-mix(in srgb,currentColor 62%,var(--card));display:grid;place-items:center;font-style:normal}.mosaic i span{color:var(--ink)}.mosaic b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.mosaic small{color:var(--dim)}
 .bubble{fill:currentColor;fill-opacity:.2;stroke:currentColor;stroke-width:1.5}
 .words{display:flex;flex-wrap:wrap;gap:.1em .8em;justify-content:center;align-items:center;text-align:center;padding:.5em 0}.words span{font-weight:650;line-height:1.35;color:color-mix(in srgb,var(--main) 70%,var(--ink))}

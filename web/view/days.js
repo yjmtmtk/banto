@@ -139,10 +139,7 @@ function calendar(view) {
     }
     list.classList.toggle("whole", !chosen);
     list.replaceChildren(...[...days].sort(([p], [q]) => (p < q ? -1 : 1)).map(([d, those]) => h("section", {}, h("h4", {}, day(d)), those.map((r) => {
-      const box = h("div.line", {});
-      const rest = besides(view, r);
-      box.prepend(h("div.top", {}, clock(view, r) && h("time", {}, clock(view, r)), view.color && !view.fields.some((f) => f.name === view.color.name) && h(`i.spot.${hue(view, r)}`, {}), opener(view, r.id, titleOf(view, r), box), rest));
-      return pressed(box);
+      return lineOf(view, r, [clock(view, r) && h("time", {}, clock(view, r)), view.color && !view.fields.some((f) => f.name === view.color.name) && h(`i.spot.${hue(view, r)}`, {})]);
     }))));
     return chosen ? days.size : items.length;
   });
@@ -158,6 +155,22 @@ const placed = (view, rows, a, b) => rows.flatMap((r) => {
   else if (!(end > start)) end = start + (view.timed ? HOUR / 2 : DAYS);
   return start < b && end > a ? [{ r, start, end, open }] : [];
 });
+
+/** The lanes there are, with what is in each. Those of a collection are there without anything in them too. */
+function lanesOf(view, known, items) {
+  const { lane } = view;
+  const lanes = new Map((known ?? (lane.options ?? []).map((o) => ({ id: o, name: text(lane, o) }))).map((l) => [l.id, { name: l.name, items: [] }]));
+  for (const item of items) for (const v of [item.r[lane.name] ?? null].flat()) {
+    const id = place(v);
+    if (!lanes.has(id)) lanes.set(id, { name: id ? text(lane, v) || t.unknown : t.empty, items: [] });
+    lanes.get(id).items.push(item);
+  }
+  // What belongs to none comes last.
+  return [...lanes].sort(([a], [b]) => (a === null) - (b === null)).map(([, l]) => l);
+}
+const knownLanes = (view, data) => (view.lanes && !data.more.includes(view.lanes) ? data[view.lanes].map(({ id, ...rest }) => ({ id, name: String(Object.values(rest)[0] ?? "") || t.unknown })) : null);
+/** Something on a day with its hours, in the place among what is at the same time: from left on, both as a share of the width. */
+const hourly = (view, pick, i, midnight, y, left, width) => { const when = `${time(midnight + i.start)}–${time(midnight + i.end)}`; return h(`button.bar.${hue(view, i.r)}`, { type: "button", title: `${when} ${titleOf(view, i.r)}`, style: `top:${y(i.start)}em;height:${Math.max(1.4, y(i.end) - y(i.start))}em;left:${100 * left}%;width:${100 * width}%`, ...opens(pick, i.r) }, h("span", {}, titleOf(view, i.r)), h("small", {}, when), smalls(view, i.r)); };
 
 /** Puts what overlaps beside each other: the place of each, and how many there are. */
 function apart(items) {
@@ -180,7 +193,7 @@ function hours(items, days) {
 }
 
 function gantt(view) {
-  const [frame, keys, pick] = [h("div.scroll.gantt", { tabIndex: 0 }), h("div", {}), picker(view)];
+  const [frame, keys, pick] = [scrolled("div.scroll.gantt"), h("div", {}), picker(view)];
   let known = null;
   const part = turning(view, [keys, frame, pick.el], (rows, [from, to], span, fresh) => {
     if (fresh) pick.clear();
@@ -196,17 +209,8 @@ function gantt(view) {
       ticks.push({ at, free: free && ["week", "month"].includes(span), label: { day: () => [String(d.getUTCHours())], week: () => [word({ day: "numeric", weekday: "short" })], month: () => [d.getUTCDate() === 1 ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}` : String(d.getUTCDate()), h("small", {}, word({ weekday: "narrow" }))], quarter: () => [word({ month: "numeric", day: "numeric" })], year: () => [word({ month: "short" })] }[span]() });
       at = span === "year" ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) : at + { day: HOUR, week: DAYS, month: DAYS, quarter: 7 * DAYS }[span];
     }
-    const lanes = new Map();
     const { lane } = view;
-    if (lane) {
-      for (const l of known ?? (lane.options ?? []).map((o) => ({ id: o, name: text(lane, o) }))) lanes.set(l.id, { name: l.name, items: [] });
-      for (const item of items) for (const v of [item.r[lane.name] ?? null].flat()) {
-        const id = place(v);
-        if (!lanes.has(id)) lanes.set(id, { name: id ? text(lane, v) || t.unknown : t.empty, items: [] });
-        lanes.get(id).items.push(item);
-      }
-      if (lanes.has(null)) { const none = lanes.get(null); lanes.delete(null); lanes.set(null, none); }
-    } else for (const item of items) lanes.set(item.r.id, { name: titleOf(view, item.r), items: [item] });
+    const lanes = lane ? lanesOf(view, known, items) : items.map((item) => ({ name: titleOf(view, item.r), items: [item] }));
     const now = wall(new Date().toISOString());
     const bar = (item) => {
       const { r } = item;
@@ -221,18 +225,18 @@ function gantt(view) {
     };
     const at = frame.scrollLeft;
     keys.replaceChildren(...legend(view, items));
-    const longest = Math.max(...[...lanes.values()].map((l) => [...l.name].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 0.9 : 0.55), 0)), 0) + 0.6;
+    const longest = Math.max(...lanes.map((l) => 0.9 * wideOf(l.name)), 0) + 0.6;
     const names = Math.min(frame.clientWidth && frame.clientWidth < 560 ? 7 : 13, Math.max(3, longest));
     frame.replaceChildren(h("div.lanes", { style: `--name:${names.toFixed(2)};--wide:${{ day: 3.4, week: 6, month: 2.2, quarter: 4.6, year: 5 }[span] * ticks.length}em` },
       h("div.behind", {}, ticks.map(({ at, free }) => h(`i${free ? ".free" : ""}`, { style: `left:${x(at)}%;width:${free ? x(at + DAYS) - x(at) : 0}%` })), now > a && now < b && h("i.now", { style: `left:${x(now)}%` })),
       h("div.name", {}), h("div.ticks", {}, ticks.map(({ at, label }) => h(`span${iso(at) === today && ["week", "month"].includes(span) ? ".today" : ""}`, { style: `left:${x(at)}%` }, label))),
-      [...lanes.values()].map((l) => { const deep = apart(l.items); l.items.forEach((item, i) => { item.next = Math.min(b, l.items.slice(i + 1).find((o) => o.at === item.at)?.start ?? b); }); return [h("div.name", {}, l.name), h("div.track", { style: `height:${deep * 2 + 0.25}em` }, l.items.map(bar))]; })));
+      lanes.map((l) => { const deep = apart(l.items); l.items.forEach((item, i) => { item.next = Math.min(b, l.items.slice(i + 1).find((o) => o.at === item.at)?.start ?? b); }); return [h("div.name", {}, l.name), h("div.track", { style: `height:${deep * 2 + 0.25}em` }, l.items.map(bar))]; })));
     pick.mark();
     if (view.after) arrows(frame.firstChild, items);
     // What is now stands in sight, with a little of what was before.
     const wide = frame.firstChild.lastChild.offsetWidth;
     frame.scrollLeft = fresh ? (now > a && now < b ? Math.max(0, (x(now) / 100) * wide - 48) : 0) : at;
-    return lanes.size;
+    return lanes.length;
   });
   /** From the end of what has to be done before to the beginning of what waits for it. */
   const arrows = (lanes, items) => {
@@ -247,12 +251,12 @@ function gantt(view) {
     }
     lanes.append(lines);
   };
-  return { ...part, show(rows, more, data) { known = view.lanes && !data.more.includes(view.lanes) ? data[view.lanes].map((r) => { const { id, ...rest } = r; return { id, name: String(Object.values(rest)[0] ?? "") || t.unknown }; }) : null; part.show(rows, more); } };
+  return { ...part, show(rows, more, data) { known = knownLanes(view, data); part.show(rows, more); } };
 }
 
 /** Seven days beside each other, or where there is no room for them one, with the others above it. */
 function week(view) {
-  const [strip, frame, keys, pick] = [h("div.month.strip", {}), h("div.scroll", { tabIndex: 0 }), h("div", {}), picker(view)];
+  const [strip, frame, keys, pick] = [h("div.month.strip", {}), scrolled("div.scroll"), h("div", {}), picker(view)];
   let chosen = null, window = [0, 0];
   const narrow = () => frame.clientWidth > 0 && frame.clientWidth < 35 * parseFloat(getComputedStyle(frame).fontSize);
   const pickDay = (d) => { chosen = d; pick.clear(); part.again(); };
@@ -278,8 +282,7 @@ function week(view) {
         wide.set(d, Math.max(wide.get(d) ?? 1, n));
         return items.map((i) => {
           const until = Math.min(n, ...items.filter((o) => o.at > i.at && o.start < i.end && o.end > i.start).map((o) => o.at));
-          return h(`button.bar.${hue(view, i.r)}`, { type: "button", "data-id": i.r.id, "aria-pressed": "false", title: `${time(i.start)}–${time(i.end)} ${titleOf(view, i.r)}`, style: `top:${y(i.start)}em;height:${Math.max(1.4, y(i.end) - y(i.start))}em;left:${(100 * i.at) / n}%;width:${(100 * (until - i.at)) / n}%`, onclick: (e) => pick.press(i.r, e.currentTarget) },
-            h("span", {}, titleOf(view, i.r)), h("small", {}, `${time(i.start)}–${time(i.end)}`), view.fields.slice(1).map((f) => { const said = text(f, i.r[f.name]); return said && h("small", {}, said); }));
+          return hourly(view, pick, i, 0, y, i.at / n, (until - i.at) / n);
         });
       });
       return h("div.col", {}, bars, now >= d && now < d + DAYS && now - d >= low * HOUR && now - d < high * HOUR && h("i.now", { style: `top:${y(now - d)}em` }));
@@ -294,8 +297,7 @@ function week(view) {
       !one && [h("div.name", {}), days.map((d) => h(`div.head${iso(d) === today ? ".today" : ""}`, {}, h("span", {}, dated(new Date(d), { day: "numeric", weekday: "short" }, "UTC"))))],
       h("div.name.hours", {}, Array.from({ length: high - low }, (_, i) => h("span", { style: `top:${i * 4}em` }, `${low + i}:00`))), columns));
     pick.mark();
-    const i = days.findIndex((d) => iso(d) === today);
-    frame.scrollLeft = fresh && !one ? Math.max(0, (columns[Math.max(0, i)].offsetLeft ?? 0) - 60) : at;
+    fresh && !one ? inSight(frame, columns[days.findIndex((d) => iso(d) === today)]) : (frame.scrollLeft = at);
     return items.length;
   }, (by) => {
     // On a phone a finger goes from day to day, and over the edge into the next week.

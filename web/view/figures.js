@@ -60,7 +60,7 @@ function pivoted(view, rows) {
 /** Figures by two things: rows and columns, the higher the darker. */
 function matrix(view) {
   const [m] = view.measures;
-  const frame = h("div.scroll", { tabIndex: 0 });
+  const frame = scrolled("div.scroll");
   const note = h("p.dim", {});
   const axis = (by, isTime, rows, most) => {
     const all = new Map();
@@ -84,8 +84,8 @@ function matrix(view) {
       const totals = m.sums && right.list.length > 1;
       const at = frame.scrollLeft;
       frame.replaceChildren(...(down.list.length ? [h("table.plain.matrix", {},
-        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, m.unit), right.list.map((c) => h("th.n", { scope: "col" }, name(view.across, c, true))), totals && h("th.n", { scope: "col" }, t.total))),
-        h("tbody", {}, down.list.map((d) => h("tr", {}, h("th", { scope: "row" }, name(view.by, d)), right.list.map((c) => { const v = cell(d, c); return h("td.n", { style: v > 0 && high ? `--part:${Math.round((32 * v) / high)}%` : null }, v === null || (v === 0 && m.sums) ? "" : typeof v === "number" ? rounded(v) : measured(m, v)); }), totals && h("td.n", {}, h("b", {}, rounded(sum(right.list.map((c) => cell(d, c)))))))),
+        h("thead", {}, h("tr", {}, h("th.dim", { scope: "col" }, m.unit), right.list.map((c) => h("th.n", { scope: "col" }, name(view.across, c, true))), totals && h("th.n", { scope: "col" }, t.total))),
+        h("tbody", {}, down.list.map((d) => h("tr", {}, rowName(name(view.by, d)), right.list.map((c) => { const v = cell(d, c); return h("td.n", { style: v > 0 && high ? `--part:${Math.round((32 * v) / high)}%` : null }, v === null || (v === 0 && m.sums) ? "" : typeof v === "number" ? rounded(v) : measured(m, v)); }), totals && h("td.n", {}, h("b", {}, rounded(sum(right.list.map((c) => cell(d, c)))))))),
           m.sums && down.list.length > 1 && h("tr", {}, h("th", { scope: "row" }, t.total), right.list.map((c) => h("td.n", {}, h("b", {}, rounded(sum(down.list.map((d) => cell(d, c))))))), totals && h("td.n", {}, h("b", {}, rounded(sum(down.list.flatMap((d) => right.list.map((c) => cell(d, c))))))))))] : []));
       // Of months and days the latest are the ones to see first.
       frame.scrollLeft = frame.dataset.seen || !view.acrossTime ? at : 1e6;
@@ -149,26 +149,25 @@ function chart(asked, shape) {
   const area_ = asked.show === "area";
   const lines = ["line", "area", "cumulative", "years", "control"].includes(asked.show);
   const says = h(`p.says${asked.split ? ".several" : ""}`, { "aria-live": "polite" });
-  const area = h("div.chart", {});
-  const below = h("div", {});
-  const note = h("p.dim", {});
-  let rows = [], at = null, width = 0;
+  const [below, note] = [h("div", {}), h("p.dim", {})];
+  let rows = [], at = null, partly = false;
   const hueOf = (m, i) => `c${m.name === "rest" ? 7 : i}`;
   const end = () => at ?? view.last ?? rows.length - 1;
+  // Of names, unlike of days, none is the one to begin with: all of them together, where they add up.
+  const all = () => (partly || !view.measures.every((m) => m.sums) ? null : Object.fromEntries([...view.measures.map((m) => m.name), "total"].map((k) => [k, Number(rows.reduce((n, r) => n + (r[k] ?? 0), 0).toPrecision(12))])));
   const say = () => {
-    const r = rows[end()];
-    says.replaceChildren(...[r ? [h("span.dim", {}, groupName(view, r)), view.whole && h("span", {}, h("b", {}, measured(view.whole, r.total))), ...view.measures.map((m, i) => h("span", {}, view.measures.length > 1 && h(`i.key.${hueOf(m, i)}`, {}), view.measures.length > 1 && h("span.dim", {}, measureName(m)), h("b", {}, measured(m, r[m.name]))))] : []].flat(2).filter(Boolean));
+    const sum = at === null && !lines && (view.together || !view.time);
+    const r = rows.length ? (sum ? all() : rows[end()]) : null;
+    says.replaceChildren(...[r ? [h("span.dim", {}, sum ? t.total : groupName(view, r)), view.whole && h("span", {}, h("b", {}, measured(view.whole, r.total))), ...view.measures.map((m, i) => h("span", {}, view.measures.length > 1 && h(`i.key.${hueOf(m, i)}`, {}), view.measures.length > 1 && h("span.dim", {}, measureName(m)), h("b", {}, measured(m, r[m.name]))))] : []].flat(2).filter(Boolean));
   };
-  const draw = () => {
-    if (!width || !rows.length) return area.replaceChildren();
-    const size = parseFloat(getComputedStyle(area).fontSize);
+  const { el: area, again } = sized((_, width, size) => {
     const height = Math.round(Math.min(280, Math.max(170, width * 0.42)));
     const stacked = (!lines || area_) && view.measures.length > 1;
     const values = rows.flatMap((r) => (stacked ? [1, -1].map((sign) => view.measures.reduce((n, m) => n + Math.max(0, sign * (r[m.name] ?? 0)), 0) * sign) : view.measures.map((m) => r[m.name]))).concat((view.marks ?? []).map((m) => m.v)).filter((v) => typeof v === "number");
     // What is watched for small changes need not begin at nothing.
     const ticks = view.free ? steps(Math.min(...values), Math.max(...values)) : steps(Math.min(0, ...values), Math.max(0, ...values));
-    const said = ticks.map((v) => (Math.abs(ticks.at(-1)) >= 10_000 ? short : numbers).format(v));
-    const wide = (s) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 1 : 0.6), 0) * size;
+    const said = alongAxis(ticks);
+    const wide = (s) => wideOf(s) * size;
     const left = Math.ceil(Math.max(...said.map(wide))) + 8;
     const [top, bottom] = [size * 0.7, height - size * 1.8];
     const y = (v) => bottom - ((v - ticks[0]) / (ticks.at(-1) - ticks[0])) * (bottom - top);
@@ -193,8 +192,8 @@ function chart(asked, shape) {
     if (lines) svg.append(mark);
     const columns = [];
     const dots = [];
-    const words = [];
-    for (const { v, label } of view.marks ?? []) { svg.append(s("line", { class: "goal", x1: left, x2: width, y1: y(v), y2: y(v) })); words.push(s("text", { class: "halo", x: width, y: y(v) - 4, "text-anchor": "end" }, label)); }
+    const marks = [];
+    for (const { v, label } of view.marks ?? []) { svg.append(s("line", { class: "goal", x1: left, x2: width, y1: y(v), y2: y(v) })); marks.push([y(v), label]); }
     // What stands on top of each other: how high it is below each of them.
     const below = rows.map(() => 0);
     if (area_ && rows.length > 1) view.measures.forEach((m, k) => {
@@ -231,7 +230,13 @@ function chart(asked, shape) {
       svg.append(columns[i]);
     });
     if (view.odd) rows.forEach((r, i) => view.odd(r) && svg.append(s("circle", { class: "odd", r: 4.5, cx: x(i), cy: y(r[view.measures[0].name]) })));
-    svg.append(...words);
+    // What a line across means stands at the end where the fewest values are in the way.
+    for (const [at, label] of marks) {
+      const inTheWay = (from, to, middle) => rows.reduce((n, r, i) => n + (i && x(i) >= from - 6 && x(i - 1) <= to + 6 ? view.measures.filter((m) => { const two = [rows[i - 1][m.name], r[m.name]]; return two.every((v) => typeof v === "number") && y(Math.max(...two)) < middle + size && y(Math.min(...two)) > middle - size; }).length : 0), 0);
+      const w = wide(label);
+      const [best] = [[width - w, -1], [left + 4, -1], [width - w, 1], [left + 4, 1]].map(([from, side]) => ({ from, y: at + (side < 0 ? -4 : size + 2), n: inTheWay(from, from + w, at + side * size * 0.7) + (side > 0 ? 0.5 : 0) })).sort((a, b) => a.n - b.n);
+      svg.append(s("text", { class: "halo", x: best.from, y: best.y }, label));
+    }
     const point = () => {
       const i = end();
       if (lines) {
@@ -251,11 +256,10 @@ function chart(asked, shape) {
     });
     area.replaceChildren(svg);
     point();
-  };
-  new ResizeObserver(([{ contentRect }]) => { if (Math.floor(contentRect.width) !== width) { width = Math.floor(contentRect.width); requestAnimationFrame(draw); } }).observe(area);
+  });
   return {
     el: h("div", {}, says, area, below, note),
-    show(data) {
+    show(data, more) {
       const open = below.querySelector("details")?.open;
       const cut = asked.split && pivoted(asked, data);
       view = cut ? cut.view : asked;
@@ -264,8 +268,9 @@ function chart(asked, shape) {
       says.classList.toggle("several", !!view.whole);
       area.hidden = !rows.length;
       at = null;
+      partly = more || cut?.more || cut?.partly;
       say();
-      draw();
+      if (rows.length) again();
       below.replaceChildren(...(rows.length ? [asTable(view, rows)] : []));
       if (open) below.firstChild.open = true;
       // Without one, a name to tell what the number is.

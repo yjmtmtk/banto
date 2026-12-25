@@ -11,10 +11,9 @@ const funnel = (view) => plain("div.funnel", (rows) => {
   return [...view.steps.map((o, i) => h("div", {}, i > 0 && h("p.dim", {}, "↓ ", h("b", {}, reached[i - 1] ? percent(reached[i] / reached[i - 1]) : "–")), h("i", { style: `width:${Math.max(2, (100 * reached[i]) / reached[0])}%;opacity:${1 - (0.55 * i) / view.steps.length}` }), h("strong", {}, text(view.by, o)), h("span", {}, measured(m, reached[i]), i > 0 && h("small", {}, ` ${percent(reached[i] / reached[0])}`))))];
 });
 
-function sankey(view) {
+const sankey = (view) => {
   const [m] = view.measures;
-  let list = [];
-  const { el, again } = sized((box, width, size) => {
+  return pictured(view, (rows) => rows.filter((r) => r[m.name] > 0), (list, width, size) => {
     const side = (by, few) => {
       const all = new Map();
       for (const r of list) { const id = place(r[by.name]) ?? ""; const one = all.get(id) ?? { id, name: groupName({ by }, r), v: 0 }; one.v += r[m.name]; all.set(id, one); }
@@ -48,49 +47,38 @@ function sankey(view) {
     const room = width / 2 / size - 2;
     for (const o of a.nodes) svg.append(s("rect", { class: `node ${color(o)}`, x: 0, y: o.y, width: 10, height: Math.max(1, o.v * scale), rx: 2 }), ...label(o, 16, "start", room));
     for (const o of b.nodes) svg.append(s("rect", { class: "node c7", x: width - 10, y: o.y, width: 10, height: Math.max(1, o.v * scale), rx: 2 }), ...label(o, width - 16, "end", room));
-    box.replaceChildren(svg);
+    return svg;
   });
-  const note = h("p.dim", {});
-  return { el: h("div", {}, el, note), show(rows, more) { list = rows.filter((r) => r[m.name] > 0); el.hidden = !list.length; note.textContent = !list.length ? t.none : more ? t.rest : ""; if (list.length) again(); } };
-}
+};
 
 const NODES_MAX = 300;
 /** Each comes right of whatever has to be done before it. */
-function flow(view) {
-  const { pick, el } = pickable(view);
-  const frame = h("div.scroll", { tabIndex: 0 });
-  el.prepend(h("div", {}, legendOf(view)), frame);
-  const part = complete(view, "div", (all) => {
-    const rows = all.slice(0, NODES_MAX);
-    if (!rows.length) return frame.replaceChildren(), [];
-    const nodes = new Map(rows.map((r) => [r.id, { r, before: [r[view.after] ?? []].flat().map(place) }]));
-    for (const o of nodes.values()) o.before = o.before.map((id) => nodes.get(id)).filter(Boolean);
-    // What goes round in a circle is cut where it closes.
-    const layer = (o, way = new Set()) => { if (o.layer !== undefined) return o.layer; if (way.has(o)) return -1; way.add(o); const at = 1 + Math.max(-1, ...o.before.map((p) => layer(p, way))); way.delete(o); return (o.layer = at); };
-    const layers = [];
-    const waited = new Set([...nodes.values()].flatMap((o) => o.before));
-    const loose = [...nodes.values()].filter((o) => !o.before.length && !waited.has(o));
-    for (const o of nodes.values()) if (!loose.includes(o)) (layers[layer(o)] ??= []).push(o);
-    layers.forEach((list, i) => { if (i) list.sort((a, b) => mean(a) - mean(b)); list.forEach((o, n) => (o.at = n)); });
-    function mean(o) { const known = o.before.filter((p) => p.at !== undefined); return known.length ? known.reduce((n, p) => n + p.at, 0) / known.length : 99; }
-    const [w, high, gapX, gapY] = [11, 3.6, 2.6, 0.8];
-    const deep = Math.max(1, ...layers.map((l) => l.length));
-    const place1 = (o) => [o.layer * (w + gapX), (o.at + (deep - layers[o.layer].length) / 2) * (high + gapY)];
-    const box = (o, at) => h(`button.node1.${view.color ? hue(view, o.r) : "c0"}`, { type: "button", style: at && `left:${at[0]}em;top:${at[1]}em`, ...opens(pick, o.r) }, h("b", {}, titleOf(view, o.r)), view.fields.slice(1).map((f) => { const said = text(f, o.r[f.name]); return said && h("small", {}, said); }));
-    const [wide, tall] = [layers.length * (w + gapX) - gapX, deep * (high + gapY) - gapY];
-    const lines = s("svg", { viewBox: `0 0 ${wide} ${tall}`, "aria-hidden": "true" });
-    for (const list of layers) for (const o of list) for (const p of o.before) {
-      if (p.layer >= o.layer) continue;
-      const [[a, b], [c, d]] = [place1(p), place1(o)];
-      const [x1, y1, x2, y2] = [a + w, b + high / 2, c, d + high / 2];
-      lines.append(s("path", { class: "arrow", "vector-effect": "non-scaling-stroke", d: `M${x1} ${y1}C${x1 + gapX * 0.6} ${y1} ${x2 - gapX * 0.6} ${y2} ${x2 - 0.1} ${y2}m-.4 -.32l.4 .32l-.4 .32` }));
-    }
-    frame.replaceChildren(...[layers.length > 0 && h("div.net", { style: `width:${wide}em;height:${tall}em` }, lines, layers.flat().map((o) => box(o, place1(o)))), loose.length > 0 && h("div.loose", {}, loose.map((o) => box(o)))].filter(Boolean));
-    pick.mark();
-    return [h("span", {})];
-  });
-  return { ...part, el: h("div", {}, el, part.el) };
-}
+const flow = (view) => whole(view, laidOut(view, "div.scroll.free1", (all, pick) => {
+  const rows = all.slice(0, NODES_MAX);
+  const nodes = new Map(rows.map((r) => [r.id, { r, before: [r[view.after] ?? []].flat().map(place) }]));
+  for (const o of nodes.values()) o.before = o.before.map((id) => nodes.get(id)).filter(Boolean);
+  // What goes round in a circle is cut where it closes.
+  const layer = (o, way = new Set()) => { if (o.layer !== undefined) return o.layer; if (way.has(o)) return -1; way.add(o); const at = 1 + Math.max(-1, ...o.before.map((p) => layer(p, way))); way.delete(o); return (o.layer = at); };
+  const layers = [];
+  const waited = new Set([...nodes.values()].flatMap((o) => o.before));
+  const loose = [...nodes.values()].filter((o) => !o.before.length && !waited.has(o));
+  for (const o of nodes.values()) if (!loose.includes(o)) (layers[layer(o)] ??= []).push(o);
+  layers.forEach((list, i) => { if (i) list.sort((a, b) => mean(a) - mean(b)); list.forEach((o, n) => (o.at = n)); });
+  function mean(o) { const known = o.before.filter((p) => p.at !== undefined); return known.length ? known.reduce((n, p) => n + p.at, 0) / known.length : 99; }
+  const [w, high, gapX, gapY] = [11, 3.6, 2.6, 0.8];
+  const deep = Math.max(1, ...layers.map((l) => l.length));
+  const place1 = (o) => [o.layer * (w + gapX), (o.at + (deep - layers[o.layer].length) / 2) * (high + gapY)];
+  const box = (o, at) => h(`button.node1.${view.color ? hue(view, o.r) : "c0"}`, { type: "button", style: at && `left:${at[0]}em;top:${at[1]}em`, ...opens(pick, o.r) }, h("b", {}, titleOf(view, o.r)), smalls(view, o.r));
+  const [wide, tall] = [layers.length * (w + gapX) - gapX, deep * (high + gapY) - gapY];
+  const lines = s("svg", { viewBox: `0 0 ${wide} ${tall}`, "aria-hidden": "true" });
+  for (const list of layers) for (const o of list) for (const p of o.before) {
+    if (p.layer >= o.layer) continue;
+    const [[a, b], [c, d]] = [place1(p), place1(o)];
+    const [x1, y1, x2, y2] = [a + w, b + high / 2, c, d + high / 2];
+    lines.append(s("path", { class: "arrow", "vector-effect": "non-scaling-stroke", d: `M${x1} ${y1}C${x1 + gapX * 0.6} ${y1} ${x2 - gapX * 0.6} ${y2} ${x2 - 0.1} ${y2}m-.4 -.32l.4 .32l-.4 .32` }));
+  }
+  return [layers.length > 0 && h("div.net", { style: `width:${wide}em;height:${tall}em` }, lines, layers.flat().map((o) => box(o, place1(o)))), loose.length > 0 && h("div.loose", {}, loose.map((o) => box(o)))];
+}, { keys: h("div", {}, legendOf(view)) }));
 
 Object.assign(kinds, { funnel, sankey, flow });
 css.push(`

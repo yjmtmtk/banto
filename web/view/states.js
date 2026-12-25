@@ -3,42 +3,27 @@ Object.assign(t, ja ? { late: "過ぎています", todays: "今日", soon: "7�
   : { late: "Overdue", todays: "Today", soon: "Within 7 days", later: "Later", by: (n) => (n < 0 ? `${-n} d late` : n === 0 ? "today" : `${n} d`), low: "Too little", near: "Getting low", enough: "Enough", least: "at least", done: (a, b) => `${a} of ${b}` });
 
 /** A board with a row for each. */
-function swimlanes(view) {
-  const { pick, el } = pickable(view);
-  const frame = h("div.scroll", { tabIndex: 0 });
-  el.prepend(frame);
-  const part = plain("div", (rows) => {
-    if (!rows.length) return frame.replaceChildren(), [];
-    const columns = under(view.by, view.by.options.map((o) => ({ [view.by.name]: o })).concat(rows.filter((r) => !view.by.options.includes(r[view.by.name]))));
-    const lanes = under(view.lane, rows);
-    if (!view.lane.options) lanes.sort((a, b) => !a.id - !b.id || a.name.localeCompare(b.name, lang, { numeric: true }));
-    const in1 = (r, c) => (place(r[view.by.name]) ?? "") === c.id;
-    frame.replaceChildren(h("div.swim", { style: `--n:${columns.length}` }, h("div.corner", {}), columns.map((c) => h("div.top1", {}, h(`i.spot.${c.tone}`, {}), h("span", {}, c.name), h("small", {}, String(rows.filter((r) => in1(r, c)).length)))),
-      lanes.map((l) => [h("h4", {}, l.name), columns.map((c) => h("div.pool", {}, l.rows.filter((r) => in1(r, c)).map((r) => h(`button.chip.${c.tone}`, { type: "button", ...opens(pick, r) }, h("span", {}, titleOf(view, r)), view.fields.slice(1).map((f) => { const said = text(f, r[f.name]); return said && h("small", {}, said); })))))])));
-    pick.mark();
-    return [h("span", {})];
-  });
-  return { ...part, el: h("div", {}, el, part.el) };
-}
+const swimlanes = (view) => laidOut(view, "div.scroll", (rows, pick) => {
+  const columns = under(view.by, view.by.options.map((o) => ({ [view.by.name]: o })).concat(rows.filter((r) => !view.by.options.includes(r[view.by.name]))));
+  const lanes = under(view.lane, rows);
+  if (!view.lane.options) lanes.sort((a, b) => !a.id - !b.id || a.name.localeCompare(b.name, lang, { numeric: true }));
+  const in1 = (r, c) => (place(r[view.by.name]) ?? "") === c.id;
+  return [h("div.swim", { style: `--n:${columns.length}` }, h("div.corner", {}), columns.map((c) => h("div.top1", {}, h(`i.spot.${c.tone}`, {}), h("span", {}, c.name), h("small", {}, String(rows.filter((r) => in1(r, c)).length)))),
+    lanes.map((l) => [h("h4", {}, l.name), columns.map((c) => h("div.pool", {}, l.rows.filter((r) => in1(r, c)).map((r) => h(`button.chip.${c.tone}`, { type: "button", ...opens(pick, r) }, h("span", {}, titleOf(view, r)), smalls(view, r)))))]))];
+});
 
 const checklist = (view) => listing(view, (rows) => {
   const done = rows.filter((r) => r[view.value]).length;
   return h("div", {}, h("div.bars.sofar", {}, h("div", {}, h("span", {}, t.done(numbers.format(done), numbers.format(rows.length))), h("b", {}, percent(done / rows.length)), h("i.meter", {}, h("u", { style: `width:${(100 * done) / rows.length}%` })))),
     h("div.days", {}, under(view.by, rows).map((g) => h("section", {}, g.name && h("h4", {}, g.name, h("small", {}, `${g.rows.filter((r) => r[view.value]).length} / ${g.rows.length}`)), [...g.rows].sort((a, b) => !!a[view.value] - !!b[view.value]).map((r) => {
-      const box = h(`div.line.check1${r[view.value] ? ".done1" : ""}`, {});
-      box.prepend(h("div.top", {}, h("i", { role: "img", "aria-label": r[view.value] ? t.yes : t.no }, r[view.value] ? "✓" : ""), opener(view, r.id, titleOf(view, r), box), besides(view, r)));
-      return pressed(box);
+      return lineOf(view, r, h("i", { role: "img", "aria-label": r[view.value] ? t.yes : t.no }, r[view.value] ? "✓" : ""), undefined, `div.line.check1${r[view.value] ? ".done1" : ""}`);
     })))));
 });
 
 const deadlines = (view) => plain("div.days", (rows) => {
   const groups = [[t.late, "late1", (n) => n < 0], [t.todays, "due1", (n) => n === 0], [t.soon, "", (n) => n > 0 && n < 7], [t.later, "", (n) => n >= 7]];
   const all = rows.map((r) => ({ r, n: Math.round((Date.parse(dayOf(r[view.by])) - Date.parse(today)) / DAYS) }));
-  return groups.map(([name, cls, is]) => { const those = all.filter((o) => is(o.n)); return those.length > 0 && h(`section${cls && `.${cls}`}`, {}, h("h4", {}, name, h("small", {}, String(those.length))), those.map(({ r, n }) => {
-    const box = h("div.line", {});
-    box.prepend(h("div.top", {}, h("b.when", {}, t.by(n)), opener(view, r.id, titleOf(view, r), box), h("span.dim", {}, `${day(dayOf(r[view.by]))} ${clock(view, r)}`.trim()), besides(view, r)));
-    return pressed(box);
-  })); });
+  return groups.map(([name, cls, is]) => { const those = all.filter((o) => is(o.n)); return those.length > 0 && h(`section${cls && `.${cls}`}`, {}, h("h4", {}, name, h("small", {}, String(those.length))), those.map(({ r, n }) => lineOf(view, r, h("b.when", {}, t.by(n)), [h("span.dim", {}, `${day(dayOf(r[view.by]))} ${clock(view, r)}`.trim()), ...besides(view, r)]))); });
 });
 
 /** The emptiest first: how much there is of the least there should be. */
@@ -58,16 +43,11 @@ const levels = (view) => complete(view, "div.bars.levels", (rows) => {
 });
 
 /** Where things are, with how each stands. */
-function plan(view) {
-  const { pick, el } = pickable(view);
-  const body = h("div", {});
-  el.prepend(body);
-  const states = view.color.options ?? [true, false];
-  const toneOf = (v) => (view.color.options ? tone(view.color, v) : v ? "c0" : "c7");
-  const part = complete(view, "div", (rows) => {
-    if (!rows.length) return body.replaceChildren(), [];
-    const seat = (r, style) => h(`button.seat.${toneOf(r[view.color.name])}`, { type: "button", style, title: `${titleOf(view, r)} ${text(view.color, r[view.color.name])}`, ...opens(pick, r) }, h("span", {}, titleOf(view, r)));
-    body.replaceChildren(h("p.keys", {}, states.map((o) => h("span", {}, h(`i.${toneOf(o)}`, {}), `${text(view.color, o)} ${rows.filter((r) => (view.color.options ? r[view.color.name] === o : !!r[view.color.name] === o)).length}`))),
+const plan = (view) => {
+  const states = optionsOf(view.color);
+  return whole(view, laidOut(view, "div", (rows, pick) => {
+    const seat = (r, style) => h(`button.seat.${tone(view.color, r[view.color.name])}`, { type: "button", style, title: `${titleOf(view, r)} ${text(view.color, r[view.color.name])}`, ...opens(pick, r) }, h("span", {}, titleOf(view, r)));
+    return [h("p.keys", {}, states.map((o) => h("span", {}, h(`i.${tone(view.color, o)}`, {}), `${text(view.color, o)} ${rows.filter((r) => (view.color.options ? r[view.color.name] === o : !!r[view.color.name] === o)).length}`))),
       ...under(view.by, rows).map((g) => {
         if (!view.row) return h("section", {}, g.name && h("h4", {}, g.name), h("div.seats", {}, g.rows.map((r) => seat(r))));
         // Whoever has no place, or one where somebody is already, stands below. Nobody is left out.
@@ -81,14 +61,11 @@ function plan(view) {
         const wide = Math.max(1, ...[...placed.keys()].map((k) => Number(k.split("/")[1])));
         const others = g.rows.filter((r) => placed.get(`${Math.round(r[view.row] - top) + 1}/${Math.round(r[view.column] - left) + 1}`) !== r);
         return h("section", {}, g.name && h("h4", {}, g.name),
-          placed.size > 0 && h("div.scroll", {}, h("div.seats.fixed", { style: `--n:${wide}` }, [...placed].map(([at, r]) => seat(r, `grid-area:${at}`)))),
+          placed.size > 0 && scrolled("div.scroll", h("div.seats.fixed", { style: `--n:${wide}` }, [...placed].map(([at, r]) => seat(r, `grid-area:${at}`)))),
           others.length > 0 && h("div.seats.others", {}, others.map((r) => seat(r))));
-      }).filter(Boolean));
-    pick.mark();
-    return [h("span", {})];
-  });
-  return { ...part, el: h("div", {}, el, part.el) };
-}
+      })];
+  }));
+};
 
 /** To be read from the other end of a room. */
 const queue = (view) => ({
