@@ -3,6 +3,7 @@ import { BantoError, fail } from "./errors.ts";
 import { newId, sha256 } from "./ids.ts";
 import { type Db, packed, recall, remember, type SqlRow, type SqlValue } from "./sql.ts";
 import type { Cold } from "./cold.ts";
+import { namesOf } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
 import { type Blobs, type Content } from "./store.ts";
 import { DAY, duration, HOUR } from "./time.ts";
@@ -164,8 +165,6 @@ export interface Cellar {
   readonly cold: Cold;
   time(): Date;
   wake(): void;
-  /** Fields whose earlier values lead to a record. See former() in workspace.ts. */
-  namesOf(bp: Blueprint): { collection: string; field: string }[];
 }
 
 /** A file about to be written: what it says and what the table will say of it. */
@@ -435,7 +434,7 @@ export class Stacks {
       this.db.all("INSERT INTO stacks(id,file,first,last,since,until,count,hash,collections,actors,undoes,marks) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         id, file.id, first, last, lines[0]!.at!, lines.at(-1)!.at!, lines.length, sha256(text), JSON.stringify(collections), JSON.stringify(actors), JSON.stringify(lines.flatMap((l) => (l.undoes ? [[l.undoes, l.tx]] : []))), marks);
       // Addresses of pages go on leading to their record.
-      for (const { collection, field } of this.home.namesOf(this.home.blueprint))
+      for (const { collection, field } of namesOf(this.home.blueprint))
         for (const l of lines) {
           if (l.collection !== collection || !l.before) continue;
           const [was, is] = [change(l).before as Data, change(l).after as Data | null];

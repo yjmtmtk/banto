@@ -29,7 +29,7 @@ import { active, type AnyPlugin } from "./plugin.ts";
 import { Post, type Sender } from "./post.ts";
 import { restsOnHidden, usesOf } from "./reach.ts";
 import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf, writtenOut } from "./rights.ts";
-import { createCollections, createSystem, formerly, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
+import { createCollections, createSystem, formerly, namesOf, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Counter, Requests, ROLE } from "./requests.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { type Keeper, Shelf } from "./shelf.ts";
@@ -168,7 +168,7 @@ export class Workspace {
     this.plugins = plugins;
     createSystem(db);
     // Indexes differ between versions. Opening with a newer version adds the missing ones.
-    if (this.rev) db.tx(() => createCollections(db, this.blueprint, this.names()));
+    if (this.rev) db.tx(() => createCollections(db, this.blueprint));
     this.upgrade();
   }
 
@@ -288,7 +288,6 @@ export class Workspace {
     judge: (tx, collection, id, data, written) => (on.judge(tx, collection, id, data), on.apartOf(tx, collection, id, data, written)),
     unless: (...given) => on.unless(...given),
     peopleNamed: (bp, name) => on.peopleOf(roleOrMember(bp, name)),
-    namesOf: (bp) => on.names(bp),
     settle: (tx) => on.settle(tx),
     commit: (tx) => on.commit(tx),
     previewOf: (tx) => on.previewOf(tx),
@@ -761,14 +760,9 @@ export class Workspace {
     return { records: records as Record_[], next: cursor, ...(html ? this.showing(actor, collection, expand) : {}) };
   }
 
-  /** The fields by which a plugin finds records. */
-  private names(bp: Blueprint = this.blueprint) {
-    return active(this.plugins, bp).flatMap(({ plugin, config }) => plugin.names?.(config, bp) ?? []);
-  }
-
   /** The record that had this value here before, if this reader may see it now, could see it then, and it has another one now. */
   former(actor: Actor, collection: string, field: string, value: string): string | null {
-    if (!this.names().some((n) => n.collection === collection && n.field === field) || !this.grant(actor, collection, "read") || !this.readable(actor, collection).has(field)) return null;
+    if (!namesOf(this.blueprint).some((n) => n.collection === collection && n.field === field) || !this.grant(actor, collection, "read") || !this.readable(actor, collection).has(field)) return null;
     const ids = new Set(formerly(collection, field).flatMap((sql) => this.db.all(sql, value)).map((r) => String(r.record)));
     for (const id of ids) {
       const now = this.visible(actor, collection, id, { only: [field] })?.[field];
@@ -797,12 +791,25 @@ export class Workspace {
   }
 
   get(actor: Actor, input: Data) {
-    const { collection, id, expand, html } = input as { collection: string; id: string; expand?: string[]; html?: boolean };
+    const { collection, id, field, value, expand, html } = input as { collection: string; id: string; field?: string; value?: string; expand?: string[]; html?: boolean };
     this.need(actor, collection, "read");
+    if (field !== undefined || value !== undefined) return this.getBy(actor, input);
     const found = this.visible(actor, collection, id, { html: html === true, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined });
     if (!found) return fail("not_found", `There is no "${id}" in ${collection}`);
     this.expand(actor, collection, [found], expand);
     return { record: found, ...(html ? this.showing(actor, collection, expand) : {}) };
+  }
+
+  /** The record that has this value in a field only one can have it in, or else the one that had it before, with moved. A site finds the page of an address so, and where an old one leads. */
+  private getBy(actor: Actor, { id, field, value, ...input }: Data): { record: Record_; moved?: true } {
+    const collection = String(input.collection);
+    if (id !== undefined || typeof field !== "string" || typeof value !== "string") return fail("invalid", "Give either id, or field and value");
+    const def = Object.hasOwn(this.collection(collection).fields, field) ? this.collection(collection).fields[field]! : undefined;
+    if (!def || !this.readable(actor, collection).has(field) || def.type !== "text" || !def.unique) return fail("invalid", `${field} is not a unique text field of ${collection} that you may read`, "For any other field, use find with where.");
+    const { records: [record], next: _, ...shown } = this.find(actor, { ...input, where: `${field} == '${value.replace(/[\\']/g, "\\$&")}'`, limit: 1 });
+    if (record) return { record, ...shown };
+    const now = this.former(actor, collection, field, value);
+    return now === null ? fail("not_found", `There is no record in ${collection} with this ${field}`) : { ...this.get(actor, { ...input, id: now }), moved: true };
   }
 
   /**
@@ -2548,7 +2555,7 @@ export class Workspace {
       this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store') OR key LIKE 'search:%'");
       this.forget();
       if (!(tables.meta ?? []).some((r) => r.key === "format")) this.db.all("DELETE FROM meta WHERE key = 'format'");
-      createCollections(this.db, this.blueprint, this.names());
+      createCollections(this.db, this.blueprint);
       let records = 0;
       for (const c of Object.keys(this.blueprint.collections)) {
         const rows = tables[`c_${c}`] ?? [];

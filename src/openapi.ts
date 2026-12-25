@@ -63,7 +63,7 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
   const change: Schema = { type: "string", description: "The id of this change, for undo" };
   const answers: Record<string, () => Schema> = {
     find: () => object({ records: list(any(can.read)), next: { type: ["string", "null"], description: "Pass it as cursor for the next page. null at the end" } }),
-    get: () => object({ record: any(can.read) }),
+    get: () => object({ record: any(can.read), moved: { type: "boolean", description: "true when the value of field was an earlier one" } }, ["record"]),
     summarize: () => object({ rows: list({ type: "object" }) }),
     create: () => ({ anyOf: [object({ record: any(can.create), change }), object({ created: { type: "integer" }, ids: list(string), change })] }),
     update: () => ({ anyOf: [object({ record: any(can.update), change }), object({ updated: { type: "integer" }, change })] }),

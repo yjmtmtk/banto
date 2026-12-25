@@ -44,8 +44,6 @@ export interface Basis {
   member(id: string): Actor | null;
   /** The people a role or the id of a member stands for, as this blueprint has it. */
   peopleNamed(bp: Blueprint, name: string): { id: string; phone: boolean }[];
-  /** The fields of a blueprint that addresses go by. */
-  namesOf(bp: Blueprint): { collection: string; field: string }[];
   /** Reads the blueprint again. */
   forget(): void;
   isOwner(actor: Actor): boolean;
@@ -290,7 +288,7 @@ export class Design {
     if (Buffer.byteLength(body) > 1_500_000) fail("too_large", "The blueprint can be at most 1.5 MB, pages included", "Upload pictures and large parts as files and use them as /files/<id>.");
     this.home.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", rev, tx.now.toISOString(), tx.actor.id, tx.reason, body);
     this.home.cold.fits(old, next);
-    createCollections(this.home.db, next, this.home.namesOf(next));
+    createCollections(this.home.db, next);
     this.home.db.all("DELETE FROM jobs WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(next.jobs ?? {})));
     this.home.jobs.plan(next, tx.now);
     this.home.forget();

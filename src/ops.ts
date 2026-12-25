@@ -170,8 +170,8 @@ export const STANDARD: Op[] = [
     cursor: text("next from the last answer"), fields: strings("Only these fields. Everything you may read unless set"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML"),
   }, ["collection"], verb("read"), (workspace, actor, input) => workspace.find(actor, input)),
 
-  op("get", "Read one record", "Returns one record.", "read",
-    { collection, id: itsId, fields: strings("Only these fields. Everything you may read unless set"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML") },
+  op("get", "Read one record", "Returns one record, by its id, or by field and value. By these it also finds a record that had the value before, if visitors may read the collection, and says moved: true: the address of a page that changed.", "read",
+    { collection, id: itsId, field: text("Instead of id: a unique text field, such as slug"), value: text("With field: its value"), fields: strings("Only these fields. Everything you may read unless set"), expand: strings("References to return as records instead of ids"), html: flag("Return Markdown fields as HTML") },
     ["collection"], verb("read"), (workspace, actor, input) => workspace.get(actor, input), { args: ["collection", "id"] }),
 
   op("summarize", "Summarize", "Returns counts, sums, averages and the like, by group. Use this instead of reading records and adding them up.", "read", {
@@ -488,7 +488,7 @@ function unlike(schema: Schema, value: unknown): string | null {
 
 /** Where a collection has one record only, the id may be left out. Here it is put in, so that everything after knows the record. */
 function named(workspace: Workspace, actor: Actor, found: Op, input: Data): Data {
-  if (input.id !== undefined || input.ids !== undefined || input.records !== undefined || !(ONE.has(found.name) || found.on)) return input;
+  if (input.id !== undefined || byValue(found, input) || input.ids !== undefined || input.records !== undefined || !(ONE.has(found.name) || found.on)) return input;
   const collection = found.on ?? (typeof input.collection === "string" ? input.collection : "");
   // Whoever has nothing to do with a collection does not hear whether it is there.
   if (!found.on && !(["read", "create", "update", "delete"] as const).some((v) => workspace.grant(actor, collection, v))) return input;
@@ -498,6 +498,9 @@ function named(workspace: Workspace, actor: Actor, found: Op, input: Data): Data
 }
 /** The standard operations on one record of a collection, and whether they always are. Their schema does not require the id, because of collections with one record. */
 const ONE = new Map([["get", true], ["history", true], ["restore", true], ["update", false], ["delete", false]]);
+
+/** Whether get is asked for the record with a value instead of an id. */
+const byValue = (found: Op, input: Data) => found.name === "get" && (input.field !== undefined || input.value !== undefined);
 
 function assertInput(found: Op, input: Data) {
   const problems: { field: string; message: string }[] = [];
@@ -511,7 +514,7 @@ function assertInput(found: Op, input: Data) {
       if (wrong) problems.push({ field: key, message: wrong });
     }
   }
-  for (const key of ONE.get(found.name) ? ["collection", "id", ...found.required.slice(1)] : found.required) if (input[key] === undefined && (standard || key === "id")) problems.push({ field: key, message: "is required" });
+  for (const key of ONE.get(found.name) && !byValue(found, input) ? ["collection", "id", ...found.required.slice(1)] : found.required) if (input[key] === undefined && (standard || key === "id")) problems.push({ field: key, message: "is required" });
   if (problems.length)
     fail("invalid", `The input of ${found.name} is not right (${problems.map((p) => `${p.field}: ${p.message}`).join(" / ")})`, undefined, problems);
 }

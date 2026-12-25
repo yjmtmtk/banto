@@ -139,13 +139,6 @@ function blanks(bp: Blueprint, at: string, nodes: Node[], collection: string | n
   });
 }
 
-/** The fields addresses go by: those in the paths of pages, and for other sites whatever only one record can have. */
-export function names({ pages = {} }: Site, bp: Blueprint): { collection: string; field: string }[] {
-  const used = new Set(Object.entries(pages).flatMap(([route, { of }]) => (of ? [`${of}.${/\{(\w+)\}/.exec(route)?.[1]}`] : [])));
-  return Object.entries(bp.collections).flatMap(([collection, { fields }]) => grantOf(bp.roles?.public, collection, "read")
-    ? Object.entries(fields).filter(([field, f]) => f.type === "text" && (f.unique || used.has(`${collection}.${field}`))).map(([field]) => ({ collection, field })) : []);
-}
-
 /** What visitors would miss. Collects sentences, each about one route. */
 function visitors(bp: Blueprint, found: Set<string>) {
   const role = bp.roles?.public;

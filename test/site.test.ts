@@ -407,8 +407,6 @@ test("an earlier address leads to the record as it is now, and only to what visi
   assert.match((await visit(t, "/p/s5")).text, /<b>5<\/b>/);
   // Fields that no address goes by keep their past to themselves.
   assert.equal(t.workspace.former({ id: "public", name: "", role: "public", kind: "public" }, "posts", "no", "1"), null);
-  t.do(owner, "apply", { patch: { plugins: { site: null } } });
-  assert.equal(t.db.all("SELECT 1 FROM sqlite_master WHERE name LIKE 'i!_journal%' ESCAPE '!'").length, 0);
 });
 
 test("pages for everyone are drawn once, and any change makes them new", async () => {

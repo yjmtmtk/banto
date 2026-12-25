@@ -2,6 +2,7 @@ import { CHANGE_INDEXES } from "./changes.ts";
 import { closedUntil, column, compile, holdsSeveral, inData, keptOf, scope, table, totalsOf, valuesOf } from "./expr.ts";
 import { indexesFor } from "./links.ts";
 import { gather } from "./moved.ts";
+import { grantOf } from "./rights.ts";
 import { prepareSearch } from "./search.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
 import { createTables } from "./tables.ts";
@@ -239,6 +240,9 @@ function createValues(db: Db, bp: Blueprint) {
 const was = (field: string) => `json_extract(before,'$.${field}')`;
 /** The entries of the journal in which a record got another value here. */
 const renamed = (collection: string, field: string) => `collection = '${collection}' AND ${was(field)} IS NOT json_extract(after,'$.${field}')`;
+/** The fields by whose earlier values a record is still found: what only one record can have, where visitors may read. Addresses of pages go by these. */
+export const namesOf = (bp: Blueprint) => Object.entries(bp.collections).flatMap(([collection, { fields }]) => grantOf(bp.roles?.public, collection, "read")
+  ? Object.entries(fields).filter(([, f]) => f.type === "text" && f.unique).map(([field]) => ({ collection, field })) : []);
 /** Which records had a value before, the last one first. Whoever moves rows of the journal to the archive leaves these behind in former, so both are asked. */
 export const formerly = (collection: string, field: string) => [
   `SELECT record FROM journal WHERE ${renamed(collection, field)} AND ${was(field)} = ? ORDER BY seq DESC LIMIT 20`,
@@ -254,7 +258,7 @@ export const stagesOf = (field: string) => [
  * Makes a table for each collection, and indexes for references, unique fields and sorting.
  * The table of a collection removed from the blueprint stays. Put it back and the records are back.
  */
-export function createCollections(db: Db, bp: Blueprint, names: { collection: string; field: string }[] = []) {
+export function createCollections(db: Db, bp: Blueprint) {
   createTables(db, bp);
   /** Every index there should be, under names SQLite tells apart. */
   const wanted = new Map<string, { name: string; sql: string }>();
@@ -303,7 +307,7 @@ export function createCollections(db: Db, bp: Blueprint, names: { collection: st
     index(`i_${from}__${via}_for_${names.join("_")}`, table(from), [column(bp, from, "", via), "deleted_at", ...columns].join(","));
   }
   // Few records ever change their name, so this stays small, and it holds nothing the journal does not.
-  for (const { collection, field } of names) index(`i_journal__was_${collection}.${field}`, `journal(${was(field)}) WHERE ${renamed(collection, field)}`, "");
+  for (const { collection, field } of namesOf(bp)) index(`i_journal__was_${collection}.${field}`, `journal(${was(field)}) WHERE ${renamed(collection, field)}`, "");
   // One that reads otherwise is from an earlier version, or a field has a column now.
   const right = new Set<string>();
   for (const { name, sql } of db.all("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name LIKE 'i!_%' ESCAPE '!'"))

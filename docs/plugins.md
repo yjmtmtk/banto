@@ -50,7 +50,6 @@ Add it to the array in `src/plugins.ts`. The types, and what each part is for, a
 | `describe` | A summary of the settings for AIs |
 | `page` | The path where visitors find one record. Preview links open it |
 | `shows` | Files it shows to everyone |
-| `names` | The text fields its addresses go by. `host.former()` then finds the record that had an earlier value |
 | `fetch` | Answers HTTP. What it marks `public` in `Cache-Control` is sent to every visitor for that long, so it may depend only on the address |
 
 ## Lines it cannot cross
