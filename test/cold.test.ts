@@ -213,6 +213,14 @@ test("what is erased for good leaves the files of the archive too, and whoever c
     for (const { id } of b.db.all("SELECT id FROM files WHERE gone = 1")) b.kept.delete(String(id));
     assert.equal(words(), 0);
     assert.equal((await b.go(owner, "summarize", { collection: "lines" })).rows[0].count, w.lines.length - 1);
+    // Looking through all of them does not write what no index needs.
+    const asked: string[] = [];
+    const { db } = b.workspace as unknown as { db: { all: (sql: string, ...p: any[]) => any[] } }, { all } = db;
+    db.all = (sql, ...p) => (asked.push(sql), all(sql, ...p));
+    await b.go(owner, "summarize", { collection: "lines", measures: { s: "sum(amount)" } });
+    db.all = all;
+    assert.ok(asked.some((q) => /INTO "c:beside"/.test(q)) && !asked.some((q) => /INTO "c_lines"/.test(q)), asked.join("\n"));
+    assert.equal(b.db.all("SELECT 1 FROM sqlite_master WHERE name = 'c:beside'").length, 0);
   } finally {
     b.end();
   }

@@ -837,7 +837,9 @@ export class Workspace {
     const params = new Params();
     const now = this.clock();
     const s = this.userScope(actor, collection, "r", params, now);
-    s.few = this.few;
+    // Whether the table of values is asked which records have one of them.
+    let values = false;
+    s.few = (...of) => this.few(...of) && (values = true);
     Object.assign(s.vars, vars);
     const bounds: Bound[] = [];
     if (this.cold.has(collection)) s.bounds = (b) => void bounds.push(b);
@@ -884,13 +886,13 @@ export class Workspace {
     // How many have one tag: the table of values knows, and nobody who asks is kept from some of the records.
     const quick = where && !policy && !groups.length && columns.every((c) => c.startsWith("count(*)")) ? listed(where, s) : null;
     const chosen = ` WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}`;
-    const source = shared.length ? `(SELECT ${needsOf(columns)}, ${shared.map((sql, i) => `${sql} AS "$m${i}"`).join(", ")} FROM ${table(collection)} r${chosen} LIMIT -1) r` : `${table(collection)} r`;
-    const sql =
-      `SELECT ${columns.join(", ")} FROM ` + (quick ?? `${source}${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")}${shared.length ? "" : chosen}`) +
+    const source = (from: string) => (shared.length ? `(SELECT ${needsOf(columns)}, ${shared.map((sql, i) => `${sql} AS "$m${i}"`).join(", ")} FROM ${from} r${chosen} LIMIT -1) r` : `${from} r`);
+    const sql = (from: string) =>
+      `SELECT ${columns.join(", ")} FROM ` + (quick ?? `${source(from)}${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")}${shared.length ? "" : chosen}`) +
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
         ` LIMIT 1000`;
-    const rows = this.cold.reach(collection, () => this.cold.settle(bounds, params), () => this.asked(actor, collection, sql, params), undefined, (files) => this.fetching(actor, files));
+    const rows = this.cold.over(collection, () => this.cold.settle(bounds, params), (from) => this.asked(actor, collection, sql(from), params), !values, (files) => this.fetching(actor, files));
     return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, yesNo[i] && v !== null ? v === 1 : v]))) };
   }
 

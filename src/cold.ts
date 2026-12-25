@@ -32,6 +32,8 @@ const MOST = 80;
 const STEP = 4;
 /** After a file has no use any more it stays this long, because the database may go back to when it had. */
 const HOLD = 31 * DAY;
+/** Where records of the archive stand while a question looks through all of them. */
+const BESIDE = '"c:beside"';
 /** How long after everything was looked through it begins again. */
 const AGAIN = DAY;
 
@@ -253,11 +255,15 @@ export class Cold {
   /** Puts rows into the table of the collection for as long as run takes. */
   private laid<T>(collection: string, lines: Line[], run: () => T): T {
     if (!lines.length) return run();
+    return this.passing(() => (this.put(collection, lines), run()));
+  }
+
+  /** What is written meanwhile is taken back. */
+  private passing<T>(run: () => T): T {
     let out: { value: T } | undefined;
     const done = new Error("laid");
     try {
       this.db.tx(() => {
-        this.put(collection, lines);
         out = { value: run() };
         throw done;
       });
@@ -267,15 +273,36 @@ export class Cold {
     return out!.value;
   }
 
+  /**
+   * The same for a question that looks through all of them, such as a sum. They go beside the table, where no index has to learn of them: with ten
+   * indexes that is a tenth of the writing. run hears where to read from. Not so where the question asks another table which records there are,
+   * because only the triggers of the real one fill that.
+   */
+  over<T>(collection: string, limits: () => Limit[], run: (from: string) => T, alone: boolean, heed?: (files: number) => void): T {
+    const from = table(collection);
+    if (!alone || !this.has(collection)) return this.reach(collection, limits, () => run(from), undefined, heed);
+    const demands = limits();
+    const files = this.files(collection, demands);
+    const lines = files.length ? this.lines(collection, files, demands, heed) : [];
+    if (!lines.length) return run(from);
+    return this.passing(() => {
+      const sql = String(this.db.all("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", from.slice(1, -1))[0]!.sql);
+      this.db.all(sql.replace(/^CREATE TABLE \S+ \(id TEXT PRIMARY KEY/, `CREATE TABLE ${BESIDE} (id TEXT`));
+      this.insert(BESIDE, lines);
+      return run(`(SELECT * FROM ${from} UNION ALL SELECT * FROM ${BESIDE})`);
+    });
+  }
+
   private quietly(run: () => void) {
     this.db.all("INSERT OR REPLACE INTO meta(key,value) VALUES('laid','1')");
     run();
     this.db.all("DELETE FROM meta WHERE key = 'laid'");
   }
-  private put = (collection: string, lines: Line[]) => this.quietly(() => {
+  private put = (collection: string, lines: Line[]) => this.quietly(() => this.insert(table(collection), lines));
+  private insert(into: string, lines: Line[]) {
     for (const part of packed(lines, (l) => String(l.data).length + 300))
-      this.db.all(`INSERT OR IGNORE INTO ${table(collection)}(${COLUMNS.join()}) SELECT ${COLUMNS.map((_, i) => `value->>${i}`).join()} FROM json_each(?) ORDER BY key`, JSON.stringify(part.map((l) => COLUMNS.map((c) => l[c] ?? null))));
-  });
+      this.db.all(`INSERT OR IGNORE INTO ${into}(${COLUMNS.join()}) SELECT ${COLUMNS.map((_, i) => `value->>${i}`).join()} FROM json_each(?) ORDER BY key`, JSON.stringify(part.map((l) => COLUMNS.map((c) => l[c] ?? null))));
+  }
 
   // ---- Back for good ----
 
