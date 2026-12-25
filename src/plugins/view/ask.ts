@@ -151,8 +151,8 @@ export function asking(desk: CardDesk<unknown>, one: unknown, i: number, data: R
   };
 
   /** A field that says how something stands: one of several values, or yes and no. */
-  const states = (key: string): Shown => {
-    const one = field(given[key] as string, key);
+  const states = (key: string, name = given[key] as string): Shown => {
+    const one = field(name, key);
     const own = def.fields[one.name];
     if (own?.type === "select" && !own.multiple) return one;
     return own && isCondition(one.name, desk.blueprint, collection) ? { ...one, type: "boolean" } : bad(`${key}: ${one.name} is no field where one of several values is chosen, nor yes or no`);

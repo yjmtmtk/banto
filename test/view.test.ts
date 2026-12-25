@@ -323,7 +323,7 @@ const EVERY: Record<Show, Data> = {
   histogram: { by: "n", step: 2 }, boxes: { by: "state", value: "n" }, strip: { by: "state", value: "n" }, scatter: { x: "n", y: "m", size: "o", color: "state" },
   funnel: { by: "state", steps: ["a", "b"] }, sankey: { by: "shop", across: "state" }, flow: { after: "up", color: "ok" },
   table: {}, cards: { image: "photo" }, list: { by: "state" }, record: { with: ["lines"] }, paper: { with: ["lines"], sum: "n" }, compare: {}, feed: { by: "day" }, history: { with: ["lines"] }, timeline: { by: "day", color: "state" }, contacts: { by: "shop" }, menu: { value: "n" }, reviews: { value: "n" }, faq: {}, gallery: {}, slides: { step: 5 }, pairs: { image: "photo", image2: "later" },
-  board: {}, swimlanes: { by: "state", lane: "shop" }, progress: { value: "n", goal: "m" }, checklist: { value: "ok" }, deadlines: { by: "day" }, levels: { value: "n", low: "m", goal: 9 }, plan: { color: "ok", by: "shop", row: "n", column: "m" }, queue: { by: "state", steps: ["a", "b"] },
+  board: {}, swimlanes: { by: "state", lane: "shop" }, progress: { value: "n", goal: "m" }, checklist: {}, deadlines: { by: "day" }, levels: { value: "n", low: "m", goal: 9 }, plan: { color: "ok", by: "shop", row: "n", column: "m" }, queue: { by: "state", steps: ["a", "b"] },
   calendar: { by: "day", to: "end" }, agenda: { by: "at" }, year: { from: "day", to: "end", color: "state" }, week: { from: "at", to: "till" }, day: { from: "at", to: "till", lane: "shop" }, planner: { by: "day", lane: "shop", color: "state" }, attendance: { by: "day", lane: "shop", color: "ok" }, timetable: { by: "weekday", row: "n" }, gantt: { from: "day", to: "end", after: "up" },
   tree: { value: "n" }, org: {}, mindmap: { parent: "up" }, network: { by: "shop", across: "state" }, japan: { by: "shop.pref", ...sum }, usa: { by: "shop.pref" }, places: { x: "n", y: "m" }, labels: { code: "id" }, ticket: { code: "name" },
 };
@@ -341,6 +341,11 @@ test("all displays ask only for what the reader may read, and every one of their
   }
   const { shortcuts } = t.workspace;
   for (const [show, more] of Object.entries(EVERY)) {
+    // What is chosen for one reader is not written down for the others.
+    const written = { show, of: "things", ...more };
+    const before = structuredClone(written);
+    t.do(staff, "show_view", { title: "x", view: [written] });
+    assert.deepEqual(written, before, show);
     const card = shortcuts.drawn(staff, shortcuts.open(staff, t.do(staff, "show_view", { title: "x", view: [{ show, of: "things", ...more }] }).view.id).card);
     const said = JSON.stringify([shortcuts.answers(staff, card), Object.entries(card.data).map(([key, q]) => {
       const rows = shortcuts.ask(staff, card, key, Object.fromEntries(Object.keys(q.input ?? {}).filter((k) => !["from", "to"].includes(k)).map((k) => [k, { q: "T", id: up!, after: "0" }[k] ?? "a"]))).rows;

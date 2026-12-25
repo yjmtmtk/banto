@@ -466,8 +466,7 @@ const MAKE: Record<Show, (a: Ask) => Data> = {
   },
   checklist: (a) => {
     const name = (a.given.value as string | undefined) ?? first(a, "boolean") ?? a.bad("checklist needs value: the yes/no field that says it is done");
-    a.given.value = name;
-    const value = a.states("value");
+    const value = a.states("value", name);
     if (value.type !== "boolean") return a.bad(`value: ${name} is no yes/no field`);
     return { ...under(a, 3, [value]), value: value.name };
   },
