@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.35.0
+
+2026-12-26
+
+- The plugin `site` is no longer part of Banto, and there are no plugins any more. With it go the pages of a workspace, `banto.js`, `/draw`, `banto draw` and `banto check`. A website is made outside, with whatever your AI finds best, and reads the workspace over the API. See [A website](docs/rest.md#a-website). A workspace that used `site` keeps its records, and its forms over the API go on working, but **its pages no longer open, and lists and forms made with `banto.js` or `/draw` stop**. Have them made anew before you upgrade. What the pages looked like stays in the blueprint, where an AI can read it.
+- `get` also finds a record by a `unique` text field, such as `slug`, and by a value it had before. The answer then says `moved: true`, so a site can send an old address on to the new one.
+- A preview link shows a person every change, before and after. A website or an app can ask the same link and show its own pages as they will be.
+- `banto init --preset news` starts with news and inquiries, without pages.
+
 ## 0.34.0
 
 2026-12-26
