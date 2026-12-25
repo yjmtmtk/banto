@@ -204,19 +204,38 @@ By itself come: labels from the blueprint, a mark in its color for each state (t
 
 ## A map with streets
 
-`map` draws pins on a map that a person can move and zoom, with [Leaflet](https://leafletjs.com), which comes with Banto. The map behind the pins comes from another server, so it works only once the workspace names one:
+`map` draws pins on a map that a person can move and zoom, with [Leaflet](https://leafletjs.com), which comes with Banto. The map behind the pins comes from another server, so it works only once the workspace turns it on:
 
-`"plugins": { "view": { "map": "gsi" } }`
+`"plugins": { "view": { "map": true } }`
 
 | `map` | |
 | --- | --- |
-| `"gsi"` | Japan, by the Geospatial Information Authority (国土地理院). Free, without an application, as long as the source is named, which the page does |
-| `{ "url": "https://…/{z}/{x}/{y}.png", "credit": "…", "link": "https://…", "max": 18 }` | any other, such as a provider you have a contract with, for the rest of the world. `credit` is how it wants to be named. Whatever key stands in `url` is seen by everybody who opens a map. It has to work without the address of the site, which browsers do not tell from these pages. The server of OpenStreetMap itself wants to hear it, so take a provider that uses its data. A person has to agree to this one |
+| `true` | the standard: the whole world, by [OpenFreeMap](https://openfreemap.org), made from OpenStreetMap. Free, without an application or a key, also for businesses, and without a promise that it always runs. Banto draws it itself, light or dark like the page, with names in the language of the reader where the map knows them |
+| `"gsi"` | Japan only, by the Geospatial Information Authority (国土地理院). Free, without an application, as long as the source is named, which the page does |
+| `{ "url": "https://…/{z}/{x}/{y}.png", "credit": "…", "link": "https://…", "max": 18 }` | any other that serves pictures, such as a provider you have a contract with. `credit` is how it wants to be named. Whatever key stands in `url` is seen by everybody who opens a map. It has to work without the address of the site, which browsers do not tell from these pages. The server of OpenStreetMap itself wants to hear it, so take a provider that uses its data. A person has to agree to this one |
 
 - That server learns which part of the map somebody looks at, and from which internet address, as with any map on a website. It hears neither the address of the workspace nor anything else from a record.
+- When the map does not come, the pins are there all the same, and open as always. The page says so in a line below.
 - Without the setting, `places` shows the same points on a plain ground, and asks nobody.
 - A record needs two number fields, for the latitude and the longitude, such as 43.342 and 142.383. Banto looks up no addresses. When you write a record with an address, look the place up yourself and write both numbers along with it. When you are not sure of a place, leave them empty rather than guess: the page says how many have none.
 - Pins close to each other stand together with their number until somebody comes nearer. On a phone, one finger scrolls the page and two move the map. A tap opens the record, with a link to the place in a map app.
 - `route` numbers the pins and joins them with a line, such as `"route": "time"` for the deliveries of a day. The line shows the order, not the roads.
+
+## A copy of the map in the workspace
+
+Nobody has to do this. It is for whoever wants no other server to learn who looks where, or a map that stays when OpenFreeMap does not. Views stay as they are, whichever it is. One command does it, and one goes back. Run it for the person, or give it to whoever runs the workspace:
+
+```sh
+banto map japan                        # says how large it is and what that costs, and changes nothing
+banto map japan --yes                  # copies it, and all maps show it from then on
+banto map off                          # back to OpenFreeMap
+```
+
+- Any area goes, as `west,south,east,north` in degrees, several with spaces between them: `banto map 139.5,35.5,140,35.9`. All of it is `banto map world`. For a town or a region, look its edges up yourself.
+- In December 2026 Japan was 1.7 GB, a city with its surroundings 30 to 130 MB, and the world 88 GB. It lies with the other files of the workspace: on Cloudflare in R2, where 10 GB are free and more costs 0.015 dollars a GB and month.
+- It comes from the file OpenFreeMap publishes every week, and only the parts that are needed are fetched. If it stops, the same command goes on. The same command some months later brings the newest map.
+- Outside of the area only coasts, countries and large cities are drawn, and the page says so.
+- The copy that is not used any more goes by itself like any file, after 90 days. `banto delete-file` with its id removes it at once.
+- In the settings it is `"map": { "file": "file_…" }`. What it holds is no secret: whoever knows the address of the file can read it without a key.
 
 A view only shows. For buttons, forms, or a look of its own, make a shortcut with `html`: `shortcuts` with `guide: true`.

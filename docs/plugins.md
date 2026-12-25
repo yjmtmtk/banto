@@ -50,9 +50,10 @@ Add it to the array in `src/plugins.ts`. The types, and what each part is for, a
 | `changes` | Says what changed and whether to ask a person. Without it, every change asks |
 | `describe` | A summary of the settings for AIs |
 | `page` | The path where visitors find one record. Preview links open it |
-| `shows` | Files it shows to everyone |
+| `shows` | Files it shows to everyone. It hears their type too, so that it opens nothing else |
 | `names` | The text fields its addresses go by. `host.former()` then finds the record that had an earlier value |
 | `cards` | Makes cards of the dashboard from a few lines an AI writes in `view`, so that it writes no HTML. `show_view` is there once a plugin in use has this |
+| `commands` | Commands for whoever runs the workspace, such as `banto map`, for what is too large to go through an AI |
 | `fetch` | Answers HTTP. What it marks `public` in `Cache-Control` is sent to every visitor for that long, so it may depend only on the address |
 
 ## Lines it cannot cross
@@ -65,4 +66,4 @@ The core enforces these. It does not trust the plugin to.
 
 This protects the workspace from settings, and from HTML an AI wrote. The code itself runs in the same place as the workspace, so install only what you trust.
 
-For now a plugin has settings, HTTP and cards. Adding tools for AIs will come when needed. Sending messages out is `hooks` in the core, and receiving them is `inbox`.
+For now a plugin has settings, HTTP, cards and commands. Adding tools for AIs will come when needed. Sending messages out is `hooks` in the core, and receiving them is `inbox`.

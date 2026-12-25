@@ -27,14 +27,16 @@ export interface Plugin<C = Data> {
   changes?(before: C | null, after: C | null): PluginChange[];
   /** A summary of the settings for describe. */
   describe?(config: C): Data;
-  /** Whether the plugin shows this file to everyone. */
-  shows?(config: C, file: string): boolean;
+  /** Whether the plugin shows this file, of this type, to everyone. */
+  shows?(config: C, file: string, type: string): boolean;
   /** The path where visitors see this record. null when they cannot see it, undefined when no page is for it. */
   page?(host: Host<C>, collection: string, id: string): string | null | undefined;
   /** Text fields that addresses go by. The workspace can then tell which record had an earlier value. */
   names?(config: C, bp: Blueprint): { collection: string; field: string }[];
   /** Ready-made cards for the dashboard, so that an AI names what to show instead of writing a page. */
   cards?: Cards<C>;
+  /** Commands for whoever runs the workspace, by the first word of each. For what is too large or too slow to go through an AI. */
+  commands?: Record<string, Command>;
   /** Answers HTTP. What it marks `public` in Cache-Control is sent to every visitor, so it may depend only on the address. Returns null when the path is not its own. */
   fetch?(host: Host<C>, request: Request, url: URL): Response | null | Promise<Response | null>;
 }
@@ -47,6 +49,30 @@ export interface PluginChange {
   careful: boolean;
   before?: unknown;
   after?: unknown;
+}
+export interface Command {
+  /** The lines for banto help. */
+  help: string;
+  /** What it returns is printed. With `op`, it is what that operation answered, which may wait for a person. */
+  run(desk: Desk): Promise<{ op?: string; answer: Data | string }>;
+}
+export interface Desk {
+  words: string[];
+  yes: boolean;
+  /** The workspace is on this computer. */
+  local: boolean;
+  /** Runs an operation with the key the command has. */
+  ask(op: string, input: Data): Promise<Data>;
+  /** Puts a file into the workspace. What stopped goes on when the same one is sent again. */
+  send(file: Outgoing): Promise<Data>;
+}
+/** A file that can be read in pieces, wherever it is. mark tells one state of it from another. */
+export interface Outgoing {
+  name: string;
+  type: string;
+  size: number;
+  mark: string;
+  read(from: number, length: number): Promise<Uint8Array>;
 }
 export interface Host<C = Data> {
   config: C;
@@ -65,8 +91,13 @@ export interface Cards<C = Data> {
    * and the plugin as they are now. It only shows: a card made here does nothing. Refuses with fail() what does not work for this reader.
    */
   draw(desk: CardDesk<C>, view: unknown): { data: Record<string, Question>; html: string; wide?: boolean; pictures?: boolean };
-  /** Other servers that a card made here may show pictures from, such as https://maps.example. Only one whose draw() says `pictures` can, and never a page an AI wrote. */
-  pictures?(config: C): string[];
+  /** What a card made here may reach. Only one whose draw() says `pictures` can, and never a page an AI wrote. */
+  reaches?(config: C): Reach;
+}
+/** Servers such as https://maps.example, or a path of the workspace itself: whose pictures a page may show, and what it may read with a program. */
+export interface Reach {
+  pictures: string[];
+  reads: string[];
 }
 export interface CardDesk<C = Data> {
   config: C;

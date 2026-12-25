@@ -5,7 +5,7 @@ import type { Question } from "../../shortcuts.ts";
 import type { Data } from "../../types.ts";
 import { about, type Ask, asking, LIMIT_MAX, type Shown } from "./ask.ts";
 import { VIEW } from "./assets.gen.ts";
-import { type Config, GO_ON, sourceOf } from "./sources.ts";
+import { type Config, GO_ON, type Source, sourceOf } from "./sources.ts";
 import { KINDS, PURPOSES, type Part, type Show } from "./kinds.ts";
 
 /** What every AI reads in the description of show_view: what there is, by purpose. The guide, and the refusal of one that is written wrongly, say the rest. */
@@ -42,7 +42,9 @@ export function draw(desk: CardDesk<unknown>, view: unknown): { data: Record<str
   const kinds = views.map((v) => KINDS[v.show as Show]);
   const spec = JSON.stringify({ zone: desk.zone, today: desk.today, views }).replace(/</g, "\\u003c");
   // In the order they stand in assets.gen.ts, since some build on others.
-  const parts = (Object.keys(VIEW) as (keyof typeof VIEW)[]).filter((p) => p === "core" || p === "page" || kinds.some((k) => k.parts.includes(p as Part)));
+  // The ground of a map is drawn only where the source gives no pictures of it.
+  const drawn = views.some((v) => (v.source as Source | undefined)?.url === undefined && v.source);
+  const parts = (Object.keys(VIEW) as (keyof typeof VIEW)[]).filter((p) => p === "core" || p === "page" || ((p !== "ground" || drawn) && kinds.some((k) => k.parts.includes(p as Part))));
   return { data, html: `<main></main><script type="application/json" id="view">${spec}</script><script>(() => {\n${parts.map((p) => VIEW[p]).join("\n")}})();</script>`, wide: views.length > 1 || kinds.some((k) => !k.narrow), pictures: views.some((v) => v.source !== undefined) };
 }
 

@@ -266,7 +266,7 @@ export class Workspace {
     glimpse: (...given) => on.glimpse(...given),
     changesIn: (...given) => on.past.changesIn(...given),
     file: (...given) => on.shelf.get(...given),
-    shows: (file) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file)),
+    shows: (file, type) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file, type)),
 
     write: (...given) => on.write(...given),
     begin: (...given) => on.begin(...given),
