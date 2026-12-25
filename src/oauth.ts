@@ -82,9 +82,9 @@ function permission(workspace: Workspace, o: { app: string; about: string; actio
   const t = said(o.speak);
   return page(
     o.speak.t("connectTitle"),
-    `<h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: o.app, workspace: workspace.blueprint.name })}</p>${o.about}
+    `<p class="workspace">${escape(workspace.blueprint.name)}</p><h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: o.app, workspace: workspace.blueprint.name })}</p>${o.about}
      <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${o.device && o.chats && workspace.people.sessionMs ? `<li>${t("connectSession", { time: lasting(workspace.people.sessionText, o.speak) })}</li>` : ""}<li>${t("connectDays", { days: lasting(`${KEY_DAYS}d`, o.speak) })}</li></ul>
-     <p class="bad" role="alert">${o.notice}</p><form method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes">
+     <form class="foot" method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes"><p class="bad" role="alert">${o.notice}</p>
      ${o.device ? `<div class="row"><button name="decision" value="no">${t("decline")}</button><button type="button" class="go" data-prove="${prove(workspace, o.purpose)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
      <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
      <div class="row">${o.device ? "" : `<button name="decision" value="no">${t("decline")}</button>`}<button${o.device ? "" : ' class="go"'}>${t("connectKey")}</button></div>${o.device ? "</details>" : ""}</form>`,
@@ -201,12 +201,12 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
       const settle = (answer: Data) => workspace.db.all("UPDATE oauth SET body = ? WHERE id = ? AND kind = 'ask'", JSON.stringify({ ...asked, ...answer }), sha256(code));
       if (refuses(form)) {
         settle({ declined: true });
-        return page(speak.t("done_declined"), `<h1>${t("done_declined")}</h1><p>${t("close")}</p>`, { speak, pages });
+        return page(speak.t("done_declined"), `<div class="mark"></div><h1>${t("done_declined")}</h1><p>${t("close")}</p>`, { speak, pages });
       }
       try {
         const { actor } = whose(workspace, url, form, `connect:${code}`, accept);
         settle({ member: actor.id });
-        return page(speak.t("connectDone"), `<h1>${t("connectDone")}</h1><p>${t("connectGoBack")}</p>`, { speak, pages });
+        return page(speak.t("connectDone"), `<div class="mark yes"></div><h1>${t("connectDone")}</h1><p>${t("connectGoBack")}</p>`, { speak, pages });
       } catch {
         notice = t("connectFailed");
       }

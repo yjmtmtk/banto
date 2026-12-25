@@ -41,7 +41,7 @@ To see what the card reads for somebody else, the owner and banto pass `"as": "<
 - Put values in with `textContent`, never `innerHTML`. Records hold what strangers wrote.
 - `show` is called again while someone types. Keep what they type outside of what it draws, or leave a field that has the focus alone.
 - Turn a button off while it works, and say what happened afterwards.
-- Plain elements already look right, dark mode included. Beyond them there are `button.main`, `.big`, `.dim`, `.bad`, `.good` and the colors `--ink --dim --line --back --main --on-main --alert --good`. The title stands above the card; do not repeat it.
+- Plain elements already look right, dark mode included. Beyond them there are `button.main`, `.big`, `.dim`, `.bad`, `.good` and the colors `--ink --dim --line --back --main --on-main --alert --good`. The title stands above the card; do not repeat it. Text follows the size the reader set, so give sizes of your own in `em`, not `px`.
 - It is used with a thumb on a phone 340 pixels wide. One card, one job. Write in the language of the people who use it.
 - A link asks the person before it opens. `tel:` works.
 

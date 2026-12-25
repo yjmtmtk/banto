@@ -37,7 +37,7 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
   addEventListener("message", function ready(e) {
     if (e.source !== area.contentWindow || e.data !== "ready") return;
     removeEventListener("message", ready);
-    area.contentWindow.postMessage({ html, me, lang: document.documentElement.lang, data: withMore(data, more) }, "*", [port2, presses2]);
+    area.contentWindow.postMessage({ html, me, lang: document.documentElement.lang, scale: Number(getComputedStyle(document.documentElement).getPropertyValue("--scale")) || 1, data: withMore(data, more) }, "*", [port2, presses2]);
   });
   card.fresh = (d, m) => read(d) && port.postMessage({ data: withMore(d, m) });
   port.onmessage = async ({ data: m }) => {
@@ -80,7 +80,7 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
   return h(wide ? "article.wide" : "article", {}, h("header", {}, h("h2", {}, title), shared && !trying && h("small", {}, t("dashboardShared"))), wrong, area);
 }
 
-const waiting = (list) => (list.length ? [h("h2", {}, t("dashboardWaits")), ...list.map((w) => h("a.button", { href: w.url }, `${w.what} / ${w.from}`))] : []);
+const waiting = (list) => (list.length ? [h("h2", {}, t("dashboardWaits")), ...list.map((w) => h("a", { href: w.url }, h("b", {}, w.what), h("small", {}, w.from)))] : []);
 
 /** New data for the cards as they stand, so that what someone is typing stays. */
 let busy = false;
@@ -111,7 +111,7 @@ function draw(v) {
       trying ? h("a.button", { href: `/ask/${encodeURIComponent(trying)}?next=/dashboard` }, t("dashboardBack")) : notices),
     trying && h("p.trying", { role: "status" }, t("dashboardTry")),
     waits,
-    v.cards.length ? h("div.cards", {}, v.cards.map((c) => frame(c, { name: v.name }))) : h("p", {}, t("dashboardEmpty")),
+    v.cards.length ? h("div.cards", {}, v.cards.map((c) => frame(c, { name: v.name }))) : h("p.none", {}, t("dashboardEmpty")),
     !trying && h("footer", {}, h("button", { onclick: async () => { await say({ off: true }); location.reload(); } }, t("dashboardOff"))),
   ].filter(Boolean));
   if (trying) return;
@@ -120,7 +120,7 @@ function draw(v) {
 }
 
 function enter(v) {
-  if (!v.registered) return main.replaceChildren(h("p.workspace", {}, v.workspace), h("h1", {}, t("dashboardTitle")), h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: "/join?next=/dashboard" }, t("register"))));
+  if (!v.registered) return main.replaceChildren(h("p.workspace", {}, v.workspace), h("h1", {}, t("dashboardTitle")), h("p", {}, t("registerFirst")), h("div.foot", {}, h("div.row", {}, h("a.button.go", { href: "/join?next=/dashboard" }, t("register")))));
   const bad = h("p.bad", { role: "alert" });
   const go = h("button.go", { onclick: async () => {
     go.disabled = true;
@@ -131,7 +131,7 @@ function enter(v) {
     }
     go.disabled = false;
   } }, t("dashboardOpen"));
-  main.replaceChildren(h("p.workspace", {}, v.workspace), h("h1", {}, t("dashboardTitle")), h("p", {}, t("dashboardProve", { days: v.days })), bad, h("div.row", {}, go));
+  main.replaceChildren(h("p.workspace", {}, v.workspace), h("h1", {}, t("dashboardTitle")), h("p", {}, t("dashboardProve", { days: v.days })), h("div.foot", {}, bad, h("div.row", {}, go)));
 }
 
 say({}).then(draw).catch((e) => main.replaceChildren(h("h1", {}, t("cannotOpen")), h("p", {}, e.message)));

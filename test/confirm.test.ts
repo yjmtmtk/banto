@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -202,6 +202,18 @@ test("the page and the question follow the person's language, and fall back to E
   const wrong = (await (await fetch(asked.url, { method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": "en" }, body: JSON.stringify({ answer: "approve", passkey: { id: "x" } }) })).json()) as any;
   assert.deepEqual([wrong.error.code, wrong.error.text], ["unauthorized", "This device isn’t registered yet."]);
 }));
+
+test("the size of text on every page is the reader's: none is fixed in px", async () => {
+  const files = ["src/person.ts", "web/card.js"].map((path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
+  for (const text of files) {
+    // A field may have a floor: below 16px an iPhone zooms into it.
+    const sizes = [...text.matchAll(/font(?:-size)?:([^;}`]+)/g)].map((m) => m[1]!).filter((size) => !size.includes("max(16px,var(--t))"));
+    assert.ok(sizes.length > 2);
+    assert.deepEqual(sizes.filter((size) => /\dpx/.test(size)), []);
+    assert.match(text, /<meta name="text-scale" content="scale">/);
+    assert.match(text, /@supports\(-webkit-touch-callout:default\)\{html\{font:-apple-system-body\}\}/);
+  }
+});
 
 test("whoever runs Banto can change how the pages look, replace them, and answer from their own site", async () => {
   const dir = mkdtempSync(join(tmpdir(), "banto-pages-"));

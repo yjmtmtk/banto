@@ -5,7 +5,7 @@
 addEventListener("message", (first) => {
   const [port, presses] = first.ports;
   if (first.source !== parent || !presses) return;
-  const { html, me, lang, data } = first.data;
+  const { html, me, lang, scale, data } = first.data;
   // The policy of the page closes the network, but no browser counts calls between devices to it.
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) Object.defineProperty(window, name, { value: undefined });
   const waiting = new Map();
@@ -35,17 +35,19 @@ addEventListener("message", (first) => {
     file: (id) => ask({ file: String(id) }),
     open: (url) => ask({ open: String(url) }),
   });
-  const style = `:root{color-scheme:light dark;--ink:#1c2126;--dim:#626a72;--line:#d4d8d3;--back:#f3f5f1;--main:#1c3557;--on-main:#fff;--alert:#bf3a20;--good:#2c7a4b}
-@media(prefers-color-scheme:dark){:root{--ink:#e8eae7;--dim:#9ba4ad;--line:#343b43;--back:#242a31;--main:#3d6fae;--alert:#f0826a;--good:#6fc795}}
-*{box-sizing:border-box}html{background:transparent}body{margin:0;padding:2px 16px 16px;color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow-wrap:anywhere}
-button,input,select,textarea{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);border-radius:10px;background:none;padding:8px 12px;max-width:100%}input[type=checkbox],input[type=radio]{min-height:0;width:20px;height:20px}
-button{cursor:pointer}button.main{background:var(--main);border-color:var(--main);color:var(--on-main);font-weight:650}button:disabled{opacity:.5}:focus-visible{outline:3px solid var(--main);outline-offset:2px}
-table{width:100%;border-collapse:collapse}td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}img{max-width:100%}a{color:inherit}.dim{color:var(--dim);font-size:14px}.big{font-size:32px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}.bad{color:var(--alert)}.good{color:var(--good)}`;
+  // Text follows the reader's device here too, and what the installer chose for the pages (STYLE in src/person.ts).
+  const style = `:root{color-scheme:light dark;--ink:#14181f;--dim:#5b6370;--line:#dfe2e8;--back:#f3f4f6;--main:#1d3f78;--on-main:#fff;--alert:#b3341c;--good:#23734a;--t:calc(1rem*${Number(scale) || 1})}
+@media(prefers-color-scheme:dark){:root{--ink:#eceef1;--dim:#a0a8b4;--line:#2f343d;--back:#22262e;--main:#3a6bb4;--alert:#f28d76;--good:#6fc795}}
+@supports(-webkit-touch-callout:default){html{font:-apple-system-body}}
+*{box-sizing:border-box}html{background:transparent}body{margin:0;padding:2px var(--t) var(--t);color:var(--ink);font:var(--t)/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow-wrap:anywhere;word-break:auto-phrase;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit;min-height:max(44px,calc(var(--t)*2.75));border:1px solid color-mix(in srgb,var(--ink) 45%,transparent);border-radius:11px;background:none;padding:.5em .75em;max-width:100%}input,select,textarea{font-size:max(16px,var(--t))}input[type=checkbox],input[type=radio]{min-height:0;width:1.25em;height:1.25em}
+button{cursor:pointer;font-weight:600;border:0;background:color-mix(in srgb,var(--ink) 9%,transparent)}button.main{background:var(--main);color:var(--on-main)}button:disabled{opacity:.5}:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+table{width:100%;border-collapse:collapse}td,th{padding:.6em .25em;border-bottom:1px solid var(--line);text-align:left}img{max-width:100%}a{color:inherit}.dim{color:var(--dim);font-size:.875em}.big{font-size:2.25em;font-weight:700;line-height:1.2;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.bad{color:var(--alert)}.good{color:var(--good)}`;
   // Not within this message: while it is handled, the page could read it from window.event, with everything that came along.
   setTimeout(() => {
     document.open();
     // Opening the document drops the listeners of the window, so what has to hear them comes after.
-    document.write(`<!doctype html><html lang="${lang.replace(/[^\w-]/g, "")}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${style}</style>`);
+    document.write(`<!doctype html><html lang="${lang.replace(/[^\w-]/g, "")}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="text-scale" content="scale"><style>${style}</style>`);
     for (const kind of ["pointerup", "keydown", "drop"]) addEventListener(kind, (e) => { if (e.isTrusted) pressed(); }, true);
     addEventListener("error", (e) => tell(e.error ?? e.message));
     addEventListener("unhandledrejection", (e) => tell(e.reason));

@@ -30,8 +30,10 @@ async function ask() {
 
   function draw(problem) {
     const v = request.view;
-    const head = [h("p.workspace", {}, v.workspace), h("h1", {}, v.title)];
-    if (v.state !== "waiting") return show(head, h("p.done", {}, t(`done_${v.state}`)), v.problem && h("p", {}, v.problem), secret(v.result), back() || h("p.sub", {}, t("close")));
+    const workspace = h("p.workspace", {}, v.workspace);
+    // What became of it is the news now.
+    if (v.state !== "waiting") return show(workspace, h(["done", "running", "planned"].includes(v.state) ? "div.mark.yes" : "div.mark"), h("h1", {}, t(`done_${v.state}`)), h("p", {}, v.title), v.problem && h("p.bad", {}, v.problem), secret(v.result),
+      h("div.foot", {}, back() || h("p.sub", {}, t("close"))));
 
     const note = h("input.note", { placeholder: t("note"), ariaLabel: t("note") });
     const act = (how) => async () => {
@@ -41,30 +43,36 @@ async function ask() {
         draw();
       } catch (e) { draw(e); }
     };
-    show(head,
-      h("p.sub", {}, v.from),
-      v.key.length > 0 && h("dl.key", {}, v.key.map(pair)),
-      v.reason && h("p.reason", {}, v.reason),
+    show(workspace, h("h1", {}, v.title),
+      v.key.length > 0 && h("dl.key", {}, v.key.map(figure)),
+      // What somebody says stands apart from what the workspace knows.
+      h("div.said", {}, h("p.sub", {}, v.from), v.reason && h("p.reason", {}, v.reason)),
       v.sections.map((s) => (s.rows.length > 0 || s.note || s.title) && h("section", {}, s.title && h("h2", {}, s.title), h("dl", {}, s.rows.map(pair)), s.note && h("p.sub", {}, s.note))),
       v.stamps.length > 0 && h("p.sub.stamps", {}, t("stamps", { fields: v.stamps.map((r) => r.label).join(t("comma")) })),
       v.tryAt && h("div.row", {}, h("a.button", { href: v.tryAt }, t("tryShortcut"))),
-      v.hidden ? h("p", {}, t("hidden")) : note,
-      (v.open || able()) && h("p.bad", { role: "alert" }, problem && excuse(problem)),
-      // Offered only when it is likely to help: nothing is registered here yet, or the check did not work.
-      !v.open && !able() ? elsewhere(t("joinNoBrowser")) : !v.registered ? [h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: join().href }, t("register")))] : [
-        v.hidden
-          ? h("div.row", {}, h("button.go", { onclick: act("reveal") }, t("reveal")))
-          : h("div.row", {}, h("button", { onclick: act("decline") }, t("decline")), h("button.go", { onclick: act("approve") }, t("approve"))),
-        problem && ["NotAllowedError", "unauthorized"].includes(problem.code || problem.name) && h("div.row", {}, join()),
-        !v.open && h("p.sub.after", {}, t("willProve")),
-        v.session && !v.hidden && h("p.sub.after", {}, t("willOpen", { time: v.session })),
-      ]);
+      h("div.foot", {}, v.hidden ? h("p", {}, t("hidden")) : note,
+        // Offered only when it is likely to help: nothing is registered here yet, or the check did not work.
+        !v.open && !able() ? elsewhere(t("joinNoBrowser")) : !v.registered ? [h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: join().href }, t("register")))] : [
+          !v.open && h("p.sub.after", {}, t("willProve")),
+          v.session && !v.hidden && h("p.sub.after", {}, t("willOpen", { time: v.session })),
+          h("p.bad", { role: "alert" }, problem && excuse(problem)),
+          v.hidden
+            ? h("div.row", {}, h("button.go", { onclick: act("reveal") }, t("reveal")))
+            : h("div.row", {}, h("button", { onclick: act("decline") }, t("decline")), h("button.go", { onclick: act("approve") }, t("approve"))),
+          problem && ["NotAllowedError", "unauthorized"].includes(problem.code || problem.name) && h("div.row", {}, join()),
+        ]));
   }
 }
 const pair = (r) => [
   h(r.code ? "dt.wide" : "dt", {}, r.label),
   h(r.code ? "dd.wide" : "dd", {}, r.before !== null && h("del", {}, r.before), r.after !== null && h("ins", {}, r.after), r.code && h("small", {}, t("asWritten", { code: r.code }))),
 ];
+
+/** The value that decides, large. Its unit stands back, so that the number is what is read first. */
+const figure = (r) => {
+  const cut = (text) => { const [, number, unit] = /^([\d.,\s-]*\d)( \S.*)$/.exec(text ?? "") ?? []; return number ? [number, h("span.unit", {}, unit)] : text; };
+  return [h("dt", {}, r.label), h("dd", {}, r.before !== null && h("del", {}, r.before), r.after !== null && h("ins", {}, cut(r.after)))];
+};
 
 /** A key or an invitation, shown only to the person who approved it. */
 function secret(result) {
@@ -96,7 +104,7 @@ async function join() {
     }
     const wrong = h("div", {});
     const button = h("button.go", { onclick: register }, t("joinButton"));
-    show(h("p.workspace", {}, who.workspace), h("h1", {}, t("joinFor", { name: who.name })), h("p", {}, t(usable === false ? "joinNoSensor" : "joinNotYet")), wrong, h("div.row", {}, button));
+    show(h("p.workspace", {}, who.workspace), h("h1", {}, t("joinFor", { name: who.name })), h("p", {}, t(usable === false ? "joinNoSensor" : "joinNotYet")), h("div.foot", {}, wrong, h("div.row", {}, button)));
     if (go) await register();
     async function register() {
       const started = Date.now();
@@ -141,7 +149,7 @@ async function join() {
     const copy = copier(mcp, t("copy"));
     const tried = h("p.sub", { role: "status" });
     const test = h("button", { onclick: async () => { try { await prove("test"); tried.textContent = t("tryOk"); } catch (e) { tried.textContent = excuse(e); } } }, t("tryIt"));
-    show(h("p.workspace", {}, who.workspace), h("h1", {}, t("joined")),
+    show(h("p.workspace", {}, who.workspace), h("div.mark.yes"), h("h1", {}, t("joined")),
       h("p", {}, t("joinedNote")),
       h("p", {}, t("joinedDashboard")), h("div.row", {}, h("a.button.go", { href: "/dashboard" }, t("toDashboard"))),
       h("div.row", {}, test), tried,
@@ -164,7 +172,7 @@ async function upload() {
   const input = h("input", { type: "file", multiple: true, onchange: send });
   input.style.display = "none";
   const button = h("button.go", { onclick: () => input.click() }, t("uploadChoose"));
-  show(h("p.workspace", {}, workspace), h("h1", {}, t("uploadTitle")), h("p.sub", {}, t("uploadKeep")), list, end, input, h("div.row", {}, button));
+  show(h("p.workspace", {}, workspace), h("h1", {}, t("uploadTitle")), h("p.sub", {}, t("uploadKeep")), list, h("div.foot", {}, end, input, h("div.row", {}, button)));
   async function send() {
     const files = [...input.files].map((file) => ({ file, line: h("li", {}, t("uploadWaiting", { name: file.name })) }));
     input.value = "";
@@ -202,13 +210,14 @@ async function notify() {
     } }, label);
     return h("div.row", {}, b);
   };
+  const foot = (...what) => h("div.foot", {}, bad, button(...what));
 
   if (id) {
     const draw = (v) => v.notice
       ? show(head(v, v.notice.title), v.notice.asks
         ? v.notice.text.split("\n").map((line, i) => (v.notice.asks[i] ? h("div.row", {}, h("a.button", { href: `/ask/${v.notice.asks[i]}` }, line || t("noticeOpen"))) : h("p", {}, line)))
         : v.notice.text && h("p.text", {}, v.notice.text), h("p.sub", {}, v.notice.time))
-      : show(head(v, t("noticeTitle")), h("p", {}, t("noticeLocked")), bad, button(t("noticeOpen"), async () => {
+      : show(head(v, t("noticeTitle")), h("p", {}, t("noticeLocked")), foot(t("noticeOpen"), async () => {
         try { draw(await say({ id, passkey: await prove(v.challenge) })); } catch (e) { v = await say({ id }); throw e; }
       }, true));
     return draw(await say({ id }));
@@ -221,12 +230,12 @@ async function notify() {
   if (v.on && current) return on(v);
   // Here from an earlier time, but the browser forgot it: start again.
   const fresh = v.on ? await post("/notify", {}) : v;
-  if (!v.registered) return show(head(v, t("noticeTitle")), h("p", {}, t("registerFirst")), h("div.row", {}, h("a.button.go", { href: "/join?next=/notify" }, t("register"))));
+  if (!v.registered) return show(head(v, t("noticeTitle")), h("p", {}, t("registerFirst")), h("div.foot", {}, h("div.row", {}, h("a.button.go", { href: "/join?next=/notify" }, t("register")))));
   const phone = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   if (!manager) return show(head(v, t("noticeTitle")), phone ? [h("p", {}, t("noticeHome")), h("ol", {}, ["noticeHome1", "noticeHome2", "noticeHome3"].map((k) => h("li", {}, t(k))))] : elsewhere(t("noticeNoBrowser")));
   let { challenge, key } = fresh;
   let subscription = null;
-  show(head(v, t("noticeTitle")), h("p", {}, t("noticeWhat")), bad, button(t("noticeOn"), async () => {
+  show(head(v, t("noticeTitle")), h("p", {}, t("noticeWhat")), foot(t("noticeOn"), async () => {
     if (!subscription) {
       // The browser asks for permission only right after the tap, so this comes first.
       try {
@@ -244,7 +253,7 @@ async function notify() {
   }, true));
 
   function on(v) {
-    show(head(v, t("noticeIsOn")), h("p", {}, t("noticeIsOnNote")), bad, button(t("noticeOff"), async () => {
+    show(head(v, t("noticeIsOn")), h("p", {}, t("noticeIsOnNote")), foot(t("noticeOff"), async () => {
       await say({ off: true });
       await current.unsubscribe();
       localStorage.removeItem("banto-device");

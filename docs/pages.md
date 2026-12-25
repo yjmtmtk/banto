@@ -26,6 +26,9 @@ If you start Banto from your own code, pass the same object: `serve(local, { pag
 | `--ink` `--dim` `--line` | Text, quiet text, rules |
 | `--alert` | Problems |
 | `--radius` `--font` | Corners, typeface |
+| `--scale` | How large everything is, as a factor: `1.1` is a tenth larger |
+
+Text follows what the reader set: the text size of an iPhone, or the font size of the browser. `--scale` multiplies that. Give your own sizes in `calc(var(--t) * 1.2)`, where `--t` is the size of plain text, never in `px`, or they stop following. The shortcuts on the dashboard take `--scale` over, but not your colours or typeface.
 
 Dark colours apply under `prefers-color-scheme: dark`. If you set colours, set both. Pictures, fonts and styles may come from any `https:` address once you set `logo` or `css`. Scripts may not.
 
