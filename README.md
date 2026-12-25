@@ -203,4 +203,4 @@ npm run assets    # after changing web/, docs/blueprint.md, docs/rest.md, docs/g
 
 ## Licence
 
-[MIT](LICENSE). Turning Markdown into HTML uses [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark), also MIT: see [md2html](md2html/README.md).
+[MIT](LICENSE)
