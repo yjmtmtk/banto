@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.33.0
+
+2026-12-26
+
+- Apps you build elsewhere, such as a dashboard on a Worker of its own, can leave their sign-in to the workspace. `apps` in the blueprint says which app, who may sign in, and whether it may also work with the records. It is OpenID Connect, so existing libraries work. People show their device at each sign-in, the app never gets more than the person may, and it cannot approve. Removing the app or stopping the person shuts it at once. See [Sign-in for your own app](docs/rest.md#sign-in-for-your-own-app).
+- On the page where an AI or an app signs in, a press right after the page appeared could do nothing. The button now waits until it works.
+- In the plugin `view`, `slope` no longer cuts off a long name, and the letters of the ABC analysis stand in the middle of their circles.
+
 ## 0.32.0
 
 2026-12-25
