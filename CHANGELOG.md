@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.28.0
+
+2026-12-25
+
+- The plugin `view` has more displays: `gantt` (rooms, sites or people over time), `week` (seven days by the hour), `record` (one record in full), `matrix` (figures by two things), `progress` (how much of a goal) and `feed` (reports, newest first).
+- Bars and lines can be split by a second thing, such as sales by month and shop. Every display of records can bring along what belongs to one, such as the lines and payments of an invoice: `with`.
+- Months kept as text, computed days and fields of a referred record, such as `product.group`, can be used too.
+
 ## 0.27.0
 
 2026-12-25
