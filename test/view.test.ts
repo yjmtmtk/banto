@@ -194,7 +194,7 @@ const works = {
     stays: {
       fields: {
         note: { type: "text" }, guest: { type: "text", label: "Guest" }, room: { type: "ref", to: "rooms", label: "Room" }, from: { type: "date" }, to: { type: "date" }, at: { type: "datetime" }, end: { type: "datetime" },
-        price: { type: "number" }, goal: { type: "number" }, month: { type: "text", pattern: "\\d{4}-\\d{2}" }, last: { type: "formula", expr: "add(from, 2, 'days')" }, state: { type: "select", options: ["on", "off"] },
+        price: { type: "number" }, goal: { type: "number" }, month: { type: "text", pattern: "\\d{4}-\\d{2}" }, last: { type: "formula", expr: "add(from, 2, 'days')" }, state: { type: "select", options: ["on", "off"] }, before: { type: "ref", to: "stays" },
       },
       title: "guest",
     },
@@ -272,4 +272,23 @@ test("figures by two things, over months that are kept as text, and by what stan
   no({ show: "progress", value: "guest", goal: 3 }, /number/);
   no({ show: "progress", value: "price" }, /needs goal/);
   no({ show: "record", limit: 21 }, /1 to 20/);
+  no({ show: "gantt", from: "from", to: "to", value: "price" }, /needs goal/);
+  no({ show: "gantt", from: "from", to: "to", after: "room" }, /does not refer to stays/);
+  no({ show: "gantt", from: "from", to: "to", after: "guest" }, /does not refer to stays/);
+  no({ show: "numbers", than: "last month" }, /than is written/);
+  no({ show: "numbers", than: { a: "price > 1", b: "price > 2" } }, /than is written/);
+});
+
+test("figures beside those of another time, a calendar of what takes several days, and work that follows on other work", () => {
+  const t = inn();
+  const first = t.stay("a", { price: 10, from: t.day(-3), to: t.day(0) });
+  t.stay("b", { price: 30, from: t.day(0), to: t.day(2), before: first });
+  const compared = { show: "numbers", of: "stays", where: `from >= '${t.day(0)}'`, than: { Before: `from < '${t.day(0)}'` }, measures: { Sales: "sum(price)" } };
+  assert.deepEqual([t.ask(compared, "numbers1"), t.ask(compared, "than1")], [[{ Sales: 30 }], [{ Sales: 10 }]]);
+  const day = { from: t.day(0), to: t.day(1) };
+  const names = (one: Data) => t.ask({ show: "calendar", of: "stays", by: "from", ...one }, "calendar1", day).map((r) => r.guest).sort();
+  assert.deepEqual([names({}), names({ to: "to" }), names({ until: "to" })], [["b"], ["a", "b"], ["b"]]);
+  const plan = t.ask({ show: "gantt", of: "stays", from: "from", to: "to", value: "price", goal: "goal", after: "before" }, "gantt1");
+  assert.deepEqual(plan.map((r) => [r.guest, r.price, r.goal, (r.before as Data | undefined)?.id]).sort(), [["a", 10, 40, undefined], ["b", 30, 40, first]]);
+  assert.match(t.card({ show: "table", of: "stays", fields: ["guest", "state"] }).html, /"options":\["on","off"\]/);
 });

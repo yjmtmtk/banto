@@ -12,14 +12,15 @@ export const HOW = [
   "table (records in rows) and cards (one block each, image: a file field for a picture on top): fields, sort, limit.",
   'record (one record in full, where says which) with the records that belong to it: with, such as ["lines", "payments"].',
   "feed (newest first, with long text and pictures): by is a date field, fields.",
-  "numbers (large figures): measures.",
+  'numbers (large figures): measures, and than to compare: { "Last month": "month(day) == month(add(today(), -1, \'months\'))" }, a name and the condition that stands in for where.',
   'bars and line (line for time): by is what to group by, such as "month(day)" or "customer", measures, and split for a second thing to group by, such as "shop".',
   "matrix (figures by two things): by for the rows, across for the columns, measures.",
   "progress (how much of a goal): value is a number field, goal a number field or a number.",
   "board (a column for each state): by is a select field, fields.",
-  "calendar (a month): by is a date field, fields.",
+  "calendar (a month): by is a date field, to or until for what takes several days, fields.",
   "week (seven days by the hour): from and to are time fields.",
-  "gantt (bars over time): from and to (the last day) or until (free again from then on), lane for whom or what the bars belong to, such as a room, a person or a machine; span is day, week, month, quarter or year.",
+  "gantt (bars over time): from and to (the last day) or until (free again from then on), lane for whom or what the bars belong to, such as a room, a person or a machine; span is day, week, month, quarter or year; value and goal fill the bars as progress does, after is the reference to what has to be done before.",
+  "color, in calendar, week and gantt, is a select field.",
   "of is the collection, where a condition, title a heading, unit what follows a number. Write titles and the names in measures in the language of the person. Labels, names of references and everything of a record on a tap come by themselves. More: guide with the topic view.",
 ].join(" ");
 
@@ -28,12 +29,12 @@ type Show = (typeof KINDS)[number];
 /** What each takes besides show, of, where and title. */
 const TAKES: Record<Show, string[]> = {
   table: ["fields", "sort", "limit", "with"], cards: ["fields", "sort", "limit", "image", "with"], record: ["sort", "limit", "with"], feed: ["by", "fields", "limit", "with"],
-  numbers: ["measures", "unit"], bars: ["by", "split", "measures", "unit", "sort", "limit"], line: ["by", "split", "measures", "unit", "limit"], matrix: ["by", "across", "measures", "unit", "limit"],
-  progress: ["value", "goal", "unit", "fields", "sort", "limit", "with"], board: ["by", "fields", "sort", "limit", "with"], calendar: ["by", "fields", "with"],
-  week: ["from", "to", "color", "fields", "with"], gantt: ["from", "to", "until", "lane", "span", "color", "fields", "with"],
+  numbers: ["measures", "unit", "than"], bars: ["by", "split", "measures", "unit", "sort", "limit"], line: ["by", "split", "measures", "unit", "limit"], matrix: ["by", "across", "measures", "unit", "limit"],
+  progress: ["value", "goal", "unit", "fields", "sort", "limit", "with"], board: ["by", "fields", "sort", "limit", "with"], calendar: ["by", "to", "until", "color", "fields", "with"],
+  week: ["from", "to", "color", "fields", "with"], gantt: ["from", "to", "until", "lane", "span", "color", "value", "goal", "after", "fields", "with"],
 };
 const EACH = ["show", "of", "where", "title"];
-const TEXTS = ["of", "where", "title", "by", "sort", "image", "split", "across", "value", "from", "to", "until", "lane", "color", "span"];
+const TEXTS = ["of", "where", "title", "by", "sort", "image", "split", "across", "value", "from", "to", "until", "lane", "color", "span", "after"];
 const SHOWS_MAX = 6;
 const LINES_MAX = 3;
 const NUMBERS_MAX = 8;
@@ -53,12 +54,14 @@ interface Shown {
   label: string | null;
   type: string;
   labels?: Record<string, string>;
+  /** Of a select: its values in their order, which decides their colors. */
+  options?: string[];
   /** Of a list: what its lines hold. */
   fields?: Shown[];
 }
 const about = (name: string, field: Field | undefined): Shown => ({
   name, label: field?.label ?? (isSystemField(name) ? null : name), type: field?.type ?? (/At$/.test(name) ? "datetime" : /By$/.test(name) ? "member" : "text"),
-  ...(field?.type === "select" && field.labels ? { labels: field.labels } : {}),
+  ...(field?.type === "select" ? { options: field.options, ...(field.labels ? { labels: field.labels } : {}) } : {}),
   ...(field?.type === "list" ? { fields: Object.entries(field.fields).map(([n, f]) => about(n, f)) } : {}),
 });
 
@@ -192,6 +195,14 @@ function display(desk: CardDesk<unknown>, one: unknown, i: number, data: Record<
     return { find: `find${i + 1}`, labelled };
   };
 
+  /** How much of what is reached. */
+  const goals = () => {
+    const number = (name: unknown, key: string) => (typeof name === "string" && ["number", "formula", "rollup"].includes(field(name, key).type) ? name : bad(`${show} needs ${key}: a number field${key === "goal" ? " or a number" : ""}`));
+    const value = number(given.value, "value");
+    const goal = typeof given.goal === "number" ? given.goal : number(given.goal, "goal");
+    return { value, goal, both: [value, ...(typeof goal === "string" ? [goal] : [])].map((n) => about(n, def.fields[n])) };
+  };
+
   if (show === "table" || show === "cards") {
     const image = given.image === undefined ? null : field(given.image as string, "image");
     if (image && image.type !== "file") return bad(`image: ${image.name} is no file`);
@@ -220,11 +231,8 @@ function display(desk: CardDesk<unknown>, one: unknown, i: number, data: Record<
     return { ...said, ...asked, fields, by: by.name, timed: by.datetime, ...beyond(fields, asked.key) };
   }
   if (show === "progress") {
-    const number = (name: unknown, key: string) => (typeof name === "string" && ["number", "formula", "rollup"].includes(field(name, key).type) ? name : bad(`progress needs ${key}: a number field${key === "goal" ? " or a number" : ""}`));
-    const value = number(given.value, "value");
-    const goal = typeof given.goal === "number" ? given.goal : number(given.goal, "goal");
+    const { value, goal, both } = goals();
     const fields = chosen(1, [value]);
-    const both = [value, ...(typeof goal === "string" ? [goal] : [])].map((n) => about(n, def.fields[n]));
     const asked = records([...fields, ...both], { ...(given.sort === undefined ? {} : { sort: given.sort as string }), limit: limit(LIMIT.progress), search: "q", input: { q: { type: "text" } } });
     if (given.unit !== undefined && typeof given.unit !== "string") return bad("unit is a text");
     return { ...said, ...asked, fields, value, goal, unit: given.unit ?? "", ...beyond(fields, asked.key) };
@@ -248,9 +256,13 @@ function display(desk: CardDesk<unknown>, one: unknown, i: number, data: Record<
       const one = field(given[key] as string, key);
       const its = def.fields[one.name];
       if (key === "color" ? its?.type !== "select" || its.multiple : ["markdown", "json", "list", "file", "date", "datetime"].includes(one.type)) return bad(`${key}: ${one.name} is no ${key === "color" ? "field where one of several values is chosen" : "field that says whom or what it belongs to"}`);
-      return { ...one, ...(its?.type === "select" ? { options: its.options } : {}) };
+      return one;
     };
     const [lane, color] = [pick("lane"), pick("color")];
+    const done = given.value === undefined && given.goal === undefined ? null : goals();
+    const after = given.after === undefined ? null : field(given.after as string, "after");
+    const before = after && def.fields[after.name];
+    if (before && (before.type !== "ref" || before.to !== collection)) return bad(`after: ${after.name} does not refer to ${collection}`, "It leads from a task to the ones that have to be done before.");
     // A room without a booking is worth seeing too, so the lanes are asked for themselves.
     const at = lane && def.fields[lane.name];
     if (at?.type === "ref" && desk.readable(at.to).size) {
@@ -259,11 +271,11 @@ function display(desk: CardDesk<unknown>, one: unknown, i: number, data: Record<
     }
     // One that goes on at the first moment on the screen belongs to it. One without an end goes on.
     const during = to ? ` and (empty(${to.name}) or ${to.name} ${end === "until" || to.datetime ? ">" : ">="} input.from)` : ` and ${from.name} >= input.from`;
-    return { ...said, ...records([...fields, ...time, ...(lane ? [lane] : []), ...(color ? [color] : [])], {
+    return { ...said, ...records([...fields, ...time, ...(lane ? [lane] : []), ...(color ? [color] : []), ...(done?.both ?? []), ...(after ? [after] : [])], {
       where: `${given.where === undefined ? "" : `(${String(given.where)}) and `}${from.name} < input.to${during}`,
       // From the last one back: what is looked at is near today, and what was long ago is most of what there is.
       sort: `-${from.name}`, limit: LIMIT_MAX, input: { from: { type: "date", default: all[span]![0] }, to: { type: "date", default: all[span]![1] } },
-    }), fields, by: from.name, timed: from.datetime, span, spans: Object.fromEntries(own.map((s) => [s, all[s]])), ...(to ? { to: to.name, whole: end === "to" && !to.datetime } : {}), ...(lane ? { lane, ...(data[`lanes${i + 1}`] ? { lanes: `lanes${i + 1}` } : {}) } : {}), ...(color ? { color } : {}) };
+    }), fields, by: from.name, timed: from.datetime, span, spans: Object.fromEntries(own.map((s) => [s, all[s]])), ...(to ? { to: to.name, whole: end === "to" && !to.datetime } : {}), ...(lane ? { lane, ...(data[`lanes${i + 1}`] ? { lanes: `lanes${i + 1}` } : {}) } : {}), ...(color ? { color } : {}), ...(done ? { value: done.value, goal: done.goal } : {}), ...(after ? { after: after.name } : {}) };
   }
 
   const measures = (given.measures ?? { count: "count()" }) as Record<string, string>;
@@ -278,14 +290,18 @@ function display(desk: CardDesk<unknown>, one: unknown, i: number, data: Record<
   const shown = wanted.map((name) => ({ name, label: name === "count" && given.measures === undefined ? null : name, unit: (typeof unit === "string" ? unit : (unit as Record<string, string> | undefined)?.[name]) ?? "", sums: /^\s*(count|sum)\(/.test(measures[name]!) }));
   if (show === "numbers") {
     data[key] = { ...base, measures };
-    return { ...said, key, measures: shown };
+    if (given.than === undefined) return { ...said, key, measures: shown };
+    const [[name, where] = [], ...others] = given.than && typeof given.than === "object" ? Object.entries(given.than) : [];
+    if (!name || typeof where !== "string" || others.length) return bad('than is written like { "Last month": "month(day) == month(add(today(), -1, \'months\'))" }');
+    data[`than${i + 1}`] = { collection, where, measures };
+    return { ...said, key, measures: shown, than: { key: `than${i + 1}`, label: name } };
   }
   /** What to group by. Only its own fields are looked up here. Anything longer is an expression, which the question itself checks. */
   const group = (key: "by" | "split" | "across"): { by: Shown & { options?: string[] }; time: boolean } => {
     let by = String(given[key] ?? "").trim();
     if (!by) return bad(`${show} needs ${key}: what to group by`, 'Such as "month(day)", "customer" or "state".');
     if (wanted.includes(by)) return bad(`${key} and a measure have the same name`);
-    if (/^\w+$/.test(by)) return { by: { ...field(by, key), ...options(def.fields[by]) }, time: isTime(by, desk, collection) };
+    if (/^\w+$/.test(by)) return { by: { ...field(by, key) }, time: isTime(by, desk, collection) };
     // One of a record that this one refers to, such as product.group: it has a label and names there.
     const steps = by.split(".");
     let own: Field | undefined;
@@ -294,9 +310,8 @@ function display(desk: CardDesk<unknown>, one: unknown, i: number, data: Record<
       own = steps.reduce<Field | undefined>((_, step) => { const may = desk.readable(of).has(step); const found = may ? desk.blueprint.collections[of]!.fields[step] : undefined; if (found?.type === "ref") of = found.to; return found; }, undefined);
       if (own?.type === "ref") { by += `.${chosen(1, [], undefined, own.to)[0]!.name}`; own = { ...own, type: "text" } as unknown as Field; }
     }
-    return { by: { ...about(by, own), label: own?.label ?? null, ...(own ? {} : { type: /^weekday\(/.test(by) ? "weekday" : "text" }), ...options(own) }, time: isTime(by, desk, collection) };
+    return { by: { ...about(by, own), label: own?.label ?? null, ...(own ? {} : { type: /^weekday\(/.test(by) ? "weekday" : "text" }) }, time: isTime(by, desk, collection) };
   };
-  const options = (own: Field | undefined) => (own?.type === "select" ? { options: own.options } : {});
   const { by, time } = group("by");
   if (show === "matrix") {
     const across = group("across");
