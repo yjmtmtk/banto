@@ -79,12 +79,15 @@ function permission(workspace: Workspace, o: { app: string; about: string; actio
     `<p class="workspace">${escape(workspace.blueprint.name)}</p><h1>${t("connectTitle")}</h1><p>${t("connectAsk", { app: o.app, workspace: workspace.blueprint.name })}</p>${o.about}
      <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${o.device && o.chats && workspace.people.sessionMs ? `<li>${t("connectSession", { time: lasting(workspace.people.sessionText, o.speak) })}</li>` : ""}<li>${t("connectDays", { days: lasting(`${KEY_DAYS}d`, o.speak) })}</li></ul>
      <form class="foot" method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes"><p class="bad" role="alert">${o.notice}</p>
-     ${o.device ? `<div class="row"><button name="decision" value="no">${t("decline")}</button><button type="button" class="go" data-prove="${prove(workspace, o.purpose)}">${t("connectProve")}</button></div><details><summary>${t("connectKey")}</summary>` : ""}
+     ${o.device ? `<div class="row"><button name="decision" value="no">${t("decline")}</button>${proving(workspace, o.purpose, t("connectProve"))}</div><details><summary>${t("connectKey")}</summary>` : ""}
      <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
      <div class="row">${o.device ? "" : `<button name="decision" value="no">${t("decline")}</button>`}<button${o.device ? "" : ' class="go"'}>${t("connectKey")}</button></div>${o.device ? "</details>" : ""}</form>`,
     { name: "connect", ...(o.target ? { target: o.target } : {}), speak: o.speak, pages: o.pages },
   );
 }
+
+/** The button that asks the device. It wakes with the script of the page: before that, a press would be lost. */
+const proving = (workspace: Workspace, purpose: string, label: string) => `<button type="button" class="go" disabled data-prove="${prove(workspace, purpose)}">${label}</button>`;
 
 /** The page where somebody signs in to an app made elsewhere. Only their device can say that it is them: an AI may have their key. */
 function entrance(workspace: Workspace, o: { app: string; work: boolean; action: string; keep: string; purpose: string; device: boolean; notice: string; target: URL; speak: Voice; pages: Pages }) {
@@ -93,7 +96,7 @@ function entrance(workspace: Workspace, o: { app: string; work: boolean; action:
   return page(title, `<p class="workspace">${escape(workspace.blueprint.name)}</p><h1>${escape(title)}</h1>
      <ul><li>${t(o.work ? "enterWork" : "enterOnly")}</li><li>${t("connectBack", { host: o.target.host || o.target.protocol })}</li></ul>
      <form class="foot" method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes"><p class="bad" role="alert">${o.device ? o.notice : t("registerFirst")}</p>
-     <div class="row"><button name="decision" value="no">${t("enterNot")}</button>${o.device ? `<button type="button" class="go" data-prove="${prove(workspace, o.purpose)}">${t("enterProve")}</button>` : ""}</div></form>`,
+     <div class="row"><button name="decision" value="no">${t("enterNot")}</button>${o.device ? proving(workspace, o.purpose, t("enterProve")) : ""}</div></form>`,
     { name: "connect", target: o.target, speak: o.speak, pages: o.pages });
 }
 

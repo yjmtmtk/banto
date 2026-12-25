@@ -39,6 +39,7 @@ const saved = () => JSON.parse(readFileSync(join(away, "home", "workspaces.json"
 /** The person opens the link on their phone. */
 const approve = async (code: string, by = phone) => {
   const html = await (await fetch(`${web.url}/oauth/device?code=${code}`)).text();
+  for (const [button] of html.matchAll(/<button type="button"[^>]*>/g)) assert.match(button, / disabled/, "a button that needs the script waits for it");
   const challenge = /data-prove="([^"]+)"/.exec(html)![1]!.replace(/&#(\d+);/g, (_, c) => String.fromCharCode(Number(c)));
   return { html, done: await form(`/oauth/device?code=${code}`, { passkey: JSON.stringify(by.get(challenge)), decision: "yes" }) };
 };
