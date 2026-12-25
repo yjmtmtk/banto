@@ -109,6 +109,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["asks", 5, () => s.do(owner, "changes", { state: "waiting" })],
     ["show_view: a table with names", 16, () => (seen = s.do(ai, "show_view", { title: "x", view: [{ show: "table", of: "bookings", fields: ["name", "session", "seats"] }] }).view.id)],
     ["show_view: a month and a board", 18, () => s.do(ai, "show_view", { title: "x", view: [{ show: "calendar", of: "sessions" }, { show: "board", of: "bookings" }] })],
+    ["show_view: a Gantt chart, a record with what belongs to it", 26, () => s.do(ai, "show_view", { title: "x", view: [{ show: "record", of: "sessions", with: ["bookings"] }, { show: "gantt", of: "bookings", from: "createdAt", to: "updatedAt", lane: "session" }] })],
     ["a view as it is opened", 5, () => { const { card } = s.workspace.shortcuts.open(owner, seen); s.workspace.shortcuts.answers(owner, s.workspace.shortcuts.drawn(owner, card)); }],
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
