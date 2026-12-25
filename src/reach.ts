@@ -20,7 +20,7 @@ export function usesOf(bp: Blueprint) {
   return { fields, zoned, given, places, silent };
 }
 
-type Uses = ReturnType<typeof usesOf>;
+export type Uses = ReturnType<typeof usesOf>;
 
 /** What comes out to someone at one place of the blueprint: the stored fields they may not read, and the computed ones those come through. */
 interface Reach { hidden: Set<string>; between: { place: string; fields: Set<string> }[] }
@@ -129,7 +129,10 @@ export function newlyReached(before: Blueprint, was: Uses, after: Blueprint, rol
       for (const inner of between) if (fresh.some((f) => inner.fields.has(f))) through.add(inner.place);
     }
   return {
-    through: (collection: string, field: string) => fields.has(`${collection}.${field}`) || through.has(`collections.${collection}.fields.${field}`),
+    /** Something hidden comes out through this field. */
+    place: (collection: string, field: string) => through.has(`collections.${collection}.fields.${field}`),
+    /** This field is what comes out. */
+    field: (collection: string, field: string) => fields.has(`${collection}.${field}`),
     under: (path: string) => [...through].some((place) => place.startsWith(`${path}.`)),
     any: fields.size > 0,
   };

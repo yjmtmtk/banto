@@ -335,6 +335,11 @@ test("a changed one leaves no copy behind, and the owner sees what it shows some
   const { seen } = t.do(owner, "shortcuts", { id: mine, as: "ken" });
   assert.deepEqual([seen.data.items[0].name, "cost" in seen.data.items[0], seen.broken], ["Bread", false, undefined]);
   refuses("forbidden", () => t.do(t.mori, "shortcuts", { id: own, as: "ken" }));
+  // Without an id, what they find on their dashboard. What they made for themselves is only counted.
+  const theirs = t.do(owner, "shortcuts", { as: "ken" });
+  assert.deepEqual([theirs.seenAs.id, theirs.shortcuts.every((c: Data) => c.for), theirs.shortcuts.length + (theirs.theirOwn ?? 0)], ["ken", true, t.do(t.ken, "shortcuts").shortcuts.filter((c: Data) => c.own || (c.for as string[]).includes("staff")).length]);
+  refuses("not_found", () => t.do(owner, "shortcuts", { as: "nobody" }));
+  refuses("forbidden", () => t.do(t.mori, "shortcuts", { as: "ken" }));
 });
 
 test("the page says that a shared one takes the place of the one people have", async () => {

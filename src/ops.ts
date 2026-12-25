@@ -281,7 +281,7 @@ export const STANDARD: Op[] = [
   }, [], (_, actor) => actor.kind !== "public", (workspace, actor, input, options) => workspace.team.note(actor, input, options), { args: ["text"] }),
 
   op("shortcuts", "See the shortcuts", "Returns the shortcuts this person has on their dashboard: small pages made by an AI, for work done over and over, which people then use without one. With id, returns everything in one. With guide: true, returns how to write one. Read that before the first.", "read", {
-    id: text("id of the shortcut"), version: number("With id, an earlier version", 1), as: text("With id, for the owner and banto: also what the card reads for this member"), guide: flag("Return the guide"),
+    id: text("id of the shortcut"), version: number("With id, an earlier version", 1), as: text("For the owner and banto: what this member has on their dashboard, or with id also what the card reads for them"), guide: flag("Return the guide"),
   }, [], signsIn, (workspace, actor, input) => (input.guide ? { guide: GUIDES.shortcuts } : { ...workspace.shortcuts.list(actor, input), path: "/dashboard" }), { args: ["id"] }),
 
   op("save_shortcut", "Make a shortcut", "Makes a shortcut for the person you work for, or changes it. Only they see it, and it does only what they may do. Read shortcuts with guide: true first. With the id of a shared one, changes a copy of their own, which share_shortcut then puts in its place.", "write", {

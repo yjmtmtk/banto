@@ -218,7 +218,6 @@ export class Past {
     const changes = this.changesIn(id);
     if (changes.some((r) => r.collection === null))
       return fail("refused", "undo does not work on members, and of the blueprint only on the newest change", `To go back to an earlier blueprint, pass its number as revision to apply${((n) => (n ? `: the one before this was ${n - 1}` : ""))(this.designIn(id)?.revision)}.`);
-    if (!changes.length) return fail("refused", "That change wrote nothing, so there is nothing to take back");
     const backs = this.weigh(tx, changes);
     // What was released can be corrected and released again.
     const prepared = this.home.drafts.takenBack(tx, of);
@@ -234,6 +233,7 @@ export class Past {
     if (ways.length && (!leave || !free))
       return fail("conflict", `${ways.length} of ${backs.length} ${backs.length > 1 ? "records have" : "record has"} changed since in what this wrote, or ${ways.length > 1 ? "are" : "is"} closed`,
         free ? `leaveChanged: true takes back the other ${free} and leaves these. Or undo the newer changes first.` : "Undo the newer changes first, or correct it with update.", { inTheWay: this.home.since.told(tx.actor, ways), records: ways.length, free });
+    if (!free && backs.every((b) => b.before && b.after && !b.wrote.length)) return fail("refused", "That change wrote nothing, so there is nothing to take back");
     if (backs.length && !free) return count.there ? fail("conflict", "It was undone already, or is as it was before") : fail("refused", "Other records use what this made, or would have it made again", "Change or delete those first.");
     return {
       undone: id, records: free, ...(prepared ? { preparedAgain: prepared } : {}), ...(lost.length ? { lost } : {}),

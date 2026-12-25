@@ -145,6 +145,13 @@ export class Shortcuts {
   }
 
   list(actor: Actor, input: Data): Data {
+    if (input.id === undefined && input.as !== undefined) {
+      const other = this.other(actor, String(input.as));
+      const theirs = this.of(other);
+      const own = theirs.filter((s) => s.owner).length;
+      // What somebody made for themselves only they see.
+      return { shortcuts: theirs.filter((s) => !s.owner).map((s) => ({ ...this.brief(s), ...this.trouble(s, other) })), ...(own ? { theirOwn: own } : {}), seenAs: { id: other.id, role: other.role } };
+    }
     if (input.id === undefined) {
       const mine = new Set(this.of(actor).map((s) => s.id));
       const all = this.rows("owner = ?1 OR owner IS NULL ORDER BY title, id", this.on.personOf(actor)).filter((s) => s.owner || mine.has(s.id) || this.keeps(actor) || this.mayPlace(actor, s.roles!));
@@ -159,10 +166,14 @@ export class Shortcuts {
     };
   }
 
+  private other(actor: Actor, id: string): Actor {
+    if (!this.keeps(actor)) return fail("forbidden", "Only the owner and banto can look as someone else");
+    return this.on.member(id) ?? fail("not_found", `There is no member "${id}"`, "members lists them.");
+  }
+
   /** What a card shows somebody else, for whoever may read everything anyway. */
   private seenBy(actor: Actor, id: string, card: Card): Data {
-    if (!this.keeps(actor)) return fail("forbidden", "Only the owner and banto can look as someone else");
-    const other = this.on.member(id) ?? fail("not_found", `There is no member "${id}"`, "members lists them.");
+    const other = this.other(actor, id);
     const { data, more } = this.answers(other, card);
     const broken = this.wrongWith(card, [other]);
     return { as: other.id, role: other.role, data, more, ...(broken.length ? { broken } : {}) };

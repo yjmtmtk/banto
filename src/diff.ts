@@ -1,8 +1,8 @@
 import { keepMs, SESSION, SESSION_MAX } from "./blueprint.ts";
 import { alike, canonical } from "./json.ts";
 import type { AnyPlugin, PluginChange } from "./plugin.ts";
-import { guarded, newlyReached, usesOf } from "./reach.ts";
-import { grantOf, looser, narrower, runOf, tighter } from "./rights.ts";
+import { guarded, newlyReached, type Uses, usesOf } from "./reach.ts";
+import { grantOf, looser, narrower, readable, runOf, tighter } from "./rights.ts";
 import { duration } from "./time.ts";
 import { type Action, type Blueprint, type Collection, type Data, type Field, isComputed, isFound, type Role, type Trigger } from "./types.ts";
 
@@ -82,11 +82,12 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     if (before[key] !== after[key]) changes.push({ path: key, kind: kindOf(before[key], after[key]), careful: careful() });
 
   // Showing a field that is new holds nothing back: there is nothing in it yet. What comes out through a computed one is judged as such.
-  const shown = Object.fromEntries(Object.entries(before.roles ?? {}).map(([name, role]) => [name, withNew(role, after.roles?.[name], before, after, (c, f) => known(c, f, name))]));
+  const usesAfter = usesOf(after);
+  const shown = Object.fromEntries(Object.entries(before.roles ?? {}).map(([name, role]) => [name, withNew(name, role, after.roles?.[name], before, after, usesAfter, (c, f) => known(c, f, name))]));
   const reached = newlyReached(before, uses, after, shown);
   /** A field that shows someone what they may not read, or that now leads to other records which do. */
   const exposes = (collection: string, name: string, old: Field | undefined, now: Field | undefined) =>
-    !!now && !alike(plain(old), plain(now)) && (reached.through(collection, name) || (reached.any && now.type === "ref" && old?.type === "ref" && old.to !== now.to));
+    !!now && !alike(plain(old), plain(now)) && (reached.place(collection, name) || ((!!old || isComputed(now) || isFound(now)) && reached.field(collection, name)) || (reached.any && now.type === "ref" && old?.type === "ref" && old.to !== now.to));
   const holds = (collection: string) => [...guard.fields, ...guard.asks].some((f) => f.startsWith(`${collection}.`));
   section("collections", before.collections, after.collections, (kind, name) => kind === "remove"
     ? holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId
@@ -116,7 +117,7 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
     others(old as Action | undefined, now as Action | undefined) ||
     tells(name, old as Action | undefined, now as Action | undefined) || (!!now && reached.under(`actions.${name}`)) ||
     guard.actions.has(name) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
-  section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && !narrower([before, shown[name]!], [after, now as Role])) || (kind === "add" && (name === "public" || (held.has(name) && !narrower([before, {}], [after, now as Role])))));
+  section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && (!narrower([before, shown[name]!], [after, now as Role]))) || (kind === "add" && (name === "public" || (held.has(name) && !narrower([before, {}], [after, now as Role])))));
   // A confirmation of the action or of a collection holds whatever sets it off. One that only a role has would be gone around.
   const unasked = (now: unknown) => !!now && guard.actions.has((now as Trigger).run) && !after.actions?.[(now as Trigger).run]?.ask;
   section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");
@@ -137,18 +138,22 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   ];
 }
 
-/** A role as it was, with the fields that are new and that it gets. */
-function withNew(role: Role, now: Role | undefined, before: Blueprint, after: Blueprint, known: (collection: string, field: string) => boolean): Role {
-  if (!role.can || !now) return role;
-  return { ...role, can: Object.fromEntries(Object.entries(role.can).map(([c, can]) => {
+/** A role as it was, with the fields and collections that are new and that it gets. A collection for everyone outside is another matter. */
+function withNew(name: string, role: Role, now: Role | undefined, before: Blueprint, after: Blueprint, uses: Uses, known: (collection: string, field: string) => boolean): Role {
+  if (!now) return role;
+  // Which records somebody gets tells of whatever the condition goes by.
+  const tells = (c: string) => uses.fields.some((u) => u.at.startsWith(`roles.${name}.can.${c}.`) && after.collections[u.collection]?.fields[u.field] && !(u.collection === c ? readable(now, c, u.field) : readable(now, u.collection, u.field) === "all"));
+  const made = name === "public" ? [] : Object.entries(now.can ?? {}).filter(([c]) => after.collections[c] && !before.collections[c] && !Object.keys(after.collections[c].fields).some((f) => known(c, f)) && !tells(c));
+  if (!role.can && !made.length) return role;
+  return { ...role, can: Object.fromEntries([...made, ...Object.entries(role.can ?? {}).map(([c, can]) => {
     if (typeof can !== "object" || !before.collections[c] || !after.collections[c]) return [c, can];
     const fresh = Object.keys(after.collections[c].fields).filter((f) => !before.collections[c]!.fields[f] && !known(c, f));
     return [c, { ...can, ...Object.fromEntries((["read", "create", "update"] as const).flatMap((verb) => {
       const p = can[verb];
       const more = fresh.filter((f) => grantOf(now, c, verb)?.fields?.includes(f));
       return typeof p === "object" && Array.isArray(p.fields) && more.length ? [[verb, { ...p, fields: [...p.fields, ...more] }]] : [];
-    })) }];
-  })) };
+    })) }] as const;
+  })]) };
 }
 
 /**

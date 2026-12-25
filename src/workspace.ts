@@ -1257,17 +1257,24 @@ export class Workspace {
       return this.titleOf(collection, data, may.get(collection));
     };
     const titles = list.map(({ collection, data }) => own(collection, data));
+    /** What it falls back to, when the record it belongs to has no name either. */
+    const spare = new Map<number, string>();
     const wanted = new Map<string, Map<string, number[]>>();
     list.forEach(({ collection, data }, i) => {
-      if (titles[i]) return;
       const [name, field] = Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([n, f]) => f.type === "ref" && !f.multiple && data[n] && (may.get(collection)?.has(n) ?? true)) ?? [];
       if (field?.type !== "ref" || !this.blueprint.collections[field.to] || (limited && !this.grant(limited, field.to, "read"))) return;
+      if (titles[i]) {
+        const own = this.namedBy(collection, data, may.get(collection), name!);
+        // A note beside what it belongs to says less than that: a stay goes by its guest, also once somebody adds a remark to it.
+        if (own !== null) return void (titles[i] = own);
+        spare.set(i, titles[i]!);
+      }
       const of = wanted.get(field.to) ?? new Map<string, number[]>();
       of.set(String(data[name!]), [...(of.get(String(data[name!])) ?? []), i]);
       wanted.set(field.to, of);
     });
     for (const [to, of] of wanted)
-      for (const row of this.rowsFor(limited, to, [...of.keys()])) for (const i of of.get(row.id)!) titles[i] = own(to, row.data);
+      for (const row of this.rowsFor(limited, to, [...of.keys()])) for (const i of of.get(row.id)!) titles[i] = own(to, row.data) || spare.get(i) || "";
     return titles;
   }
 
@@ -1278,6 +1285,14 @@ export class Workspace {
     const policy = limited && this.policy(limited, collection, "read", "r", params, this.clock());
     return this.query(`SELECT r.id AS id, r.data AS data FROM ${table(collection)} r WHERE ${where}${limited ? ` AND r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}` : ""}`, params)
       .map((row) => ({ id: String(row.id), data: JSON.parse(String(row.data)) as Data }));
+  }
+
+  /** The text of its own that names a record which refers to another in the field ref: one that stands before that, or one it cannot be without. */
+  private namedBy(collection: string, data: Data, may: Set<string> | undefined, ref: string): string | null {
+    const fields = this.blueprint.collections[collection]!.fields;
+    const names = Object.keys(fields);
+    const name = names.find((n, i) => fields[n]!.type === "text" && typeof data[n] === "string" && data[n] && (may?.has(n) ?? true) && (i < names.indexOf(ref) || fields[n]!.required));
+    return name ? String(data[name]).slice(0, 80) : null;
   }
 
   private titleOf(collection: string, data: Data, may?: Set<string>): string {

@@ -5,7 +5,7 @@ import { grantOf, readable, writtenOut } from "../src/rights.ts";
 import { PUBLIC } from "../src/actors.ts";
 import type { Actor, Blueprint, Data } from "../src/types.ts";
 import { dice } from "./dice.ts";
-import { banto, open, owner, refuses } from "./helpers.ts";
+import { inUse, banto, open, owner, refuses } from "./helpers.ts";
 
 /** What a role sees: what was there when true was written, and what it was given since. SHOWN=2000 runs more made-up workspaces, FROM starts at a seed. */
 const COUNT = Number(process.env.SHOWN ?? 60);
@@ -208,4 +208,53 @@ test("made-up blueprints: nobody sees a field they were not given", () => {
     }
   }
   assert.ok(hidden > COUNT && given > COUNT / 2 && asked > 0, JSON.stringify({ hidden, given, asked }));
+});
+
+test("a collection made in the same change is given like a new field, but not to everybody outside", () => {
+  const s = open(funeral());
+  s.member("staff", "staff");
+  inUse(s.workspace);
+  const plan = (patch: Data) => s.do(banto, "plan", { patch }) as Data;
+  const fields = { room: { type: "text" }, on: { type: "date" } };
+  const give = (role: string, more: Data = {}) => ({ collections: { cleanings: { fields: { ...fields, ...more } } }, roles: { [role]: { can: { cleanings: true } } } });
+  assert.equal(plan(give("staff")).needsApproval, false);
+  assert.equal(plan(give("public")).needsApproval, true);
+  // What it tells of something hidden still asks, whether by a field or by which records they get.
+  const secret = { collections: { ...give("staff").collections, cases: { fields: { secret: text } } }, roles: { staff: { can: { cleanings: { read: true } } } } };
+  assert.equal(plan(secret).needsApproval, false);
+  const of = { of: { type: "ref", to: "gifts" } };
+  const told = plan({ collections: { cleanings: { fields: { ...fields, ...of, sum: { type: "formula", expr: "of.sum" } } } }, roles: { staff: { can: { cleanings: { read: { fields: ["room", "sum"] } } } } } });
+  assert.equal(told.needsApproval, true);
+  assert.equal(plan({ ...give("staff", of), roles: { staff: { can: { cleanings: { read: { where: "of.sum > 3" } } } } } }).needsApproval, true);
+  // One that was there before can hold something.
+  s.do(owner, "apply", { patch: { collections: { cleanings: { fields } } } });
+  s.do(owner, "apply", { patch: { collections: { cleanings: null } } });
+  assert.equal(plan(give("staff")).needsApproval, true);
+});
+
+test("why names what shows something hidden, not what else is new", () => {
+  const s = open(funeral());
+  s.member("clerk", "clerk");
+  inUse(s.workspace);
+  const { changes } = s.do(banto, "plan", { patch: { collections: { cases: { fields: { allergy: text, alert: { type: "formula", expr: "if(allergy != null, 'look', '')" } } } } }, show: { "cases.alert": ["clerk"] } }) as { changes: Data[] };
+  assert.deepEqual(changes.filter((c) => c.careful).map((c) => c.path), ["collections.cases.fields.alert"]);
+  const { notes } = s.do(banto, "plan", { patch: { collections: { cases: { fields: { room: text } } }, roles: { public: { can: { cases: { read: { fields: ["name", "room"] } } } } } } }) as { notes?: string[] };
+  assert.ok(notes?.some((n) => n.startsWith("Everybody, without a key, can read cases.room")));
+});
+
+test("a remark added later does not take over what a record is called", () => {
+  const s = open({
+    name: "x",
+    collections: {
+      pets: { fields: { name: { ...text, required: true } } },
+      stays: { fields: { pet: { type: "ref", to: "pets" }, nights: { type: "number" }, remark: text } },
+      calls: { fields: { pet: { type: "ref", to: "pets" }, about: { ...text, required: true } } },
+      codes: { fields: { code: text, pet: { type: "ref", to: "pets" } } },
+    },
+  });
+  const pet = s.do(owner, "create", { collection: "pets", data: { name: "Koko" } }).record.id;
+  const title = (collection: string, data: Data) => s.do(owner, "changes", { change: s.do(owner, "create", { collection, data }).change }).records[0].title;
+  assert.deepEqual(
+    [title("stays", { pet, remark: "often here" }), title("stays", { remark: "nobody" }), title("calls", { pet, about: "Lost" }), title("codes", { pet, code: "A1" })],
+    ["Koko", "nobody", "Lost", "A1"]);
 });

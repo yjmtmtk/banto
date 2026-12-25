@@ -164,6 +164,9 @@ export class Design {
         && !(input.show as Record<string, string[]> | undefined)?.[`${collection}.${field}`]?.includes(name) && grantOf(next.roles![name], collection, "read")?.fields?.includes(field));
       return who.length ? [`${who.join(", ")} will see the new field ${collection}.${field}, because the blueprint you sent says true there. To keep it from them, list there the fields they may see.`] : [];
     });
+    // A slip here would be seen by everybody, and nobody was asked.
+    const open = added.filter(({ collection, field }) => old.roles?.public && grantOf(next.roles?.public, collection, "read") && readable(next.roles!.public!, collection, field)).map((a) => `${a.collection}.${a.field}`);
+    if (open.length) seen.push(`Everybody, without a key, can read ${open.join(", ")} from now on.`);
     return {
       ...(hidden.length ? { notShown: Object.fromEntries(hidden), aboutNotShown: "These roles work with the collection and do not see the new field. If they should, send show with the same content." } : {}),
       ...(seen.length ? { notes: seen } : {}),
