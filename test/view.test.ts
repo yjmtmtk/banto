@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { handle } from "../src/http.ts";
 import { asAgent, handleMcp } from "../src/mcp.ts";
+import { VIEW } from "../src/plugins/view/assets.gen.ts";
+import { KINDS, PURPOSES, type Show } from "../src/plugins/view/kinds.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { banto, device, open, owner, refuses } from "./helpers.ts";
 
@@ -138,7 +141,7 @@ test("every display asks for the right thing, and says what is wrong with it", a
   assert.equal((await data({ show: "calendar", of: "orders", by: "at", where: "total > 100 or total < 0" })).length, 1);
   const no = (view: unknown, message: RegExp, who: Actor = t.ken) => refuses("invalid", () => t.do(who, "show_view", { title: "x", view } as Data), message);
   no([], /1 to 6/);
-  no([{ show: "pie", of: "orders" }], /show says/);
+  no([{ show: "cube", of: "orders" }], /show says/);
   no([{ show: "table", of: "diary" }], /no collection "diary" you can read/);
   no([{ ...table, fields: ["cost"] }], /no field "cost"/);
   no([{ ...table, by: "state" }], /table takes no by/);
@@ -291,4 +294,75 @@ test("figures beside those of another time, a calendar of what takes several day
   const plan = t.ask({ show: "gantt", of: "stays", from: "from", to: "to", value: "price", goal: "goal", after: "before" }, "gantt1");
   assert.deepEqual(plan.map((r) => [r.guest, r.price, r.goal, (r.before as Data | undefined)?.id]).sort(), [["a", 10, 40, undefined], ["b", 30, 40, first]]);
   assert.match(t.card({ show: "table", of: "stays", fields: ["guest", "state"] }).html, /"options":\["on","off"\]/);
+});
+
+/** A workspace with a field of every sort, and each display once, with all that it needs. */
+const all = {
+  name: "All", timezone: "Asia/Tokyo", plugins: { view: {} },
+  collections: {
+    shops: { fields: { name: { type: "text" }, opened: { type: "date" }, pref: { type: "text" } } },
+    things: {
+      fields: {
+        name: { type: "text" }, shop: { type: "ref", to: "shops" }, state: { type: "select", options: ["a", "b", "c"] }, ok: { type: "boolean" }, day: { type: "date" }, end: { type: "date" }, at: { type: "datetime" }, till: { type: "datetime" },
+        n: { type: "number" }, m: { type: "number" }, o: { type: "number" }, p: { type: "number" }, weekday: { type: "number" }, up: { type: "ref", to: "things" }, photo: { type: "file" }, later: { type: "file" }, text: { type: "markdown" }, secret: { type: "number", label: "Hidden label" },
+      },
+    },
+    lines: { fields: { thing: { type: "ref", to: "things" }, day: { type: "date" }, n: { type: "number" } } },
+  },
+  roles: { staff: { can: { shops: { read: true }, things: { read: { fields: ["name", "shop", "state", "ok", "day", "end", "at", "till", "n", "m", "o", "p", "weekday", "up", "photo", "later", "text"] } }, lines: { read: true } } } },
+};
+const sum = { measures: { N: "sum(n)" } };
+const two = { measures: { N: "sum(n)", M: "sum(m)" } };
+const then = { than: { Before: "n < 3" } };
+const EVERY: Record<Show, Data> = {
+  numbers: then, gauge: { goal: "sum(m)" }, countdown: {}, bars: { by: "shop", split: "state" }, columns: { by: "state" }, dumbbell: { by: "shop", ...two }, targets: { by: "shop", ...two }, movers: { by: "shop", ...then }, slope: { by: "shop", ...then },
+  podium: { by: "shop" }, pareto: { by: "shop" }, radar: { by: "state", split: "shop" }, pyramid: { by: "state", split: "ok" }, likert: { by: "shop", split: "state" }, pictogram: { by: "state", icon: "🍎", step: 2 }, bubbles: { by: "shop" }, words: { by: "name" }, matrix: { by: "shop", across: "month(day)" },
+  pie: { by: "state" }, waffle: { by: "state" }, treemap: { by: "state", split: "shop" }, sunburst: { by: "state", split: "shop" }, mosaic: { by: "state", split: "shop" }, waterfall: { measures: { In: "sum(n)", Out: "sum(-m)" } },
+  line: { by: "month(day)" }, area: { by: "month(day)", split: "state" }, shares: { by: "month(day)", split: "state" }, cumulative: { by: "day", goal: 9 }, years: { by: "day" }, control: { by: "day", measures: { N: "avg(n)" } }, candles: { by: "day", open: "n", high: "m", low: "o", close: "p" },
+  sparks: { by: "month(day)", split: "shop" }, bump: { by: "month(day)", split: "shop" }, heatmap: { by: "at" }, punchcard: { by: "at" }, cohort: { from: "shop.opened", by: "day" },
+  histogram: { by: "n", step: 2 }, boxes: { by: "state", value: "n" }, strip: { by: "state", value: "n" }, scatter: { x: "n", y: "m", size: "o", color: "state" },
+  funnel: { by: "state", steps: ["a", "b"] }, sankey: { by: "shop", across: "state" }, flow: { after: "up", color: "ok" },
+  table: {}, cards: { image: "photo" }, list: { by: "state" }, record: { with: ["lines"] }, paper: { with: ["lines"], sum: "n" }, compare: {}, feed: { by: "day" }, history: { with: ["lines"] }, timeline: { by: "day", color: "state" }, contacts: { by: "shop" }, menu: { value: "n" }, reviews: { value: "n" }, faq: {}, gallery: {}, slides: { step: 5 }, pairs: { image: "photo", image2: "later" },
+  board: {}, swimlanes: { by: "state", lane: "shop" }, progress: { value: "n", goal: "m" }, checklist: { value: "ok" }, deadlines: { by: "day" }, levels: { value: "n", low: "m", goal: 9 }, plan: { color: "ok", by: "shop", row: "n", column: "m" }, queue: { by: "state", steps: ["a", "b"] },
+  calendar: { by: "day", to: "end" }, agenda: { by: "at" }, year: { from: "day", to: "end", color: "state" }, week: { from: "at", to: "till" }, day: { from: "at", to: "till", lane: "shop" }, planner: { by: "day", lane: "shop", color: "state" }, attendance: { by: "day", lane: "shop", color: "ok" }, timetable: { by: "weekday", row: "n" }, gantt: { from: "day", to: "end", after: "up" },
+  tree: { value: "n" }, org: {}, mindmap: { parent: "up" }, network: { by: "shop", across: "state" }, japan: { by: "shop.pref", ...sum }, usa: { by: "shop.pref" }, places: { x: "n", y: "m" }, labels: { code: "id" }, ticket: { code: "name" },
+};
+
+test("all displays ask only for what the reader may read, and every one of their questions has an answer", () => {
+  const t = open(all);
+  const staff = t.member("sam", "staff");
+  const shop = t.do(owner, "create", { collection: "shops", data: { name: "North", opened: "2026-01-05", pref: "Tokyo" } }).record.id;
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(t.clock.now);
+  let up: string | undefined;
+  for (let i = 0; i < 6; i++) {
+    const thing = { name: `T${i}`, shop, state: "abc"[i % 3], ok: i % 2 === 0, day: today, end: today, at: `${today}T10:00`, till: `${today}T11:00`, n: i, m: i + 1, o: 1, p: 2, weekday: i, secret: 4711, ...(up ? { up } : {}) };
+    up = t.do(owner, "create", { collection: "things", data: thing }).record.id as string;
+    t.do(owner, "create", { collection: "lines", data: { thing: up, day: today, n: i } });
+  }
+  const { shortcuts } = t.workspace;
+  for (const [show, more] of Object.entries(EVERY)) {
+    const card = shortcuts.drawn(staff, shortcuts.open(staff, t.do(staff, "show_view", { title: "x", view: [{ show, of: "things", ...more }] }).view.id).card);
+    const said = JSON.stringify([shortcuts.answers(staff, card), Object.entries(card.data).map(([key, q]) => {
+      const rows = shortcuts.ask(staff, card, key, Object.fromEntries(Object.keys(q.input ?? {}).filter((k) => !["from", "to"].includes(k)).map((k) => [k, { q: "T", id: up!, after: "0" }[k] ?? "a"]))).rows;
+      if (key.startsWith(show)) assert.ok(rows.length, `${show} finds something`);
+      return rows;
+    })]);
+    assert.ok(!said.includes("problem"), `${show}: ${said.slice(0, 300)}`);
+    assert.ok(!/4711|Hidden label/.test(said + card.html), show);
+    // Whatever takes a number takes no hidden one either.
+    for (const key of ["value", "n", "by", "x", "open", "low", "goal", "row", "size"]) if (key in more) refuses("invalid", () => t.do(staff, "show_view", { title: "x", view: [{ show, of: "things", ...more, [key]: "secret" }] }));
+    // The page brings what it needs, and only that.
+    const { parts } = KINDS[show as Show];
+    for (const [part, code] of Object.entries(VIEW)) assert.equal(card.html.includes(code), ["core", "page", ...parts].includes(part as never), `${show} and ${part}`);
+  }
+});
+
+test("both guides name every display with what it takes, under what it is for", () => {
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const [en, ja] = [read("docs/plugins/view.md"), read("docs/ja/plugins/view.md")];
+  const rows = (text: string) => [...text.matchAll(/^\| `(\w+)` \| (.*) \| (.*) \|$/gm)].map((m) => ({ show: m[1]!, say: m[2]!, takes: m[3]!.match(/\w+/g) })).filter((r) => r.show !== "show");
+  const own = Object.entries(KINDS).map(([show, { say, takes }]) => ({ show, say, takes: [...takes] }));
+  assert.deepEqual(rows(en), own);
+  assert.deepEqual(rows(ja).map(({ show, takes }) => ({ show, takes })), own.map(({ show, takes }) => ({ show, takes })));
+  assert.deepEqual([...en.matchAll(/^### (.*)$/gm)].map((m) => m[1]!.toLowerCase()).slice(0, -1), Object.keys(PURPOSES));
 });
