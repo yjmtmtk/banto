@@ -1,5 +1,6 @@
 node_modules/
 dist/
+catalogue/made/
 .banto/
 .wrangler/
 *.tgz

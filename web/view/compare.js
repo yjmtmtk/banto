@@ -63,7 +63,7 @@ const slope = (view) => pictured(view, (rows, _, data) => changes(view, rows, da
   const side = Math.min(width * 0.47, Math.max(...list.map((c) => wideOf(`${c.name} ${measured(m, c.now)}`))) * size + 8);
   const [from, to] = [values + lead + 6, width - side - lead - 6];
   const svg = svgOf(width, height, view.title);
-  svg.append(s("text", { x: values, y: size, "text-anchor": "end" }, view.than.label), s("text", { x: width - side, y: size }, view.now ?? (ja ? "今" : "Now")));
+  svg.append(s("text", wideOf(view.than.label) * size > values ? { x: 0, y: size } : { x: values, y: size, "text-anchor": "end" }, cutTo(view.than.label, (width - side) / size - 1)), s("text", { x: width - side, y: size }, view.now ?? (ja ? "今" : "Now")));
   for (const c of list) {
     const tone = c.by < 0 ? "down" : "c0";
     const [was, now] = [measured(m, c.was), measured(m, c.now)];

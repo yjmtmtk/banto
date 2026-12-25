@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{Banto displays|Banto 画面の見本帳}}</title>
+<meta name="claude:search" content="{{A catalogue of the ready-made displays of Banto: charts, tables, calendars, boards, maps and more, each drawn live with example data. Search them or go by purpose, open one at its true size, and copy what to say to an AI to get it.|Banto の画面の見本帳。グラフ、表、カレンダー、カンバン、地図などを、見本のデータで実際に動かして並べたもの。目的や言葉で探し、開いて確かめ、AI への頼み方をコピーできる。}}">
+<style>{{style}}</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>{{What your AI can put on the screen|AIに頼めば、こう出ます}}</h1>
+    <p>{{{{count}} ready-made displays. Pick one, and tell your AI.|用意してある画面は{{count}}種類。気に入ったものを、AIに頼んでください。}}</p>
+  </div>
+  <a href="{{other}}.html" hreflang="{{other}}" lang="{{other}}">{{日本語|English}}</a>
+</header>
+<nav aria-label="{{Purposes|目的}}">
+  <input id="search" type="search" placeholder="{{Search: sales, stock, calendar…|探す（売上、在庫、カレンダーなど）}}" aria-label="{{Search the displays|画面を探す}}" autocomplete="off" enterkeyhint="search">
+  <div id="purposes"></div>
+</nav>
+<main id="all"></main>
+<p id="nothing" role="status" hidden>{{Nothing by that word. Ask your AI anyway: it can also write a screen of its own.|その言葉では見つかりません。ここにないものも、AIに頼めば専用の画面を作れます。}}</p>
+<footer>{{Everything here is drawn by Banto itself. The bakery and its people are made up.|どれも、Banto が実際に描いています。お店も人も、架空のものです。}} Banto <span id="version"></span></footer>
+<dialog id="one" aria-labelledby="name">
+  <div class="bar"><button type="button" id="before" aria-label="{{The one before|前の画面}}"></button><button type="button" id="after" aria-label="{{The next one|次の画面}}"></button><span id="where"></span><button type="button" id="close" aria-label="{{Close|閉じる}}"></button></div>
+  <div class="in">
+    <section class="say">
+      <h2 id="name" tabindex="-1" autofocus></h2>
+      <p id="good"></p>
+      <h3>{{Tell your AI|AIへの頼み方}}</h3>
+      <blockquote id="ask"></blockquote>
+      <button type="button" class="copy" data-of="ask">{{Copy|コピー}}</button>
+      <details>
+        <summary>{{What the AI writes|AIが書くもの}}</summary>
+        <pre id="code" tabindex="0"></pre>
+        <button type="button" class="copy" data-of="code">{{Copy|コピー}}</button>
+        <p class="dim">{{It takes|書けるもの}}: <span id="takes"></span></p>
+      </details>
+    </section>
+    <section class="stage">
+      <div class="wide" role="group" aria-label="{{Width|画面の幅}}"><button type="button" data-w="390" aria-pressed="false">{{Phone|スマホ}}</button><button type="button" data-w="0" aria-pressed="true">{{Computer|パソコン}}</button></div>
+      <div id="place"></div>
+    </section>
+  </div>
+</dialog>
+<script type="application/json" id="made">{{made}}</script>
+<script>{
+{{script}}
+}</script>
+</body>
+</html>
