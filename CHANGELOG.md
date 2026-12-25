@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.23.4
+
+2026-12-25
+
+- `rename` also changes the name wherever a field stands by its name alone: `sort`, `title`, `index`, `unique`, `noOverlap`, `lock`, sums and the `set` of actions. Only expressions are still written anew.
+
 ## 0.23.3
 
 2026-12-25
