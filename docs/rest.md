@@ -46,6 +46,24 @@ const { records, next } = await banto("find", { collection: "news" });
 
 `message` is a sentence for people, `hint` is for whoever wrote the program.
 
+## Sign-in for your own app
+
+Your app can leave its sign-in to the workspace. Ask the AI of the workspace to add it to [`apps`](blueprint.md#apps-signing-in-to-apps-made-elsewhere); the owner approves it once.
+
+It is OpenID Connect, so a library for that does the work. Give it the address of the workspace as the issuer (it reads `/.well-known/openid-configuration`), the name in `apps` as the client id, no client secret, and PKCE with `S256`. By hand it is three steps:
+
+1. Send the browser to `/oauth/authorize` with `client_id` `redirect_uri` `response_type=code` `scope=openid profile` `state` `code_challenge` `code_challenge_method=S256`.
+2. The person confirms with their device and comes back to `redirect_uri` with `code` and `state`. Check `state`. A refusal comes back as `error`.
+3. Your server POSTs `grant_type=authorization_code` `code` `client_id` `redirect_uri` `code_verifier` to `/oauth/token`, as a form. The answer has `access_token`, `expires_in` and an `id_token` signed with RS256.
+
+`GET /oauth/userinfo` with the token gives `sub` (the id of the member) `name` `role` `role_name`. With `work: true` the same token works at `/api/…` above, as the person.
+
+- **Keep the token on your server**, or encrypted in an `HttpOnly` cookie. No script of a page should see it.
+- **A 401 means the sign-in is over**, because time ran out, the person was stopped or the app was taken out. Send them to sign in again. An app without `work` only notices when it asks `/oauth/userinfo`.
+- **Signing out:** POST `token` to `/oauth/revoke`.
+- **On Cloudflare**, a Worker cannot fetch another Worker of the same account by its workers.dev address (error 1042). Give your app a service binding to the workspace, and call that in steps 3 and later.
+- There is no email address, no client secret and no sign-in unseen (`prompt=none` answers `login_required`). A product that insists on one of these cannot use it.
+
 ## Hearing about changes
 
 A hook in the blueprint sends a POST after something happened (see [hooks](blueprint.md#hooks-telling-the-outside)). Check that it is from the workspace: `Banto-Signature: t=<time>,v1=<sign>`, where `sign` is the HMAC-SHA256 in hex of `<time>.<body>`. The secret for it is what `banto hook_secret <hook> --owner` shows. Refuse a `<time>` in seconds that is more than five minutes old. The same message can come twice, so remember `Banto-Message`.

@@ -8,10 +8,11 @@ import type { AnyPlugin } from "./plugin.ts";
 import { BUILTIN_ROLES, fileSize, parseLimit } from "./rights.ts";
 import { scheduleProblems } from "./schedule.ts";
 import { Params } from "./sql.ts";
-import { DAY, duration, offsetMinutes } from "./time.ts";
+import { DAY, duration, MINUTE, offsetMinutes } from "./time.ts";
 import { checkLinks, linkScope } from "./links.ts";
 import { checkLocks } from "./locks.ts";
-import { type Action, type Blueprint, type Collection, type Data, type Field, type Grant, type Inbox, isComputed, isFound, isSystemField, type Job, type Role, type Signature, type Step, type Trigger, type When } from "./types.ts";
+import { redirectable } from "./address.ts";
+import { type Action, type App, type Blueprint, type Collection, type Data, type Field, type Grant, type Inbox, isComputed, isFound, isSystemField, type Job, type Role, type Signature, type Step, type Trigger, type When } from "./types.ts";
 
 export const EMPTY: Blueprint = { name: "New workspace", collections: {} };
 
@@ -94,7 +95,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
 
   shape("", input, {
     name: "string", description: "string", timezone: "string", collections: "object",
-    actions: "object", roles: "object", hooks: "object", jobs: "object", when: "object", inbox: "object", plugins: "object", agentLimit: "string", session: "string", sessionMax: "string", keepFiles: "string", archive: "object",
+    actions: "object", roles: "object", hooks: "object", jobs: "object", when: "object", inbox: "object", apps: "object", plugins: "object", agentLimit: "string", session: "string", sessionMax: "string", keepFiles: "string", archive: "object",
   }, ["name", "collections"]);
   if (kindOf((input as Data | null)?.collections) !== "object") throwProblems(problems);
   const bp = structuredClone(input) as unknown as Blueprint;
@@ -424,6 +425,14 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
     }
     if (each !== undefined && !/^[A-Za-z_]\w*(\.\w+)*$/.test(each)) bad(`${at}.each`, "is the name of a list in what is sent, such as events");
     targeted(at, run, id);
+  }
+  for (const [name, value] of entries("apps", bp.apps, NAME)) {
+    const at = `apps.${name}`;
+    if (!shape(at, value, { label: "string", description: "string", returns: "array", roles: "array", work: "boolean", stay: "string" }, ["returns"])) continue;
+    const { returns, roles, stay } = value as unknown as App;
+    if (!returns.length || returns.length > 10 || !returns.every(redirectable)) bad(`${at}.returns`, 'is a list of up to 10 full addresses the app takes people back at, such as ["https://app.example.com/callback"]. https, http://localhost, or the scheme of an app on a phone');
+    for (const r of roles ?? []) if (r === "public" || !Object.hasOwn(bp.roles ?? {}, r)) bad(`${at}.roles`, `there is no role "${String(r)}" with people who sign in${r === "owner" ? ". The owner may always sign in" : ""}`);
+    if (stay !== undefined && !(duration(stay) !== null && duration(stay)! >= MINUTE && duration(stay)! <= 90 * DAY)) bad(`${at}.stay`, 'is how long a sign-in lasts, such as "8h" or "30d". 90d at most');
   }
   for (const [name, config] of entries("plugins", bp.plugins, NAME)) {
     const plugin = plugins.find((p) => p.name === name);

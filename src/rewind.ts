@@ -47,7 +47,7 @@ export const GOES_BACK: Record<string, string> = {
   jobs: "planned anew", sessions: "emptied, so everyone shows their device again",
   requests: "goes back with what it is about", notes: "goes back", shortcuts: "goes back", shortcut_versions: "goes back", seen: "goes back", rates: "goes back", offsets: "the same at any time",
 };
-const SETTINGS = ["recovered", "push_key", "hook_secret", "base", "files_store"];
+const SETTINGS = ["recovered", "push_key", "sign_key", "hook_secret", "base", "files_store"];
 
 /** The last number in the journal at a moment. at grows with seq, so this reads no more than what came after. */
 export const after = (db: Db, to: string) => Number(db.all("SELECT seq FROM journal WHERE at <= ? ORDER BY seq DESC LIMIT 1", to)[0]?.seq ?? 0);

@@ -224,7 +224,7 @@ export class Requests {
     return {
       id: c.id, round: c.round, state: outcome(c), at: c.askedAt!, reason: c.reason,
       ...(op.startsWith("run.") ? { action: this.home.opName(op) } : {}),
-      by: { name: asker.name, kind: asker.kind, ...(asker.kind === "agent" && asker.app ? { app: asker.app } : {}) }, workspace: { name: bp.name, timezone: this.home.zone },
+      by: { name: asker.name, kind: asker.kind, ...(asker.kind === "agent" && asker.app ? { app: asker.app } : {}), ...(asker.outside ? { outside: true } : {}) }, workspace: { name: bp.name, timezone: this.home.zone },
       op, why: c.why, now: c.kind === "set" ? c.askedAt! : (c.basis?.now ?? c.askedAt!), target: input.id as string | undefined,
       ...(op.startsWith("run.") && !hidden ? { given: { input: (input.input as Data | undefined) ?? {}, fields: bp.actions?.[op.slice(4)]?.input ?? {} } } : {}),
       ...(waiting ? { changes: seen.map((one) => this.withFile(one)), names: this.home.namesIn(seen, full ? undefined : reader), words } : {}),

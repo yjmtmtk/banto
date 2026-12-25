@@ -6,6 +6,8 @@ import type { Pages } from "./pages.ts";
 import { challenge as prove, page, proven } from "./person.ts";
 import { escape } from "./reply.ts";
 import { DAY, HOUR } from "./time.ts";
+import { givenTo, keysOf, signedAs } from "./identity.ts";
+import { loopback, redirectable } from "./address.ts";
 import type { Actor, Data } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -34,14 +36,6 @@ const json = (body: unknown, status = 200) =>
   });
 const problem = (error: string, description: string, status = 400) => json({ error, error_description: description }, status);
 
-const loopback = (url: URL) => url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-function redirectable(uri: unknown): uri is string {
-  if (typeof uri !== "string" || uri.length > 500 || !URL.canParse(uri)) return false;
-  const url = new URL(uri);
-  if (url.hash || url.username) return false;
-  // Desktop apps use schemes of their own, such as cursor://. Only the ones that run inside a page are refused.
-  return url.protocol === "https:" || loopback(url) || (/^[a-z][a-z0-9+.-]+:$/.test(url.protocol) && !/^(http|javascript|data|vbscript|file|blob|about):$/.test(url.protocol));
-}
 /** Desktop apps listen on a different port every time (RFC 8252). */
 function matches(registered: string, asked: string) {
   if (registered === asked) return true;
@@ -92,6 +86,17 @@ function permission(workspace: Workspace, o: { app: string; about: string; actio
   );
 }
 
+/** The page where somebody signs in to an app made elsewhere. Only their device can say that it is them: an AI may have their key. */
+function entrance(workspace: Workspace, o: { app: string; work: boolean; action: string; keep: string; purpose: string; device: boolean; notice: string; target: URL; speak: Voice; pages: Pages }) {
+  const t = said(o.speak);
+  const title = o.speak.t("enterTitle", { app: o.app });
+  return page(title, `<p class="workspace">${escape(workspace.blueprint.name)}</p><h1>${escape(title)}</h1>
+     <ul><li>${t(o.work ? "enterWork" : "enterOnly")}</li><li>${t("connectBack", { host: o.target.host || o.target.protocol })}</li></ul>
+     <form class="foot" method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes"><p class="bad" role="alert">${o.device ? o.notice : t("registerFirst")}</p>
+     <div class="row"><button name="decision" value="no">${t("enterNot")}</button>${o.device ? `<button type="button" class="go" data-prove="${prove(workspace, o.purpose)}">${t("enterProve")}</button>` : ""}</div></form>`,
+    { name: "connect", target: o.target, speak: o.speak, pages: o.pages });
+}
+
 export async function handleOauth(workspace: Workspace, request: Request, url: URL, pages: Pages, from = ""): Promise<Response | null> {
   const issuer = url.origin;
   const path = url.pathname;
@@ -114,6 +119,31 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
       token_endpoint_auth_methods_supported: ["none"],
       authorization_response_iss_parameter_supported: true,
     });
+
+  // For apps made elsewhere: the same entrance, as OpenID Connect describes it, so that the libraries there are work.
+  if (path === "/.well-known/openid-configuration")
+    return json({
+      issuer,
+      authorization_endpoint: `${issuer}/oauth/authorize`,
+      token_endpoint: `${issuer}/oauth/token`,
+      userinfo_endpoint: `${issuer}/oauth/userinfo`,
+      jwks_uri: `${issuer}/oauth/keys`,
+      revocation_endpoint: `${issuer}/oauth/revoke`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code"],
+      subject_types_supported: ["public"],
+      id_token_signing_alg_values_supported: ["RS256"],
+      scopes_supported: ["openid", "profile"],
+      claims_supported: ["sub", "name", "preferred_username", "role", "role_name"],
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+      authorization_response_iss_parameter_supported: true,
+    });
+  if (path === "/oauth/keys" && request.method === "GET") return json(await keysOf(workspace));
+  if (path === "/oauth/userinfo") {
+    const { actor, scope } = workspace.people.authenticate((request.headers.get("Authorization") ?? "").replace(/^Bearer /, ""));
+    return scope.startsWith("app:") ? json(givenTo(workspace, actor)) : problem("invalid_token", "this is not the key of an app", 401);
+  }
 
   if (path === "/oauth/register" && request.method === "POST") {
     if (!workspace.spare("register", from, 30, HOUR)) return problem("temporarily_unavailable", "too many from this address, try again in an hour", 429);
@@ -141,7 +171,8 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
     const wrong = (why: "connectUnknown" | "connectMethod") => page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t(why)}</p>`, { status: 400, speak, pages });
     const clientId = form.get("client_id") ?? "";
     const redirect = form.get("redirect_uri") ?? "";
-    const client = read(workspace, "client", clientId);
+    const app = Object.hasOwn(workspace.blueprint.apps ?? {}, clientId) ? workspace.blueprint.apps![clientId]! : null;
+    const client = app ? { name: app.label ?? clientId, uris: app.returns } : read(workspace, "client", clientId);
     // Send nothing to an address until it has been checked.
     if (!client || !redirectable(redirect) || !(client.uris as string[]).some((u) => matches(u, redirect)))
       return wrong("connectUnknown");
@@ -156,11 +187,19 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
     };
     let notice = "";
     const device = workspace.people.hasPasskeys(url.hostname);
+    // Nobody is let in unseen: a person shows who they are each time.
+    if (app && form.get("prompt") === "none") return back({ error: "login_required" });
     if (request.method === "POST") {
       if (refuses(form)) return back({ error: "access_denied" });
       try {
         const { actor, passkey } = whose(workspace, url, form, `connect:${challenge}`, accept);
         const code = newSecret("code");
+        if (app) {
+          if (!passkey) throw new Error("passkey");
+          if (!workspace.people.mayEnter(actor, clientId)) return page(speak.t("connectBad"), `<h1>${t("connectBad")}</h1><p>${t("enterClosed", { app: String(client.name) })}</p>`, { status: 403, speak, pages });
+          put(workspace, "code", code, { member: actor.id, app: clientId, client: clientId, redirect, challenge, at: Date.now(), openid: (form.get("scope") ?? "").split(" ").includes("openid"), nonce: form.get("nonce")?.slice(0, 500) }, CODE_MS);
+          return back({ code });
+        }
         // Somebody uses it, so it stays.
         workspace.db.all("UPDATE oauth SET expires_at = ? WHERE id = ? AND kind = 'client'", new Date(Date.now() + CLIENT_MS).toISOString(), sha256(clientId));
         put(workspace, "code", code, { member: actor.id, proven: passkey, client: clientId, name: client.name, redirect, challenge }, CODE_MS);
@@ -169,8 +208,9 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
         notice = t("connectFailed");
       }
     }
-    const keep = ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state"]
+    const keep = ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "scope", "nonce"]
       .map((n) => (form.get(n) === null ? "" : `<input type="hidden" name="${n}" value="${escape(form.get(n)!)}">`)).join("");
+    if (app) return entrance(workspace, { app: String(client.name), work: !!app.work, action: "/oauth/authorize", keep, purpose: `connect:${challenge}`, device, notice, target: new URL(redirect), speak, pages });
     return permission(workspace, {
       app: String(client.name), about: `<p class="sub">${t("connectBack", { host: new URL(redirect).host || new URL(redirect).protocol })}</p>`,
       action: "/oauth/authorize", keep, purpose: `connect:${challenge}`, device, chats: true, notice, target: new URL(redirect), speak, pages,
@@ -251,6 +291,13 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
       createHash("sha256").update(verifier).digest("base64url") !== code.challenge)
       return problem("invalid_grant", "the code is not valid");
     if (!workspace.people.member(String(code.member))) return problem("invalid_grant", "the member is gone");
+    if (code.app) {
+      const member = workspace.people.member(String(code.member))!;
+      // The blueprint may have changed since the page was open.
+      if (!workspace.people.mayEnter(member, String(code.app))) return problem("invalid_grant", "this member may not sign in to the app");
+      const { key, seconds } = workspace.people.appKey(member.id, String(code.app));
+      return json({ access_token: key, token_type: "Bearer", expires_in: seconds, ...(code.openid ? { scope: "openid profile", id_token: await signedAs(workspace, member, { iss: issuer, aud: String(code.app), at: Number(code.at), nonce: code.nonce as string | undefined }) } : {}) });
+    }
     const { id, key } = workspace.people.newKey(String(code.member), `${String(code.name)} (MCP)`, "mcp", KEY_DAYS);
     // A device check while connecting counts as the one at the start of the work.
     if (code.proven) workspace.people.startSession(workspace.people.member(String(code.member))!, id, String(code.member));

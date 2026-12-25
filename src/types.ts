@@ -242,8 +242,24 @@ export interface Blueprint {
   jobs?: Record<string, Job>;
   when?: Record<string, When>;
   inbox?: Record<string, Inbox>;
+  /** Apps made elsewhere that members sign in to with this workspace. */
+  apps?: Record<string, App>;
   /** Plugins in use, with their settings. */
   plugins?: Record<string, Data>;
+}
+
+/** An app made elsewhere. Whoever opens it proves here who they are, and the app hears it by OpenID Connect. */
+export interface App {
+  label?: string;
+  description?: string;
+  /** Where people go back to once they have signed in. Nothing is ever sent anywhere else. */
+  returns: string[];
+  /** Who may sign in, besides the owner. Every member unless set. */
+  roles?: string[];
+  /** It may also read and write here, with the rights of whoever signed in. Without it, it only hears who that is. */
+  work?: boolean;
+  /** How long one sign-in lasts, such as "8h". A day unless set. */
+  stay?: string;
 }
 
 /** agent is an AI or a program, public a visitor without a key, system a scheduled job. */
@@ -261,6 +277,8 @@ export interface Actor {
   lang?: string;
   /** A member who reads the answer on a page, and so in their language. */
   onPage?: boolean;
+  /** An app made elsewhere does this for them. It works with records, and never touches the blueprint, people or keys. */
+  outside?: true;
   /** Which connection it came from. A device check only counts for this one. */
   connection?: string;
   /** The app behind an AI, such as "Codex", as the app itself says. For people to tell AIs apart, never for permissions. */

@@ -32,7 +32,8 @@ export function localDate(at: Date, zone: string): string {
 
 const FROM = Date.UTC(1970, 0, 1);
 const UNTIL = Date.UTC(2100, 0, 1);
-export const HOUR = 3_600_000;
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 const fixed = new Map<string, boolean>();
 

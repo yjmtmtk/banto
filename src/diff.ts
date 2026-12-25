@@ -127,6 +127,8 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   section("jobs", before.jobs as Data, after.jobs as Data, (_, __, ___, now) => unasked(now));
   section("when", before.when as Data, after.when as Data, (_, __, ___, now) => unasked(now));
   section("inbox", before.inbox as Data, after.inbox as Data, (kind) => kind !== "remove");
+  // Its name stands on the page where people sign in, so another name is a matter for a person too.
+  section("apps", before.apps as unknown as Data, after.apps as unknown as Data, (kind) => kind !== "remove", (_, path, a, b) => { if (!equal(a, b)) changes.push({ path, kind: "change", careful: true }); });
   const at = (bp: Blueprint, path: string) => path.split(".").reduce<unknown>((v, key) => (v as Data | undefined)?.[key], bp);
   const parts: Change[] = [...new Set([...Object.keys(before.plugins ?? {}), ...Object.keys(after.plugins ?? {})])].flatMap((name) => {
     const [old, now] = [before.plugins?.[name] ?? null, after.plugins?.[name] ?? null];
