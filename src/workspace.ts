@@ -72,6 +72,8 @@ class Rollback extends Error {
 
 /** One thing summarize computes, such as sum(price * qty). */
 const MEASURE = /^\s*(count|sum|avg|min|max)\s*\(([\s\S]*)\)\s*$/;
+/** How many references a title is looked for along. Each is one more question. */
+const TITLE_STEPS = 3;
 
 const PAGE = 50;
 
@@ -1245,36 +1247,32 @@ export class Workspace {
   }
 
   /**
-   * What records are called, wherever they are named. One without a text of its own goes by the first record it refers to, such as the
-   * customer of a quote. For a reader, only from what they may read, there too. null is for the workspace itself.
+   * What records are called, wherever they are named. One that goes by another, such as a meal by the stay and that by its guest, is followed there, all of
+   * a step in one question. For a reader, only from what they may read, there too. null is for the workspace itself.
    */
   private titlesOf(reader: Actor | null, list: { collection: string; data: Data }[]): string[] {
     const limited = reader && !this.runsWorkspace(reader) ? reader : null;
     const may = new Map<string, Set<string>>();
-    const own = (collection: string, data: Data): string => {
-      if (!limited) return this.titleOf(collection, data);
-      if (!may.has(collection)) may.set(collection, this.blueprint.collections[collection] ? this.readable(limited, collection) : new Set());
-      return this.titleOf(collection, data, may.get(collection));
+    const seen = (collection: string) => {
+      if (!limited || !this.blueprint.collections[collection]) return undefined;
+      if (!may.has(collection)) may.set(collection, this.readable(limited, collection));
+      return may.get(collection);
     };
-    const titles = list.map(({ collection, data }) => own(collection, data));
-    /** What it falls back to, when the record it belongs to has no name either. */
-    const spare = new Map<number, string>();
-    const wanted = new Map<string, Map<string, number[]>>();
-    list.forEach(({ collection, data }, i) => {
-      const [name, field] = Object.entries(this.blueprint.collections[collection]?.fields ?? {}).find(([n, f]) => f.type === "ref" && !f.multiple && data[n] && (may.get(collection)?.has(n) ?? true)) ?? [];
-      if (field?.type !== "ref" || !this.blueprint.collections[field.to] || (limited && !this.grant(limited, field.to, "read"))) return;
-      if (titles[i]) {
-        const own = this.namedBy(collection, data, may.get(collection), name!);
-        // A note beside what it belongs to says less than that: a stay goes by its guest, also once somebody adds a remark to it.
-        if (own !== null) return void (titles[i] = own);
-        spare.set(i, titles[i]!);
+    const titles = list.map(() => "");
+    let here = list.map(({ collection, data }, i) => ({ i, collection, data }));
+    for (let far = 0; here.length; far++) {
+      const wanted = new Map<string, Map<string, number[]>>();
+      for (const { i, collection, data } of here) {
+        const { text, to, id } = this.nameIn(collection, data, seen(collection));
+        // What was found on the way stays, in case there is nothing where it leads.
+        if (text) titles[i] = text;
+        if (!to || far === TITLE_STEPS || (limited && !this.grant(limited, to, "read"))) continue;
+        const of = wanted.get(to) ?? new Map<string, number[]>();
+        of.set(id!, [...(of.get(id!) ?? []), i]);
+        wanted.set(to, of);
       }
-      const of = wanted.get(field.to) ?? new Map<string, number[]>();
-      of.set(String(data[name!]), [...(of.get(String(data[name!])) ?? []), i]);
-      wanted.set(field.to, of);
-    });
-    for (const [to, of] of wanted)
-      for (const row of this.rowsFor(limited, to, [...of.keys()])) for (const i of of.get(row.id)!) titles[i] = own(to, row.data) || spare.get(i) || "";
+      here = [...wanted].flatMap(([to, of]) => this.rowsFor(limited, to, [...of.keys()]).flatMap((row) => of.get(row.id)!.map((i) => ({ i, collection: to, data: row.data }))));
+    }
     return titles;
   }
 
@@ -1287,18 +1285,19 @@ export class Workspace {
       .map((row) => ({ id: String(row.id), data: JSON.parse(String(row.data)) as Data }));
   }
 
-  /** The text of its own that names a record which refers to another in the field ref: one that stands before that, or one it cannot be without. */
-  private namedBy(collection: string, data: Data, may: Set<string> | undefined, ref: string): string | null {
-    const fields = this.blueprint.collections[collection]!.fields;
-    const names = Object.keys(fields);
-    const name = names.find((n, i) => fields[n]!.type === "text" && typeof data[n] === "string" && data[n] && (may?.has(n) ?? true) && (i < names.indexOf(ref) || fields[n]!.required));
-    return name ? String(data[name]).slice(0, 80) : null;
-  }
-
-  private titleOf(collection: string, data: Data, may?: Set<string>): string {
-    const fields = this.blueprint.collections[collection]?.fields ?? {};
-    const name = Object.keys(fields).find((n) => fields[n]!.type === "text" && typeof data[n] === "string" && data[n] && (may?.has(n) ?? true));
-    return name ? String(data[name]).slice(0, 80) : "";
+  /**
+   * What names a record: the field its collection says, or else the first text or reference. Of a text below a reference, only one the record cannot be
+   * without counts: a remark says less than what the record belongs to. With to, the name is that of another record, and text what it is without one.
+   */
+  private nameIn(collection: string, data: Data, may: Set<string> | undefined): { text: string; to?: string; id?: string } {
+    const def = this.blueprint.collections[collection];
+    if (!def) return { text: "" };
+    const filled = Object.entries(def.fields).filter(([n, f]) => typeof data[n] === "string" && data[n] && (may?.has(n) ?? true) && (f.type === "text" || (f.type === "ref" && !f.multiple && !!this.blueprint.collections[f.to])));
+    const texts = filled.filter(([, f]) => f.type === "text");
+    const short = (name: string | undefined) => (name ? String(data[name]).slice(0, 80) : "");
+    const best = filled.find(([n]) => n === def.title) ?? (filled[0]?.[1].type === "ref" ? texts.find(([, f]) => f.required) : undefined) ?? filled[0];
+    if (best?.[1].type === "ref") return { text: short(texts[0]?.[0]), to: best[1].to, id: String(data[best[0]]) };
+    return { text: short(best?.[0]) };
   }
 
   // ---- Writing: one record ----

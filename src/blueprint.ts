@@ -180,7 +180,7 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", index: "array", single: "boolean", lock: "object", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", title: "string", index: "array", single: "boolean", lock: "object", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
@@ -238,6 +238,8 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = []): Bl
       if (!Array.isArray(set) || !set.length || set.length > 6 || !set.every(plain) || new Set(set.map((f) => f.replace(/^-/, ""))).size < set.length)
         bad(`${at}.index[${i}]`, 'must be up to 6 stored fields with one value each: first those compared with ==, then the order, such as ["group", "-price"]');
     });
+    const named = c.title === undefined ? undefined : Object.hasOwn(c.fields, c.title) ? c.fields[c.title]! : null;
+    if (named === null || (named && named.type !== "text" && (named.type !== "ref" || named.multiple))) bad(`${at}.title`, "must be a text field of this collection, or a ref to one record");
     for (const key of (c.sort ?? "").split(",").filter(Boolean)) {
       const field = key.trim().replace(/^-/, "");
       if (!c.fields[field] && !isSystemField(field)) bad(`${at}.sort`, `there is no field ${field}`);

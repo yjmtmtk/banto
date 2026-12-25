@@ -61,6 +61,8 @@ export interface Collection {
   /** What is settled, such as a bill that was sent. It and what belongs to it stay as they are. */
   lock?: Lock;
   sort?: string;
+  /** The field a record goes by where it is named: a text, or a reference whose name it takes. */
+  title?: string;
   /** Fields to find by, then the order to find them in, such as ["group", "-price"], for lists that would otherwise read much. */
   index?: string[][];
   /** There is exactly one record, such as the opening hours. Its id may be left out. */

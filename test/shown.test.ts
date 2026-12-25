@@ -257,4 +257,12 @@ test("a remark added later does not take over what a record is called", () => {
   assert.deepEqual(
     [title("stays", { pet, remark: "often here" }), title("stays", { remark: "nobody" }), title("calls", { pet, about: "Lost" }), title("codes", { pet, code: "A1" })],
     ["Koko", "nobody", "Lost", "A1"]);
+  // A meal of a stay goes by the pet as well, and whoever writes the blueprint can say better.
+  s.do(owner, "apply", { patch: { collections: { meals: { fields: { stay: { type: "ref", to: "stays" }, n: { type: "number" } } }, orders: { title: "who", fields: { series: { type: "ref", to: "codes" }, who: text, pet: { type: "ref", to: "pets" } } } } } });
+  const stay = s.do(owner, "create", { collection: "stays", data: { pet, remark: "often here" } }).record.id;
+  const series = s.do(owner, "create", { collection: "codes", data: { code: "2027" } }).record.id;
+  assert.deepEqual([title("meals", { stay, n: 1 }), title("orders", { series, who: "Lin", pet }), title("orders", { series, pet })], ["Koko", "Lin", "2027"]);
+  s.do(owner, "apply", { patch: { collections: { orders: { title: "pet" } } } });
+  assert.equal(title("orders", { series, who: "Lin", pet }), "Koko");
+  for (const no of ["nothing", "nights"]) refuses("invalid", () => s.do(owner, "plan", { patch: { collections: { stays: { title: no } } } }));
 });
