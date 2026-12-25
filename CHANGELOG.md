@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.32.0
+
+2026-12-25
+
+- The map of the plugin `view` has a standard for the whole world: `"plugins": { "view": { "map": true } }` uses OpenFreeMap, free and without a key. Banto draws it itself, light or dark like the page, with names in the language of the reader. `"gsi"` and a provider of your own go on as before. The pins are there also when the map behind them does not come.
+- A workspace can keep a copy of the map, so that no other server learns who looks where. `banto map japan` says how large it is and what it costs, `--yes` copies it, and `banto map off` goes back. Any area works, and the world.
+- Files that a plugin shows to everyone, such as pictures on the pages of `site`, now open for visitors also in a workspace where visitors have no role.
+- Plugins can bring commands for the command line.
+
 ## 0.31.1
 
 2026-12-25
