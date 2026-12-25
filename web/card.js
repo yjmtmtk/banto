@@ -5,7 +5,7 @@
 addEventListener("message", (first) => {
   const [port, presses] = first.ports;
   if (first.source !== parent || !presses) return;
-  const { html, me, lang, scale, data } = first.data;
+  const { html, me, lang, look, data } = first.data;
   // The policy of the page closes the network, but no browser counts calls between devices to it.
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) Object.defineProperty(window, name, { value: undefined });
   const waiting = new Map();
@@ -18,7 +18,9 @@ addEventListener("message", (first) => {
   const ask = (what, extra = []) => new Promise((yes, no) => { waiting.set(++last, { yes, no }); port.postMessage({ n: last, ...what }, extra); });
   const tell = (e) => port.postMessage({ wrong: String(e?.message ?? e).slice(0, 300) });
   const redraw = async () => { try { await draw?.(now); } catch (e) { tell(e); } };
+  const wear = (now) => { for (const [name, value] of Object.entries(now)) document.documentElement.style.setProperty(name, value); };
   port.onmessage = ({ data: m }) => {
+    if (m.look) return wear(m.look);
     if (m.data) return (now = m.data), redraw();
     const { yes, no } = waiting.get(m.n) ?? {};
     waiting.delete(m.n);
@@ -35,9 +37,8 @@ addEventListener("message", (first) => {
     file: (id) => ask({ file: String(id) }),
     open: (url) => ask({ open: String(url) }),
   });
-  // Text follows the reader's device here too, and what the installer chose for the pages (STYLE in src/person.ts).
-  const style = `:root{color-scheme:light dark;--ink:#14181f;--dim:#5b6370;--line:#dfe2e8;--back:#f3f4f6;--main:#1d3f78;--on-main:#fff;--alert:#b3341c;--good:#23734a;--t:calc(1rem*${Number(scale) || 1})}
-@media(prefers-color-scheme:dark){:root{--ink:#eceef1;--dim:#a0a8b4;--line:#2f343d;--back:#22262e;--main:#3a6bb4;--alert:#f28d76;--good:#6fc795}}
+  // Colors and scale come from the page around it (STYLE in src/person.ts), text follows the reader's device here too.
+  const style = `:root{--t:calc(1rem*var(--scale))}
 @supports(-webkit-touch-callout:default){html{font:-apple-system-body}}
 *{box-sizing:border-box}html{background:transparent}body{margin:0;padding:2px var(--t) var(--t);color:var(--ink);font:var(--t)/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow-wrap:anywhere;word-break:auto-phrase;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 button,input,select,textarea{font:inherit;color:inherit;min-height:max(44px,calc(var(--t)*2.75));border:1px solid color-mix(in srgb,var(--ink) 45%,transparent);border-radius:11px;background:none;padding:.5em .75em;max-width:100%}input,select,textarea{font-size:max(16px,var(--t))}input[type=checkbox],input[type=radio]{min-height:0;width:1.25em;height:1.25em}
@@ -48,6 +49,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:.6em .25em;border-bottom
     document.open();
     // Opening the document drops the listeners of the window, so what has to hear them comes after.
     document.write(`<!doctype html><html lang="${lang.replace(/[^\w-]/g, "")}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="text-scale" content="scale"><style>${style}</style>`);
+    wear(look);
     for (const kind of ["pointerup", "keydown", "drop"]) addEventListener(kind, (e) => { if (e.isTrusted) pressed(); }, true);
     addEventListener("error", (e) => tell(e.error ?? e.message));
     addEventListener("unhandledrejection", (e) => tell(e.reason));

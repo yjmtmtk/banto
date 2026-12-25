@@ -10,6 +10,12 @@ const say = async (body) => {
   try { return await post("/dashboard", { ...(trying ? { try: trying } : {}), ...body }); } catch (e) { throw e.code ? e : new Error(t("dashboardOffline")); }
 };
 const cards = new Map();
+/** How the page looks right now, for the cards: whoever installed Banto decides that for the whole page, in one place. */
+const look = () => {
+  const now = getComputedStyle(document.documentElement);
+  const colors = { ink: "ink", dim: "dim", line: "line", back: "fill", main: "main", "on-main": "on-main", alert: "alert", good: "good", scale: "scale" };
+  return { "color-scheme": now.colorScheme, ...Object.fromEntries(Object.entries(colors).map(([name, from]) => [`--${name}`, now.getPropertyValue(`--${from}`)])) };
+};
 let waits = null;
 
 // include send.js
@@ -37,8 +43,9 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
   addEventListener("message", function ready(e) {
     if (e.source !== area.contentWindow || e.data !== "ready") return;
     removeEventListener("message", ready);
-    area.contentWindow.postMessage({ html, me, lang: document.documentElement.lang, scale: Number(getComputedStyle(document.documentElement).getPropertyValue("--scale")) || 1, data: withMore(data, more) }, "*", [port2, presses2]);
+    area.contentWindow.postMessage({ html, me, lang: document.documentElement.lang, look: look(), data: withMore(data, more) }, "*", [port2, presses2]);
   });
+  card.look = (now) => port.postMessage({ look: now });
   card.fresh = (d, m) => read(d) && port.postMessage({ data: withMore(d, m) });
   port.onmessage = async ({ data: m }) => {
     if (m.height) return (area.style.height = `${Math.min(Math.max(m.height, 20), 4000)}px`);
@@ -114,6 +121,7 @@ function draw(v) {
     v.cards.length ? h("div.cards", {}, v.cards.map((c) => frame(c, { name: v.name }))) : h("p.none", {}, t("dashboardEmpty")),
     !trying && h("footer", {}, h("button", { onclick: async () => { await say({ off: true }); location.reload(); } }, t("dashboardOff"))),
   ].filter(Boolean));
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { for (const card of cards.values()) card.look?.(look()); });
   if (trying) return;
   document.addEventListener("visibilitychange", () => document.hidden || refresh());
   setInterval(() => document.hidden || refresh(), 60_000);

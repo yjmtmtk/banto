@@ -24,13 +24,13 @@ If you start Banto from your own code, pass the same object: `serve(local, { pag
 | `--main` `--on-main` | The main button, and the text on it |
 | `--paper` `--back` | The card, and what is behind it |
 | `--ink` `--dim` `--line` | Text, quiet text, rules |
-| `--alert` | Problems |
+| `--alert` `--good` | Problems, and what went well |
 | `--radius` `--font` | Corners, typeface |
 | `--scale` | How large everything is, as a factor: `1.1` is a tenth larger |
 
-Text follows what the reader set: the text size of an iPhone, or the font size of the browser. `--scale` multiplies that. Give your own sizes in `calc(var(--t) * 1.2)`, where `--t` is the size of plain text, never in `px`, or they stop following. The shortcuts on the dashboard take `--scale` over, but not your colours or typeface.
+Text follows what the reader set: the text size of an iPhone, or the font size of the browser. `--scale` multiplies that. Give your own sizes in `calc(var(--t) * 1.2)`, where `--t` is the size of plain text, never in `px`, or they stop following. The shortcuts on the dashboard take over your colours and `--scale`, but not the typeface.
 
-Dark colours apply under `prefers-color-scheme: dark`. If you set colours, set both. Pictures, fonts and styles may come from any `https:` address once you set `logo` or `css`. Scripts may not.
+Dark colours apply under `prefers-color-scheme: dark`. If you set colours, set both. To stay light on every device, set all of them once, and `color-scheme: light` with them. Pictures, fonts and styles may come from any `https:` address once you set `logo` or `css`. Scripts may not.
 
 ## Add a language
 
