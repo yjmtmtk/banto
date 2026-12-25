@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.24.0
+
+2026-12-25
+
+- Old changes can move out of the database, so that a large workspace has room for years more: `"archive": { "journal": "365d" }` in the blueprint. Entries older than that go into compressed files where the workspace keeps its files, about eighteen times smaller. Without the setting nothing moves, and at least 90 days always stay.
+- `history`, `changes`, `undo`, `restore` and `purge` reach into the archive by themselves. An old change takes about half a second longer. Only an import that has moved cannot be undone as a whole any more.
+- Once something has moved, that workspace cannot go back to a version before this one. All others can.
+
 ## 0.23.4
 
 2026-12-25
