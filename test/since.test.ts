@@ -160,14 +160,15 @@ test("whoever is refused hears what stands in the way, by whom and in which chan
   assert.deepEqual(now(), { one: [7, null], two: [1, "x"], three: [1, null] });
 
   // What they may not read they may still write, and no answer tells what is in it, not by its silence either.
-  go("update", { collection: "orders", id: three, data: { cost: 99, qty: 3 } });
+  go("update", { collection: "orders", id: three, data: { cost: 987654321, qty: 3 } });
   const clerk = as("clerk", "cleo");
   const blind = (cost: number) => refuses("conflict", () => go("update", { collection: "orders", id: three, version: 1, data: { cost }, preview: true }, clerk), /cost of/);
-  for (const n of [98, 99]) assert.equal(JSON.stringify(blind(n).details), JSON.stringify([{ collection: "orders", id: three, title: "three", hidden: true }]));
+  for (const n of [98, 987654321]) assert.equal(JSON.stringify(blind(n).details), JSON.stringify([{ collection: "orders", id: three, title: "three", hidden: true }]));
   const beside = go("update", { collection: "orders", id: three, version: 3, data: { note: "n" } }, clerk);
   assert.equal(beside.meanwhile[0].fields.qty.now, 3);
   assert.equal(beside.meanwhile[0].hidden, true);
-  assert.equal(JSON.stringify(beside.meanwhile).includes("99"), false);
+  // A number as long as this one stands in no id and no time by chance.
+  assert.equal(JSON.stringify(beside.meanwhile).includes("987654321"), false);
   assert.equal(go("update", { collection: "orders", id: three, version: 5, data: { note: "m" } }, clerk).meanwhile, undefined);
   // Deleting goes by all of it, and so does a version nobody knows.
   refuses("conflict", () => go("delete", { collection: "orders", id: three, version: 5 }));

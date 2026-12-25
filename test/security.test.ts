@@ -273,13 +273,13 @@ test("one question cannot cost more than a few would, and the journal shows no m
   refuses("invalid", () => t.do(banto, "create", { collection: "customers", data: { name: deep } }), /levels/);
 
   t.do(owner, "create", { collection: "customers", data: { name: "SEEN", secret: "HIDDEN" } });
-  t.do(owner, "create", { collection: "salaries", data: { amount: 12345 } });
+  t.do(owner, "create", { collection: "salaries", data: { amount: 987654321 } });
   t.do(owner, "create", { collection: "orders", data: { who: "boss-HIDDEN" } });
   t.do(owner, "create", { collection: "orders", data: { who: "sato" } });
   const text = JSON.stringify(t.do(t.member("sato", "staff"), "changes", { state: "done" }));
   assert.match(text, /SEEN/);
   assert.match(text, /"who":"sato"/);
-  assert.doesNotMatch(text, /HIDDEN|12345/);
+  assert.doesNotMatch(text, /HIDDEN|987654321/);
 
   const big = await handle(new Request("https://x.example/api/load", { method: "POST", headers: { "Content-Type": "application/json" }, body: new Uint8Array(3 * 1024 * 1024) }), { workspace: t.workspace, blobs: null } as never);
   assert.equal(big.status, 413, "nobody without the right gets 64 MB read");

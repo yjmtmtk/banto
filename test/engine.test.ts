@@ -472,16 +472,16 @@ test("the page: before the person is checked it shows only what the one who aske
   const bp = preset("booking");
   bp.roles!.staff!.can!.bookings = { read: { fields: ["name", "state"] } };
   const t = open(bp);
-  const session = t.do(owner, "create", { collection: "sessions", data: { title: "a", startsAt: "2027-01-30", capacity: 9, price: 9000 } }).record.id;
+  const session = t.do(owner, "create", { collection: "sessions", data: { title: "a", startsAt: "2027-01-30", capacity: 9, price: 987654321 } }).record.id;
   const id = t.do(owner, "create", { collection: "bookings", data: { name: "山田", session, seats: 1 } }).record.id;
   const ai = t.member("ai", "staff", "agent");
-  const ask = t.do(ai, "cancel_booking", { id, refund: 9000 }).change;
+  const ask = t.do(ai, "cancel_booking", { id, refund: 987654321 }).change;
   const seen = t.workspace.requests.slip(ask, null);
   assert.equal(seen.hidden, true);
-  assert.equal(JSON.stringify(seen).includes("9000"), false);
+  assert.equal(JSON.stringify(seen).includes("987654321"), false);
   const full = t.workspace.requests.slip(ask, owner);
   assert.equal(full.hidden, false);
-  assert.equal((full.changes![0]!.after as Data).refund, 9000);
+  assert.equal((full.changes![0]!.after as Data).refund, 987654321);
   refuses("forbidden", () => t.workspace.requests.slip(ask, t.member("x", "staff")));
 });
 

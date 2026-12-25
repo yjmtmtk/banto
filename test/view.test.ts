@@ -356,7 +356,7 @@ test("all displays ask only for what the reader may read, and every one of their
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(t.clock.now);
   let up: string | undefined;
   for (let i = 0; i < 6; i++) {
-    const thing = { name: `T${i}`, shop, state: "abc"[i % 3], ok: i % 2 === 0, day: today, end: today, at: `${today}T10:00`, till: `${today}T11:00`, n: i, m: i + 1, o: 1, p: 2, weekday: i, secret: 4711, ...(up ? { up } : {}) };
+    const thing = { name: `T${i}`, shop, state: "abc"[i % 3], ok: i % 2 === 0, day: today, end: today, at: `${today}T10:00`, till: `${today}T11:00`, n: i, m: i + 1, o: 1, p: 2, weekday: i, secret: 987654321, ...(up ? { up } : {}) };
     up = t.do(owner, "create", { collection: "things", data: thing }).record.id as string;
     t.do(owner, "create", { collection: "lines", data: { thing: up, day: today, n: i } });
   }
@@ -374,7 +374,7 @@ test("all displays ask only for what the reader may read, and every one of their
       return rows;
     })]);
     assert.ok(!said.includes("problem"), `${show}: ${said.slice(0, 300)}`);
-    assert.ok(!/4711|Hidden label/.test(said + card.html), show);
+    assert.ok(!/987654321|Hidden label/.test(said + card.html), show);
     // Whatever takes a number takes no hidden one either.
     for (const key of ["value", "n", "by", "x", "open", "low", "goal", "row", "size"]) if (key in more) refuses("invalid", () => t.do(staff, "show_view", { title: "x", view: [{ show, of: "things", ...more, [key]: "secret" }] }));
     // The page brings what it needs, and only that.
