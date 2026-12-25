@@ -460,7 +460,7 @@ export async function callAndWait(workspace: Workspace, actor: Actor, name: stri
       const left = Math.max(0, until - Date.now());
       // An import may need this very process to go on.
       await Promise.race([new Promise((r) => setTimeout(r, Math.min(state() === "running" ? 300 : 1000, left))), ...(state() === "running" ? [runImports(workspace, left)] : [])]);
-      result = call(workspace, actor, name, input, viaMcp);
+      result = await workspace.stacks.reaching(() => call(workspace, actor, name, input, viaMcp));
     }
     return state() === "running" ? { ...(result as Data), message: STILL } : result;
   } finally {

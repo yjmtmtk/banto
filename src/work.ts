@@ -9,7 +9,7 @@ import type { Workspace } from "./workspace.ts";
 /** Sends queued messages and clears files that can go. Whoever runs the workspace calls it regularly. */
 export async function work(backend: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
   const { workspace } = backend;
-  workspace.tick();
+  await workspace.stacks.reaching(() => workspace.tick());
   const twins = new Map<string, number>();
   await Promise.all(workspace.post.due().map((message) => {
     if (message.url.startsWith("push:")) return ring(workspace, message, send);

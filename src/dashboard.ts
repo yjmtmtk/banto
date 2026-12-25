@@ -63,7 +63,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     return json({ signedOut: true }, 200, { "Set-Cookie": cookie(url, "", 0) });
   }
   if (!person) return json({ workspace: workspace.blueprint.name, registered: workspace.people.hasPasskeys(url.hostname), days: DAYS, challenge: challenge(workspace, "dashboard") });
-  return json(await answer(person, input));
+  return json(await workspace.stacks.reaching(() => answer(person, input)));
 
   /** The one card somebody is asked to agree to, or all of their own. */
   function cards(person: Actor, input: Data): { id: string; title: string; card: Card; shared: boolean }[] {
@@ -93,7 +93,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     };
   }
 
-  async function answer(person: Actor, input: Data): Promise<Data> {
+  function answer(person: Actor, input: Data): Data {
     if (typeof input.card !== "string") return board(person, input);
     const trying = typeof input.try === "string";
     const found = trying ? cards(person, input).find((c) => c.id === input.card) : undefined;

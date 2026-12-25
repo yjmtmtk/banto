@@ -31,11 +31,11 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
       if (request.method !== "POST") return fail("invalid", "Use POST here");
       const input = await read();
       const look = workspace.drafts.look(token);
-      return json(workspace.drafts.inside(look, () => linked(call(workspace, visitor, api, input) as Data, url.origin)));
+      return json(await workspace.stacks.reaching(() => workspace.drafts.inside(look, () => linked(call(workspace, visitor, api, input) as Data, url.origin))));
     }
     if (request.method !== "GET" && request.method !== "HEAD") return fail("refused", speak.t("previewOnly"));
     const look = workspace.drafts.look(token);
-    if (look.list) return changes(workspace.drafts.comparison(look) as unknown as Slip, look, speak, pages);
+    if (look.list) return changes((await workspace.stacks.reaching(() => workspace.drafts.comparison(look))) as unknown as Slip, look, speak, pages);
     const file = /^\/files\/(?:([\w-]+)|([a-z][a-z0-9_]*)\/([\w-]+)\/([A-Za-z]\w*))$/.exec(rest ?? "");
     if (file) {
       const info = workspace.drafts.inside(look, () => (file[1] ? workspace.shelf.get(visitor, file[1]) : workspace.shelf.at(visitor, file[2]!, file[3]!, file[4]!)));
@@ -61,11 +61,16 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
 async function visit(request: Request, url: URL, { workspace }: Backend, visitor: Actor, look: Look): Promise<Response | null> {
   for (const { plugin, config } of active(workspace.plugins, workspace.blueprint)) {
     // What a plugin reads before it first waits is read in one go. Anything later does the changes again.
-    let together = true;
+    let together = false;
     const within = <T>(ask: () => T) => (together ? ask() : workspace.drafts.inside(look, ask));
-    const answer = workspace.drafts.inside(look, () => plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => within(() => call(workspace, visitor, op, input) as Data), former: (...of) => within(() => workspace.former(visitor, ...of)) }, request, url));
-    together = false;
-    const done = await answer;
+    const done = await workspace.stacks.reaching(() => {
+      together = true;
+      try {
+        return workspace.drafts.inside(look, () => plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => within(() => call(workspace, visitor, op, input) as Data), former: (...of) => within(() => workspace.former(visitor, ...of)) }, request, url));
+      } finally {
+        together = false;
+      }
+    });
     if (done) return done;
   }
   return null;

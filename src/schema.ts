@@ -42,9 +42,10 @@ CREATE INDEX IF NOT EXISTS stacks_last ON stacks(last);
 CREATE INDEX IF NOT EXISTS stacks_erase ON stacks(id) WHERE erase != '[]';
 CREATE TABLE IF NOT EXISTS cold (
   id TEXT PRIMARY KEY, file TEXT NOT NULL, collection TEXT NOT NULL, at TEXT NOT NULL, count INTEGER NOT NULL, hash TEXT NOT NULL, ranges TEXT NOT NULL,
-  renames TEXT NOT NULL DEFAULT '[]', out TEXT NOT NULL DEFAULT '[]', stained INTEGER NOT NULL DEFAULT 0, back TEXT, marks TEXT NOT NULL
+  renames TEXT NOT NULL DEFAULT '[]', out TEXT NOT NULL DEFAULT '[]', erase TEXT NOT NULL DEFAULT '[]', back TEXT, marks TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS cold_collection ON cold(back, collection);
+CREATE INDEX IF NOT EXISTS cold_erase ON cold(id) WHERE erase != '[]';
 CREATE TABLE IF NOT EXISTS carried (total TEXT NOT NULL, id TEXT NOT NULL, part INTEGER NOT NULL, value NOT NULL, PRIMARY KEY (total, id, part));
 CREATE TABLE IF NOT EXISTS former (
   seq INTEGER NOT NULL, collection TEXT NOT NULL, record TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, left INTEGER NOT NULL, at TEXT NOT NULL, before TEXT NOT NULL,

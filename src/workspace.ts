@@ -60,7 +60,7 @@ import {
   type Unique,
   type Verb,
 } from "./types.ts";
-import { ARCHIVED, FORMAT } from "./version.ts";
+import { FORMAT, MOVED } from "./version.ts";
 
 /** What nobody can take back once it is done, and what hands out a way in, which an AI would see in the conversation. An answer alone is not enough for these. */
 
@@ -104,6 +104,8 @@ const MEMBER_S = 10;
 const VISITORS_S = 15;
 /** One page, with all its lists. */
 const PAGE_S = 3;
+/** What one file of the archive counts as, with unpacking and reading its lines. */
+const FILE_S = 0.03;
 /** What takes no longer is not turned away, however much visitors asked for. */
 const QUICK_S = 0.002;
 
@@ -178,7 +180,7 @@ export class Workspace {
   /** Brings a workspace from an earlier version up to date, once. A confirmation the owner decided on must not silently stop working. */
   private upgrade() {
     const { format } = this;
-    if (format > ARCHIVED) fail("refused", "This workspace was last used with a newer version of Banto", "Bring this copy up to date: banto upgrade");
+    if (format > MOVED) fail("refused", "This workspace was last used with a newer version of Banto", "Bring this copy up to date: banto upgrade");
     if (format >= FORMAT) return;
     this.db.tx(() => {
       const at = this.clock().toISOString();
@@ -494,14 +496,8 @@ export class Workspace {
   private asked(actor: Actor, collection: string, sql: string, params: Params): SqlRow[] {
     if (actor.kind !== "public") return this.query(sql, params);
     const { visitors, quick, expected } = this;
-    const now = this.clock().getTime();
-    if (now - visitors.since >= 60_000) Object.assign(visitors, { since: now, seconds: 0 });
     // What is known to be quick goes on.
-    if (!quick.has(sql)) {
-      if (visitors.seconds > VISITORS_S) fail("too_many", "Visitors have asked for a lot at once", "Try again in 60 seconds, or ask for less.");
-      if ((actor.visit?.seconds ?? 0) > PAGE_S)
-        fail("too_large", "One page asks for more than can be answered without keeping everyone else waiting", "Show fewer lists on it, or give the collection an index for what they filter and sort by.");
-    }
+    if (!quick.has(sql)) this.allowed(actor);
     const rows = this.query(sql, params);
     const seconds = this.db.cost?.(() => this.sizeOf(collection).length, expected) ?? 0;
     visitors.seconds += seconds;
@@ -509,6 +505,22 @@ export class Workspace {
     if (seconds > QUICK_S) quick.delete(sql);
     else if (quick.size < 500) quick.add(sql);
     return rows;
+  }
+  private allowed(actor: Actor) {
+    const { visitors } = this;
+    const now = this.clock().getTime();
+    if (now - visitors.since >= 60_000) Object.assign(visitors, { since: now, seconds: 0 });
+    if (visitors.seconds > VISITORS_S) fail("too_many", "Visitors have asked for a lot at once", "Try again in 60 seconds, or ask for less.");
+    if ((actor.visit?.seconds ?? 0) > PAGE_S)
+      fail("too_large", "One page asks for more than can be answered without keeping everyone else waiting", "Show fewer lists on it, or give the collection an index for what they filter and sort by.");
+  }
+
+  /** Reading files of the archive counts as well, and a visitor gets no more of them than fit into the time of a page. */
+  private fetching(actor: Actor, files: number) {
+    if (actor.kind !== "public") return;
+    this.allowed(actor);
+    this.visitors.seconds += files * FILE_S;
+    if (actor.visit) actor.visit.seconds += files * FILE_S;
   }
   private readonly quick = new Set<string>();
   /** The seconds limitWork() expects for each record that the question being put together looks at. */
@@ -643,7 +655,7 @@ export class Workspace {
     const limits = () => [...this.cold.settle(bounds, params), ...(ids ? [{ field: "id", op: "==", values: ids }] : [])];
     // Most of them are here.
     const present = ids && this.cold.has(collection) && this.db.all(`SELECT count(*) n FROM ${table(collection)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids))[0]!.n === new Set(ids).size;
-    const rows = present ? this.asked(actor, collection, sql, params) : this.cold.reach(collection, limits, () => this.asked(actor, collection, sql, params), page);
+    const rows = present ? this.asked(actor, collection, sql, params) : this.cold.reach(collection, limits, () => this.asked(actor, collection, sql, params), page, (files) => this.fetching(actor, files));
     return rows.map((row) => {
       const data = JSON.parse(String(row.$data)) as Data;
       const out: Record_ & { $sort?: SqlValue[] } = { id: String(row.id) };
@@ -878,7 +890,7 @@ export class Workspace {
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
         ` LIMIT 1000`;
-    const rows = this.cold.reach(collection, () => this.cold.settle(bounds, params), () => this.asked(actor, collection, sql, params));
+    const rows = this.cold.reach(collection, () => this.cold.settle(bounds, params), () => this.asked(actor, collection, sql, params), undefined, (files) => this.fetching(actor, files));
     return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, yesNo[i] && v !== null ? v === 1 : v]))) };
   }
 
@@ -1311,7 +1323,7 @@ export class Workspace {
 
   /** Records by their ids, deleted ones too. For a reader, only those they may see. */
   /** Rows of these ids, to say more about something else. That is not worth a refusal, so whoever cannot wait for the archive goes without. */
-  private ofIds = (collection: string, ids: string[], ask: () => SqlRow[]) => (this.stacks.opened ? this.cold.reach(collection, () => [{ field: "id", op: "==", values: ids }], ask) : ask());
+  private ofIds = (collection: string, ids: string[], ask: () => SqlRow[]) => (this.stacks.waits ? this.cold.reach(collection, () => [{ field: "id", op: "==", values: ids }], ask) : ask());
 
   private rowsFor(limited: Actor | null, collection: string, ids: string[]): { id: string; data: Data }[] {
     const params = new Params();
@@ -2525,7 +2537,7 @@ export class Workspace {
           this.db.all(`INSERT OR REPLACE INTO "${name}"(${columns.map((c) => `"${c}"`).join(",")}) VALUES(${columns.map(() => "?").join(",")})`, ...columns.map((c) => row[c]!));
         }
       };
-      if (Number((tables.meta ?? []).find((r) => r.key === "format")?.value ?? 1) > ARCHIVED) fail("refused", "This export comes from a newer version of Banto", "Bring this copy up to date first: banto upgrade");
+      if (Number((tables.meta ?? []).find((r) => r.key === "format")?.value ?? 1) > MOVED) fail("refused", "This export comes from a newer version of Banto", "Bring this copy up to date first: banto upgrade");
       // It was accepted where it comes from, perhaps before Banto grew stricter. As in an upgrade, only a change is judged again.
       for (const row of tables.blueprints ?? []) wellNamed(JSON.parse(String(row.body)));
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);

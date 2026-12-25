@@ -107,17 +107,28 @@ export class Jobs {
     const vars: Record<string, Var> = { job: { kind: "value", value: { due: at }, fields: { due: { type: "datetime" } } } };
     const on = this.home.action(job.run).on;
     const make = (params: Params) => scope({ blueprint: this.home.blueprint, params, now, vars, ...(on ? { row: { collection: on, alias: "r" } } : {}) });
+    const errors: string[] = (row.after && row.error ? [String(row.error)] : []);
     let found: SqlRow[] = [{ id: null }];
     if (on) {
       const params = new Params();
       const bounds: Bound[] = [];
       const where = condition(job.where!, { ...make(params), few: this.home.few, bounds: (b) => void bounds.push(b) });
       // The + keeps SQLite from walking along the ids where an index on the condition finds the few it needs.
-      found = this.home.cold.reach(on, () => this.home.cold.settle(bounds, params), () => this.home.query(`SELECT r.id, r.updated_at FROM ${table(on)} r WHERE r.deleted_at IS NULL AND +r.id > ${params.add(row.after ?? "")} AND (${where}) ORDER BY +r.id LIMIT ${JOB_BATCH}`, params));
+      try {
+        found = this.home.cold.reach(on, () => this.home.cold.settle(bounds, params), () => this.home.query(`SELECT r.id, r.updated_at FROM ${table(on)} r WHERE r.deleted_at IS NULL AND +r.id > ${params.add(row.after ?? "")} AND (${where}) ORDER BY +r.id LIMIT ${JOB_BATCH}`, params));
+        // They are about to be written, so those in the archive come back together, not one after the other.
+        this.home.cold.back(on, found.map((r) => String(r.id)));
+      } catch (e) {
+        if (!(e instanceof BantoError)) throw e;
+        // Such as a file of the archive that cannot be had now.
+        found = [];
+        tally.failed++;
+        tally.broken = true;
+        errors.push(e.message);
+      }
     }
     // A person who has not answered yet, or said no to a record that is still the same, is not asked again.
     const held = this.home.changes.byItself(`run.${job.run}`, new Date(now.getTime() - KEEP_REQUESTS_MS).toISOString()).map((c) => ({ ...c.steps[0]!.input, waits: c.state === "waiting", at: c.decidedAt }) as { id?: string; input?: Data; waits: boolean; at: string | null });
-    const errors: string[] = (row.after && row.error ? [String(row.error)] : []);
     for (const { id, updated_at } of found) {
       try {
         const { input } = this.home.handed(job, make, id === null ? undefined : { collection: on!, id: String(id) });

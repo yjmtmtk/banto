@@ -323,15 +323,33 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 
 **Files** stay for 90 days after the last use, so that undo works, and then go by themselves. `"keepFiles": "30d"` or `"forever"`, at the top or on a collection, changes that.
 
-## archive: moving old changes out
+## archive: moving old things out
 
-`"archive": { "journal": "365d" }` at the top moves entries of the journal older than that out of the database, into compressed files where the workspace keeps its files. Without it nothing moves, and at least 90 days always stay (`"90d"`). It is worth it when the database grows large: the journal is a good third of what an order takes up.
+`archive` at the top moves what is old out of the database, into compressed files where the workspace keeps its files. Without it nothing moves. It is worth it when the database grows large.
 
-- Records, totals and rules are not touched. Only the entries of changes move, the oldest first, in small batches in the background. Each file is read back and compared before anything is deleted here.
+```json
+"archive": {
+  "journal": "365d",
+  "records": {
+    "lines": { "after": "90d", "when": "invoice != null and invoice.paid" },
+    "moves": { "after": "90d" }
+  }
+}
+```
+
+**Old changes** (`journal`) are a good third of what an order takes up. At least 90 days always stay (`"90d"`).
+
 - `history`, `changes`, `undo` and `restore` reach into the archive by themselves, and rights hold there as before. Old changes take a little longer, since a file has to be fetched. Only an import that has moved cannot be undone as a whole any more.
-- `purge` erases from the archive too. `banto rewind` works as before.
 - Taking the setting away stops the moving. What has moved stays where it is and stays readable.
-- Once something has moved, the workspace cannot go back to a version of Banto before 0.24.0, which would not know the archive.
+
+**Records that are done with** (`records`) are for collections that grow with every sale, such as the lines of orders and stock moves. A record moves once nobody has changed it for as long as `after` says (`"30d"` or more) and `when` is true for it. `when` is a condition like that of a role, and may be left out.
+
+- Totals, stock and rules stay exactly as they were. `find`, `get`, `summarize`, actions, jobs, imports and exports find the records as before, only slower: a file has to be fetched. Lists sorted by a date, and conditions on a date or a reference of the record itself (`day >= '2026-04-01'`, `order == '…'`), need few files. A question that needs more than 80 files is refused with the advice to ask for a shorter time.
+- Whoever changes such a record has it back in the database, and it moves again later. Taking a collection out of `records` brings all of its records back, little by little.
+- Only a collection that nothing refers to can move, so the lines but not the orders. It also cannot have `unique`, `noOverlap`, `single`, `search`, a markdown field, a reference with `match` or `lock`, and no `min` or `max` total may look at it. `apply` says what stands in the way, and later refuses a change to the blueprint that would.
+- Set it for the few collections with the most records. For small ones it gains nothing.
+
+Both move in small batches in the background, and each file is read back and compared before anything is deleted here. `purge` erases from the archive too, and `banto rewind` works as before. Once something has moved, the workspace cannot go back to a version of Banto that does not know the archive: 0.24.0 for old changes, 0.25.0 for records.
 
 ## plugins: more uses
 

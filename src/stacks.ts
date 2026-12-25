@@ -7,7 +7,7 @@ import type { Shelf } from "./shelf.ts";
 import { type Blobs, type Content } from "./store.ts";
 import { DAY, duration, HOUR } from "./time.ts";
 import type { Blueprint, Data } from "./types.ts";
-import { ARCHIVED } from "./version.ts";
+import { ARCHIVED, MOVED } from "./version.ts";
 
 /**
  * The archive: old rows of the journal, moved out of the database into files. Where the journal ends, whoever asks for the history of a record goes on in
@@ -134,21 +134,27 @@ export interface About {
 const concerns = ({ collection, id, by, tx }: About, l: Line) =>
   (tx === undefined || l.tx === tx) && (id === undefined || l.record === id) && (by === undefined || l.actor === by) && (collection === undefined || l.collection === collection);
 
-/** The answer needs these files first. Whoever can wait gets them (see callAndWait() in ops.ts), for all others it is a refusal. */
-export class Away extends BantoError {
-  readonly about: About;
-  readonly stacks: Stack[];
-  /** Another way to get what is missing. See cold.ts. */
-  readonly get: ((read: Map<string, SqlRow[]>) => Promise<void>) | undefined;
-  constructor(about: About, stacks: Stack[], get?: (read: Map<string, SqlRow[]>) => Promise<void>) {
-    super("refused", "This is in the archive, which cannot be read from here", "Ask an AI that is connected to the workspace.");
-    this.about = about;
+/**
+ * The answer needs files first. It is no BantoError, so whoever turns refusals into something else lets it pass, up to reaching(), which gets them
+ * and asks again. Where nobody waits for files it is never thrown, and a refusal is.
+ */
+class Fetch extends Error {
+  readonly places: string[];
+  readonly get: Get;
+  constructor(places: string[], get: Get) {
+    super("The archive has to be read first");
+    this.places = places;
     this.get = get;
-    this.stacks = stacks;
   }
 }
+const notHere = () => fail("refused", "This is in the archive, which cannot be read from here", "Ask an AI that is connected to the workspace.");
+/** Reads files and hands over what they have for each place. */
+type Get = (put: (place: string, lines: Line[]) => void) => Promise<void>;
+/** Characters of all that is put back for one answer, and times it may turn out that more is needed. */
+const HEAVY = 25_000_000;
+const TURNS = 500;
 
-const placeOf = (about: About, stack: Stack) => JSON.stringify([stack.id, about.tx, about.collection, about.id, about.by]);
+const placeOf = (about: About, stack: Stack) => JSON.stringify([stack.id, stack.hash, stack.erase.length, stack.renames.length, about.tx, about.collection, about.id, about.by]);
 
 /** What this needs of the workspace. */
 export interface Cellar {
@@ -186,37 +192,61 @@ export class Stacks {
 
   // ---- Reading ----
 
-  /** Only there while whoever asks can wait for files: what was read for this question. */
-  private open: Map<string, Line[]> | null = null;
-  get opened() {
-    return this.open;
+  /** Only there while whoever asks can wait for files: what was read for this question, or why it could not be. */
+  private open: Map<string, Line[] | BantoError> | null = null;
+  /** Whether whoever asks can wait. */
+  get waits() {
+    return this.open !== null;
   }
 
-  /** Runs what is synchronous. When that needs files, gets them and runs it again. */
+  /** What files say, by the names the asker gave it. When some of it was not read yet, everything stops here and begins again once it was. */
+  read(places: string[], get: (missing: Set<string>) => Get): Line[] {
+    const { open } = this;
+    if (!open) return notHere();
+    const missing = places.filter((p) => !open.has(p));
+    if (missing.length) throw new Fetch(missing, get(new Set(missing)));
+    return places.flatMap((p) => {
+      const lines = open.get(p)!;
+      if (lines instanceof BantoError) throw lines;
+      return lines;
+    });
+  }
+
+  /**
+   * Runs what is synchronous. When that needs files, gets them and runs it again. Whatever it had written before is either taken back with its transaction or
+   * has to be known as done. What went wrong with a file is heard where the file was asked for, like every other refusal.
+   */
   async reaching<T>(run: () => T): Promise<Awaited<T>> {
     if (!this.any() && !this.home.cold.any()) return await run();
-    const read = new Map<string, Line[]>();
-    for (;;) {
-      let result: T;
+    const read = new Map<string, Line[] | BantoError>();
+    let heavy = 0;
+    for (let turn = 0; ; turn++) {
       try {
-        this.open = read;
-        result = run();
-      } catch (e) {
-        if (!(e instanceof Away)) throw e;
-        if (e.get) {
+        let result: T;
+        try {
+          this.open = read;
+          result = run();
+        } finally {
+          // Nothing else may find this open.
           this.open = null;
-          await e.get(read);
-          continue;
         }
-        // They arrive together, but are unpacked one after the other, because all of them would not fit into memory.
-        const packed = await Promise.all(e.stacks.map(async (s) => new Uint8Array(await new Response((await this.content(s)) as BodyInit).arrayBuffer())));
-        for (const [i, s] of e.stacks.entries()) read.set(placeOf(e.about, s), this.asNow(s, linesOf(await this.checked(s, packed[i]!), e.about)));
-        continue;
-      } finally {
-        // Nothing else may find this open.
-        this.open = null;
+        return await result;
+      } catch (e) {
+        if (!(e instanceof Fetch)) throw e;
+        const tooMuch = () => new BantoError("too_large", "This needs too much of the archive", "Ask for less at once, such as a shorter time, by comparing a date or a reference of the record itself in where.");
+        let problem: BantoError | null = turn < TURNS ? null : tooMuch();
+        try {
+          if (!problem)
+            await e.get((place, lines) => {
+              if ((heavy += lines.reduce((n, l) => n + String(l.data ?? "").length + String(l.before ?? "").length + String(l.after ?? "").length + 200, 0)) > HEAVY) throw tooMuch();
+              read.set(place, lines);
+            });
+        } catch (error) {
+          if (!(error instanceof BantoError)) console.error(error);
+          problem = error instanceof BantoError ? error : new BantoError("internal", "The archive could not be read", "Try again in a moment.");
+        }
+        for (const place of e.places) if (!read.has(place)) read.set(place, problem ?? new BantoError("internal", "The archive could not be read"));
       }
-      return await result;
     }
   }
 
@@ -288,15 +318,19 @@ export class Stacks {
     if (first.enough || (!open && first.enough === false)) return first.answer;
     const there = this.about(about, below, MOST + 1);
     if (!there.length) return first.answer;
-    if (!open) throw new Away(about, there);
+    if (!open) return notHere();
     if (first.enough === null && there.length > MOST) return fail("too_large", "This is spread over too many files of the archive");
     // Of what concerns one record there is little in each file. Of everything, one file is mostly enough for a page.
     const step = about.id === undefined && about.tx === undefined ? 1 : AT_ONCE;
     for (let count = step; ; count += step) {
       const some = there.slice(0, count);
-      const missing = some.filter((s) => !open.has(placeOf(about, s)));
-      if (missing.length) throw new Away(about, missing);
-      const { answer, enough } = this.laid(some.flatMap((s) => open.get(placeOf(about, s))!), () => ask(there[count]?.last ?? 0));
+      const lines = this.read(some.map((s) => placeOf(about, s)), (missing) => async (put) => {
+        const wanted = some.filter((s) => missing.has(placeOf(about, s)));
+        // They arrive together, but are unpacked one after the other, because all of them would not fit into memory.
+        const bodies = await Promise.all(wanted.map(async (s) => new Uint8Array(await new Response((await this.content(s)) as BodyInit).arrayBuffer())));
+        for (const [i, s] of wanted.entries()) put(placeOf(about, s), this.asNow(s, linesOf(await this.checked(s, bodies[i]!), about)));
+      });
+      const { answer, enough } = this.laid(lines, () => ask(there[count]?.last ?? 0));
       if (enough || count >= Math.min(there.length, step * AT_ONCE)) return answer;
     }
   }
@@ -483,8 +517,8 @@ export class Stacks {
   }
 }
 
-/** From here on only an engine that knows the archive may open this workspace. */
-export const mark = (db: Db) => remember(db, "format", String(Math.max(ARCHIVED, Number(recall(db, "format") ?? 0))));
+/** From here on only an engine that knows the archive, or that records can be in it, may open this workspace. */
+export const mark = (db: Db, format: typeof ARCHIVED | typeof MOVED = ARCHIVED) => remember(db, "format", String(Math.max(format, Number(recall(db, "format") ?? 0))));
 
 /**
  * The database went back in time, the store did not. What files written since hold is in the journal again, so they only wait. One that was
@@ -493,8 +527,7 @@ export const mark = (db: Db) => remember(db, "format", String(Math.max(ARCHIVED,
 export function stacksAfter(db: Db, now: SqlRow[], at: string, name: "stacks" | "cold" = "stacks") {
   for (const row of now) {
     if (db.all(`SELECT 1 FROM ${name} WHERE id = ?`, row.id!).length) {
-      const left = name === "stacks" ? "erase" : "stained";
-      db.all(`UPDATE ${name} SET file = ?, hash = ?, ${left} = ? WHERE id = ?`, row.file!, row.hash!, row[left]!, row.id!);
+      db.all(`UPDATE ${name} SET file = ?, hash = ?, erase = ? WHERE id = ?`, row.file!, row.hash!, row.erase!, row.id!);
     } else {
       const names = Object.keys(row);
       db.all(`INSERT INTO ${name}(${names.join()}) VALUES(${names.map(() => "?").join()})`, ...names.map((n) => (n === "back" ? row.back ?? at : row[n]!)));
@@ -503,7 +536,7 @@ export function stacksAfter(db: Db, now: SqlRow[], at: string, name: "stacks" | 
     db.all("INSERT INTO links(collection,record,field,file) VALUES('',?,'~archive',?)", row.id!, row.file!);
   }
   db.all("DELETE FROM meta WHERE key = 'stacks_next' OR key LIKE 'cold!_%' ESCAPE '!'");
-  if (now.length) mark(db);
+  if (now.length) mark(db, name === "cold" ? MOVED : ARCHIVED);
 }
 
 /** Moves what is old enough, one file after the other, and rewrites files that have something that was erased. Whoever runs the workspace calls it regularly. */

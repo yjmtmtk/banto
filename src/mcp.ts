@@ -52,10 +52,10 @@ const sessionId = (info: Data | undefined) =>
   `${newSecret("s")}.${Buffer.from(appName(String(info?.title ?? info?.name ?? "")).slice(0, 24)).toString("base64url")}`;
 
 /** Turns a call that became a request into a question to the person. null when the client cannot ask, which leaves the link. */
-function confirm(workspace: Workspace, person: Actor, id: string, elicitation: Data | undefined, base: string | undefined, call: Data, languages: Pages["languages"]): Data | null {
+async function confirm(workspace: Workspace, person: Actor, id: string, elicitation: Data | undefined, base: string | undefined, call: Data, languages: Pages["languages"]): Promise<Data | null> {
   if (!elicitation || person.kind !== "person" || !person.connection || !workspace.requests.mayAnswer(id, person)) return null;
   const can = (mode: Mode) => mode in elicitation || (mode === "form" && !Object.keys(elicitation).length);
-  const slip = workspace.requests.slip(id, null);
+  const slip = await workspace.stacks.reaching(() => workspace.requests.slip(id, null));
   const speak = voice(workspace.people.speaks(person.id), languages);
   const message = workspace.requests.chatty(id, person, person.connection) && can("form") ? question(slip, speak) : null;
   if (!message && !(can("url") && base)) return null;
@@ -77,7 +77,7 @@ async function settled(workspace: Workspace, person: Actor, state: ReturnType<ty
   const mine = mode === "form" && workspace.requests.chatty(id, person, person.connection);
   if (mine && (action === "accept" || (action === "decline" && !fast))) workspace.people.answered(person.connection!);
   if (mine && action === "accept") {
-    const done = workspace.requests.decide(person, { change: id, round, approve: true }, "chat");
+    const done = await workspace.stacks.reaching(() => workspace.requests.decide(person, { change: id, round, approve: true }, "chat"));
     return outcome(done.state === "running" ? (await finished(workspace, agent, done, WAIT_MAX)) as Data : done, "The person approved it in the conversation.");
   }
   if (mine && action === "decline" && !fast) return outcome(workspace.requests.decide(person, { change: id, round, approve: false }, "chat"));
@@ -243,7 +243,7 @@ export async function handleMcp(workspace: Workspace, who: Actor, message: unkno
           const { since, ...news } = workspace.team.catchUp(actor);
           if (Object.keys(news).length) result.news = { since, ...news };
         }
-        const request = isAsked(name, result) ? confirm(workspace, who, String(result.change), capable, extras.base, call, extras.languages) : null;
+        const request = isAsked(name, result) ? await confirm(workspace, who, String(result.change), capable, extras.base, call, extras.languages) : null;
         if (request) return ok(request);
         const shown = extras.base === undefined ? result : linked(result, extras.base);
         return ok({ content: [{ type: "text", text: JSON.stringify(shown) }], structuredContent: shown });

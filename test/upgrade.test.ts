@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ARCHIVED, compareVersions, FORMAT, VERSION } from "../src/version.ts";
+import { MOVED, compareVersions, FORMAT, VERSION } from "../src/version.ts";
 import { changes } from "../src/upgrade.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -153,10 +153,10 @@ if (args[0] === "deploy") {
 
     // Once something is in the archive, no version may come back that does not know it.
     const version = join(origin, "src/version.ts");
-    release("90.1.0", () => edit(version, "ARCHIVED = ", "ARCHIVED: number = "));
-    release("90.2.0", () => edit(version, "ARCHIVED: number = ", "ARCHIVED = "));
+    release("90.1.0", () => (edit(version, "ARCHIVED = ", "ARCHIVED: number = "), edit(version, "MOVED = ", "MOVED: number = ")));
+    release("90.2.0", () => edit(version, "MOVED: number = ", "MOVED = "));
     running = "90.2.0";
-    format = ARCHIVED;
+    format = MOVED;
     const aware = clone("aware", "90.2.0");
     assert.match((await banto(aware, ["upgrade", "--to", "90.1.0", "--dir", folder], env)).err, /in the archive/);
     assert.deepEqual([running, versionOf(aware)], ["90.2.0", "90.2.0"]);
@@ -164,7 +164,7 @@ if (args[0] === "deploy") {
     assert.equal((await banto(aware, ["upgrade", "--to", "90.1.0", "--dir", folder], env)).code, 0);
     running = next;
 
-    release(oneWay, () => edit(join(origin, "src/version.ts"), /FORMAT = \d+/, `FORMAT = ${ARCHIVED + 1}`));
+    release(oneWay, () => edit(join(origin, "src/version.ts"), /FORMAT = \d+/, `FORMAT = ${MOVED + 1}`));
     const asks = await banto(engine, ["upgrade", "--dir", folder], env);
     assert.match(asks.err, /cannot go back[\s\S]*export[\s\S]*--yes/);
     assert.equal(running, next);

@@ -45,7 +45,7 @@ function workspace() {
       log = null;
       for (const sql of new Set(statements)) {
         const text = sql.replace(/\s+/g, " ").trim();
-        if (!/^(SELECT|DELETE|UPDATE|INSERT)/.test(text) || FINE.some((f) => f.test(text))) continue;
+        if (!/^(SELECT|DELETE|UPDATE|INSERT|WITH)/.test(text) || FINE.some((f) => f.test(text))) continue;
         const plan = inner.all(`EXPLAIN QUERY PLAN ${sql}`);
         // The limits of one row inside expressions say nothing about how much is read.
         const stops = / LIMIT /.test(text.replace(/ LIMIT -?1\)/g, ")"));
@@ -56,8 +56,8 @@ function workspace() {
           const read = /^SCAN (.*)$/.exec(String(detail))?.[1];
           // Rows computed just before, whose own reading has its place in the plan.
           if (plan.some((p) => p.parent === parent && /^(CO-ROUTINE|MATERIALIZE) /.test(String(p.detail)) && String(p.detail).split(" ")[1] === read)) continue;
-          // Going along an index and stopping after a page is not reading everything.
-          if (!read || !GROWS.test(read) || (stops && (/USING (COVERING )?INDEX/.test(read) || /ORDER BY seq DESC/.test(text)))) continue;
+          // Going along an index and stopping after a page is not reading everything. Going back through the journal until something fits may be.
+          if (!read || !GROWS.test(read) || (stops && (/USING (COVERING )?INDEX/.test(read) || /FROM journal( j)? ORDER BY (j\.)?seq DESC/.test(text)))) continue;
           assert.fail(`${what} reads all of ${read}: ${text}`);
         }
       }
@@ -278,6 +278,29 @@ test("the page of what belongs to one record, or is in one state, comes without 
         const plan = db.all(`EXPLAIN QUERY PLAN ${last}`).map((r) => String(r.detail)).join(" / ");
         assert.doesNotMatch(plan, /TEMP B-TREE/, `${name}: ${collection} by ${field}`);
       }
+  }
+});
+
+test("what belongs to one record and is still open is looked for at that record, not among all that is open", () => {
+  const db = openDb(":memory:");
+  let last = "";
+  const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx }, undefined, PLUGINS);
+  made.people.open();
+  const state = { type: "select", options: ["open", "sent"] };
+  call(made, owner, "apply", { blueprint: { name: "x", collections: {
+    customers: { fields: { name: { type: "text" } } }, bills: { fields: { name: { type: "text" } } },
+    lines: { sort: "-date", index: [["date"], ["state", "date"]], fields: { bill: { type: "ref", to: "bills" }, state, customer: { type: "ref", to: "customers" }, date: { type: "date" }, note: { type: "text" } } },
+  } } });
+  for (const open of ["bill == null", "null == bill", "state == 'open'", "state == null"])
+    for (const more of ["", " and date >= '2026-01-01' and date <= '2026-01-31'", " and note != 'x'"])
+      for (const where of [`customer == 'c' and ${open}${more}`, `${open} and customer == 'c'${more}`]) {
+        call(made, owner, "find", { collection: "lines", where });
+        assert.match(String(db.all(`EXPLAIN QUERY PLAN ${last}`).map((r) => r.detail).find((d) => / r /.test(String(d)))), /SEARCH r USING INDEX \S+ \(f:customer=\?/, where);
+      }
+  // Alone, it still has its index.
+  for (const where of ["bill == null", "state == 'open'"]) {
+    call(made, owner, "find", { collection: "lines", where });
+    assert.match(db.all(`EXPLAIN QUERY PLAN ${last}`).map((r) => r.detail).join(), /SEARCH r USING INDEX/, where);
   }
 });
 

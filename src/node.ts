@@ -273,7 +273,7 @@ export async function serve(
   // Jobs that were due while nothing ran come first, so that the first answers already count them. A very long list goes on behind.
   const until = Date.now() + 10_000;
   try {
-    if (local.workspace.jobs.overdue().length) do local.workspace.tick(); while (local.workspace.busy && Date.now() < until);
+    if (local.workspace.jobs.overdue().length) do await local.workspace.stacks.reaching(() => local.workspace.tick()); while (local.workspace.busy && Date.now() < until);
   } catch (e) {
     console.error(e);
   }

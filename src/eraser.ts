@@ -146,10 +146,12 @@ export class Eraser {
   /** again: it was erased before, and an older copy of the database brought it back, perhaps from when it was in use. */
   private erase(tx: Tx, collection: string, id: string, sources: Set<string>, again = false): string {
     if (!again) this.home.collection(collection);
-    const row = this.home.raw(collection, id);
-    if (!row && !again) return fail("not_found", `There is no "${id}" in ${collection}`);
-    this.home.cold.back(collection, [id]);
-    if (row && !row.deletedAt && !again) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
+    // Then nobody waits for the archive, and what is there need not come back only to go.
+    if (!again) {
+      const row = this.home.raw(collection, id) ?? fail("not_found", `There is no "${id}" in ${collection}`);
+      this.home.cold.back(collection, [id]);
+      if (!row.deletedAt) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
+    }
     // Earlier versions of the record may have used other files. They go too.
     this.home.db.all("DELETE FROM file_uses WHERE collection = ? AND record >= ? AND record < ?", `~${collection}`, `${id}/`, `${id}0`);
     const files = this.home.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ? RETURNING file", collection, id);

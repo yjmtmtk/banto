@@ -3,9 +3,10 @@ import { columnsOf, condition, keptOf, scope, staysOf, SYSTEM_COLUMNS, table } f
 import { newId, sha256 } from "./ids.ts";
 import type { Shelf } from "./shelf.ts";
 import { type Db, packed, Params, recall, remember, type SqlRow, type SqlValue } from "./sql.ts";
-import { Away, filter, mark, mayHold, type Stacks, unpack } from "./stacks.ts";
+import { filter, mark, mayHold, type Stacks, unpack } from "./stacks.ts";
 import { DAY, duration } from "./time.ts";
 import { carry } from "./totals.ts";
+import { MOVED } from "./version.ts";
 import { type Blueprint, type Data, type Field, isFound, isSystemField, SYSTEM_FIELDS } from "./types.ts";
 
 /**
@@ -21,13 +22,12 @@ import { type Blueprint, type Data, type Field, isFound, isSystemField, SYSTEM_F
  */
 
 /** Rows of one file, and characters before it is packed. */
-const ROWS = 5000;
-const TEXT = 4_000_000;
+const ROWS = 2500;
+const TEXT = 2_000_000;
 /** The newest records stay, whatever the rule says. */
 export const RECORDS_MIN = 30 * DAY;
-/** Files for one answer, and characters of what is put back for it. */
-const MOST = 40;
-const HEAVY = 25_000_000;
+/** Files for one answer. */
+const MOST = 80;
 /** Files read at once where the first ones may do. */
 const STEP = 4;
 /** After a file has no use any more it stays this long, because the database may go back to when it had. */
@@ -56,6 +56,13 @@ const passes = ({ op, values }: Limit, v: SqlValue) => values.some((w) => {
   const c = compare(v, w as string | number);
   return op === "==" ? c === 0 : op === "<" ? c < 0 : op === "<=" ? c <= 0 : op === ">" ? c > 0 : c >= 0;
 });
+
+/**
+ * A limit may let too much through, because the question itself asks again. So a time counts by the hour: one that comes from the clock would be another
+ * each time the question is asked again, and what was read for it of no use.
+ */
+const loose = (limit: Limit): Limit =>
+  limit.op === "==" ? limit : { field: limit.field, op: `${limit.op[0]}=`, values: limit.values.map((v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:/.test(v) ? v.slice(0, 13) + (limit.op[0] === "<" ? "~" : "") : v)) };
 
 /** Why records of a collection cannot go to the archive, or null. Said when a blueprint is checked. */
 export function staysHere(bp: Blueprint, collection: string): string | null {
@@ -96,12 +103,15 @@ interface File {
   hash: string;
   ranges: Record<string, [string | number, string | number] | null>;
   renames: [string, string][];
-  /** Records that are back in the database, and what is erased for good. The file still has them. */
+  /** Records that are back in the database. The file still has them. */
   out: Set<string>;
+  /** Those of them that were erased for good since. The file is written anew without them. */
+  erase: string[];
 }
 const fileOf = (r: SqlRow): File => ({
   id: String(r.id), file: String(r.file), hash: String(r.hash), ranges: JSON.parse(String(r.ranges)) as File["ranges"],
   renames: JSON.parse(String(r.renames)) as File["renames"], out: new Set(JSON.parse(String(r.out)) as string[]),
+  erase: JSON.parse(String(r.erase ?? "[]")) as string[],
 });
 
 /** A file about to be written. */
@@ -155,7 +165,7 @@ export class Cold {
     let i = 0;
     return bounds.flatMap(({ field, op, sqls }) => {
       const values = sqls.flatMap(() => { const v = row[`v${i++}`]!; return op === "in" ? (JSON.parse(String(v ?? "[]")) as SqlValue[]) : [v]; });
-      return values.includes(null) || values.some((v) => typeof v === "object") ? [] : [{ field, op: op === "in" ? "==" : op, values }];
+      return values.includes(null) || values.some((v) => typeof v === "object") ? [] : [loose({ field, op: op === "in" ? "==" : op, values })];
     });
   }
 
@@ -175,13 +185,13 @@ export class Cold {
     });
   }
 
-  /** Runs a question about a collection with all there is to it. */
-  reach<T>(collection: string, limits: () => Limit[], run: () => T, page?: Page): T {
+  /** Runs a question about a collection with all there is to it. heed hears how many files have to be read for it, and may refuse. */
+  reach<T>(collection: string, limits: () => Limit[], run: () => T, page?: Page, heed?: (files: number) => void): T {
     if (!this.has(collection)) return run();
     const demands = limits();
     const files = this.files(collection, demands);
     if (!files.length) return run();
-    if (!page) return this.laid(collection, this.lines(collection, files, demands), run);
+    if (!page) return this.laid(collection, this.lines(collection, files, demands, heed), run);
     // Of a list only the beginning is asked for. A file whose records would all come later has nothing to add.
     const rank = (f: File) => { const r = f.ranges[page.field]; return r ? r[page.desc ? 1 : 0] : null; };
     const order = files.sort((a, b) => { const [x, y] = [rank(a), rank(b)]; return x === null ? -1 : y === null ? 1 : alikeKind(x, y) ? compare(x, y as string | number) * (page.desc ? -1 : 1) : 0; });
@@ -195,28 +205,22 @@ export class Cold {
       });
       if (!more.length) return rows;
       count = Math.min(order.length, order.indexOf(more[0]!) + STEP);
-      rows = this.laid(collection, this.lines(collection, order.slice(0, count), demands), run);
+      rows = this.laid(collection, this.lines(collection, order.slice(0, count), demands, heed), run);
     }
   }
 
   /** What these files have of the matter. Whoever cannot wait for them is refused. */
-  private lines(collection: string, files: File[], limits: Limit[]): Line[] {
+  private lines(collection: string, files: File[], limits: Limit[], heed?: (files: number) => void): Line[] {
     if (files.length > MOST) return fail("too_large", `This needs too much of the archive of ${collection}: ${files.length} files, and at most ${MOST} are read at once`, "Ask for less at once, such as a shorter time, by comparing a date or a reference of the record itself in where.");
-    const { opened } = this.home.stacks;
-    const key = (f: File) => `cold ${f.id} ${JSON.stringify(limits)}`;
-    const missing = files.filter((f) => !opened?.has(key(f)));
-    if (missing.length || !opened)
-      throw new Away({}, [], async (read) => {
-        let heavy = 0;
-        // One after the other is unpacked, because all of them would not fit into memory.
-        const packed = await Promise.all(missing.map(async (f) => new Uint8Array(await new Response((await this.content(f)) as BodyInit).arrayBuffer())));
-        for (const [i, f] of missing.entries()) {
-          const found = this.asNow(f, await this.checked(f, packed[i]!), limits);
-          if ((heavy += found.reduce((n, l) => n + String(l.data).length + 200, 0)) > HEAVY) fail("too_large", `This needs too much of the archive of ${collection}`, "Ask for less at once, such as a shorter time.");
-          read.set(key(f), found);
-        }
-      });
-    return files.flatMap((f) => opened.get(key(f))!);
+    // What was read for an earlier try is only good while the file has the same records.
+    const place = (f: File) => JSON.stringify([f.id, f.hash, f.out.size, f.renames.length, limits]);
+    return this.home.stacks.read(files.map(place), (missing) => async (put) => {
+      const wanted = files.filter((f) => missing.has(place(f)));
+      heed?.(wanted.length);
+      // They arrive together, but are unpacked one after the other, because all of them would not fit into memory.
+      const bodies = await Promise.all(wanted.map(async (f) => new Uint8Array(await new Response((await this.content(f)) as BodyInit).arrayBuffer())));
+      for (const [i, f] of wanted.entries()) put(place(f), this.asNow(f, await this.checked(f, bodies[i]!), limits));
+    });
   }
 
   private content = (f: File) => this.home.shelf.content(this.home.shelf.info(f.file));
@@ -372,7 +376,7 @@ export class Cold {
       this.db.all("INSERT INTO cold(id,file,collection,at,count,hash,ranges,marks) VALUES(?,?,?,?,?,?,?,?)", id, file.id, collection, at, lines.length, sha256(text), JSON.stringify(ranges), filter(keys));
       carry(this.db, bp, collection, ids, 1);
       this.quietly(() => this.db.all(`DELETE FROM ${table(collection)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids)));
-      mark(this.db);
+      mark(this.db, MOVED);
       this.home.forget();
       return true;
     });
@@ -407,31 +411,37 @@ export class Cold {
     }
   }
 
-  /** A record is erased for good. It was brought back to be deleted, but the file still has what it said. */
+  /** A record is erased for good. From now on no answer has it, and soon neither has the file. */
   without(collection: string, id: string) {
     let found = false;
-    for (const r of this.db.all("SELECT id, marks FROM cold WHERE collection = ?", collection))
-      if (mayHold(Buffer.from(String(r.marks), "base64"), id)) this.db.all("UPDATE cold SET stained = 1 WHERE id = ?", r.id!), (found = true);
+    for (const r of this.db.all("SELECT id, marks, out FROM cold WHERE collection = ?", collection))
+      if (mayHold(Buffer.from(String(r.marks), "base64"), id)) {
+        const out = new Set(JSON.parse(String(r.out)) as string[]).add(id);
+        this.db.all("UPDATE cold SET erase = json_insert(erase, '$[#]', ?), out = ? WHERE id = ?", id, JSON.stringify([...out]), r.id!);
+        found = true;
+      }
     if (found) this.home.wake();
   }
 
   /** The next file that has something that was erased. */
-  stained = (): File | null => { const r = this.db.all("SELECT * FROM cold WHERE stained = 1 LIMIT 1")[0]; return r ? fileOf(r) : null; };
+  stained = (): File | null => { const r = this.db.all("SELECT * FROM cold WHERE erase != '[]' LIMIT 1")[0]; return r ? fileOf(r) : null; };
 
-  /** What such a file says without the records that are back in the database. */
+  /** What such a file says without it. Records that are only back in the database stay, because the database may go back to when they were not. */
   async cleaned(f: File): Promise<string> {
     const text = await this.checked(f, new Uint8Array(await new Response((await this.content(f)) as BodyInit).arrayBuffer()));
-    return text.split("\n").filter((l) => l && !f.out.has(String((JSON.parse(l) as SqlValue[])[0]))).join("\n");
+    const erase = new Set(f.erase);
+    return text.split("\n").filter((l) => l && !erase.has(String((JSON.parse(l) as SqlValue[])[0]))).join("\n");
   }
 
   replace(f: File, text: string, file: { id: string; size: number }, store: string) {
     this.db.tx(() => {
-      const r = this.db.all("SELECT collection, out FROM cold WHERE id = ?", f.id)[0]!;
+      const r = this.db.all("SELECT collection, erase FROM cold WHERE id = ?", f.id)[0]!;
       this.db.all("DELETE FROM links WHERE file = ?", f.file);
       this.db.all("UPDATE files SET gone = 1 WHERE id = ?", f.file);
       this.keep(f.id, String(r.collection), file, store, this.home.time().toISOString());
-      const out = (JSON.parse(String(r.out)) as string[]).filter((id) => !f.out.has(id));
-      this.db.all("UPDATE cold SET file = ?, hash = ?, stained = ?, out = ? WHERE id = ?", file.id, sha256(text), out.length ? 1 : 0, JSON.stringify(out), f.id);
+      // Something else may have been erased meanwhile.
+      const left = (JSON.parse(String(r.erase)) as string[]).slice(f.erase.length);
+      this.db.all("UPDATE cold SET file = ?, hash = ?, erase = ? WHERE id = ?", file.id, sha256(text), JSON.stringify(left), f.id);
     });
   }
 

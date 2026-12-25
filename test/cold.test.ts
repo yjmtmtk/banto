@@ -4,14 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
+import { handle } from "../src/http.ts";
+import { csvStream, runImports } from "../src/imports.ts";
 import { openDb } from "../src/node.ts";
 import { call, callAndWait } from "../src/ops.ts";
 import { PLUGINS } from "../src/plugins.ts";
+import { keep } from "../src/rewind.ts";
 import { shelve } from "../src/stacks.ts";
 import type { Blobs } from "../src/store.ts";
 import { DAY } from "../src/time.ts";
 import { createTotals } from "../src/totals.ts";
 import type { Actor, Blueprint, Data } from "../src/types.ts";
+import { work } from "../src/work.ts";
 import { Workspace } from "../src/workspace.ts";
 import { dice } from "./dice.ts";
 import { banto, open, owner } from "./helpers.ts";
@@ -227,4 +231,102 @@ test("only records that nothing else hangs on can go to the archive", () => {
   assert.match(why({ collections: { lines: { search: true } } }), /search/);
   assert.match(why({ collections: { lines: { lock: { when: "bill != null" } } } }), /lock/);
   assert.match(why({ collections: { orders: { fields: { today: { type: "rollup", from: "lines", via: "order", op: "count", where: "day == today()" } } } } }), /each time/);
+});
+
+test("jobs, imports, exports and visitors have the archive too, and a store that fails stops nothing else", async () => {
+  const w = lived(7, 120);
+  const { s } = w;
+  s.do(owner, "apply", { patch: { ...RULE, actions: { mark: { on: "lines", steps: [{ set: { note: "seen" } }] } }, roles: { public: { can: { lines: { read: { fields: ["day", "qty"] } } } } } } });
+  s.advance(40 * DAY);
+  // The clock goes on while files are read.
+  let ms = 0;
+  const b = twin(s, () => new Date(s.clock.now.getTime() + (ms += 7)), 40);
+  const get = b.blobs.get;
+  const all = Number(b.db.all("SELECT count(*) n FROM c_lines")[0]!.n);
+  const round = async () => { b.workspace.shelf.rest(null); await work({ workspace: b.workspace, blobs: b.blobs, origin: null } as never, {}); };
+  try {
+    await b.shelve();
+    const away = () => Number(b.db.all("SELECT coalesce(sum(count - json_array_length(out)), 0) n FROM cold WHERE collection = 'lines'")[0]!.n);
+    const moved = away();
+    assert.ok(moved > 50);
+    // A condition with the clock in it is asked twice without being another one.
+    assert.equal((await b.go(owner, "summarize", { collection: "lines", where: "createdAt < now()" })).rows[0].count, all);
+
+    const visitor = async (op: string, input: Data) => (await (await handle(new Request(`http://x.example/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }), { workspace: b.workspace, blobs: b.blobs, origin: null } as never)).json()) as any;
+    assert.equal((await visitor("summarize", { collection: "lines" })).rows[0].count, all);
+    const asked = [];
+    for (let i = 0; i < 200; i++) asked.push((await visitor("summarize", { collection: "lines", where: `qty > ${i / 1000}` })).error?.code);
+    assert.ok(asked.includes("too_many") && !asked[0], "what visitors read of the archive counts");
+
+    const csv = await new Response(csvStream(b.workspace, owner, { collection: "lines", columns: { id: "id", "数": "qty" } })).text();
+    assert.equal(csv.trim().split(/\r?\n/).length, all + 1);
+
+    const old = b.db.all("SELECT json_group_array(id) ids FROM c_lines")[0]!.ids as string;
+    const some = w.lines.filter((id) => !old.includes(id)).slice(0, 30);
+    b.kept.set("file_a", new TextEncoder().encode(`id,note\n${some.map((id) => `${id},imported`).join("\n")}`));
+    b.db.all("INSERT INTO files(id,name,type,size,by,at,store,used) VALUES('file_a','a.csv','text/csv',?,'owner',?,'own',1)", b.kept.get("file_a")!.length, s.clock.now.toISOString());
+    const { change } = await b.go(owner, "import_csv", { file: "file_a", collection: "lines", key: "id", create: false });
+    await runImports(b.workspace);
+    const done = await b.go(owner, "changes", { change });
+    assert.equal(done.state, "done", JSON.stringify(done));
+    assert.equal((await b.go(owner, "summarize", { collection: "lines", where: "note == 'imported'" })).rows[0].count, 30);
+    assert.equal(away(), moved - 30);
+    await b.go(owner, "undo", { change });
+    await runImports(b.workspace);
+    assert.equal((await b.go(owner, "summarize", { collection: "lines", where: "note == 'imported'" })).rows[0].count, 0);
+
+    await b.go(owner, "apply", { patch: { jobs: { look: { every: "1d", run: "mark", where: "createdAt < now() and note == null and bill != null" } } } });
+    s.advance(DAY + 60_000);
+    b.blobs.get = async () => { throw new Error("no connection"); };
+    const { error } = console;
+    console.error = () => {};
+    await round();
+    console.error = error;
+    assert.match(String(b.db.all("SELECT error FROM jobs")[0]!.error), /could not be read/);
+    b.blobs.get = get;
+    s.advance(DAY);
+    for (let i = 0; i < 4; i++) await round();
+    const { rows: [left] } = await b.go(owner, "summarize", { collection: "lines", where: "bill != null", group: ["note"] });
+    assert.equal(left.note, "seen", JSON.stringify([left, b.db.all("SELECT * FROM jobs")]));
+  } finally {
+    b.end();
+  }
+});
+
+test("records in the archive come along when the database goes back in time", async () => {
+  const w = lived(9, 100);
+  const { s } = w;
+  s.do(owner, "apply", { patch: RULE });
+  s.advance(40 * DAY);
+  const now = () => new Date(s.clock.now);
+  const t = twin(s, now, 40);
+  let back: Twin | undefined;
+  try {
+    // At the moment it goes back to, some are in the archive, and since then one came back, one was erased for good, and more moved.
+    await t.go(owner, "apply", { patch: { archive: { records: { lines: { after: "120d" } } } } });
+    await t.shelve();
+    const ask = (x: Twin) => x.go(owner, "find", { collection: "lines", limit: 500, sort: "id" });
+    const was = (await ask(t)).records as Data[];
+    const then = now().toISOString();
+    back = twin(t, now, 40);
+    s.advance(DAY);
+    const there = t.db.all("SELECT json_group_array(id) ids FROM c_lines")[0]!.ids as string;
+    const [one, gone] = w.lines.filter((id) => !there.includes(id)) as [string, string];
+    await t.go(owner, "update", { collection: "lines", id: one, data: { note: "later" } });
+    await t.go(owner, "delete", { collection: "lines", id: gone });
+    await t.go(owner, "purge", { collection: "lines", id: gone });
+    await t.go(owner, "apply", { patch: { archive: { records: { lines: { after: "30d" } } } } });
+    s.advance(10 * DAY);
+    await t.shelve();
+    assert.ok(rows(t.db, "cold") > rows(back.db, "cold"));
+    for (const { id } of t.workspace.shelf.gone()) await t.blobs.delete(String(id)), t.workspace.shelf.forget(id);
+    for (const [id, body] of t.kept) back.kept.set(id, body);
+    back.workspace.eraser.afterReturn(JSON.parse(JSON.stringify(keep(t.db, { token: "t", at: now().toISOString(), to: then, undo: "u" }))));
+    assert.deepEqual((await ask(back)).records, was.filter((r) => r.id !== gone));
+    await assert.rejects(() => back!.go(owner, "get", { collection: "lines", id: gone }), /no|not/);
+    await back.shelve();
+    assert.deepEqual((await ask(back)).records, was.filter((r) => r.id !== gone));
+  } finally {
+    t.end(), back?.end();
+  }
 });

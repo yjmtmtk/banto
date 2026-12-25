@@ -698,6 +698,13 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
     return `json_each(coalesce(${emit(arg)},'[]'))`;
   }
 
+  /**
+   * Whether a field usually has this value in very many records: still empty, or in one of a few states. SQLite takes every index for as good as
+   * the next and would go through all that is open anywhere, not through what one customer has. Alone, the condition still uses its index.
+   */
+  const many = (field: Node, value: Node) =>
+    (value.t === "lit" && value.v === null) || (field.t === "path" && field.path.length === 1 && !!s.row && s.blueprint.collections[s.row.collection]?.fields[field.path[0]!]?.type === "select");
+
   /** Whether something is a day or a moment, as far as the blueprint tells before looking at any value. */
   const timed = (n: Node) => timeType(n, s.blueprint, s.row?.collection, s.vars);
 
@@ -970,7 +977,7 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
         const left = compares ? plain(a, b) : a;
         const right = compares ? plain(b, a) : b;
         if (demands.has(n) && FLIPPED[n.op]) bound(n.left, n.op, [b]), bound(n.right, FLIPPED[n.op]!, [a]);
-        if (n.op === "==") return `(${left} IS ${right})`;
+        if (n.op === "==") return isField(left) && many(n.left, n.right) || isField(right) && many(n.right, n.left) ? `likely(${left} IS ${right})` : `(${left} IS ${right})`;
         if (n.op === "!=") return `(${left} IS NOT ${right})`;
         if (n.op === "&") return `(coalesce(${written(n.left, left)},'') || coalesce(${written(n.right, right)},''))`;
         if (n.op === "/") return `(${left} * 1.0 / ${right})`;

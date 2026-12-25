@@ -232,9 +232,9 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     const here = signedIn(workspace, request, url);
     // The device showed them here lately, so a press is enough, as an answer in the conversation is.
     const open = here && workspace.requests.pressable(id, here.person, here.connection) ? here : null;
-    if (answer === undefined && open) return { ...shown(workspace, url, id, open.person, speak), session: null, open: true, full: true };
+    if (answer === undefined && open) return { ...(await workspace.stacks.reaching(() => shown(workspace, url, id, open.person, speak))), session: null, open: true, full: true };
     if (answer === undefined) {
-      const view = shown(workspace, url, id, null, speak);
+      const view = await workspace.stacks.reaching(() => shown(workspace, url, id, null, speak));
       return { ...view, site: url.hostname, challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(workspace, `${id}:${view.round}:${a}`)])) };
     }
     if (answer !== "view" && answer !== "approve" && answer !== "decline") return fail("invalid", "answer must be view, approve or decline");
@@ -242,9 +242,9 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     const person = pressed ? pressed.person : proven(workspace, url, `${id}:${round}:${answer}`, input.passkey, origins);
     if (!pressed && here?.person.id === person.id) workspace.people.startSession(person, here.connection, person.id);
     workspace.people.speaks(person.id, accept);
-    if (answer === "view") return { ...shown(workspace, url, id, person, speak), full: true };
+    if (answer === "view") return { ...(await workspace.stacks.reaching(() => shown(workspace, url, id, person, speak))), full: true };
     const note = typeof input.note === "string" && input.note ? { note: input.note.slice(0, 500) } : {};
-    const done = workspace.requests.decide(person, { change: id, round, approve: answer === "approve", ...note }, pressed ? "page" : "faceId");
+    const done = await workspace.stacks.reaching(() => workspace.requests.decide(person, { change: id, round, approve: answer === "approve", ...note }, pressed ? "page" : "faceId"));
     if (pressed) workspace.people.answered(pressed.connection);
     else if (answer === "approve") workspace.requests.startAfter(id, person);
     return { state: done.state, ...(done.result ? { result: linked(done.result as Data, url.origin) } : {}) };

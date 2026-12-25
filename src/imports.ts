@@ -304,8 +304,9 @@ export async function finished(workspace: Workspace, actor: Actor, result: unkno
 export const STILL = "Still running. It goes on by itself. Call changes with change: its id and wait: 45 to hear how it ends.";
 
 async function step(workspace: Workspace, job: Importing, until: number) {
+  const reach = <T>(run: () => T) => workspace.stacks.reaching(run);
   if (job.phase === "returning") {
-    while (workspace.imports.goBack(job.id) && Date.now() < until) await breathe();
+    while ((await reach(() => workspace.imports.goBack(job.id))) && Date.now() < until) await breathe();
     return;
   }
   const mine = runners.get(workspace) ?? new Map<string, Runner>();
@@ -336,9 +337,9 @@ async function step(workspace: Workspace, job: Importing, until: number) {
   const known = runner.position >= start;
   let position = 0;
   let batch: ImportRow[] = [];
-  const flush = (): boolean => {
+  const flush = async (): Promise<boolean> => {
     if (!batch.length) return true;
-    const result = workspace.imports.rows(job, actor, targets, batch, runner, write ? position : null);
+    const result = await reach(() => workspace.imports.rows(job, actor, targets, batch, runner, write ? position : null));
     batch = [];
     runner.position = position;
     for (const name of ["created", "updated", "same", "misfits"] as const) runner.counts[name] += result.counts[name];
@@ -364,12 +365,12 @@ async function step(workspace: Workspace, job: Importing, until: number) {
       if (position <= start) continue;
       batch.push(item);
       if (batch.length < BATCH) continue;
-      if (!flush()) return void (write || workspace.imports.tried(job.id, runner, true), mine.delete(job.id));
+      if (!(await flush())) return void (write || workspace.imports.tried(job.id, runner, true), mine.delete(job.id));
       await breathe();
       if (Date.now() >= until) return;
     }
   }
-  const on = flush();
+  const on = await flush();
   mine.delete(job.id);
   if (!write) workspace.imports.tried(job.id, runner, !on);
   else if (on) workspace.imports.end(job.id);
@@ -420,11 +421,11 @@ export function csvStream(workspace: Workspace, actor: Actor, query: Data): Read
   const refs = [...new Set(columns.filter((c) => c.via).map((c) => c.name))];
   let cursor: string | null | undefined;
   return new ReadableStream({
-    pull(controller) {
+    async pull(controller) {
       try {
         // Excel takes a file without this mark for the encoding of the country.
         let text = cursor === undefined ? `${encoding === "utf-8" ? "\ufeff" : ""}${csvLine(columns.map((c) => c.heading))}` : "";
-        const { records, next } = workspace.exportPage(actor, { ...query, ...(cursor ? { cursor } : {}), ...(refs.length ? { expand: refs } : {}) });
+        const { records, next } = await workspace.stacks.reaching(() => workspace.exportPage(actor, { ...query, ...(cursor ? { cursor } : {}), ...(refs.length ? { expand: refs } : {}) }));
         for (const record of records)
           text += csvLine(columns.map(({ name, field, via }) => {
             const value = record[name];

@@ -148,7 +148,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (request.method === "POST" && path.startsWith("/inbox/")) return receive(request, path.slice(7), backend);
   if (!CORE_PATH.test(path))
     for (const { plugin, config } of active(workspace.plugins, workspace.blueprint)) {
-      const answer = await plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => call(workspace, visitor, op, input) as Data, former: (...of) => workspace.former(visitor, ...of) }, request, url);
+      const answer = await workspace.stacks.reaching(() => plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => call(workspace, visitor, op, input) as Data, former: (...of) => workspace.former(visitor, ...of) }, request, url));
       if (answer) return apart(answer);
     }
   if (path === "/" && request.method === "GET")
@@ -256,5 +256,5 @@ async function receive(request: Request, name: string, { workspace, secrets = {}
   if (deeper(sent, DEEP)) return fail("invalid", `What was sent is nested more than ${DEEP} levels deep`);
   // Slack asks once whether the address is ours.
   if (inbox.verify === "slack" && sent.type === "url_verification") return json({ challenge: sent.challenge });
-  return json(workspace.post.receive(name, sent, mark));
+  return json(await workspace.stacks.reaching(() => workspace.post.receive(name, sent, mark)));
 }
