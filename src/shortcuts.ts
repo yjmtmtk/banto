@@ -1,20 +1,29 @@
-import { BantoError, fail } from "./errors.ts";
+import { BantoError, fail, failTo } from "./errors.ts";
 import type { Var } from "./expr.ts";
 import { newId } from "./ids.ts";
+import { active, type AnyPlugin } from "./plugin.ts";
 import type { Db, SqlRow } from "./sql.ts";
+import { localDate } from "./time.ts";
 import type { Actor, Blueprint, Data, Field, Grant, Role, Verb } from "./types.ts";
 
 /** What this needs of the workspace. */
 export interface Desk {
   readonly db: Db;
   readonly blueprint: Blueprint;
+  readonly plugins: readonly AnyPlugin[];
+  readonly zone: string;
   time(): Date;
   member(id: string): Actor | null;
   role(actor: Actor): Role | null;
   /** The id of the person someone works for: their own, and for the AI of the workspace itself the owner. */
   personOf(actor: Actor): string;
+  runsWorkspace(actor: Actor): boolean;
   grant(actor: Actor, collection: string, verb: Verb): Grant | null;
   runGrant(actor: Actor, action: string): Grant | null;
+  /** Names of the fields they can read. */
+  readable(actor: Actor, collection: string): Set<string>;
+  /** What the records are called that these ones point to, as far as this reader may know. */
+  namesIn(changes: Data[], reader: Actor): Record<string, string>;
   find(actor: Actor, input: Data, vars: Record<string, Var>): { records: Data[]; next: unknown };
   summarize(actor: Actor, input: Data, vars: Record<string, Var>): { rows: Data[] };
   /** Checks what someone typed against the types of the fields. */
@@ -24,7 +33,7 @@ export interface Desk {
 }
 
 /** One question a card asks. The page can only choose the values of input, never the question. */
-interface Question {
+export interface Question {
   collection: string;
   where?: string;
   /** The name of an input that holds words to search for. */
@@ -35,6 +44,12 @@ interface Question {
   expand?: string[];
   group?: string | string[];
   measures?: Record<string, string>;
+  /** References and members that come as { id, name } instead of an id. */
+  names?: string[];
+  /** Not read when the card opens, only once its page asks with banto.load. */
+  later?: boolean;
+  /** Markdown fields come as HTML. */
+  html?: boolean;
   input?: Record<string, Field>;
 }
 /** What an AI made: a page, what it reads and what it may do. */
@@ -43,7 +58,9 @@ export interface Card {
   html: string;
   data: Record<string, Question>;
   does: string[];
-  wide: boolean;
+  wide?: boolean;
+  /** Written instead of html, data and does: what a plugin makes the card from when somebody opens it. */
+  view?: unknown;
 }
 /** What is on record about one, besides the card. roles is set when it is shared, owner when it is somebody's own. */
 interface Shortcut {
@@ -57,6 +74,8 @@ interface Shortcut {
   /** For a shared one, which of somebody's own it was made from, and which version. For one's own, the shared one it goes to. */
   source: string | null;
   sourceVersion: number | null;
+  /** One that was only made to look at: it is not on the dashboard, opens by its link, and is gone after this. */
+  until: string | null;
 }
 /** What a person sees before a shortcut is shared. It is also what is done once they agree. */
 export interface Offer {
@@ -81,6 +100,10 @@ const ROWS_MAX = 200;
 const OWN_MAX = 60;
 const VERSIONS = 20;
 const TITLE_MAX = 60;
+/** How long one that was only made to look at stays, and how many of them one person has. */
+const SHOWN_DAYS = 7;
+const SHOWN_MAX = 100;
+const VIEW_MAX = 20_000;
 const WRITES = ["create", "update", "delete"] as const;
 /** Before the name of a role, among the subjects of a request. */
 const FOR = "shortcut:";
@@ -90,14 +113,14 @@ const KEYS: Record<string, (v: unknown) => boolean> = (() => {
   const map = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
   return {
     collection: text, where: text, search: text, sort: text, limit: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= ROWS_MAX,
-    fields: texts, expand: texts, group: (v: unknown) => text(v) || texts(v), measures: (v: unknown) => map(v) && Object.values(v as Data).every(text), input: map,
+    fields: texts, expand: texts, names: texts, group: (v: unknown) => text(v) || texts(v), later: (v: unknown) => typeof v === "boolean", html: (v: unknown) => typeof v === "boolean", measures: (v: unknown) => map(v) && Object.values(v as Data).every(text), input: map,
   };
 })();
 
 const rowOf = (r: SqlRow): Shortcut => ({
   id: String(r.id), title: String(r.title), version: Number(r.version), at: String(r.at), by: String(r.by),
   owner: r.owner as string | null, roles: r.roles ? (JSON.parse(String(r.roles)) as string[]) : null,
-  source: r.source as string | null, sourceVersion: r.source_version as number | null,
+  source: r.source as string | null, sourceVersion: r.source_version as number | null, until: (r.until as string | null) ?? null,
 });
 
 /**
@@ -113,7 +136,7 @@ export class Shortcuts {
     this.on = on;
   }
 
-  private rows = (where: string, ...params: (string | number)[]) => this.on.db.all(`SELECT * FROM shortcuts WHERE gone = 0 AND ${where}`, ...params).map(rowOf);
+  private rows = (where: string, ...params: (string | number)[]) => this.on.db.all(`SELECT * FROM shortcuts WHERE gone = 0 AND ${where}`, ...params).map(rowOf).filter((s) => !s.until || s.until > this.on.time().toISOString());
   private one = (id: string) => this.rows("id = ?", id)[0];
   private keeps = (actor: Actor) => actor.role === "owner" || actor.role === "banto";
 
@@ -122,7 +145,7 @@ export class Shortcuts {
     const role = actor.role === "banto" ? "owner" : actor.role;
     const shared = this.rows("owner IS NULL ORDER BY title, id").filter((s) => s.roles!.includes(role));
     // While their own is the same as the shared one made from it, one is enough.
-    const own = this.rows("owner = ? ORDER BY title, id", this.on.personOf(actor)).filter((s) => !shared.some((x) => x.source === s.id && x.sourceVersion === s.version));
+    const own = this.rows("owner = ? AND until IS NULL ORDER BY title, id", this.on.personOf(actor)).filter((s) => !shared.some((x) => x.source === s.id && x.sourceVersion === s.version));
     return [...shared, ...own];
   }
 
@@ -133,11 +156,33 @@ export class Shortcuts {
     return fail("not_found", `There is no shortcut "${String(id)}"`, "shortcuts lists the ones you can use.");
   }
 
-  /** One this person can use on their dashboard. */
+  /**
+   * One this person can use on their dashboard, or a view whose link they have. A link to a view may be passed on: nobody can guess it, a plugin made
+   * its page, and whoever opens it reads with their own rights. A page an AI wrote is only for those it was given to.
+   */
   open(actor: Actor, id: string): { shortcut: Shortcut; card: Card } {
-    const shortcut = this.of(actor).find((s) => s.id === id) ?? fail("not_found", "This shortcut is no longer there");
-    return { shortcut, card: this.card(shortcut.id, shortcut.version) };
+    const shortcut = this.one(id);
+    const card = shortcut && this.card(shortcut.id, shortcut.version);
+    if (!card || (card.view === undefined && !this.of(actor).some((s) => s.id === id))) return failTo("cardGone", "not_found", "This shortcut is no longer there");
+    return { shortcut, card };
   }
+
+  /** The card as this person gets it: what a plugin makes of a view, for them. */
+  drawn(actor: Actor, card: Card): Card {
+    if (card.view === undefined) return card;
+    const { plugin, config } = this.drawer() ?? fail("refused", "No plugin that draws views is in use here", this.canDraw());
+    const { blueprint, zone } = this.on;
+    const made = plugin.cards!.draw({
+      config, blueprint, zone, today: localDate(this.on.time(), zone),
+      readable: (collection) => (Object.hasOwn(blueprint.collections, collection) ? this.on.readable(actor, collection) : new Set()),
+    }, card.view);
+    return { ...card, ...made, does: [], wide: card.wide ?? made.wide ?? false };
+  }
+  private drawer = () => active(this.on.plugins, this.on.blueprint).find(({ plugin }) => plugin.cards);
+  private canDraw = () => {
+    const names = this.on.plugins.filter((p) => p.cards).map((p) => p.name);
+    return names.length ? `The owner's AI adds one with apply: { "patch": { "plugins": { "${names[0]}": {} } } }. Without it, write html and data.` : "Write html and data instead.";
+  };
 
   card(id: string, version: number): Card {
     const row = this.on.db.all("SELECT body FROM shortcut_versions WHERE id = ? AND version = ?", id, version)[0];
@@ -160,7 +205,7 @@ export class Shortcuts {
     const found = this.reached(actor, input.id);
     const version = Number(input.version ?? found.version);
     return {
-      shortcut: { ...this.brief(found), version, ...this.card(found.id, version), ...this.trouble(found, actor) },
+      shortcut: { ...this.brief(found), version, ...shownCard(this.card(found.id, version)), ...this.trouble(found, actor) },
       ...(input.as === undefined ? {} : { seen: this.seenBy(actor, String(input.as), this.card(found.id, version)) }),
       versions: this.on.db.all("SELECT version, at, by FROM shortcut_versions WHERE id = ? ORDER BY version DESC", found.id).map((r) => ({ version: r.version, at: r.at, by: r.by })),
     };
@@ -174,12 +219,12 @@ export class Shortcuts {
   /** What a card shows somebody else, for whoever may read everything anyway. */
   private seenBy(actor: Actor, id: string, card: Card): Data {
     const other = this.other(actor, id);
-    const { data, more } = this.answers(other, card);
     const broken = this.wrongWith(card, [other]);
+    const { data, more } = broken.length && card.view !== undefined ? { data: {}, more: [] } : this.answers(other, this.drawn(other, card));
     return { as: other.id, role: other.role, data, more, ...(broken.length ? { broken } : {}) };
   }
 
-  private brief = (s: Shortcut): Data => ({ id: s.id, title: s.title, ...(s.roles ? { for: s.roles } : { own: true }), version: s.version, updatedAt: s.at, by: s.by });
+  private brief = (s: Shortcut): Data => ({ id: s.id, title: s.title, ...(s.roles ? { for: s.roles } : { own: true }), ...(s.until ? { until: s.until } : {}), version: s.version, updatedAt: s.at, by: s.by });
   private trouble(s: Shortcut, actor: Actor): Data {
     const wrong = this.wrongWith(this.card(s.id, s.version), s.roles ? s.roles.map(asRole) : [actor]);
     return wrong.length ? { broken: wrong } : {};
@@ -191,25 +236,59 @@ export class Shortcuts {
     const from = input.id === undefined ? null : this.reached(actor, input.id);
     const own = from && !from.owner ? this.rows("owner = ? AND source = ?", person, from.id)[0] ?? null : from;
     const base = from ? this.card(from.id, Number(input.version ?? from.version)) : null;
-    const card = this.shaped({ ...base, ...Object.fromEntries(["title", "html", "data", "does", "wide"].filter((k) => input[k] !== undefined).map((k) => [k, input[k]])) });
+    const card = this.shaped(this.edited(base, input));
     const wrong = this.wrongWith(card, [actor]);
     if (wrong.length) return fail("invalid", `The shortcut does not work yet: ${wrong.join(" / ")}`, "Nothing was saved.");
-    if (!own && this.rows("owner = ?", person).length >= OWN_MAX) return fail("refused", `One person can have at most ${OWN_MAX} shortcuts`, "Remove one with remove_shortcut first.");
+    if ((!own || own.until) && this.rows("owner = ? AND until IS NULL", person).length >= OWN_MAX) return fail("refused", `One person can have at most ${OWN_MAX} shortcuts`, "Remove one with remove_shortcut first.");
     const id = own?.id ?? newId("sc", this.on.time().getTime());
     const version = this.keep(actor, id, card, { owner: person, roles: null, source: from && !from.owner ? from.id : (own?.source ?? null), sourceVersion: null });
     const notes = remarks(card);
     return { shortcut: { id, title: card.title, version, own: true, ...(from && !from.owner ? { changes: from.id } : {}) }, ...(notes.length ? { notes } : {}), path: "/dashboard" };
   }
 
-  private keep(actor: Actor, id: string, card: Card, about: Pick<Shortcut, "owner" | "roles" | "source" | "sourceVersion">): number {
+  /** What is sent, over what was there. A view takes the place of a page and the other way round. */
+  private edited(base: Card | null, input: Data): Data {
+    const sent = Object.fromEntries(["title", "html", "data", "does", "wide", "view"].filter((k) => input[k] !== undefined).map((k) => [k, input[k]]));
+    const { title, wide, view, ...page } = base ?? ({} as Partial<Card>);
+    const viewed = sent.view !== undefined || (view !== undefined && !["html", "data", "does"].some((k) => k in sent));
+    const kept = viewed ? { title, wide, view } : { title, wide, ...(view === undefined ? page : {}) };
+    return { ...Object.fromEntries(Object.entries(kept).filter(([, v]) => v !== undefined)), ...sent };
+  }
+
+  /** Makes a view to look at now, or changes one. It is not on the dashboard. save_shortcut with its id keeps it. */
+  show(actor: Actor, input: Data): Data {
+    const person = this.on.personOf(actor);
+    const now = this.on.time();
+    const before = input.id === undefined ? null : this.one(String(input.id));
+    if (before !== null && before?.owner !== person) return fail("not_found", `There is no view "${String(input.id)}"`, "Leave id out to make a new one.");
+    if (before && !before.until) return fail("refused", "This one is kept on the dashboard", "Change it with save_shortcut, or leave id out to make a new one.");
+    if (!before && input.view === undefined) return fail("invalid", "view says what to show", "guide with the topic view says how to write it.");
+    const card = this.shaped(this.edited(before && this.card(before.id, before.version), input));
+    const wrong = this.wrongWith(card, [actor]);
+    if (wrong.length) return fail("invalid", `This cannot be shown yet: ${wrong.join(" / ")}`, "Nothing was made.");
+    const id = before?.id ?? newId("sc", now.getTime());
+    const until = new Date(now.getTime() + SHOWN_DAYS * 86_400_000).toISOString();
+    this.keep(actor, id, card, { owner: person, roles: null, source: null, sourceVersion: null, until });
+    const over = this.on.db.all("SELECT id FROM shortcuts WHERE owner = ?1 AND until IS NOT NULL AND (until <= ?2 OR id NOT IN (SELECT id FROM shortcuts WHERE owner = ?1 AND until IS NOT NULL ORDER BY until DESC, id DESC LIMIT ?3))", person, now.toISOString(), SHOWN_MAX).map((r) => String(r.id));
+    if (over.length) for (const [table, column] of [["shortcut_versions", "id"], ["shortcuts", "id"]]) this.on.db.all(`DELETE FROM ${table} WHERE ${column} IN (SELECT value FROM json_each(?))`, JSON.stringify(over));
+    // How much it shows, so that nobody is sent to an empty page unawares.
+    const { data, more } = this.answers(actor, this.drawn(actor, card));
+    return {
+      view: { id, title: card.title, until, rows: Object.fromEntries(Object.entries(data).map(([name, rows]) => [name, more.includes(name) ? `${rows.length}+` : rows.length])) },
+      message: "Give this link to the person. It opens once their device shows it is them, and always shows the records as they are then, as far as the one who opens it may read them.",
+      path: `/dashboard?card=${id}`,
+    };
+  }
+
+  private keep(actor: Actor, id: string, card: Card, about: Pick<Shortcut, "owner" | "roles" | "source" | "sourceVersion"> & { until?: string }): number {
     const at = this.on.time().toISOString();
     const version = Number(this.on.db.all("SELECT max(version) AS v FROM shortcut_versions WHERE id = ?", id)[0]?.v ?? 0) + 1;
     this.on.db.all("INSERT INTO shortcut_versions(id,version,at,by,body) VALUES(?,?,?,?,?)", id, version, at, actor.id, JSON.stringify(card));
     this.on.db.all("DELETE FROM shortcut_versions WHERE id = ? AND version <= ? AND version NOT IN (SELECT value FROM json_each(?))", id, version - VERSIONS, JSON.stringify(this.on.awaited(id)));
     this.on.db.all(
-      `INSERT INTO shortcuts(id,title,version,at,by,owner,roles,source,source_version,gone) VALUES(?,?,?,?,?,?,?,?,?,0)
-       ON CONFLICT(id) DO UPDATE SET title=excluded.title, version=excluded.version, at=excluded.at, by=excluded.by, roles=excluded.roles, source=excluded.source, source_version=excluded.source_version, gone=0`,
-      id, card.title, version, at, actor.id, about.owner, about.roles ? JSON.stringify(about.roles) : null, about.source, about.sourceVersion);
+      `INSERT INTO shortcuts(id,title,version,at,by,owner,roles,source,source_version,until,gone) VALUES(?,?,?,?,?,?,?,?,?,?,0)
+       ON CONFLICT(id) DO UPDATE SET title=excluded.title, version=excluded.version, at=excluded.at, by=excluded.by, roles=excluded.roles, source=excluded.source, source_version=excluded.source_version, until=excluded.until, gone=0`,
+      id, card.title, version, at, actor.id, about.owner, about.roles ? JSON.stringify(about.roles) : null, about.source, about.sourceVersion, about.until ?? null);
     return version;
   }
 
@@ -235,7 +314,7 @@ export class Shortcuts {
     const names = this.on.blueprint.roles ?? {};
     if (!roles.length) return fail("invalid", "for takes the roles that get it", `You can use: ${["owner", ...Object.keys(names).filter((r) => r !== "public")].join(", ")}`);
     for (const r of roles) if (r !== "owner" && (r === "public" || !Object.hasOwn(names, r))) return fail("invalid", `There is no role "${r}" with people who sign in`, `You can use: ${["owner", ...Object.keys(names).filter((n) => n !== "public")].join(", ")}`);
-    const card = this.card(own.id, own.version);
+    const card = this.drawn(actor, this.card(own.id, own.version));
     const again = own.owner ? known : own;
     const had = again?.roles ?? [];
     const nameOf = (r: string) => (r === "owner" ? "owner" : (names[r]?.label ?? r));
@@ -284,7 +363,8 @@ export class Shortcuts {
     const data: Record<string, Data[]> = {};
     const more: string[] = [];
     let problem: BantoError | undefined;
-    for (const name of Object.keys(card.data))
+    for (const [name, { later }] of Object.entries(card.data)) {
+      if (later) continue;
       try {
         const got = this.ask(actor, card, name, {});
         data[name] = got.rows;
@@ -294,6 +374,7 @@ export class Shortcuts {
         data[name] = [];
         problem ??= e;
       }
+    }
     return { data, more, ...(problem ? { problem } : {}) };
   }
 
@@ -309,13 +390,33 @@ export class Shortcuts {
     const vars: Record<string, Var> = { input: { kind: "value", value, fields } };
     // Tried without a record, a question is still read in full.
     const where = dry ? { where: `false and (${q.where ?? "true"})` } : q.where ? { where: q.where } : {};
+    const fieldsOf = this.on.blueprint.collections[q.collection]?.fields ?? {};
+    const readable = q.names?.length ? this.on.readable(actor, q.collection) : null;
+    for (const name of q.names ?? []) if (!readable!.has(name) || (!/^(createdBy|updatedBy)$/.test(name) && !["ref", "member"].includes(fieldsOf[name]?.type ?? ""))) return fail("invalid", `names: ${name} is no reference or member you can read`);
     if (q.group !== undefined || q.measures) {
       const { rows } = this.on.summarize(actor, { collection: q.collection, ...where, ...(q.group ? { group: q.group } : {}), ...(q.measures ? { measures: q.measures } : {}), ...(q.sort ? { sort: q.sort } : {}) }, vars);
-      return { rows: rows.slice(0, q.limit ?? ROWS_MAX), more: rows.length > (q.limit ?? ROWS_MAX) };
+      return { rows: this.named(actor, q, rows.slice(0, q.limit ?? ROWS_MAX)), more: rows.length > (q.limit ?? ROWS_MAX) };
     }
     const words = q.search && typeof value[q.search] === "string" ? { search: value[q.search] } : {};
-    const { records, next } = this.on.find(actor, { collection: q.collection, ...where, ...words, limit: q.limit ?? 50, ...(q.sort ? { sort: q.sort } : {}), ...(q.fields ? { fields: q.fields } : {}), ...(q.expand ? { expand: q.expand } : {}) }, vars);
-    return { rows: records, more: !!next };
+    const { records, next } = this.on.find(actor, { collection: q.collection, ...where, ...words, limit: q.limit ?? 50, ...(q.sort ? { sort: q.sort } : {}), ...(q.fields ? { fields: q.fields } : {}), ...(q.expand ? { expand: q.expand } : {}), ...(q.html ? { html: true } : {}) }, vars);
+    return { rows: this.named(actor, q, records), more: !!next };
+  }
+
+  /** Puts what a reference is called beside its id. An empty name is one this reader may not know, or that is gone. */
+  private named(actor: Actor, q: Question, rows: Data[]): Data[] {
+    if (!q.names?.length || !rows.length) return rows;
+    const fields = this.on.blueprint.collections[q.collection]!.fields;
+    const names = this.on.namesIn(rows.map((row) => ({ collection: q.collection, after: Object.fromEntries(q.names!.map((n) => [n, row[n] ?? null])) })), actor);
+    const members = new Map<string, string>();
+    // What members are called only those who run the workspace see. Others see the id, as everywhere.
+    const known = (id: string) => this.on.runsWorkspace(actor) || id === this.on.personOf(actor);
+    const nameOf = (field: string, id: string) => {
+      if (fields[field]?.type === "ref") return names[id] ?? "";
+      if (!members.has(id)) members.set(id, (known(id) && this.on.member(id)?.name) || id);
+      return members.get(id)!;
+    };
+    const both = (field: string, value: unknown): unknown => (Array.isArray(value) ? value.map((v) => both(field, v)) : typeof value === "string" ? { id: value, name: nameOf(field, value) } : value);
+    return rows.map((row) => ({ ...row, ...Object.fromEntries(q.names!.filter((n) => n in row).map((n) => [n, both(n, row[n])])) }));
   }
 
   /** The operation behind something a card does, with its input. */
@@ -328,8 +429,13 @@ export class Shortcuts {
   // ---- Checking ----
 
   private shaped(input: Data): Card {
-    const { title, html, data = {}, does = [], wide = false } = input as Partial<Card>;
+    const { title, html, data = {}, does = [], wide = false, view } = input as Partial<Card>;
     if (typeof title !== "string" || !title.trim() || title.length > TITLE_MAX) return fail("invalid", `title is 1 to ${TITLE_MAX} characters`);
+    if (view !== undefined) {
+      if (html !== undefined || input.data !== undefined || does.length) return fail("invalid", "Send either view, or html with data and does", "A view only shows. For buttons and forms write html.");
+      if (Buffer.byteLength(JSON.stringify(view)) > VIEW_MAX) return fail("too_large", `view can be at most ${VIEW_MAX / 1000} KB`);
+      return { title: title.trim(), html: "", data: {}, does: [], ...(input.wide === undefined ? {} : { wide: wide === true }), view } as Card;
+    }
     if (typeof html !== "string" || !html.trim()) return fail("invalid", "html is what the card shows", "shortcuts with guide: true says how to write one.");
     if (Buffer.byteLength(html) > HTML_MAX) return fail("too_large", `html can be at most ${HTML_MAX / 1000} KB`, "Upload pictures as files and show them with banto.file.");
     if (Object.keys(data).length > DATA_MAX || does.length > DOES_MAX) return fail("invalid", `At most ${DATA_MAX} data and ${DOES_MAX} does`);
@@ -350,9 +456,16 @@ export class Shortcuts {
   }
 
   /** What would not work for these people as the blueprint is now. */
-  private wrongWith(card: Card, people: Actor[]): string[] {
+  private wrongWith(written: Card, people: Actor[]): string[] {
     const found = people.flatMap((actor) => {
       const who = actor.id ? "" : ` (${actor.role})`;
+      let card: Card;
+      try {
+        card = this.drawn(actor, written);
+      } catch (e) {
+        if (!(e instanceof BantoError)) throw e;
+        return [`${e.message}${e.hint ? ` (${e.hint})` : ""}${who}`];
+      }
       const reads = Object.entries(card.data).flatMap(([name, q]) => {
         try {
           this.run(actor, q, {}, true);
@@ -375,7 +488,7 @@ export class Shortcuts {
 
   /** The shortcuts that do not work with the blueprint as it is, for whoever changes it. */
   broken(member: (id: string) => Actor | null): string[] {
-    return this.rows("1 ORDER BY owner IS NOT NULL, title LIMIT 500").flatMap((s) => {
+    return this.rows("until IS NULL ORDER BY owner IS NOT NULL, title LIMIT 500").flatMap((s) => {
       const people = s.roles ? s.roles.map(asRole) : [member(s.owner!)].filter((m) => m !== null);
       const wrong = people.length ? this.wrongWith(this.card(s.id, s.version), people) : [];
       return wrong.length ? [`The ${s.roles ? "shared shortcut" : `own shortcut of ${s.owner}`} "${s.title}" (${s.id}) does not work with this: ${wrong.slice(0, 3).join(" / ")}`] : [];
@@ -383,6 +496,8 @@ export class Shortcuts {
   }
 }
 
+/** What an AI gets to see of one: the view alone where there is one, since the rest is made from it. */
+const shownCard = (card: Card): Data => (card.view === undefined ? { ...card } : { title: card.title, view: card.view, ...(card.wide === undefined ? {} : { wide: card.wide }) });
 /** Nobody in particular with a role. */
 const asRole = (role: string): Actor => ({ id: "", name: "", role, kind: "person" });
 const parts = (does: string): [string, string | undefined] => {
@@ -391,7 +506,8 @@ const parts = (does: string): [string, string | undefined] => {
 };
 
 /** What an AI that never sees the card on a screen would like to know. */
-function remarks({ html, data, does }: Card): string[] {
+function remarks({ html, data, does, view }: Card): string[] {
+  if (view !== undefined) return [];
   const code = html.replace(/<!--[\s\S]*?-->/g, "");
   const used = (call: string) => new Set([...code.matchAll(new RegExp(`banto\\.${call}\\(\\s*(["'\`])([^"'\`]+)\\1`, "g"))].map((m) => m[2]!));
   return [

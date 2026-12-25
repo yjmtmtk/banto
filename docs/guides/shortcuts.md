@@ -2,6 +2,8 @@
 
 For work someone does over and over: counting stock, clocking in, the next customer on the round. A shortcut is a card on the person's dashboard (`/dashboard`). They open it with their device and press buttons. No AI runs then, so it is quick and costs nothing. People without an AI can use it too.
 
+Only to show something, such as a table, a chart or a calendar, you need no page: with the plugin `view` in use, `show_view` draws it, and `save_shortcut` takes the same `view` instead of `html`. See the guide `view`.
+
 You make the page, Banto keeps it. Make one when the person asks for it, not on your own.
 
 1. `describe`: the names of collections, fields and actions, and what this person may do.
@@ -19,7 +21,7 @@ To see what the card reads for somebody else, the owner and banto pass `"as": "<
 }
 ```
 
-- `data`: what the card reads. Each has a name and is a `find` (`where`, `sort`, `limit`, `fields`, `expand`) or, with `measures` or `group`, a `summarize`: `{ "collection": "orders", "group": ["month(day)"], "measures": { "sales": "sum(total)", "orders": "count()" } }` gives rows with `month(day)`, `sales` and `orders`. 50 records unless `limit` says more, up to 200.
+- `data`: what the card reads. Each has a name and is a `find` (`where`, `sort`, `limit`, `fields`, `expand`) or, with `measures` or `group`, a `summarize`: `{ "collection": "orders", "group": ["month(day)"], "measures": { "sales": "sum(total)", "orders": "count()" } }` gives rows with `month(day)`, `sales` and `orders`. 50 records unless `limit` says more, up to 200. `names: ["customer"]` turns references and members into `{ id, name }` (what other members are called only the owner sees, so `name` is their id for the rest), `html: true` Markdown fields into HTML, and with `later: true` nothing is read until the page asks with `banto.load`.
 - `input` in one of `data` declares what the person can type or choose: `"input": { "day": { "type": "date" } }, "where": "day == input.day"`. Until they do, it is empty: `empty(input.day) or day == input.day` shows everything first. For words, `"search": "q"` names the input that holds them.
 - `does`: what the card may do: the name of an action, `create orders`, `update orders` or `delete orders`. Nothing else works, and whoever agrees to share it sees this list. Prefer an action: its rules hold however it is run.
 - `wide: true` takes the whole width.

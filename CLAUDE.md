@@ -20,6 +20,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - That nothing is saved over an open confirmation: `commit()`. Work that goes on in batches has to ask before it begins.
   - What a visitor hears of a refusal: `call()` in src/ops.ts.
   - What a record is called: `titlesOf()`.
+  - What a card is for whoever opens it, a view of a plugin included: `drawn()` in src/shortcuts.ts. Whose link opens for others: `open()` there.
   - What a reader sees of a change: `glimpse()`.
   - What a role may do with a collection, and whether it runs an action: `grantOf()` and `runOf()` in src/rights.ts. Never read `can` or `run` of a role elsewhere.
   - What `true` of a role stands for: `writtenOut()` in src/rights.ts when a blueprint is read, `spelledOut()` in src/reach.ts when one is saved.

@@ -1,5 +1,5 @@
 import { CARD, DASHBOARD } from "./assets.gen.ts";
-import { fail } from "./errors.ts";
+import { BantoError, fail } from "./errors.ts";
 import { asAgent } from "./mcp.ts";
 import { heard, type Messages, voice } from "./messages.ts";
 import { opOf } from "./changes.ts";
@@ -65,18 +65,29 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
   if (!person) return json({ workspace: workspace.blueprint.name, registered: workspace.people.hasPasskeys(url.hostname), days: DAYS, challenge: challenge(workspace, "dashboard") });
   return json(await workspace.stacks.reaching(() => answer(person, input)));
 
-  /** The one card somebody is asked to agree to, or all of their own. */
+  /** The one card somebody is asked to agree to, the one whose link they opened, or all of their own. */
   function cards(person: Actor, input: Data): { id: string; title: string; card: Card; shared: boolean }[] {
     if (typeof input.try === "string") {
       const offer = workspace.requests.offered(person, input.try);
       return [{ id: offer.id, title: offer.title, card: workspace.shortcuts.card(offer.source, offer.version), shared: true }];
     }
+    if (typeof input.only === "string") {
+      const { shortcut, card } = workspace.shortcuts.open(person, input.only);
+      return [{ id: shortcut.id, title: shortcut.title, card, shared: false }];
+    }
     return workspace.shortcuts.of(person).map((s) => ({ id: s.id, title: s.title, card: workspace.shortcuts.card(s.id, s.version), shared: !s.owner }));
   }
 
-  function answers(person: Actor, card: Card): Data {
-    const { problem, ...rest } = workspace.shortcuts.answers(person, card);
-    return problem ? { ...rest, problem: heard(problem, speak) } : rest;
+  /** The card with what it reads. One that cannot be drawn for this person says so in its place, and the others go on. */
+  function filled(person: Actor, written: Card): { card: Card; answers: Data } {
+    try {
+      const card = workspace.shortcuts.drawn(person, written);
+      const { problem, ...rest } = workspace.shortcuts.answers(person, card);
+      return { card, answers: problem ? { ...rest, problem: written.view === undefined ? heard(problem, speak) : speak.t("dashboardNoView") } : rest };
+    } catch (e) {
+      if (!(e instanceof BantoError)) throw e;
+      return { card: { ...written, html: "" }, answers: { data: {}, more: [], problem: speak.t("dashboardNoView") } };
+    }
   }
 
   function board(person: Actor, input: Data): Data {
@@ -84,12 +95,12 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     return {
       workspace: workspace.blueprint.name, name: person.name,
       // Shown only while there are some. Each opens the page of that one request.
-      waits: input.try ? [] : workspace.requests.forThem(person).slice(0, 5).map((c) => ({ url: `/ask/${c.id}?next=${PATH}`, what: speak.all[`op_${opOf(c)}` as keyof Messages] ?? workspace.opName(opOf(c)), from: c.asker!.name })),
-      cards: cards(person, input).map(({ id, title, card, shared }) => ({
-        id, ...answers(person, card),
+      waits: input.try || input.only ? [] : workspace.requests.forThem(person).slice(0, 5).map((c) => ({ url: `/ask/${c.id}?next=${PATH}`, what: speak.all[`op_${opOf(c)}` as keyof Messages] ?? workspace.opName(opOf(c)), from: c.asker!.name })),
+      cards: cards(person, input).map(({ id, title, card: written, shared }) => {
+        const { card, answers } = filled(person, written);
         // Only what may have changed since.
-        ...(fresh ? {} : { title, shared, html: card.html, wide: card.wide }),
-      })),
+        return { id, ...answers, ...(fresh ? {} : { title, shared, html: card.html, wide: card.wide === true }) };
+      }),
     };
   }
 
@@ -98,7 +109,8 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
     const trying = typeof input.try === "string";
     const found = trying ? cards(person, input).find((c) => c.id === input.card) : undefined;
     if (trying && !found) return fail("not_found", "This shortcut is no longer there");
-    const { title, card } = found ?? (({ shortcut, card }) => ({ title: shortcut.title, card }))(workspace.shortcuts.open(person, input.card));
+    const { title, card: written } = found ?? (({ shortcut, card }) => ({ title: shortcut.title, card }))(workspace.shortcuts.open(person, input.card));
+    const card = workspace.shortcuts.drawn(person, written);
     const given = (input.input ?? {}) as Data;
     if (typeof given !== "object" || Array.isArray(given)) return fail("invalid", "input is an object");
     if (typeof input.load === "string") return workspace.shortcuts.ask(person, card, input.load, given) as unknown as Data;
