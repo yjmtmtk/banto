@@ -4,6 +4,17 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.23.2
+
+2026-12-25
+
+- Giving a role a collection made in the same change asks nobody, as with a new field, unless something hidden comes out by it. Opening one to `public` still asks.
+- `why` of a change to the blueprint names only what needs the yes, not everything else that is new.
+- A record that belongs to another, such as the stay of a guest, goes by the name of that one, unless it has a text of its own that is required or stands before it. So a remark added later no longer becomes its title.
+- When visitors can read a new field, the answer says so.
+- `shortcuts` with `as` alone shows what that member has on their dashboard. Before, `as` was ignored.
+- Undo of a change that wrote nothing says that.
+
 ## 0.23.1
 
 2026-12-25
