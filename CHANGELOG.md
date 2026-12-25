@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.30.0
+
+2026-12-25
+
+- The plugin `view` has 85 displays, up from 13: among them shares (`pie`, `treemap`), rankings and comparisons (`podium`, `pareto`, `movers`), time (`area`, `years`, `heatmap`), flows (`funnel`, `sankey`), shifts and attendance (`planner`, `attendance`, `timetable`), stock (`levels`), seats and rooms (`plan`), trees (`org`, `mindmap`), maps of Japan and the USA as tiles, and labels and tickets with QR codes. The guide lists them by what somebody wants to know.
+- A page loads only the displays it uses. No library and no outside service is needed. Views that were made before go on as they are.
+
 ## 0.29.0
 
 2026-12-25
