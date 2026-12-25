@@ -28,6 +28,7 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     const results = await Promise.all(Array.from({ length: 9 }, (_, i) => post("book", { session, name: `客${i}`, seats: 1 })));
     assert.equal(results.filter((r) => r.status === 200).length, 5, "up to capacity, even all at once");
     assert.equal((await post("find", { collection: "sessions", where: "left == 0" }, keys.banto)).body.records.length, 1);
+    assert.equal((await post("find", { collection: "sessions", where: "title == null and left == 0" }, keys.banto)).body.records.length, 0);
     const booking = (await post("find", { collection: "bookings", sort: "name" }, keys.banto)).body.records[0].id;
     await post("delete", { collection: "bookings", id: booking }, keys.banto);
     const asked = (await post("purge", { collection: "bookings", id: booking }, keys.banto)).body.change;

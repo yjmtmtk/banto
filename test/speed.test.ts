@@ -281,6 +281,29 @@ test("the page of what belongs to one record, or is in one state, comes without 
   }
 });
 
+test("what belongs to one record and is still open is looked for at that record, not among all that is open", () => {
+  const db = openDb(":memory:");
+  let last = "";
+  const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx }, undefined, PLUGINS);
+  made.people.open();
+  const state = { type: "select", options: ["open", "sent"] };
+  call(made, owner, "apply", { blueprint: { name: "x", collections: {
+    customers: { fields: { name: { type: "text" } } }, bills: { fields: { name: { type: "text" } } },
+    lines: { sort: "-date", index: [["date"], ["state", "date"]], fields: { bill: { type: "ref", to: "bills" }, state, customer: { type: "ref", to: "customers" }, date: { type: "date" }, note: { type: "text" } } },
+  } } });
+  for (const open of ["bill == null", "null == bill", "state == 'open'", "state == null"])
+    for (const more of ["", " and date >= '2026-01-01' and date <= '2026-01-31'", " and note != 'x'"])
+      for (const where of [`customer == 'c' and ${open}${more}`, `${open} and customer == 'c'${more}`]) {
+        call(made, owner, "find", { collection: "lines", where });
+        assert.match(String(db.all(`EXPLAIN QUERY PLAN ${last}`).map((r) => r.detail).find((d) => / r /.test(String(d)))), /SEARCH r USING INDEX \S+ \(f:customer=\?/, where);
+      }
+  // Alone, it still has its index.
+  for (const where of ["bill == null", "state == 'open'"]) {
+    call(made, owner, "find", { collection: "lines", where });
+    assert.match(db.all(`EXPLAIN QUERY PLAN ${last}`).map((r) => r.detail).join(), /SEARCH r USING INDEX/, where);
+  }
+});
+
 test("the end of a change asks the same number of questions for many records as for a few, and the refusal is about the first", () => {
   const db = openDb(":memory:");
   let asked: string[] = [];
