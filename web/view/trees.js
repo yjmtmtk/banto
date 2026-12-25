@@ -32,14 +32,15 @@ function tree(view) {
     const folds = [];
     const line = (o) => {
       const below = h("div.twigs", { hidden: closed.has(o.r.id) });
-      const box = h("div.twig", {});
       const fold = h("button.fold", { type: "button", "aria-label": t.fold, "aria-expanded": String(!closed.has(o.r.id)), disabled: !o.under.length, onclick: () => set(closed.has(o.r.id)) });
       const fill = () => { if (!below.firstChild) below.append(...o.under.map(line)); };
       const set = (open) => { open ? (closed.delete(o.r.id), fill()) : closed.add(o.r.id); below.hidden = !open; fold.setAttribute("aria-expanded", String(open)); };
       if (o.under.length) folds.push(set);
-      box.prepend(h("div.top", {}, fold, opener(view, o.r.id, titleOf(view, o.r), box), besides(view, o.r), view.value ? h("b", {}, measured(m, Number(o.sum.toPrecision(12)))) : o.under.length > 0 && h("small.dim", {}, String(o.under.length))));
+      const box = lineOf(view, o.r, fold, undefined, "div.twig");
+      const beside = view.value ? h("b", {}, measured(m, Number(o.sum.toPrecision(12)))) : o.under.length > 0 && h("small.dim", {}, String(o.under.length));
+      if (beside) box.firstChild.append(beside);
       if (!closed.has(o.r.id)) fill();
-      return h("div", {}, pressed(box), below);
+      return h("div", {}, box, below);
     };
     const lines = roots.map(line);
     const all = (open) => { for (let i = 0; i < folds.length; i++) folds[i](open); };
@@ -50,30 +51,20 @@ function tree(view) {
 
 const TREE_MAX = 400;
 /** Boxes from top to bottom. The last ones stand below each other, so that a wide team does not run off the page. */
-function org(view) {
-  const { pick, el } = pickable(view);
-  const frame = h("div.scroll", { tabIndex: 0 });
-  el.prepend(frame);
-  const part = complete(view, "div", (rows) => {
-    const { roots } = grown(view, rows.slice(0, TREE_MAX));
-    if (!roots.length) return frame.replaceChildren(), [];
-    const box = (o) => { const id = view.image && [o.r[view.image] ?? []].flat()[0]; return h("button.card1", { type: "button", ...opens(pick, o.r) }, id && picture(id, ""), h("b", {}, titleOf(view, o.r)), view.fields.slice(1).map((f) => { const said = text(f, o.r[f.name]); return said && h("small", {}, said); })); };
-    const node = (o) => h("li", {}, box(o), o.under.length > 0 && h(`ul${o.under.every((u) => !u.under.length) && (o.under.length > 2 || o.deep > 0) ? ".column" : ""}`, {}, o.under.map(node)));
-    // Whoever stands alone says little here, so they come after the others.
-    const lone = roots.length > 1 ? roots.filter((o) => !o.under.length) : [];
-    const tall = roots.filter((o) => !lone.includes(o));
-    frame.replaceChildren(...tall.map((o) => h("ul.org", {}, node(o))), ...(lone.length ? [h("div.loose1", {}, lone.map(box))] : []));
-    frame.scrollLeft = Math.max(0, ((frame.firstChild.querySelector(".card1")?.offsetLeft ?? 0) + 60) - frame.clientWidth / 2);
-    pick.mark();
-    return [h("span", {})];
-  });
-  return { ...part, el: h("div", {}, el, part.el) };
-}
+const org = (view) => whole(view, laidOut(view, "div.scroll.free1", (rows, pick) => {
+  const { roots } = grown(view, rows.slice(0, TREE_MAX));
+  const box = (o) => { const id = view.image && [o.r[view.image] ?? []].flat()[0]; return h("button.card1", { type: "button", ...opens(pick, o.r) }, id && picture(id, ""), h("b", {}, titleOf(view, o.r)), smalls(view, o.r)); };
+  const node = (o) => h("li", {}, box(o), o.under.length > 0 && h(`ul${o.under.every((u) => !u.under.length) && (o.under.length > 2 || o.deep > 0) ? ".column" : ""}`, {}, o.under.map(node)));
+  // Whoever stands alone says little here, so they come after the others.
+  const lone = roots.length > 1 ? roots.filter((o) => !o.under.length) : [];
+  const tall = roots.filter((o) => !lone.includes(o));
+  return [tall.map((o) => h("ul.org", {}, node(o))), lone.length > 0 && h("div.loose1", {}, lone.map(box))];
+}, { after: (frame) => { const first = frame.querySelector(".card1"); if (first) frame.scrollLeft = first.offsetLeft + first.offsetWidth / 2 - frame.clientWidth / 2; } }));
 
 /** Branches from the middle to both sides, or on a phone to one. */
 function mindmap(view) {
   const { pick, el: holder } = pickable(view);
-  const frame = h("div.scroll", { tabIndex: 0 });
+  const frame = scrolled("div.scroll.free1");
   holder.prepend(frame);
   let roots = [];
   const { el: watch, again } = sized((_, width, size) => {
@@ -130,15 +121,16 @@ function mindmap(view) {
 
 const PEOPLE_MAX = 60;
 /** What hangs together stands together: each pushes the others away, and every line pulls. The same data always gives the same picture. */
-function network(view) {
+const network = (view) => {
   const [m] = view.measures;
-  let rows = [], cut = false;
-  const { el, again } = sized((box, width, size) => {
+  const ends = (r) => [view.by, view.across].map((by) => place(r[by.name]));
+  const read = (data) => { const rows = data.filter((r) => { const [a, b] = ends(r); return r[m.name] > 0 && a && b && a !== b; }); return Object.assign(rows, { more: new Set(rows.flatMap(ends)).size > PEOPLE_MAX }); };
+  const kinds2 = view.by.to !== view.across.to || view.by.type !== "ref";
+  return pictured(view, read, (rows, width, size) => {
     const all = new Map();
-    const node = (by, r, side) => { const id = place(r[by.name]); if (!id) return null; const one = all.get(id) ?? { id, name: groupName({ by }, r), v: 0, sides: new Set() }; one.v += Math.max(0, r[m.name]); one.sides.add(side); all.set(id, one); return one; };
-    let links = rows.map((r) => ({ a: node(view.by, r, 0), b: node(view.across, r, 1), v: r[m.name] })).filter((l) => l.a && l.b && l.a !== l.b);
+    const node = (by, r, side) => { const id = place(r[by.name]); const one = all.get(id) ?? { id, name: groupName({ by }, r), v: 0, sides: new Set() }; one.v += r[m.name]; one.sides.add(side); all.set(id, one); return one; };
+    let links = rows.map((r) => ({ a: node(view.by, r, 0), b: node(view.across, r, 1), v: r[m.name] }));
     const nodes = [...all.values()].sort((a, b) => b.v - a.v).slice(0, PEOPLE_MAX);
-    cut = all.size > nodes.length;
     links = links.filter((l) => nodes.includes(l.a) && nodes.includes(l.b));
     const height = Math.min(620, Math.max(320, Math.min(width * 0.75, 180 + nodes.length * 14)));
     const n = nodes.length;
@@ -154,36 +146,47 @@ function network(view) {
     }
     // The whole picture fills the room there is.
     for (const [key, long, a, b] of [["x", width, size * 3.5, size * 3.5], ["y", height, size * 1.2, size * 2.6]]) { const all = nodes.map((o) => o[key]); const [low, high] = [Math.min(...all), Math.max(...all)]; if (high - low > 1) for (const o of nodes) o[key] = a + ((o[key] - low) / (high - low)) * (long - a - b); }
-    const taken = [];
+    const sizeOf = (o) => 5 + 11 * Math.sqrt(o.v / nodes[0].v);
+    // Nobody stands on another.
+    for (let round = 0; round < 40; round++) for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const [p, q] = [nodes[i], nodes[j]];
+      const [x, y] = [q.x - p.x || 0.01, q.y - p.y || 0.01];
+      const [d, least] = [Math.hypot(x, y), sizeOf(p) + sizeOf(q) + (i < 6 ? size * 1.3 : 3)];
+      if (d >= least) continue;
+      const by = (least - d) / 2 / d;
+      p.x -= x * by; p.y -= y * by; q.x += x * by; q.y += y * by;
+    }
+    const taken = nodes.map((o) => { const r = sizeOf(o); return [o.x - r, o.y - r, o.x + r, o.y + r]; });
     /** A name that would lie on another is left away. It still comes under the mouse, and on a tap. */
     const free = (x, y, w) => { const here = [x - w / 2, y - size, x + w / 2, y + 2]; if (taken.some((o) => o[0] < here[2] && o[2] > here[0] && o[1] < here[3] && o[3] > here[1])) return false; taken.push(here); return true; };
-    const top = Math.max(...nodes.map((o) => o.v), 1);
     const svg = svgOf(width, height, view.title);
     // Two kinds have two colors. Where each can be on both sides, there is one kind.
     const mixed = nodes.some((o) => o.sides.size > 1);
-    const near = (o, on, g1) => { g1.classList.toggle("near1", on); for (const g of svg.querySelectorAll("[data-a]")) g.classList.toggle("off1", on && ![g.dataset.a, g.dataset.b].includes(o.id)); };
+    const near = (o, on, name) => { name.classList.toggle("near1", on); for (const g of svg.querySelectorAll("[data-a]")) g.classList.toggle("off1", on && ![g.dataset.a, g.dataset.b].includes(o.id)); };
     for (const { a, b, v } of links) { const line = s("line", { class: "tie", x1: a.x, y1: a.y, x2: b.x, y2: b.y, "stroke-width": 1 + 5 * (v / most), "data-a": a.id, "data-b": b.id }); line.append(s("title", {}, `${a.name} – ${b.name}  ${measured(m, v)}`)); svg.append(line); }
+    // No circle and no line lies on a name.
+    const names = [];
     for (const o of nodes) {
-      const r = 5 + 11 * Math.sqrt(o.v / top);
-      const g = s("g", { class: "knot" }, s("title", {}, `${o.name}  ${measured(m, o.v)}`), s("circle", { class: `node ${mixed || o.sides.has(0) ? "c0" : "c1"}`, cx: o.x, cy: o.y, r }), s("text", { class: `ink halo${free(o.x, o.y + r + size, wideOf(cutTo(o.name, 9)) * size) ? "" : " only1"}`, x: o.x, y: o.y + r + size, "text-anchor": "middle" }, cutTo(o.name, 9)));
-      g.addEventListener("pointerenter", () => near(o, true, g));
-      g.addEventListener("pointerdown", () => near(o, true, g));
-      g.addEventListener("pointerleave", () => near(o, false, g));
+      const [r, said] = [sizeOf(o), cutTo(o.name, 9)];
+      const y = o.y + r + size;
+      const name = s("text", { class: `ink halo${free(o.x, y, wideOf(said) * size) ? "" : " only1"}`, x: o.x, y, "text-anchor": "middle" }, said);
+      const g = s("circle", { class: `node ${mixed || o.sides.has(0) ? "c0" : "c1"}`, cx: o.x, cy: o.y, r }, s("title", {}, `${o.name}  ${measured(m, o.v)}`));
+      g.addEventListener("pointerenter", () => near(o, true, name));
+      g.addEventListener("pointerdown", () => near(o, true, name));
+      g.addEventListener("pointerleave", () => near(o, false, name));
       svg.append(g);
+      names.push(name);
     }
-    box.replaceChildren(...(nodes.length ? [svg] : []));
-    note.textContent = !nodes.length ? t.none : cut ? t.rest : "";
-  });
-  const note = h("p.dim", {});
-  const keys = keysOf([[view.by.label, "c0"], [view.across.label, "c1"]].filter(([name]) => name));
-  return { el: h("div", {}, view.by.to !== view.across.to || view.by.type !== "ref" ? keys : "", el, note), show(data) { rows = data.filter((r) => r[m.name] > 0); el.hidden = !rows.length; note.textContent = rows.length ? "" : t.none; if (rows.length) again(); } };
-}
+    svg.append(...names);
+    return svg;
+  }, { keys: kinds2 && keysOf([[view.by.label, "c0"], [view.across.label, "c1"]].filter(([name]) => name)) });
+};
 
 Object.assign(kinds, { tree, org, mindmap, network });
 css.push(`
-.small{font-size:.875em;min-height:36px;padding:.2em .9em}.twig>.top{display:flex;flex-wrap:wrap;align-items:center;gap:.1em .75em;padding:.3em 0;border-top:1px solid var(--line)}.twig b{margin-left:auto;font-variant-numeric:tabular-nums}.twigs{margin-left:.95em;padding-left:.85em;border-left:1.5px solid var(--line)}.fold{min-height:32px;min-width:32px;margin:0 -.5em 0 -.4em;padding:0;background:none;border:0;display:grid;place-items:center;color:var(--ink)}.fold::before{content:"";width:.5em;height:.5em;border:solid currentColor;border-width:0 2px 2px 0;rotate:-45deg;transition:rotate .15s}.fold[aria-expanded=true]::before{rotate:45deg}.fold:disabled::before{border:0;border-radius:50%;background:color-mix(in srgb,var(--ink) 30%,transparent);width:.4em;height:.4em}
+.small{font-size:.875em;min-height:36px;padding:.2em .9em}.twig>.top{display:flex;align-items:center;gap:.75em;padding:.3em 0;border-top:1px solid var(--line)}.twig>.top>b{font-variant-numeric:tabular-nums}.twig .body1>.open{min-width:0}.twigs{margin-left:.95em;padding-left:.85em;border-left:1.5px solid var(--line)}.twigs .twigs .twigs .twigs .twigs{margin-left:.2em;padding-left:.2em}.fold{min-height:32px;min-width:32px;margin:0 -.5em 0 -.4em;padding:0;background:none;border:0;display:grid;place-items:center;color:var(--ink)}.fold::before{content:"";width:.5em;height:.5em;border:solid currentColor;border-width:0 2px 2px 0;rotate:-45deg;transition:rotate .15s}.fold[aria-expanded=true]::before{rotate:45deg}.fold:disabled::before{border:0;border-radius:50%;background:color-mix(in srgb,var(--ink) 30%,transparent);width:.4em;height:.4em}
 .org,.org ul{list-style:none;margin:0;padding:0;display:flex;justify-content:center}.org{width:max-content;min-width:100%;padding:.25em 0 1em}.org li{display:flex;flex-direction:column;align-items:center;position:relative;padding:0 .4em}.org ul{position:relative;padding-top:2.2em}.org ul::before{content:"";position:absolute;top:0;left:50%;height:1.1em;border-left:1.5px solid var(--dim)}.org ul:not(.column)>li::before{content:"";position:absolute;top:-1.1em;left:0;right:0;border-top:1.5px solid var(--dim)}.org ul:not(.column)>li:first-child::before{left:50%}.org ul:not(.column)>li:last-child::before{right:50%}.org ul:not(.column)>li::after{content:"";position:absolute;top:-1.1em;left:50%;height:1.1em;border-left:1.5px solid var(--dim)}.org ul:not(.column)>li:only-child::before{display:none}.org .column{flex-direction:column;align-items:center;gap:.4em;padding-top:1.1em}.org .column>li{width:100%}
 .card1{display:flex;flex-direction:column;align-items:center;gap:0;width:9.5em;min-height:44px;padding:.45em .5em;border:1px solid var(--line);border-top:3px solid var(--main);border-radius:9px;background:var(--card);color:var(--ink);line-height:1.35;font-weight:400;text-align:center;box-shadow:0 1px 3px #0001}.column .card1{border-top:1px solid var(--line);width:100%;min-width:9.5em}.card1 b{font-weight:650;font-size:.9375em;overflow-wrap:anywhere}.card1 small{color:var(--dim);font-size:.8125em}.card1 img{width:3em;height:3em;border-radius:50%;object-fit:cover;margin:.2em 0}.card1[aria-pressed=true]{outline:2px solid var(--main)}.loose1{display:flex;flex-wrap:wrap;gap:.6em}
 .watch{min-height:0!important;height:0}.mind{position:relative;margin:auto}.mind svg{position:absolute;inset:0;width:100%;height:100%}.branch{fill:none;stroke:currentColor;stroke-width:2.5;opacity:.7}.leaf{position:absolute;transform:translateY(-50%);min-height:0;height:1.9em;padding:0 .6em;border:1.5px solid currentColor;border-radius:1em;background:color-mix(in srgb,currentColor 14%,var(--card));font-weight:500;line-height:1.5;overflow:hidden}.leaf span{display:block;color:var(--ink);font-size:.9375em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.top0{background:var(--main);border-color:var(--main);opacity:1;height:2.4em}.top0 span{color:var(--on-main);font-weight:650;font-size:1em}.leaf[aria-pressed=true]{outline:2px solid currentColor}
-.tie{stroke:color-mix(in srgb,var(--ink) 28%,var(--card))}.knot .node{stroke:var(--card);stroke-width:2}.off1{opacity:.12}.only1{display:none}.near1 .only1{display:inline}
+.tie{stroke:color-mix(in srgb,var(--ink) 28%,var(--card))}circle.node{stroke:var(--card);stroke-width:2}.off1{opacity:.12}.only1{display:none}.near1.only1{display:inline}
 `);

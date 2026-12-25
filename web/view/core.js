@@ -58,8 +58,10 @@ function text(field, v) {
   }
   return String(v);
 }
+/** What a value can be. Yes and no are options too. */
+const optionsOf = (f) => f.options ?? [true, false];
 /** The color of a value goes by its place among the options, so it is the same in every display. */
-const tone = (f, v) => { const i = f ? (f.options ?? []).indexOf(v) : 0; return i < 0 || i > 6 ? "c7" : `c${i}`; };
+const tone = (f, v) => { if (f && !f.options) return v ? "c2" : "c1"; const i = f ? (f.options ?? []).indexOf(v) : 0; return i < 0 || i > 6 ? "c7" : `c${i}`; };
 /** What says how a record stands has a mark in its color: what the display is colored by, or else its first field with states. */
 const stateOf = (view) => (view.state ??= (view.show === "board" ? view.all.find((f) => f.name === view.by) : view.color ?? view.fields.find((f) => f.type === "select")) ?? { name: null });
 const isState = (view, f, v) => stateOf(view).name === f.name && typeof v === "string" && v !== "";
@@ -83,6 +85,34 @@ function full(f, v) {
   return said && f.type === "markdown" ? h("div.text", { innerHTML: said }) : said;
 }
 
+/**
+ * What may be wider than the page. A phone shows no scrollbar, so the edge behind which there is more fades.
+ * With `.free1` the left one does too. Elsewhere names stand there, which stay.
+ */
+function scrolled(tag, ...inner) {
+  const el = h(tag, { tabIndex: 0 }, ...inner);
+  const look = () => {
+    el.classList.toggle("more1", el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    el.classList.toggle("less1", el.scrollLeft > 2);
+  };
+  el.addEventListener("scroll", look, { passive: true });
+  new ResizeObserver(look).observe(el);
+  new MutationObserver(look).observe(el, { childList: true });
+  return el;
+}
+/** Whatever is now comes in sight, but only when it is not. */
+const inSight = (frame, el) => (frame.scrollLeft = el && el.offsetLeft + el.offsetWidth > frame.clientWidth ? el.offsetLeft + el.offsetWidth / 2 - frame.clientWidth / 2 : 0);
+
+/** What belongs to a record, such as the lines of an invoice. Where it is narrow each folds up, with its amount beside its name. sum is the field to add up. */
+function linesOf(fields, rows, sum) {
+  const amounts = fields.map((f) => isNumber(rows, f));
+  const main = sum ? fields.findIndex((f) => f.name === sum.name) : amounts.lastIndexOf(true);
+  const cls = (i) => `${amounts[i] ? ".n" : ""}${i && i === main ? ".state" : ""}`;
+  return h("table.lines", {}, h("thead", {}, h("tr", {}, fields.map((f, i) => h(`th${cls(i)}`, { scope: "col" }, labelOf(f))))),
+    h("tbody", {}, rows.map((r) => h("tr", {}, fields.map((f, i) => { const said = text(f, r[f.name]); return h(`td${cls(i)}${said || !i ? "" : ".none"}`, { "data-l": i ? labelOf(f) : null }, said); }))),
+      sum && h("tr.whole1", {}, h("th", { colSpan: Math.max(1, main), scope: "row" }, t.total), h("td.n.state", {}, h("b", {}, measured(sum, Number(rows.reduce((n, r) => n + Number(r[sum.name] ?? 0), 0).toPrecision(12))))), fields.slice(main + 1).map(() => h("td.none", {})))));
+}
+
 /* ---- One record, on a tap ---- */
 const opened = new Map();
 /** What is open stays open when the data comes anew, and is read anew too. */
@@ -94,9 +124,7 @@ function details(view, id) {
     box.replaceChildren(h("dl", {}, view.all.map((f) => {
       const said = isState(view, f, record[f.name]) ? marked(view, f, record[f.name]) : full(f, record[f.name]);
       return said && [h("dt", {}, labelOf(f)), h("dd", {}, said)];
-    })), ...own.map((w, i) => h("section", {}, h("h4", {}, w.label), !theirs[i].length ? h("p.dim", {}, t.empty) : h("div.scroll", {}, h("table.plain", {},
-      h("thead", {}, h("tr", {}, w.fields.map((f) => h(`th${isNumber(theirs[i], f) ? ".n" : ""}`, { scope: "col" }, labelOf(f))))),
-      h("tbody", {}, theirs[i].map((r) => h("tr", {}, w.fields.map((f) => { const said = text(f, r[f.name]); return h(`td${typeof r[f.name] === "number" && !f.labels ? ".n" : said.length > 16 ? ".long" : ""}`, {}, said); })))))), theirs[i].length === 100 && h("p.dim", {}, t.rest))));
+    })), ...own.map((w, i) => h("section", {}, h("h4", {}, w.label), !theirs[i].length ? h("p.dim", {}, t.empty) : linesOf(w.fields, theirs[i]), theirs[i].length === 100 && h("p.dim", {}, t.rest))));
   }, (e) => box.replaceChildren(h("p.bad", {}, e.message)));
   box.append(h("p.dim", {}, t.loading));
   read();
@@ -200,9 +228,9 @@ const fitting = (el, again) => { let width = 0; new ResizeObserver(([{ contentRe
 
 const hue = (view, r) => tone(view.color, r[view.color?.name]);
 
-const legend = (view, items) => { const used = new Set(items.map(({ r }) => r[view.color?.name])); return view.color ? [h("p.keys", {}, view.color.options.filter((o) => used.has(o)).map((o) => h("span", {}, h(`i.${tone(view.color, o)}`, {}), text(view.color, o))))] : []; };
+const legend = (view, items) => { const used = new Set(items.map(({ r }) => r[view.color?.name])); return view.color ? [h("p.keys", {}, optionsOf(view.color).filter((o) => used.has(o)).map((o) => h("span", {}, h(`i.${tone(view.color, o)}`, {}), text(view.color, o))))] : []; };
 
-const legendOf = (view) => (view.color ? legend(view, view.color.options.map((o) => ({ r: { [view.color.name]: o } }))) : []);
+const legendOf = (view) => (view.color ? legend(view, optionsOf(view.color).map((o) => ({ r: { [view.color.name]: o } }))) : []);
 
 const time = (at) => dated(new Date(at), { hour: "numeric", minute: "2-digit" }, "UTC");
 
@@ -213,9 +241,12 @@ const rounded = (v) => numbers.format(Math.abs(v) >= 1000 ? Math.round(v) : Math
 
 const measured = (m, v) => (v === null || v === undefined ? "–" : typeof v !== "number" ? text({ type: "" }, v) : `${rounded(v)}${m.unit && (/^[%\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(m.unit) ? "" : " ")}${m.unit}`);
 
+/** An amount where there is little room: whole, or else in short, or else not at all. A number that is cut off says something else. */
+const fitted = (m, v, room) => [measured(m, v), typeof v === "number" && `${short.format(v)}${m.unit ?? ""}`, typeof v === "number" && short.format(v)].find((said) => said && wideOf(said) <= room) ?? "";
+
 const measureName = (m) => m.label ?? t.count;
 
-const asTable = (view, rows) => h("details", {}, h("summary", {}, t.table), h("div.scroll", {}, h("table.plain", {}, h("thead", {}, h("tr", {}, h("th", { scope: "col" }, view.by.label ?? ""), view.measures.map((m) => h("th.n", { scope: "col" }, measureName(m))))), h("tbody", {}, [...rows].map((r) => h("tr", {}, h("td", {}, groupName(view, r)), view.measures.map((m) => h("td.n", {}, measured(m, r[m.name])))))))));
+const asTable = (view, rows) => h("details", {}, h("summary", {}, t.table), scrolled("div.scroll", h("table.plain", {}, h("thead", {}, h("tr", {}, h("th", { scope: "col" }, view.by.label ?? ""), view.measures.map((m) => h("th.n", { scope: "col" }, measureName(m))))), h("tbody", {}, [...rows].map((r) => h("tr", {}, h("td", {}, groupName(view, r)), view.measures.map((m) => h("td.n", {}, measured(m, r[m.name])))))))));
 
 /** One record out of a picture: it opens at the place where it was pressed. */
 function picker(view) {
@@ -315,6 +346,8 @@ const svgOf = (width, height, label) => s("svg", { width, height, viewBox: `0 0 
 const wideOf = (text) => [...String(text)].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 1 : 0.58), 0);
 /** As much of a text as there is room for. */
 const cutTo = (text, room) => { if (wideOf(text) <= room) return text; let out = ""; for (const c of text) { if (wideOf(`${out}${c}…`) > room) break; out += c; } return out ? `${out}…` : ""; };
+/** The numbers along an axis: in short as soon as one of them is large. */
+const alongAxis = (ticks) => { const form = Math.max(...ticks.map(Math.abs)) >= 10_000 ? short : numbers; return ticks.map((v) => form.format(v)); };
 /** Names with their colors. */
 const keysOf = (names) => h("p.keys", {}, names.map(([name, tone]) => h("span", {}, h(`i.${tone}`, {}), name)));
 /** All the records, when the first question did not bring them. At some thousands it stops. */
@@ -328,22 +361,69 @@ async function everyone(view, rows, more) {
   }
   return { all, more };
 }
-/** The same as `plain`, for what needs every record. */
-function complete(view, tag, paint) {
-  const one = plain(tag, paint);
+/** Shows it again with every record, when the first question did not bring them. */
+const whole = (view, part) => {
   let asked = 0;
-  return {
-    ...one,
-    async show(rows, more, data) {
-      const mine = ++asked;
-      if (!more) return one.show(rows, false, data);
-      const { all, more: still } = await everyone(view, rows, more);
-      if (mine === asked) one.show(all, still, data);
-    },
-  };
+  return { ...part, async show(rows, more, data) {
+    const mine = ++asked;
+    if (!more) return part.show(rows, false, data);
+    const { all, more: still } = await everyone(view, rows, more);
+    if (mine === asked) part.show(all, still, data);
+  } };
+};
+const complete = (view, tag, paint) => whole(view, plain(tag, paint));
+/** Records laid out as a picture, each of which opens where it is pressed. draw(rows, pick) gives what stands in the frame, or nothing. Then comes `after`, when it is on the page. */
+function laidOut(view, tag, draw, { keys, after } = {}) {
+  const frame = tag.includes("scroll") ? scrolled(tag) : h(tag, {});
+  const { pick, el } = pickable(view, keys, frame);
+  const note = h("p.dim", { role: "status" });
+  return { el: h("div", {}, el, note), show(rows, more) {
+    const made = rows.length ? draw(rows, pick) : [];
+    frame.replaceChildren(...made.flat(3).filter(Boolean));
+    after?.(frame);
+    pick.mark();
+    note.textContent = !made.length ? t.none : more ? t.rest : "";
+  } };
 }
-/** What stands beside the name, in small. A number says what it is of, since nothing else does. */
-const besides = (view, r, fields = view.fields.slice(1)) => fields.map((f) => { const said = text(f, r[f.name]); return said && h("span.dim", {}, typeof r[f.name] === "number" && f.type !== "weekday" ? `${labelOf(f)} ` : "", marked(view, f, r[f.name])); });
+/** A picture that is drawn for its width. read(rows, more, data) makes of what came what draw(it, box, width, size) needs, a list. An empty one is nothing to show. */
+function pictured(view, read, draw, { pick, keys, below } = {}) {
+  let list = [];
+  const { el, again } = sized((box, width, size) => { if (list.length) { box.replaceChildren(draw(list, width, size, pick?.pick)); pick?.pick.mark(); } });
+  const [under, note] = [h("div", {}), h("p.dim", { role: "status" })];
+  pick?.el.prepend(el);
+  return { el: h("div", {}, keys, pick?.el ?? el, under, note), show(rows, more, data) {
+    list = read(rows, more, data);
+    el.hidden = !list.length;
+    const open = under.querySelector("details")?.open;
+    under.replaceChildren(...(list.length && below ? [below(rows, list)] : []));
+    if (open && under.firstChild) under.firstChild.open = true;
+    note.textContent = !list.length ? t.none : more || list.more ? t.rest : "";
+    again();
+  } };
+}
+/** A value in small. A number says what it is of, since nothing else does. */
+const sayOf = (view, f, v) => { const said = text(f, v); return said && [typeof v === "number" && f.type !== "weekday" && !f.labels ? `${labelOf(f)} ` : "", marked(view, f, v)]; };
+/** What stands beside the name. */
+const besides = (view, r, fields = view.fields.slice(1)) => fields.map((f) => { const said = sayOf(view, f, r[f.name]); return said && h("span.dim", {}, said); });
+/** What stands below the name in a small box, each in a line. */
+const smalls = (view, r, fields = view.fields.slice(1)) => fields.map((f) => { const said = sayOf({ ...view, state: { name: null } }, f, r[f.name]); return said && h("small", {}, said); });
+/** One record in a line: what leads it, such as a time, then its name, and beside it, or on a phone below it, whatever else there is. */
+function lineOf(view, r, lead, meta = besides(view, r), tag = "div.line") {
+  const box = h(tag, {});
+  box.prepend(h("div.top", {}, lead, h("div.body1", {}, opener(view, r.id, titleOf(view, r), box), meta.some(Boolean) && h("div.meta", {}, meta))));
+  return pressed(box);
+}
+/** The name of a row. Short ones are not broken in two. */
+const rowName = (name) => h(`th${wideOf(name) <= 8 ? ".short1" : ""}`, { scope: "row" }, name);
+/** The largest, one below the other. */
+const ranking = (list, start = 1) => h("ol.rank", { start }, list.map(([name, said]) => h("li", {}, h("span", {}, name), h("b", {}, said))));
+/** What is pressed or pointed at in cells is said above them. */
+const telling = (box, says, usual) => {
+  const say = (e) => { const cell = e.target.closest("[data-says]"); if (cell) says.textContent = cell.dataset.says; };
+  box.addEventListener("pointerover", say);
+  box.addEventListener("click", say);
+  box.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") says.textContent = usual(); });
+};
 /** Records under what they have in common: in the order of the options of a select, or else as they come. */
 function under(by, rows) {
   const all = new Map();
@@ -375,7 +455,7 @@ css.push(`
 .bars .rail{position:relative;height:14px;background:linear-gradient(var(--line),var(--line)) center/100% 2px no-repeat;margin:0 6px;flex:0 0 calc(100% - 12px)}.bars .rail u{position:absolute;top:5px;height:4px;min-width:0;background:color-mix(in srgb,var(--main) 45%,var(--card));border-radius:0}.rail s{position:absolute;width:12px;height:12px;top:1px;margin-left:-6px;border-radius:50%;background:currentColor;box-shadow:0 0 0 2px var(--card)}
 svg .ink{fill:var(--ink)}svg .strong{font-weight:600}svg text.halo{paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}.spot1,.node{fill:currentColor}.down{color:var(--alert)}
 .turn{display:flex;align-items:center;gap:.5em;margin-bottom:.5em}.turn h3{flex:1}.turn button{min-width:44px;font-size:1.25em;line-height:1}.pair{display:flex;gap:2px}.pair button:first-child{border-radius:11px 4px 4px 11px}.pair button:last-child{border-radius:4px 11px 11px 4px}.holder{position:relative}
-.year{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,9.5em),1fr));gap:.25em 1.25em}.year h4{padding:.5em 0 .3em}.year section>div{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+.year{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.25em 1.25em}@container(min-width:31em){.year{grid-template-columns:repeat(3,minmax(0,1fr))}}@container(min-width:40em){.year{grid-template-columns:repeat(4,minmax(0,1fr))}}@container(min-width:66em){.year{grid-template-columns:repeat(6,minmax(0,1fr))}}.year h4{padding:.5em 0 .3em}.year section>div{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
 svg [data-id]{cursor:pointer}svg [data-id][aria-pressed=true]{stroke:var(--ink);stroke-width:2}.press1{all:unset;cursor:pointer}.press1:focus-visible{outline:3px solid var(--main);outline-offset:2px}
 .view+.view{margin-top:1.5em}h2,h3,h4{margin:0;line-height:1.5}h2{font-size:1em;margin-bottom:.5em}h3{font-size:1em}h4{font-size:.875em;color:var(--dim);padding:.75em 0 .1em}p{margin:.5em 0}.dim{font-size:.875em}p:empty{display:none}[hidden]{display:none!important}
 input[type=search]{width:100%;margin-bottom:.5em}.open{all:unset;cursor:pointer;font-weight:600;border-radius:4px;overflow-wrap:anywhere}.open:focus-visible{outline:3px solid var(--main);outline-offset:2px}
@@ -387,13 +467,16 @@ td,th{padding:.55em 1.25em .55em 0;vertical-align:baseline}td:last-child,th:last
 .sheet{position:absolute;z-index:5;width:min(100%,24em);padding:.35em .875em .75em;border-radius:14px;background:var(--card);border:1px solid var(--line);box-shadow:0 1px 2px #0002,0 12px 32px #0003}.sheet .top{display:flex;align-items:center;justify-content:space-between;gap:.5em}.sheet h4{padding:0;font-size:1em;color:var(--ink)}.sheet .top button{background:none;border:0;min-width:44px;margin-right:-.6em;font-size:1.4em;line-height:1;color:var(--dim);font-weight:400}.sheet .details{margin:0;padding:0;background:none}
 @media(hover:hover){.press{cursor:pointer}tr.press:hover td{background:color-mix(in srgb,var(--ink) 3.5%,transparent)}.block.press:hover{border-color:color-mix(in srgb,var(--ink) 30%,transparent)}.press:has(.details:hover){cursor:auto}}
 @media(prefers-reduced-motion:no-preference){.fresh .bars u{animation:wide .6s cubic-bezier(.2,.7,.2,1) backwards;transform-origin:left}.fresh .columns{animation:high .6s cubic-bezier(.2,.7,.2,1) backwards;transform-box:fill-box;transform-origin:bottom}.fresh .stroke{stroke-dasharray:1;animation:draw .8s ease-out backwards}.fresh .wash{animation:fade .8s ease-in backwards}.sheet{animation:fade .12s}}@keyframes wide{from{transform:scaleX(0)}}@keyframes high{from{transform:scaleY(0)}}@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}@keyframes fade{from{opacity:0}}.names{display:none}
-.line{border-top:1px solid var(--line)}.line .top{display:flex;flex-wrap:wrap;gap:.1em .75em;align-items:baseline;padding:.55em 0}.line time{font-variant-numeric:tabular-nums}
+.line{border-top:1px solid var(--line)}.line .top{display:flex;gap:.75em;align-items:baseline;padding:.55em 0}.body1{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:.05em .75em;align-items:baseline}.body1>.open{min-width:min(38%,16em)}.meta{display:flex;flex-wrap:wrap;gap:0 .75em;min-width:0}.line time{font-variant-numeric:tabular-nums}
 .bars{display:grid;gap:.7em}.bars>div{display:flex;flex-wrap:wrap;gap:.15em .75em}.bars b{margin-left:auto}.bars b{font-variant-numeric:tabular-nums}.bars i{flex:0 0 100%;height:10px}.bars u{display:block;height:100%;min-width:2px;background:var(--main);border-radius:0 4px 4px 0}.bars u.minus{border-radius:4px 0 0 4px;background:var(--alert)}
 .bars small{color:var(--dim);font-weight:500;margin-left:.6em;font-size:.875em}.bars .meter{background:color-mix(in srgb,var(--main) 14%,transparent);border-radius:5px;overflow:hidden}.bars .meter u{min-width:0}.bars .details{flex:0 0 100%}.bars .parts{display:flex;gap:2px}.bars .parts u{background:currentColor;border-radius:0}.bars .parts u:last-child{border-radius:0 4px 4px 0}
+.rank{margin:0;padding-left:2em}.rank li{padding:.3em 0;border-bottom:1px solid var(--line)}.rank li:last-child{border:0}.rank li::marker{color:var(--dim)}.rank span{display:inline-block;width:calc(100% - 9em)}.rank b{display:inline-block;width:9em;text-align:right;font-variant-numeric:tabular-nums;vertical-align:top}
+.saying{margin:0 0 .5em;font-weight:600;font-variant-numeric:tabular-nums}
+.rows3{display:grid;grid-template-columns:fit-content(42%) minmax(4em,1fr) auto}.rows3>div{display:grid;grid-column:1/-1;grid-template-columns:subgrid;gap:1em;align-items:center;border-top:1px solid var(--line)}.rows3>p{grid-column:1/-1}.rows3 b{text-align:right;font-variant-numeric:tabular-nums}.rows3 small{display:block;color:var(--dim);font-weight:400;font-size:.8125em}
 .keys{display:flex;flex-wrap:wrap;gap:.25em 1em;font-size:.875em;color:var(--dim);margin:0 0 .5em}.keys span{display:inline-flex;align-items:center;gap:.4em}.keys i,.bars .keys i{flex:none;width:.8em;height:.8em;border-radius:3px;background:currentColor}
-.scroll{overflow-x:auto;overscroll-behavior-x:contain}.scroll:focus-visible{outline-offset:-3px}.details section{margin-top:.5em}.details .plain{font-size:.9375em}.details .plain td{white-space:nowrap}.details .plain td.long{white-space:normal;min-width:14em}.records article+article{margin-top:1.25em;padding-top:1.25em;border-top:1px solid var(--line)}.entry .long{margin:0 0 .6em}.entry .long img{max-height:18em;border-radius:8px;display:inline-block;margin:0 .5em .25em 0}
+.view{container-type:inline-size}.scroll{overflow-x:auto;overscroll-behavior-x:contain}.more1{mask-image:linear-gradient(90deg,#000 calc(100% - 2.5em),#0003)}.free1.less1{mask-image:linear-gradient(90deg,#0003,#000 2.5em)}.free1.more1.less1{mask-image:linear-gradient(90deg,#0003,#000 2.5em calc(100% - 2.5em),#0003)}.short1{white-space:nowrap!important}main{line-break:strict}h2,h3,h4,th,.open,.block b,.steps b{word-break:auto-phrase}.scroll:focus-visible{outline-offset:-3px}.details section{margin-top:.5em}.lines{width:100%}.lines tr+tr{border-top:1px solid var(--line)}.details .lines{font-size:.9375em}.whole1 td,.whole1 th{border:0!important}.whole1 th{text-align:right;font-weight:500;padding-right:1.5em}.whole1 b{font-size:1.15em;color:var(--ink)}.records article+article{margin-top:1.25em;padding-top:1.25em;border-top:1px solid var(--line)}.entry .long{margin:0 0 .6em}.entry .long img{max-height:18em;border-radius:8px;display:inline-block;margin:0 .5em .25em 0}
 .bar{position:absolute;min-height:0;min-width:4px;padding:0 .4em;border-radius:5px;border-left:3px solid currentColor;background:color-mix(in srgb,currentColor 20%,var(--card));font-size:.8125em;font-weight:500;line-height:1.5;text-align:left}.bar span,.bar small{color:var(--ink)}.bar[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-1px;z-index:1}.bar.part{background:linear-gradient(90deg,color-mix(in srgb,currentColor 45%,var(--card)) var(--done),color-mix(in srgb,currentColor 18%,var(--card)) 0)}.bar.part small{margin-left:.6em;font-size:.875em;opacity:.75}
 .c0{color:var(--main)}.c1{color:light-dark(#f47230,#e76624)}.c2{color:light-dark(#00b894,#00a888)}.c3{color:light-dark(#f2a600,#d28e05)}.c4{color:light-dark(#ee7fac,#e24d8b)}.c5{color:light-dark(#008a17,#0aac23)}.c6{color:light-dark(#6a4ce2,#9887ef)}.c7{color:light-dark(#8a92a0,#767f8d)}.chart{min-height:170px;font-size:.8125em}.text>:first-child{margin-top:0}.text>:last-child{margin-bottom:0}.text{white-space:normal}svg{display:block;overflow:visible;touch-action:pan-y;border-radius:4px}svg text{fill:var(--dim);font-size:1em;font-variant-numeric:tabular-nums}.grid{stroke:var(--line)}.zero{stroke:color-mix(in srgb,var(--ink) 40%,transparent)}.mark{stroke:var(--dim)}path.stroke{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.wash{fill:currentColor;opacity:.1}.dot{fill:currentColor;stroke:var(--card);stroke-width:2}.columns{fill:currentColor}.columns path{fill:currentColor}.columns.off{opacity:.4}
 details{margin-top:.5em}summary{cursor:pointer;color:var(--dim);font-size:.875em;padding:.5em 0}
-@media(max-width:34em){table:not(.plain),table:not(.plain) tbody{display:block}table:not(.plain) thead{display:none}table:not(.plain) tr:not(.under){display:flex;flex-wrap:wrap;align-items:baseline;gap:.05em 1em;padding:.7em 0 0}table:not(.plain) tr:not(.under)::before{content:"";flex:0 0 100%;order:2}table:not(.plain) tr:not(.under) td{display:block;padding:0;border:0;text-align:left;white-space:normal;order:3;font-size:.9375em}table:not(.plain) td:first-child{flex:1 1 0;min-width:55%;order:0!important;font-size:1em!important}table:not(.plain) td.state{order:1!important}table:not(.plain) td[data-l]:not(.state)::before{content:attr(data-l) " ";color:var(--dim);font-size:.875em}table:not(.plain) td.none{display:none!important}table:not(.plain) tr.under{display:block}table:not(.plain) td.below{display:block;border-bottom:1px solid var(--line);padding:.7em 0 0}}
+@container(max-width:34em){.meta{flex:0 0 100%}table:not(.plain),table:not(.plain) tbody{display:block}table:not(.plain) thead{display:none}table:not(.plain) tr:not(.under){display:flex;flex-wrap:wrap;align-items:baseline;gap:.05em 1em;padding:.7em 0 0}table:not(.plain) tr:not(.under)::before{content:"";flex:0 0 100%;order:2}table:not(.plain) tr:not(.under) td{display:block;padding:0;border:0;text-align:left;white-space:normal;order:3;font-size:.9375em}table:not(.plain) td:first-child{flex:1 1 0;min-width:55%;order:0!important;font-size:1em!important}table:not(.plain) td.state{order:1!important}table:not(.plain) td[data-l]:is(:not(.state),.n)::before{content:attr(data-l) " ";color:var(--dim);font-size:.875em}table:not(.plain) td.none{display:none!important}table:not(.plain) td.state.n{text-align:right;margin-left:auto}table:not(.plain) td.state.n{font-weight:600}table:not(.plain) td.state.n::before{font-weight:400}.lines:not(.plain) td:first-child{min-width:38%}.whole1 th{flex:1;padding:0}table:not(.plain) tr.under{display:block}table:not(.plain) td.below{display:block;border-bottom:1px solid var(--line);padding:.7em 0 0}}
 `);

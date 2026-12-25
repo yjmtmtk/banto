@@ -24,14 +24,15 @@ const block = (view, r) => {
 const cards = (view) => listing(view, (rows) => h("div.blocks", {}, rows.map((r) => block(view, r))));
 
 const feed = (view) => listing(view, (rows) => h("div.days", {}, [...byDay(view, rows)].map(([d, those]) => h("section", {}, h("h4", {}, d ? day(d) : t.empty), those.map((r) => {
-  const box = h("div.line.entry", {});
-  const [short, long] = [view.fields.slice(1).filter((f) => !["markdown", "file"].includes(f.type)), view.fields.slice(1).filter((f) => ["markdown", "file"].includes(f.type))];
-  box.prepend(h("div.top", {}, clock(view, r) && h("time", {}, clock(view, r)), opener(view, r.id, titleOf(view, r), box), besides(view, r, short)), ...long.map((f) => { const said = full(f, r[f.name]); return said ? h("div.long", {}, said) : ""; }));
-  return pressed(box);
+  const long = (f) => ["markdown", "file"].includes(f.type);
+  const others = view.fields.slice(1);
+  const box = lineOf(view, r, clock(view, r) && h("time", {}, clock(view, r)), besides(view, r, others.filter((f) => !long(f))), "div.line.entry");
+  box.firstChild.after(...others.filter(long).map((f) => full(f, r[f.name])).filter(Boolean).map((said) => h("div.long", {}, said)));
+  return box;
 })))));
 
 function board(view) {
-  const el = h("div.board", {});
+  const el = scrolled("div.board.free1");
   const note = h("p.dim", {});
   return {
     el: h("div", {}, el, note),
@@ -77,6 +78,7 @@ function progress(view) {
 
 Object.assign(kinds, { table, cards, record, feed, board, progress });
 css.push(`
-.blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15em),1fr));gap:.75em;align-items:start}.block{border:1px solid var(--line);border-radius:11px;padding:.75em .875em;overflow:hidden}.block>img{display:block;width:calc(100% + 1.75em);max-width:none;margin:-.75em -.875em .75em;aspect-ratio:3/2;object-fit:cover}.block>p{display:flex;gap:.75em;justify-content:space-between;margin:.25em 0 0;font-size:.9375em}.block>p .dim{flex:none}.block>p :last-child{text-align:right}.block .details{margin:.75em -.35em -.1em}
+.blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15em),1fr));gap:.75em;align-items:start}.block{border:1px solid var(--line);border-radius:11px;padding:.75em .875em;overflow:hidden}.block>img{display:block;width:calc(100% + 1.75em);max-width:none;margin:-.75em -.875em .75em;aspect-ratio:3/2;object-fit:cover}.block>p{display:flex;gap:.75em;justify-content:space-between;align-items:baseline;margin:.25em 0 0;font-size:.9375em}.block>p .dim{flex:none}.block>p :last-child{text-align:right}.block .details{margin:.75em -.35em -.1em}
+.entry .body1>.open{min-width:0}
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min(15em,78vw),1fr);gap:.75em;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity}.board section{scroll-snap-align:start;background:var(--back);border-radius:12px;padding:.625em}.board h3{padding:.1em .25em .5em;display:flex;align-items:center;gap:.5em}.board h3 .dim{flex:none}.board h3 i{flex:none;width:.6em;height:.6em;border-radius:50%;background:currentColor}.board .block{background:var(--card);margin-top:.5em}
 `);
