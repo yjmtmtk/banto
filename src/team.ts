@@ -11,6 +11,16 @@ import type { Actor, Blueprint, Data, Grant, Role, Row, Verb } from "./types.ts"
 
 /** How far back the first look of a connection goes. */
 const FIRST_LOOK_MS = 3 * DAY;
+/**
+ * The last entry of the journal before a moment. The times go up with the numbers, so halving finds it in some twenty steps. Going back from
+ * the end would read all that was done since, for everyone who comes new.
+ */
+const BEFORE = `WITH RECURSIVE cut(low, high) AS (
+  SELECT (SELECT min(seq) FROM journal) - 1, (SELECT max(seq) FROM journal)
+  UNION ALL
+  SELECT iif(j.at < ?1, (low + high + 1) / 2, low), iif(j.at < ?1, high, j.seq - 1)
+    FROM cut CROSS JOIN journal j ON j.seq = (SELECT max(seq) FROM journal WHERE seq <= (low + high + 1) / 2) WHERE low < high
+) SELECT low n FROM cut WHERE low >= high`;
 /** Lines and notes in one catch-up. It has to stay short, because it uses up the AI's context. */
 const NEWS_MAX = 15;
 export const NOTE_MAX = 600;
@@ -57,7 +67,7 @@ export class Team {
     // A new conversation goes on from where the last one on this connection looked.
     const last = this.db.all("SELECT seq, at FROM seen WHERE work = ?1 OR connection = ?2 ORDER BY work = ?1 DESC, seq DESC LIMIT 1", work, connection)[0];
     const from = String(last?.at ?? new Date(now.getTime() - FIRST_LOOK_MS).toISOString());
-    const seq = last ? Number(last.seq) : Number(this.db.all("SELECT seq n FROM journal WHERE at < ? ORDER BY seq DESC LIMIT 1", from)[0]?.n ?? 0);
+    const seq = last ? Number(last.seq) : Number(this.db.all(BEFORE, from)[0]?.n ?? 0);
     const end = Number(this.db.all("SELECT max(seq) n FROM journal")[0]?.n ?? 0);
     const rows = this.db.all(
       `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session')

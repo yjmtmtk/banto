@@ -45,7 +45,7 @@ function workspace() {
       log = null;
       for (const sql of new Set(statements)) {
         const text = sql.replace(/\s+/g, " ").trim();
-        if (!/^(SELECT|DELETE|UPDATE|INSERT)/.test(text) || FINE.some((f) => f.test(text))) continue;
+        if (!/^(SELECT|DELETE|UPDATE|INSERT|WITH)/.test(text) || FINE.some((f) => f.test(text))) continue;
         const plan = inner.all(`EXPLAIN QUERY PLAN ${sql}`);
         // The limits of one row inside expressions say nothing about how much is read.
         const stops = / LIMIT /.test(text.replace(/ LIMIT -?1\)/g, ")"));
@@ -56,8 +56,8 @@ function workspace() {
           const read = /^SCAN (.*)$/.exec(String(detail))?.[1];
           // Rows computed just before, whose own reading has its place in the plan.
           if (plan.some((p) => p.parent === parent && /^(CO-ROUTINE|MATERIALIZE) /.test(String(p.detail)) && String(p.detail).split(" ")[1] === read)) continue;
-          // Going along an index and stopping after a page is not reading everything.
-          if (!read || !GROWS.test(read) || (stops && (/USING (COVERING )?INDEX/.test(read) || /ORDER BY seq DESC/.test(text)))) continue;
+          // Going along an index and stopping after a page is not reading everything. Going back through the journal until something fits may be.
+          if (!read || !GROWS.test(read) || (stops && (/USING (COVERING )?INDEX/.test(read) || /FROM journal( j)? ORDER BY (j\.)?seq DESC/.test(text)))) continue;
           assert.fail(`${what} reads all of ${read}: ${text}`);
         }
       }
