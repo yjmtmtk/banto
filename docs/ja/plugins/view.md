@@ -32,34 +32,173 @@
 
 1 つの view に 6 つまで、上から順に並ぶ。それぞれに `show` と `of`（コレクション）を書き、要れば `where`（`find` と同じ条件）と `title`（見出し）を付ける。
 
-| `show` | 向いていること | ほかに書けるもの |
+知りたいことから選ぶ。たいていは `numbers`、`bars` か `line`、`table` で足りる。一番わかりやすいものを使い、変わったものは、本人がその名前を言ったときか、ひと目で多くが伝わるときに使う。
+
+### 数字をひと目で
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
 | --- | --- | --- |
-| `table` | レコードを行に並べて、読み比べる | `fields` `sort` `limit` |
-| `cards` | レコードを 1 件ずつ、写真も付けて見る | `fields` `sort` `limit` `image`（ファイルの項目） |
-| `record` | 1 件の全体。請求書と明細、患者と来院など | どれかは `where` で。`with` `sort` `limit`（1。20 まで） |
-| `feed` | 書かれたこと、起きたことを新しい順に。長い文章と写真も出る。日報や連絡など | `by`（日付か日時の項目） `fields` `limit` |
-| `numbers` | 大きな数字をいくつか | `measures`（8 つまで） `unit` `than`（比べる相手） |
-| `bars` | それぞれの多さ、月ごとの多さ | `by` `split` `measures`（1 つ） `unit` `sort` `limit` |
-| `line` | 時とともに、どう動いたか | `by` `split` `measures`（同じ目盛りで 3 つまで） `unit` `limit` |
-| `matrix` | 縦横の集計。店と月、担当と得意先など | `by`（行） `across`（列） `measures`（1 つ） `unit` `limit`（行の数） |
-| `progress` | 目標のどこまで来たか。売れた席、使った予算、あるべき数に対する在庫など | `value`（数の項目） `goal`（数の項目か、数） `unit` `sort` `limit` |
-| `board` | 何がどの段階にあるか。状態ごとに列ができる | `by`（選ぶ項目） `fields` `sort` `limit` |
-| `calendar` | どの日に何があるか、月ごとに | `by`（日付か日時の項目） 何日も続くものは `to` か `until`。`color` `fields` |
-| `week` | 1 週間を時刻で。予約、授業、シフトなど | `from` `to`（日時の項目。`to` がなければ、どれも 30 分） `color` `fields` |
-| `gantt` | 時の上の棒。だれが、何が、いつふさがり、いつ空いているか。工事や案件の期間 | `from` と、`to` か `until`。`lane` `span` `color` `value` と `goal` `after` `fields` |
+| `numbers` | 大きな数字。`measures`。`than` で比べる相手（`{ "先月": 条件 }`） | `measures` `unit` `than` |
+| `gauge` | 目標に対する 1 つの数字を、メーターで。measure は 1 つ。`goal` は数か、`sum(budget)` のような式 | `measures` `unit` `goal` |
+| `countdown` | その日まであと何日か、近い順に。`by` は日付の項目 | `by` `fields` `sort` `limit` `with` |
+
+### 多さを比べる
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `bars` | それぞれに 1 本の横棒。`by`、measure 1 つ、棒の内訳は `split` | `by` `measures` `unit` `limit` `split` `sort` |
+| `columns` | 縦の棒。名前が短く、数が少ないとき。`by`、measure 1 つ、`split` | `by` `measures` `unit` `limit` `split` `sort` |
+| `dumbbell` | それぞれの 2 つの数字を 1 本の線の上に。今年と去年など。`by`、measure 2 つ | `by` `measures` `unit` `limit` `sort` |
+| `targets` | それぞれの棒に、あるべき所の印。`by`、measure 2 つ（実績と目標） | `by` `measures` `unit` `limit` `sort` |
+| `movers` | 増えたものと減ったもの。`by`、measure 1 つ。`where` がいま、`than` が前 | `by` `measures` `unit` `limit` `than` |
+| `slope` | 前からいままでを、それぞれ 1 本の線で。`by`、measure 1 つ。`where` がいま、`than` が前 | `by` `measures` `unit` `limit` `than` |
+| `podium` | 上位 3 つを表彰台に、残りを下に。`by`、measure 1 つ | `by` `measures` `unit` `limit` |
+| `pareto` | 大半を占める少数を見つける（ABC 分析）。`by`、measure 1 つ | `by` `measures` `unit` `limit` |
+| `radar` | 3 〜 8 の軸で、強みと弱み。軸が `by`、measure 1 つ、比べるなら `split` で 3 つまで | `by` `measures` `unit` `limit` `split` |
+| `pyramid` | 左右を向かい合わせに。男女の年齢構成など。行が `by`、`split` は 2 つの値 | `by` `measures` `unit` `limit` `split` |
+| `likert` | 悪いから良いまでの答えを、真ん中の両側に。質問が `by`、答えが `split`（順に並んだ選ぶ項目） | `by` `measures` `unit` `limit` `split` |
+| `pictogram` | それぞれに絵を並べる。`by`、measure 1 つ。`icon` は 🍎 のような印、`step` は 1 つがいくつ分か | `by` `measures` `unit` `limit` `icon` `step` |
+| `bubbles` | 量に合わせた大きさの丸。`by`、measure 1 つ | `by` `measures` `unit` `limit` |
+| `words` | 多く出るほど大きい言葉。タグなど。`by` | `by` `measures` `unit` `limit` |
+| `matrix` | 縦横の集計。行が `by`、列が `across`、measure 1 つ | `by` `measures` `unit` `limit` `across` |
+
+### 全体の中の割合
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `pie` | 輪の中の割合。`by`、measure 1 つ | `by` `measures` `unit` `limit` |
+| `waffle` | 割合を 100 のマスで。`by`、measure 1 つ | `by` `measures` `unit` `limit` |
+| `treemap` | たくさんの割合を面積で。`by`、measure 1 つ。まとまりごとに分けるなら `split` | `by` `measures` `unit` `limit` `split` |
+| `sunburst` | 割合を 2 重の輪で。内側が `by`、外側が `split`、measure 1 つ | `by` `measures` `unit` `limit` `split` |
+| `mosaic` | 縦にも横にも割合。幅が `by`、高さが `split`、measure 1 つ | `by` `measures` `unit` `limit` `split` |
+| `waterfall` | 足されるものと引かれるもの。`by` と measure 1 つ。または段として measure を 8 つまで、`sum(sales)` と `sum(-cost)` のように | `by` `measures` `unit` `limit` `sort` |
+
+### 時とともに
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `line` | `by` は `month(day)` のような時。measure 3 つまで、`split` | `by` `measures` `unit` `limit` `split` |
+| `area` | 合計と内訳の移り変わり。`by` は時、measure 1 つ、`split` | `by` `measures` `unit` `limit` `split` |
+| `shares` | 割合の移り変わり。`by` は時、measure 1 つ、`split` | `by` `measures` `unit` `limit` `split` |
+| `cumulative` | 積み上がっていく合計。`by` は時、measure 1 つ、`split`、`goal` は数 | `by` `measures` `unit` `limit` `split` `goal` |
+| `years` | 今年と前の年を、月ごとに重ねる。`by` は日付の項目、measure 1 つ | `by` `measures` `unit` |
+| `control` | いつもの範囲に収まっているか（管理図）。`by` は時、measure 1 つ | `by` `measures` `unit` `limit` |
+| `candles` | 日ごとの始値、高値、安値、終値。`by` は日付の項目、`open` `high` `low` `close` は数の項目 | `by` `open` `high` `low` `close` `unit` |
+| `sparks` | たくさんのものに、小さな線を 1 本ずつ。`by` は時、`split` は何の線か、measure 1 つ | `by` `measures` `unit` `limit` `split` |
+| `bump` | 順位の移り変わり。`by` は時、`split` は何の順位か、measure 1 つ | `by` `measures` `unit` `limit` `split` |
+| `heatmap` | 1 年の毎日を、多いほど濃く。`by` は日付の項目、measure 1 つ | `by` `measures` `unit` |
+| `punchcard` | 1 週間のうち、忙しい時間。`by` は日時の項目、measure 1 つ | `by` `measures` `unit` |
+| `cohort` | 月を追って、どれだけ戻ってくるか。`from` は `customer.joined` のような最初の日、`by` は起きた日、measure 1 つ | `from` `by` `measures` `unit` |
+
+### 数のちらばり
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `histogram` | どの大きさが、どれだけあるか。`by` は数の項目、`step` は柱の幅 | `by` `step` `measures` `unit` |
+| `boxes` | まとまりごとの、真ん中と範囲（箱ひげ図）。`by` は分けかた、`value` は数の項目 | `by` `value` `unit` |
+| `strip` | 1 件を 1 つの点にして、まとまりごとに。`by`、`value` は数の項目 | `by` `value` `unit` `fields` `with` |
+| `scatter` | 2 つの数に関わりがあるか（散布図）。`x` と `y` は数の項目、`size`、`color` | `x` `y` `size` `color` `fields` `with` |
+
+### 段階と流れ
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `funnel` | 段階ごとに、どれだけ残るか。`by` は選ぶ項目、`steps` はその値を順に。失注のような、段階でないものは除く | `by` `steps` `measures` `unit` |
+| `sankey` | どこからどこへ、どれだけ流れるか。`by`、`across`、measure 1 つ | `by` `measures` `unit` `limit` `across` |
+| `flow` | 前後のある作業を、順に。`after` は、先に終わる作業を指す項目。`color` | `after` `color` `fields` `with` |
+
+### レコードを見る
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `table` | レコードを行に並べる。`fields` `sort` `limit` | `fields` `sort` `limit` `with` |
+| `cards` | 1 件を 1 枚に。`fields`、`image` はファイルの項目 | `image` `fields` `sort` `limit` `with` |
+| `list` | 見出しの下に、短い行。見出しが `by`、`fields` | `by` `fields` `sort` `limit` `with` |
+| `record` | 1 件の全体。どれかは `where` で。それに属するコレクションも | `sort` `limit` `with` |
+| `paper` | 1 件を書類の形で。請求書など。どれかは `where` で。`with` で明細、`sum` は合計する項目 | `with` `sum` `unit` |
+| `compare` | 2 〜 6 件を横に並べ、違いを示す。どれかは `where` で、`fields` | `fields` `sort` `limit` `with` |
+| `feed` | 新しい順に、長い文章と写真も。`by` は日付の項目 | `by` `fields` `limit` `with` |
+| `history` | 1 件に起きたことすべてを、いくつものコレクションから。どれかは `where` で、`with` は `["calls", "orders"]` など | `with` |
+| `timeline` | 節目を順に。`by` は日付の項目、`fields`、`color` | `by` `color` `fields` `sort` `limit` `with` |
+| `contacts` | 電話とメールの付いた名簿。`fields` は名前が先頭、見出しは `by` | `by` `image` `fields` `sort` `limit` `with` |
+| `menu` | 名前と値段。見出しが `by`、値段が `value`、`image` | `by` `value` `unit` `image` `fields` `sort` `limit` `with` |
+| `reviews` | 書いてもらった感想と、星。星の数が `value`、`fields` は文章が先頭 | `value` `fields` `sort` `limit` `with` |
+| `faq` | 押すと答えが開く質問。`fields` は質問が先頭、見出しは `by` | `by` `fields` `sort` `limit` `with` |
+| `gallery` | 写真が主役。`image` はファイルの項目、`fields` | `image` `fields` `sort` `limit` `with` |
+| `slides` | 1 件ずつ大きく、壁の画面に。`image`、`fields`、`step` は次までの秒数 | `image` `step` `fields` `sort` `limit` `with` |
+| `pairs` | 前と後の写真を重ねる。`image` と `image2` はファイルの項目 | `image` `image2` `fields` `sort` `limit` `with` |
+
+### いまの状況
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `board` | 状態ごとの列（カンバン）。`by` は選ぶ項目、`fields` | `by` `fields` `sort` `limit` `with` |
+| `swimlanes` | 担当や案件ごとの行がある、カンバン。`by` は選ぶ項目、`lane` | `by` `lane` `fields` `sort` `with` |
+| `progress` | 目標のどこまで来たか。`value` は数の項目、`goal` は数の項目か、数 | `value` `goal` `unit` `fields` `sort` `limit` `with` |
+| `checklist` | 済んだものと、まだのもの。`value` は、はい・いいえの項目、見出しは `by` | `by` `value` `fields` `sort` `limit` `with` |
+| `deadlines` | 期限切れ、今日、今週、その後。`by` は日付の項目。済んだものは `where` で除く | `by` `fields` `sort` `limit` `with` |
+| `levels` | 在庫を、最低の量と比べる。`value` は数の項目、`low` と `goal` は数の項目か、数。少ないものが先 | `value` `low` `goal` `unit` `fields` `sort` `limit` `with` |
+| `plan` | 席、部屋、卓のすべてと、その状態。`color` は選ぶ項目か、はい・いいえの項目。`by` は階などのまとまり、`row` と `column` は位置を表す数の項目 | `by` `color` `row` `column` `fields` `with` |
+| `queue` | 壁の画面に大きな番号。呼び出しなど。`by` は選ぶ項目、`steps` は出す値 | `by` `steps` `fields` `sort` |
+
+### 日付と時刻
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `calendar` | 1 か月。`by` は日付の項目、何日も続くなら `to` か `until`、`color` | `by` `to` `until` `color` `fields` `with` |
+| `agenda` | これからのことを、日ごとに。`by` は日付の項目、`color` | `by` `color` `fields` `sort` `limit` `with` |
+| `year` | 12 か月の日々に色を付ける。`from` `to` `color` | `from` `to` `until` `color` `fields` `with` |
+| `week` | 1 週間を時刻で。`from` と `to` は日時の項目、`color` | `from` `to` `color` `fields` `with` |
+| `day` | 1 日を時刻で。人や部屋ごとの列。`from` `to` `lane` `color` | `from` `to` `lane` `color` `fields` `with` |
+| `planner` | だれが、どの日に、何を。シフト表など。`by` は日付の項目、`lane`、`color`、`span` は `week` か `month` | `by` `lane` `color` `span` `fields` `with` |
+| `attendance` | 人と日ごとの印と、その合計。出勤簿など。`by` は日付の項目、`lane`、`color` は選ぶ項目か、はい・いいえの項目 | `by` `lane` `color` `span` `fields` `with` |
+| `timetable` | 毎週同じ時間割。`by` は曜日（1 が月曜）、`row` は時刻か時限、`color` | `by` `row` `color` `fields` `with` |
+| `gantt` | 時の上の棒。`from` と、`to`（最後の日）か `until`（また空く日）。`lane` はだれの、何のものか。`span` は `day` `week` `month` `quarter` `year`。`color`。`value` と `goal` で棒を塗る。`after` は先に終わるものから線を引く | `from` `to` `until` `lane` `span` `color` `value` `goal` `after` `fields` `with` |
+
+### つながり
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `tree` | 何が何の下にあるか。`parent` は同じコレクションを指す項目、`value` は足し上げる数の項目 | `parent` `value` `unit` `fields` `with` |
+| `org` | 同じことを、上から下への箱で。組織図など。`parent`、`image` | `parent` `image` `fields` `with` |
+| `mindmap` | 同じことを、真ん中からの枝で。`parent` | `parent` `fields` `with` |
+| `network` | だれがだれとつながっているか。`by` と `across` は 2 つの参照か項目、太さは measure 1 つ | `by` `measures` `unit` `limit` `across` |
+
+### 場所
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `japan` | 都道府県を、多いほど濃く。`by` は都道府県、measure 1 つ | `by` `measures` `unit` |
+| `usa` | アメリカの州を、多いほど濃く。`by` は州、measure 1 つ | `by` `measures` `unit` |
+| `places` | 地点を、ある位置に。道路は出ない。`x` は経度、`y` は緯度で、どちらも数の項目。`color` | `x` `y` `color` `fields` `with` |
+
+### 印刷する、読み取る
+
+| `show` | 向いていることと、渡すもの | 書けるもの |
+| --- | --- | --- |
+| `labels` | QR コードの付いたラベル。`code` はコードに入れる項目、`fields`、値段は `value` | `code` `value` `unit` `fields` `sort` `limit` `with` |
+| `ticket` | QR コードの付いた、大きな券や会員証を 1 枚。どれかは `where` で、`code`、`image`、`fields` | `code` `image` `fields` `sort` `limit` `with` |
+
+### 書けるもの
 
 - `fields`: 先頭のものが、そのレコードの名前になる。書かなければ、名前にあたる項目と、短い項目をいくつか、見る人が読めるものから選ぶ。大事なものが分かっているときは、書くほうがよい。
-- `measures`: 人が読む名前と、計算。書き方は `summarize` と同じで、`count()`、`sum(total)`、`avg(price * qty)`、`min(…)`、`max(…)`。書かなければ、件数を数える。
-- `bars`、`line`、`matrix` の `by`: 項目か式。`month(day)`、`day`、`customer`、`state`、`weekday(day)` など。`product.group` のように、参照の先の項目でもよい。`line` には時が要る。`month(…)`、`year(…)`、`date(…)`、日付の項目、または、測った時刻ごとに出すなら日時の項目。レコードのない月や日も、並びに入る。
-- `gantt`: `lane` は、棒がだれの、何のものか。部屋、車、人など。50 までなら、何も入っていないものも並ぶ。`lane` がなければ、レコードごとに 1 行になる。日付のとき、`to` は最後の日で、その日も含む。`until` は、また空く日。宿なら、客が発つ日。終わりのないレコードは、続いているものとして出る。`span` は、はじめに画面に出る長さで、`day`（時刻が要る）、`week`、`month`（5 週間）、`quarter`（3 か月）、`year`。見る人が変えられ、前後にも送れる。
-- `gantt` の `value` と `goal`: 作業が進んだ所まで、棒を濃く塗る。`"value": "percent", "goal": 100` や `"value": "spent", "goal": "budget"` のように書く。`after` は、同じコレクションのレコードを指す項目で、先に終わっていなければならない作業を表す。そこから線が引かれる。
-- `numbers` の `than`: 名前と条件を 1 組。`"than": { "先月": "month(day) == month(add(today(), -1, 'months'))" }` のように書く。`where` の代わりに使われるので、両方に共通の条件もここに書く。数字の下に、どれだけ増えたか減ったかが出る。始まったばかりの月は、まる 1 か月と比べると小さく見える。それが困るときは、同じ日数で比べる。
-- `calendar` と `week` と `gantt` の `color`: 選ぶ項目。状態や種類など。
-- `with`: レコードを出す表示なら、どれにも書ける。このレコードを参照しているコレクションを 4 つまで、`["lines", "payments"]` のように書く。レコードを開くと、その下に出る。選ぶなら、`{ "of": "payments", "by": "invoice", "fields": ["day", "amount"], "sort": "-day" }`。
-- `bars` と `line` の `split`: 2 つ目の分けかた。`"by": "month(day)", "split": "shop"` のように書く。多いほうから 5 つに色が付く。棒は積み重なるので、`sum` か `count` で使う。
+- `measures`: 人が読む名前と、計算。書き方は `summarize` と同じで、`count()`、`sum(total)`、`avg(price * qty)`、`min(…)`、`max(…)`。書かなければ、件数を数える。引くときは、マイナスを中に書く。`sum(-cost)`。割合や面積のように足し合わせるものは、`sum` と `count` だけを受け付ける。
+- 数字をまとめる `by`、`split`、`across`: 項目か式。`month(day)`、`day`、`customer`、`state`、`weekday(day)` など。`product.group` のように、参照の先の項目でもよい。時とともに見るものには時が要る。`month(…)`、`year(…)`、`date(…)`、日付の項目、または、測った時刻ごとに出すなら日時の項目。レコードのない月や日も、並びに入る。
+- `split`: 2 つ目の分けかた。`"by": "month(day)", "split": "shop"` のように書く。多いほうから 5 つに色が付く。
+- `where` と `than`: `than` は、名前と条件を 1 組。`"than": { "先月": "month(day) == month(add(today(), -1, 'months'))" }` のように書く。`where` の代わりに使われるので、両方に共通の条件もここに書く。始まったばかりの月は、まる 1 か月と比べると小さく見える。それが困るときは、同じ日数で比べる。
+- `color`: 選ぶ項目。状態や種類など。`plan`、`attendance`、`year`、`agenda`、`timeline`、`timetable`、`scatter`、`places`、`flow` は、はい・いいえの項目でもよい。
+- `lane`: だれの、何のものか。部屋、車、人など。50 までなら、何も入っていないものも並ぶ。
+- `to` と `until`: 日付のとき、`to` は最後の日で、その日も含む。`until` は、また空く日。宿なら、客が発つ日。終わりのないレコードは、続いているものとして出る。`week` で `to` がなければ、どれも 30 分になる。
+- `span`: はじめに画面に出る長さ。見る人が変えられ、前後にも送れる。`gantt` では、`day` には時刻が要り、`month` は 5 週間。
+- `gantt` の `value` と `goal`: `"value": "percent", "goal": 100` や `"value": "spent", "goal": "budget"` のように書く。`after` は、同じコレクションのレコードを指す項目で、先に終わっていなければならない作業を表す。
+- `with`: レコードを出す表示なら、どれにも書ける。このレコードを参照しているコレクションを 4 つまで、`["lines", "payments"]` のように書く。レコードを開くと、その下に出る。選ぶなら、`{ "of": "payments", "by": "invoice", "fields": ["day", "amount"], "sort": "-day" }`。`history` では、その中の `on` に、起きた日を表す日付の項目を書ける。
+- `code`: QR コードに入るのは 213 バイトまで。リンク、番号、レコードの id など。
 - `unit`: 数字の後ろに付くもの。全部に 1 つか、measure ごとに 1 つ。
-- `limit`: 200 まで。時の `bars` と `line` は新しいほうから、ほかの `bars` は大きいほうから出る。`sort` を書けば、それに従う。
+- `limit`: 200 まで。`record` は 20、`compare` は 6 まで。時のものは新しいほうから、ほかは大きいほうから出る。`sort` を書けば、それに従う。
+- 都道府県と州は、日本語か英語の名前、または 13 や CA のような番号と略号で見分ける。`by` は、文章の項目でも、選ぶ項目でも、`customer.prefecture` のような参照の先でもよい。
 - `title` と `measures` の名前は、その人の言語で書く。
+
+`boxes`、`scatter`、`tree`、`plan`、`levels` のように、すべてのレコードが要る表示は、2,200 件まで続けて読む。それより多いときは、画面にそう出る。`where` で絞れる。
 
 次のものは、書かなくても付く。設計図のラベル、参照の先の名前、人が読む形の日付と数、押すと出る 1 件のすべての項目、検索、列での並べ替え、グラフのもとの数字。レコードが `limit` より多いときは、検索はワークスペースに聞き、列での並べ替えはできない。
 

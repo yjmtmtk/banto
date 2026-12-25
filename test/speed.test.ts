@@ -77,6 +77,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   const ai = { ...banto, connection: "k", work: "k" };
   s.do(owner, "apply", { patch: { actions: { ring: { on: "sessions", steps: [{ tell: "owner", title: "=target.title", once: "=target.id", list: { from: "bookings", where: "session == target.id", line: "=name" } }] } } } });
   s.do(owner, "apply", { patch: { plugins: { view: {} } } });
+  const every = s.do(ai, "show_view", { title: "x", view: [{ show: "strip", of: "bookings", value: "seats" }] }).view.id;
   s.do(ai, "describe");
   let tx = "";
   let set = "";
@@ -110,6 +111,8 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["show_view: a table with names", 16, () => (seen = s.do(ai, "show_view", { title: "x", view: [{ show: "table", of: "bookings", fields: ["name", "session", "seats"] }] }).view.id)],
     ["show_view: a month and a board", 18, () => s.do(ai, "show_view", { title: "x", view: [{ show: "calendar", of: "sessions" }, { show: "board", of: "bookings" }] })],
     ["show_view: a Gantt chart, a record with what belongs to it", 26, () => s.do(ai, "show_view", { title: "x", view: [{ show: "record", of: "sessions", with: ["bookings"] }, { show: "gantt", of: "bookings", from: "createdAt", to: "updatedAt", lane: "session" }] })],
+    ["show_view: one that goes on until it has every record, a week of bookings", 26, () => s.do(ai, "show_view", { title: "x", view: [{ show: "strip", of: "bookings", value: "seats", by: "state" }, { show: "planner", of: "bookings", by: "createdAt", lane: "session" }] })],
+    ["the next records of a view", 4, () => { const { card } = s.workspace.shortcuts.open(owner, every); s.workspace.shortcuts.ask(owner, s.workspace.shortcuts.drawn(owner, card), "rest1", { after: id }); }],
     ["a view as it is opened", 5, () => { const { card } = s.workspace.shortcuts.open(owner, seen); s.workspace.shortcuts.answers(owner, s.workspace.shortcuts.drawn(owner, card)); }],
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],

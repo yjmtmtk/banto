@@ -12,7 +12,7 @@ The core of Banto is collections, rules, actions, confirmations and the journal.
 | Name | What it does |
 |---|---|
 | [`site`](plugins/site.md) | Serves a website at the workspace's URL. Puts lists and forms on a site you already have, in the browser or before a server of its own answers |
-| [`view`](plugins/view.md) | Shows records on a screen with ready-made displays: numbers, tables, cards, charts, boards, calendars, Gantt charts, a record with all that belongs to it. Someone says "show me", and their AI gives them a link |
+| [`view`](plugins/view.md) | Shows records on a screen with ready-made displays: 85 kinds, such as numbers, tables, charts, boards, calendars, Gantt charts, floor plans, organisation charts, invoices, labels with QR codes. Someone says "show me", and their AI gives them a link |
 
 The core with `site` is called **Banto CMS**. It is not another product, just the name of the combination that `banto init --preset news` starts with.
 
