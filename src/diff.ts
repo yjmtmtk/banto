@@ -133,11 +133,11 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   const parts: Change[] = [...new Set([...Object.keys(before.plugins ?? {}), ...Object.keys(after.plugins ?? {})])].flatMap((name) => {
     const [old, now] = [before.plugins?.[name] ?? null, after.plugins?.[name] ?? null];
     if (alike(old, now)) return [];
-    // One that is not installed does nothing, so nobody needs to look.
+    // Taking out one that is not installed changes nothing, so nobody needs to look.
     const plugin = plugins.find((p) => p.name === name);
     const own = plugin?.changes?.(old, now);
     if (own) return own.map((c) => ({ ...c, path: `plugins.${name}${c.path ? `.${c.path}` : ""}` }));
-    return [{ path: `plugins.${name}`, kind: kindOf(old, now), careful: !!plugin, before: old, after: now }];
+    return [{ path: `plugins.${name}`, kind: kindOf(old, now), careful: !!plugin || now !== null, before: old, after: now }];
   });
   return [
     ...changes.map((c) => (c.careful ? { ...c, before: at(before, c.path) ?? null, after: at(after, c.path) ?? null } : c)),

@@ -77,9 +77,12 @@ test("a plugin that Banto no longer has stands in nobody's way", async () => {
   assert.match(JSON.stringify(act({ patch: { description: "x" } }).notes), /plugin gone is not installed any more/);
   assert.equal(workspace.blueprint.description, "x");
   refuses("invalid", () => act({ patch: { plugins: { other: {} } } }));
+  refuses("invalid", () => act({ patch: { plugins: { gone: { color: "blue" } } } }));
   assert.notEqual(act({ patch: { plugins: { gone: null } } }).state, "waiting", "nobody has to be asked about what does nothing");
   assert.deepEqual(workspace.blueprint.plugins ?? {}, {});
   refuses("invalid", () => act({ patch: { plugins: { gone: {} } } }));
-  assert.notEqual(act({ revision: before }).state, "waiting", "an earlier blueprint that had it can come back");
+  const back = act({ revision: before });
+  assert.equal(back.state, "waiting", "an earlier blueprint that had it can come back, once a person has seen what would wait in it");
+  call(workspace, owner, "decide", { change: back.change, approve: true });
   assert.equal(workspace.blueprint.description, old.workspace.blueprint.description);
 });

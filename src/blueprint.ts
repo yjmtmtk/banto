@@ -12,6 +12,7 @@ import { DAY, duration, MINUTE, offsetMinutes } from "./time.ts";
 import { checkLinks, linkScope } from "./links.ts";
 import { checkLocks } from "./locks.ts";
 import { redirectable } from "./address.ts";
+import { alike } from "./json.ts";
 import { type Action, type App, type Blueprint, type Collection, type Data, type Field, type Grant, type Inbox, isComputed, isFound, isSystemField, type Job, type Role, type Signature, type Step, type Trigger, type When } from "./types.ts";
 
 export const EMPTY: Blueprint = { name: "New workspace", collections: {} };
@@ -436,8 +437,8 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = [], had
   }
   for (const [name, config] of entries("plugins", bp.plugins, NAME)) {
     const plugin = plugins.find((p) => p.name === name);
-    // One that Banto had and no longer has does nothing. It must not stand in the way of every other change.
-    if (!plugin && Object.hasOwn(had, name)) continue;
+    // One that Banto had and no longer has does nothing. As it was, it must not stand in the way of every other change. Written anew it would wait there, looked at by nobody, until the plugin is back.
+    if (!plugin && Object.hasOwn(had, name) && alike(config, had[name])) continue;
     if (!plugin) bad(`plugins.${name}`, `this plugin is not installed (you can use: ${plugins.map((p) => p.name).join(", ") || "none"})`);
     else if (kindOf(config) !== "object") bad(`plugins.${name}`, "must be an object");
     // A plugin cannot check its settings against broken collections.
