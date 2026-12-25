@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.24.1
+
+2026-12-25
+
+- An AI that connects for the first time no longer reads everything done in the last three days to find where its news begins. In a busy workspace that took tens of milliseconds, and many people starting at once waited for each other.
+
 ## 0.24.0
 
 2026-12-25
