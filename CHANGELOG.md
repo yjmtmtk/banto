@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.26.0
+
+2026-12-25
+
+- The pages people see have a new standard look: approving, registering a device, connecting an AI, the dashboard. On a phone the buttons stand at the bottom, where the thumb is.
+- Text follows the size the reader set on their device, on an iPhone and in a browser. `--scale` in `pages.ts` makes everything larger or smaller on top of that.
+- Cards on the dashboard take the colors of the installation, and `--good` is a new color for what went well.
+- If you set `css` of your own in `pages.ts`, look at your pages once: the layout and some of the markup changed.
+
 ## 0.25.1
 
 2026-12-25
