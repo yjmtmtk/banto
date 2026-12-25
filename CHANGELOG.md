@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.29.0
+
+2026-12-25
+
+- The plugin `view` is easier to read. On a phone, a week shows one day at a time with the seven days above it. What is pressed in a week or a Gantt chart opens in place. A state has its color in every display, a whole row or card can be pressed, and a finger turns the pages.
+- `numbers` can compare, such as with last month (`than`). `calendar` shows what takes several days (`to` or `until`) and takes `color`. `gantt` shows how far the work is (`value`, `goal`) and what has to be done before (`after`).
+- In a week, the line of now no longer takes the tap meant for what lies under it.
+
 ## 0.28.0
 
 2026-12-25
