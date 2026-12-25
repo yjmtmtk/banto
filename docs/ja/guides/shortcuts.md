@@ -2,6 +2,8 @@
 
 使うとき: 在庫を数える、出勤を付ける、次に回るお客さんを見る、のように、同じことを何度もするとき。ショートカットは、その人のダッシュボード（`/dashboard`）に並ぶカードになる。端末で本人を確かめて開き、ボタンを押すだけ。そのとき AI は動かないので、速く、お金もかからない。AI を持っていない人も使える。
 
+表、グラフ、カレンダーのように見せるだけなら、ページは要らない。プラグイン `view` を使っていれば、`show_view` が描く。`save_shortcut` にも、`html` の代わりに同じ `view` を渡せる。説明は guide の `view`。
+
 ページを作るのはあなた（AI）で、Banto はそれを持っておく。頼まれたときに作り、勝手には作らない。
 
 1. `describe`: コレクション、項目、操作の名前と、この人にできることを見る。
@@ -19,7 +21,7 @@
 }
 ```
 
-- `data`: カードが読むもの。それぞれに名前を付ける。中身は `find`（`where` `sort` `limit` `fields` `expand`）か、`measures` や `group` があれば `summarize`。`{ "collection": "orders", "group": ["month(day)"], "measures": { "sales": "sum(total)", "orders": "count()" } }` なら、`month(day)` `sales` `orders` を持つ行が返る。`limit` がなければ 50 件、多くて 200 件。
+- `data`: カードが読むもの。それぞれに名前を付ける。中身は `find`（`where` `sort` `limit` `fields` `expand`）か、`measures` や `group` があれば `summarize`。`{ "collection": "orders", "group": ["month(day)"], "measures": { "sales": "sum(total)", "orders": "count()" } }` なら、`month(day)` `sales` `orders` を持つ行が返る。`limit` がなければ 50 件、多くて 200 件。`names: ["customer"]` と書くと、参照とメンバーが `{ id, name }` になる（ほかのメンバーの名前が見えるのは持ち主だけなので、それ以外の人には `name` も id になる）。`html: true` なら Markdown の項目が HTML になり、`later: true` なら、ページが `banto.load` で聞くまで読まない。
 - `data` の中の `input` には、人が入れるものや選ぶものを書く。`"input": { "day": { "type": "date" } }, "where": "day == input.day"`。入れるまでは空なので、`empty(input.day) or day == input.day` なら、はじめは全部が出る。言葉で探すときは、`"search": "q"` で、その言葉が入る input の名前を示す。
 - `does`: カードにできること。操作の名前か、`create orders` `update orders` `delete orders`。これ以外は動かない。共用を認める人には、この一覧が見える。なるべく操作を使う。どこから動かしても、同じ決まりが効く。
 - `wide: true` なら、横幅いっぱいに出る。

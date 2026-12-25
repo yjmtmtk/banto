@@ -84,7 +84,7 @@ function secret(result) {
 /* ---- Registering a device ---- */
 async function join() {
   const next = new URLSearchParams(location.search).get("next");
-  const goesOn = /^\/(ask\/[\w-]+|notify|dashboard)$/.test(next || "");
+  const goesOn = /^\/(ask\/[\w-]+|notify|dashboard(\?card=\w+)?)$/.test(next || "");
   let key = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search);
   const field = h("input", { type: "password", autocomplete: "off", placeholder: "bnt_…" });

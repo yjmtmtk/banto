@@ -76,9 +76,11 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   const clerk: Actor = { id: "clerk", name: "", role: "staff", kind: "person" };
   const ai = { ...banto, connection: "k", work: "k" };
   s.do(owner, "apply", { patch: { actions: { ring: { on: "sessions", steps: [{ tell: "owner", title: "=target.title", once: "=target.id", list: { from: "bookings", where: "session == target.id", line: "=name" } }] } } } });
+  s.do(owner, "apply", { patch: { plugins: { view: {} } } });
   s.do(ai, "describe");
   let tx = "";
   let set = "";
+  let seen = "";
   const limits: [string, number, () => unknown][] = [
     ["describe", 3, () => s.do(ai, "describe")],
     ["find", 2, () => s.do(ai, "find", { collection: "bookings" })],
@@ -105,6 +107,9 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["release", 25, () => s.do(ai, "release", { change: set })],
     ["catch_up after 300 changes", 11, () => s.do(ai, "catch_up")],
     ["asks", 5, () => s.do(owner, "changes", { state: "waiting" })],
+    ["show_view: a table with names", 16, () => (seen = s.do(ai, "show_view", { title: "x", view: [{ show: "table", of: "bookings", fields: ["name", "session", "seats"] }] }).view.id)],
+    ["show_view: a month and a board", 18, () => s.do(ai, "show_view", { title: "x", view: [{ show: "calendar", of: "sessions" }, { show: "board", of: "bookings" }] })],
+    ["a view as it is opened", 5, () => { const { card } = s.workspace.shortcuts.open(owner, seen); s.workspace.shortcuts.answers(owner, s.workspace.shortcuts.drawn(owner, card)); }],
     ["files", 5, () => s.do(ai, "files")],
     ["delete", 10, () => s.do(ai, "delete", { collection: "bookings", id })],
     ["purge", 21, () => s.do(owner, "purge", { collection: "bookings", id })],

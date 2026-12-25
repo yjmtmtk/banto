@@ -2342,6 +2342,11 @@ export class Workspace {
     return this.write(actor, "save_shortcut", input, options, () => this.shortcuts.save(actor, input));
   }
 
+  /** A view to look at now. Nothing of the workspace changes, so there is nothing to tell here either. */
+  showView(actor: Actor, input: Data, options: WriteOptions) {
+    return this.write(actor, "show_view", input, options, () => this.shortcuts.show(actor, input));
+  }
+
   shareShortcut(actor: Actor, input: Data, options: WriteOptions) {
     return this.write(actor, "share_shortcut", input, options, (tx) => {
       const offer = this.shortcuts.offer(actor, input);

@@ -51,7 +51,8 @@ table{width:100%;border-collapse:collapse}td,th{padding:.6em .25em;border-bottom
     document.write(`<!doctype html><html lang="${lang.replace(/[^\w-]/g, "")}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="text-scale" content="scale"><style>${style}</style>`);
     wear(look);
     for (const kind of ["pointerup", "keydown", "drop"]) addEventListener(kind, (e) => { if (e.isTrusted) pressed(); }, true);
-    addEventListener("error", (e) => tell(e.error ?? e.message));
+    // Browsers call it an error when something is measured again a frame later. Nothing is wrong then.
+    addEventListener("error", (e) => /^ResizeObserver loop/.test(e.message) || tell(e.error ?? e.message));
     addEventListener("unhandledrejection", (e) => tell(e.reason));
     // A link leads out of the frame, so the dashboard asks the person first.
     addEventListener("click", (e) => {

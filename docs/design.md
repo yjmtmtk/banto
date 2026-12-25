@@ -101,6 +101,8 @@ Some work is the same every day, and not everyone has an AI. For that people hav
 - **It has the rights of whoever opens it.** Sharing one gives nobody anything. Its writes count as those of an AI, so confirmations hold there.
 - **Its page is a stranger.** Records hold what others wrote, and a page may be made badly. Each runs in an origin of its own, without network, storage, passkeys or a way to the rest of the dashboard. It writes nothing before somebody pressed something in it. One gap is known: browsers have no rule against calls between devices (WebRTC), so a page made to do harm could send out what it shows. Whoever agrees to share one trusts the one who made it that far.
 - **What is shared is a copy.** What the maker changes later is not what somebody agreed to, so it reaches the others only when it is shared again.
+- **Showing something is common enough to be ready.** A person who says "show me" should not wait while an AI writes a page. The plugin `view` draws tables, charts and calendars from a few lines. The core knows none of these displays. It keeps the lines and asks the plugin for the page whenever somebody opens it, so what was made once follows the blueprint, and gets better with the plugin.
+- **A view may be passed on by its link, a page an AI wrote may not.** A view is made by the plugin, only reads, and reads with the rights of whoever opens it. The link cannot be guessed and shows nothing without signing in. So sending it to a colleague needs nobody's yes. It disappears after 7 days, because most of them are looked at once.
 
 ### Showing who you are once at the start, then in the conversation
 
@@ -216,7 +218,7 @@ Every business has a file from Excel, so reading one is part of the core. The AI
 ## Shape
 
 ```
-plugins (site…)
+plugins (site, view…)
   │  as a visitor without a key
 HTTP    MCP    CLI
   └──────┴──────┘

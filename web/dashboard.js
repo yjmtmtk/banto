@@ -6,14 +6,16 @@ import { post, prove } from "./confirm.js";
 
 // include draw.js
 const trying = new URLSearchParams(location.search).get("try");
+/** The one card whose link was opened. It stands alone, and nothing else is read. */
+const only = trying ? null : new URLSearchParams(location.search).get("card");
 const say = async (body) => {
-  try { return await post("/dashboard", { ...(trying ? { try: trying } : {}), ...body }); } catch (e) { throw e.code ? e : new Error(t("dashboardOffline")); }
+  try { return await post("/dashboard", { ...(trying ? { try: trying } : {}), ...(only ? { only } : {}), ...body }); } catch (e) { throw e.code ? e : new Error(t("dashboardOffline")); }
 };
 const cards = new Map();
 /** How the page looks right now, for the cards: whoever installed Banto decides that for the whole page, in one place. */
 const look = () => {
   const now = getComputedStyle(document.documentElement);
-  const colors = { ink: "ink", dim: "dim", line: "line", back: "fill", main: "main", "on-main": "on-main", alert: "alert", good: "good", scale: "scale" };
+  const colors = { ink: "ink", dim: "dim", line: "line", back: "fill", card: "paper", main: "main", "on-main": "on-main", alert: "alert", good: "good", scale: "scale" };
   return { "color-scheme": now.colorScheme, ...Object.fromEntries(Object.entries(colors).map(([name, from]) => [`--${name}`, now.getPropertyValue(`--${from}`)])) };
 };
 let waits = null;
@@ -48,7 +50,7 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
   card.look = (now) => port.postMessage({ look: now });
   card.fresh = (d, m) => read(d) && port.postMessage({ data: withMore(d, m) });
   port.onmessage = async ({ data: m }) => {
-    if (m.height) return (area.style.height = `${Math.min(Math.max(m.height, 20), 4000)}px`);
+    if (m.height) return (area.style.height = `${Math.min(Math.max(m.height, 20), only ? 20_000 : 4000)}px`);
     if (m.wrong) return card.trouble(m.wrong);
     if (!m.n) return;
     try { port.postMessage({ n: m.n, value: await answer(m) }); } catch (e) { port.postMessage({ n: m.n, error: { message: e.message, code: e.code } }); }
@@ -84,7 +86,7 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
   }
   cards.set(id, card);
   area.src = "/dashboard/card";
-  return h(wide ? "article.wide" : "article", {}, h("header", {}, h("h2", {}, title), shared && !trying && h("small", {}, t("dashboardShared"))), wrong, area);
+  return h(wide || only ? "article.wide" : "article", {}, h("header", {}, h("h2", {}, title), shared && !trying && h("small", {}, t("dashboardShared"))), wrong, area);
 }
 
 const waiting = (list) => (list.length ? [h("h2", {}, t("dashboardWaits")), ...list.map((w) => h("a", { href: w.url }, h("b", {}, w.what), h("small", {}, w.from)))] : []);
@@ -111,15 +113,16 @@ async function refresh() {
 function draw(v) {
   if (v.challenge) return enter(v);
   document.body.classList.add("board");
+  if (only) document.title = v.cards[0].title;
   waits = h("nav", {}, waiting(v.waits));
-  const notices = !trying && !localStorage.getItem("banto-device") && h("a.button", { href: "/notify?next=/dashboard" }, t("dashboardNotices"));
+  const notices = !trying && !only && !localStorage.getItem("banto-device") && h("a.button", { href: "/notify?next=/dashboard" }, t("dashboardNotices"));
   main.replaceChildren(...[
     h("header", {}, h("div", {}, h("h1", {}, v.workspace), h("p.sub", {}, v.name)),
-      trying ? h("a.button", { href: `/ask/${encodeURIComponent(trying)}?next=/dashboard` }, t("dashboardBack")) : notices),
+      trying ? h("a.button", { href: `/ask/${encodeURIComponent(trying)}?next=/dashboard` }, t("dashboardBack")) : only ? h("a.button", { href: "/dashboard" }, t("toDashboard")) : notices),
     trying && h("p.trying", { role: "status" }, t("dashboardTry")),
     waits,
     v.cards.length ? h("div.cards", {}, v.cards.map((c) => frame(c, { name: v.name }))) : h("p.none", {}, t("dashboardEmpty")),
-    !trying && h("footer", {}, h("button", { onclick: async () => { await say({ off: true }); location.reload(); } }, t("dashboardOff"))),
+    !trying && !only && h("footer", {}, h("button", { onclick: async () => { await say({ off: true }); location.reload(); } }, t("dashboardOff"))),
   ].filter(Boolean));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { for (const card of cards.values()) card.look?.(look()); });
   if (trying) return;
@@ -128,7 +131,7 @@ function draw(v) {
 }
 
 function enter(v) {
-  if (!v.registered) return main.replaceChildren(h("p.workspace", {}, v.workspace), h("h1", {}, t("dashboardTitle")), h("p", {}, t("registerFirst")), h("div.foot", {}, h("div.row", {}, h("a.button.go", { href: "/join?next=/dashboard" }, t("register")))));
+  if (!v.registered) return main.replaceChildren(h("p.workspace", {}, v.workspace), h("h1", {}, t("dashboardTitle")), h("p", {}, t("registerFirst")), h("div.foot", {}, h("div.row", {}, h("a.button.go", { href: `/join?next=${encodeURIComponent(only ? `/dashboard?card=${only}` : "/dashboard")}` }, t("register")))));
   const bad = h("p.bad", { role: "alert" });
   const go = h("button.go", { onclick: async () => {
     go.disabled = true;
