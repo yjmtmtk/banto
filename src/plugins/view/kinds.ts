@@ -8,7 +8,7 @@ export interface Kind {
   /** It needs no wide page. */
   narrow?: true;
 }
-export type Part = "figures" | "records" | "days" | "compare" | "shares" | "trend" | "spread" | "flow" | "lists" | "states" | "plans" | "trees" | "paper" | "maps";
+export type Part = "figures" | "records" | "days" | "compare" | "shares" | "trend" | "spread" | "flow" | "lists" | "states" | "plans" | "trees" | "paper" | "maps" | "leaflet" | "streets";
 
 const one = ["fields", "with"];
 const many = ["fields", "sort", "limit", "with"];
@@ -119,6 +119,7 @@ export const PURPOSES = {
   "places": {
     japan: { say: "the prefectures, the more the darker: by is the prefecture, one measure", takes: ["by", "measures", "unit"], parts: ["maps"] },
     usa: { say: "the states, the more the darker: by is the state, one measure", takes: ["by", "measures", "unit"], parts: ["maps"] },
+    map: { say: "pins on a map with streets, once map is in the settings of the plugin: x is the longitude, y the latitude, both number fields, color, route a field in whose order they are numbered and joined, such as the time of a delivery", takes: ["x", "y", "color", "route", ...one], parts: ["leaflet", "streets"] },
     places: { say: "points where they lie, without streets: x is the longitude, y the latitude, both number fields, color", takes: ["x", "y", "color", ...one], parts: ["maps"] },
   },
   "to print or to scan": {

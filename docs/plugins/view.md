@@ -2,7 +2,7 @@
 
 Shows records on a screen with ready-made displays. You say what to show, and Banto draws it: on a phone and on a wide screen, light and dark, in the language of whoever opens it. No HTML to write.
 
-`"plugins": { "view": {} }` in the blueprint is all it takes. There are no settings.
+`"plugins": { "view": {} }` in the blueprint is all it takes. The only setting is `map`, for [maps with streets](#a-map-with-streets).
 
 ## When someone says "show me"
 
@@ -168,6 +168,7 @@ Choose by what the person wants to know. `numbers`, `bars` or `line`, and `table
 | --- | --- | --- |
 | `japan` | the prefectures, the more the darker: by is the prefecture, one measure | `by` `measures` `unit` |
 | `usa` | the states, the more the darker: by is the state, one measure | `by` `measures` `unit` |
+| `map` | pins on a map with streets, once map is in the settings of the plugin: x is the longitude, y the latitude, both number fields, color, route a field in whose order they are numbered and joined, such as the time of a delivery | `x` `y` `color` `route` `fields` `with` |
 | `places` | points where they lie, without streets: x is the longitude, y the latitude, both number fields, color | `x` `y` `color` `fields` `with` |
 
 ### To print or to scan
@@ -190,6 +191,7 @@ Choose by what the person wants to know. `numbers`, `bars` or `line`, and `table
 - `span`: what is on the screen at first. The person can change it and go back and forth. In a `gantt`, `day` needs times, and `month` is five weeks.
 - `value` and `goal` in a `gantt`: such as `"value": "percent", "goal": 100` or `"value": "spent", "goal": "budget"`. `after` refers to records of the same collection, the ones that have to be done before.
 - `with`, in every display of records: up to 4 collections whose records refer to this one, such as `["lines", "payments"]`. They come under a record once it is open. Or, to choose: `{ "of": "payments", "by": "invoice", "fields": ["day", "amount"], "sort": "-day" }`. In a `history`, `on` in there names the date field that says when it happened.
+- `x` and `y` of a `map` or `places`: `x` is the longitude, `y` the latitude.
 - `code`: up to 213 bytes fit in a QR code. A link, a number or the id of the record will do.
 - `unit`: what follows a number, one for all or one for each measure.
 - `limit`: up to 200, of `record` 20, of `compare` 6. Of a time the latest come, of anything else the largest, unless `sort` says otherwise.
@@ -199,5 +201,22 @@ Choose by what the person wants to know. `numbers`, `bars` or `line`, and `table
 Displays that need every record, such as `boxes`, `scatter`, `tree`, `plan` and `levels`, go on reading up to 2,200 of them, and say so when there are more. `where` makes them fewer.
 
 By itself come: labels from the blueprint, a mark in its color for each state (the first select field shown; the color goes by the order of its options), one day at a time of a `week` on a phone, the names of what a reference leads to, dates and numbers as people write them, everything of a record on a tap, a search, sorting by a column, the numbers behind a chart. When there are more records than `limit`, the search asks the workspace, and columns are not sorted.
+
+## A map with streets
+
+`map` draws pins on a map that a person can move and zoom, with [Leaflet](https://leafletjs.com), which comes with Banto. The map behind the pins comes from another server, so it works only once the workspace names one:
+
+`"plugins": { "view": { "map": "gsi" } }`
+
+| `map` | |
+| --- | --- |
+| `"gsi"` | Japan, by the Geospatial Information Authority (国土地理院). Free, without an application, as long as the source is named, which the page does |
+| `{ "url": "https://…/{z}/{x}/{y}.png", "credit": "…", "link": "https://…", "max": 18 }` | any other, such as a provider you have a contract with, for the rest of the world. `credit` is how it wants to be named. Whatever key stands in `url` is seen by everybody who opens a map. It has to work without the address of the site, which browsers do not tell from these pages. The server of OpenStreetMap itself wants to hear it, so take a provider that uses its data. A person has to agree to this one |
+
+- That server learns which part of the map somebody looks at, and from which internet address, as with any map on a website. It hears neither the address of the workspace nor anything else from a record.
+- Without the setting, `places` shows the same points on a plain ground, and asks nobody.
+- A record needs two number fields, for the latitude and the longitude, such as 43.342 and 142.383. Banto looks up no addresses. When you write a record with an address, look the place up yourself and write both numbers along with it. When you are not sure of a place, leave them empty rather than guess: the page says how many have none.
+- Pins close to each other stand together with their number until somebody comes nearer. On a phone, one finger scrolls the page and two move the map. A tap opens the record, with a link to the place in a map app.
+- `route` numbers the pins and joins them with a line, such as `"route": "time"` for the deliveries of a day. The line shows the order, not the roads.
 
 A view only shows. For buttons, forms, or a look of its own, make a shortcut with `html`: `shortcuts` with `guide: true`.

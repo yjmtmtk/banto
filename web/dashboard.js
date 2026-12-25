@@ -30,7 +30,7 @@ function sheet(title, text, link, label) {
   box.showModal();
 }
 
-function frame({ id, title, shared, wide, html, data, more, problem }, me) {
+function frame({ id, title, shared, wide, pictures, html, data, more, problem }, me) {
   const area = h("iframe", { title });
   area.sandbox.add("allow-scripts", "allow-forms");
   const wrong = h("p.bad", { role: "status" });
@@ -85,7 +85,7 @@ function frame({ id, title, shared, wide, html, data, more, problem }, me) {
     throw new Error("Unknown");
   }
   cards.set(id, card);
-  area.src = "/dashboard/card";
+  area.src = `/dashboard/card${pictures ? "?pictures" : ""}`;
   return h(wide || only ? "article.wide" : "article", {}, h("header", {}, h("h2", {}, title), shared && !trying && h("small", {}, t("dashboardShared"))), wrong, area);
 }
 

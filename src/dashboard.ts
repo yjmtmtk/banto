@@ -22,13 +22,17 @@ const DAYS = 30;
 const PATH = "/dashboard";
 
 
-/** The same for every card and nothing secret. The frame hands over the content once it is there. */
-const cardPage = (url: URL) =>
+/**
+ * The same for every card and nothing secret. The frame hands over the content once it is there.
+ * One that a plugin drew may show pictures of the servers the workspace named. No page of an AI gets this one: it could tell those servers what it shows.
+ * Should one lead its frame here itself, it is gone by then, and the dashboard hands nothing to what follows it.
+ */
+const cardPage = (url: URL, pictures: string[]) =>
   new Response(`<!doctype html><meta charset="utf-8"><script>${CARD}</script>`, {
     headers: {
       "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-DNS-Prefetch-Control": "off",
       "Permissions-Policy": "publickey-credentials-get=(), publickey-credentials-create=(), geolocation=(), camera=(), microphone=()",
-      "Content-Security-Policy": `sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: ${url.origin}/files/; media-src blob: ${url.origin}/files/; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
+      "Content-Security-Policy": `sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: ${[`${url.origin}/files/`, ...pictures].join(" ")}; media-src blob: ${url.origin}/files/; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
     },
   });
 
@@ -39,7 +43,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
   const seen = { onPage: true, ...(accept ? { lang: accept } : {}) };
   if (request.method === "GET") {
     if (path === "/dashboard.js") return script(DASHBOARD);
-    if (path === `${PATH}/card`) return cardPage(url);
+    if (path === `${PATH}/card`) return cardPage(url, url.searchParams.has("pictures") ? workspace.shortcuts.pictures() : []);
     if (path === PATH) return page(speak.t("dashboardTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "dashboard", frame: `${url.origin}${PATH}/card`, speak, pages, app: workspace.blueprint.name });
     return null;
   }
@@ -99,7 +103,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
       cards: cards(person, input).map(({ id, title, card: written, shared }) => {
         const { card, answers } = filled(person, written);
         // Only what may have changed since.
-        return { id, ...answers, ...(fresh ? {} : { title, shared, html: card.html, wide: card.wide === true }) };
+        return { id, ...answers, ...(fresh ? {} : { title, shared, html: card.html, wide: card.wide === true, ...(card.view !== undefined && card.pictures ? { pictures: true } : {}) }) };
       }),
     };
   }

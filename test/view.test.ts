@@ -296,9 +296,30 @@ test("figures beside those of another time, a calendar of what takes several day
   assert.match(t.card({ show: "table", of: "stays", fields: ["guest", "state"] }).html, /"options":\["on","off"\]/);
 });
 
+test("a map with streets needs a source, and only its page may show pictures from there", async () => {
+  const pins = { show: "map", of: "stays", x: "price", y: "goal", route: "from" };
+  const t = inn();
+  t.stay("a", {});
+  refuses("invalid", () => t.card(pins), /needs a source/);
+  const set = (map: unknown) => t.do(banto, "apply", { patch: { plugins: { view: { map } } } });
+  assert.notEqual(set("gsi").state, "waiting", "one that is known asks nobody");
+  t.workspace.base = site;
+  const frame = async (path: string) => (await handle(new Request(site + path), { workspace: t.workspace, blobs: null } as never)).headers.get("Content-Security-Policy")!;
+  const gsi = "https://cyberjapandata.gsi.go.jp";
+  assert.equal(t.card(pins).pictures, true);
+  assert.equal(t.card({ show: "places", of: "stays", x: "price", y: "goal" }).pictures, false);
+  assert.ok((await frame("/dashboard/card?pictures")).includes(`/files/ ${gsi};`));
+  assert.ok(!(await frame("/dashboard/card")).includes(gsi), "not the page of an AI, nor any other display");
+  // One an AI wrote cannot say so of itself.
+  refuses("invalid", () => t.do(owner, "save_shortcut", { title: "x", html: "<p>x</p>", pictures: true }));
+  const url = "https://tiles.example/{z}/{x}/{y}.png";
+  for (const wrong of ["osm", {}, { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", credit: "x" }, { url }, { url: "http://tiles.example/{z}/{x}/{y}.png", credit: "x" }, { url: "https://*.example/{z}/{x}/{y}.png", credit: "x" }, { url: "https://a.example https://b.example/{z}/{x}/{y}.png", credit: "x" }, { url: "https://{x}.example/{z}/{y}.png", credit: "x" }, { url: "https://tiles.example/map.png", credit: "x" }, { url, credit: "x", max: 40 }, { url, credit: "x", more: 1 }]) refuses("invalid", () => set(wrong));
+  assert.equal(set({ url, credit: "© Example" }).state, "waiting", "a server that an AI chose is for a person to decide");
+});
+
 /** A workspace with a field of every sort, and each display once, with all that it needs. */
 const all = {
-  name: "All", timezone: "Asia/Tokyo", plugins: { view: {} },
+  name: "All", timezone: "Asia/Tokyo", plugins: { view: { map: "gsi" } },
   collections: {
     shops: { fields: { name: { type: "text" }, opened: { type: "date" }, pref: { type: "text" } } },
     things: {
@@ -325,7 +346,7 @@ const EVERY: Record<Show, Data> = {
   table: {}, cards: { image: "photo" }, list: { by: "state" }, record: { with: ["lines"] }, paper: { with: ["lines"], sum: "n" }, compare: {}, feed: { by: "day" }, history: { with: ["lines"] }, timeline: { by: "day", color: "state" }, contacts: { by: "shop" }, menu: { value: "n" }, reviews: { value: "n" }, faq: {}, gallery: {}, slides: { step: 5 }, pairs: { image: "photo", image2: "later" },
   board: {}, swimlanes: { by: "state", lane: "shop" }, progress: { value: "n", goal: "m" }, checklist: { value: "ok" }, deadlines: { by: "day" }, levels: { value: "n", low: "m", goal: 9 }, plan: { color: "ok", by: "shop", row: "n", column: "m" }, queue: { by: "state", steps: ["a", "b"] },
   calendar: { by: "day", to: "end" }, agenda: { by: "at" }, year: { from: "day", to: "end", color: "state" }, week: { from: "at", to: "till" }, day: { from: "at", to: "till", lane: "shop" }, planner: { by: "day", lane: "shop", color: "state" }, attendance: { by: "day", lane: "shop", color: "ok" }, timetable: { by: "weekday", row: "n" }, gantt: { from: "day", to: "end", after: "up" },
-  tree: { value: "n" }, org: {}, mindmap: { parent: "up" }, network: { by: "shop", across: "state" }, japan: { by: "shop.pref", ...sum }, usa: { by: "shop.pref" }, places: { x: "n", y: "m" }, labels: { code: "id" }, ticket: { code: "name" },
+  tree: { value: "n" }, org: {}, mindmap: { parent: "up" }, network: { by: "shop", across: "state" }, map: { x: "n", y: "m", route: "at", color: "state" }, japan: { by: "shop.pref", ...sum }, usa: { by: "shop.pref" }, places: { x: "n", y: "m" }, labels: { code: "id" }, ticket: { code: "name" },
 };
 
 test("all displays ask only for what the reader may read, and every one of their questions has an answer", () => {

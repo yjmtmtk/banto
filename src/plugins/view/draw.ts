@@ -5,6 +5,7 @@ import type { Question } from "../../shortcuts.ts";
 import type { Data } from "../../types.ts";
 import { about, type Ask, asking, LIMIT_MAX, type Shown } from "./ask.ts";
 import { VIEW } from "./assets.gen.ts";
+import { type Config, GO_ON, sourceOf } from "./sources.ts";
 import { KINDS, PURPOSES, type Part, type Show } from "./kinds.ts";
 
 /** What every AI reads in the description of show_view: what there is, by purpose. The guide, and the refusal of one that is written wrongly, say the rest. */
@@ -34,7 +35,7 @@ function spans(today: string): Record<string, [string, string]> {
 }
 
 /** Turns what an AI wrote into questions and a page. Everything it leaves out is chosen here, from the blueprint and what this reader may read. */
-export function draw(desk: CardDesk<unknown>, view: unknown): { data: Record<string, Question>; html: string; wide: boolean } {
+export function draw(desk: CardDesk<unknown>, view: unknown): { data: Record<string, Question>; html: string; wide: boolean; pictures: boolean } {
   if (!Array.isArray(view) || !view.length || view.length > SHOWS_MAX) return fail("invalid", `view is a list of 1 to ${SHOWS_MAX} displays`, HOW);
   const data: Record<string, Question> = {};
   const views = view.map((one, i) => { const a = asking(desk, one, i, data); return MAKE[a.show](a); });
@@ -42,7 +43,7 @@ export function draw(desk: CardDesk<unknown>, view: unknown): { data: Record<str
   const spec = JSON.stringify({ zone: desk.zone, today: desk.today, views }).replace(/</g, "\\u003c");
   // In the order they stand in assets.gen.ts, since some build on others.
   const parts = (Object.keys(VIEW) as (keyof typeof VIEW)[]).filter((p) => p === "core" || p === "page" || kinds.some((k) => k.parts.includes(p as Part)));
-  return { data, html: `<main></main><script type="application/json" id="view">${spec}</script><script>(() => {\n${parts.map((p) => VIEW[p]).join("\n")}})();</script>`, wide: views.length > 1 || kinds.some((k) => !k.narrow) };
+  return { data, html: `<main></main><script type="application/json" id="view">${spec}</script><script>(() => {\n${parts.map((p) => VIEW[p]).join("\n")}})();</script>`, wide: views.length > 1 || kinds.some((k) => !k.narrow), pictures: views.some((v) => v.source !== undefined) };
 }
 
 const and = (a: Ask, more: string) => `${a.given.where === undefined ? "" : `(${String(a.given.where)}) and `}${more}`;
@@ -214,11 +215,11 @@ function spread(a: Ask): Data {
   const fields = a.chosen(1, [value.name]);
   return { ...a.said, ...a.everyone([...fields, value, ...(by ? [by] : [])]), fields, value: value.name, unit: unitOf(a), ...(by ? { by } : {}) };
 }
-const points = (a: Ask): Data => {
+const points = (a: Ask, more: Shown[] = []): Data => {
   const [x, y] = [a.number("x"), a.number("y")];
   const [size, color] = [a.given.size === undefined ? null : a.number("size"), a.given.color === undefined ? null : a.states("color")];
   const fields = a.chosen(2, [x.name, y.name, ...(color ? [color.name] : []), ...(size ? [size.name] : [])]);
-  return { ...a.said, ...a.everyone([...fields, x, y, ...(size ? [size] : []), ...(color ? [color] : [])]), fields, x, y, ...(size ? { size } : {}), ...(color ? { color } : {}) };
+  return { ...a.said, ...a.everyone([...fields, x, y, ...more, ...(size ? [size] : []), ...(color ? [color] : [])]), fields, x, y, ...(size ? { size } : {}), ...(color ? { color } : {}) };
 };
 
 /** What stands in a window of time that the page moves. */
@@ -379,7 +380,7 @@ const MAKE: Record<Show, (a: Ask) => Data> = {
   },
   boxes: spread,
   strip: spread,
-  scatter: points,
+  scatter: (a) => points(a),
   funnel: (a) => {
     const { by, steps } = stepsOf(a);
     if (steps.length < 2) return a.bad("steps needs at least 2 values");
@@ -515,7 +516,13 @@ const MAKE: Record<Show, (a: Ask) => Data> = {
   network: (a) => crossed(a, true),
   japan: region,
   usa: region,
-  places: points,
+  map: (a) => {
+    const source = sourceOf(a.desk.config as Config) ?? a.bad("map needs a source for its background", GO_ON);
+    const route = a.given.route === undefined ? null : a.field(a.given.route as string, "route");
+    if (route && !["number", "date", "datetime", "text", "formula", "rollup"].includes(route.type)) return a.bad(`route: ${route.name} gives no order`);
+    return { ...points(a, route ? [route] : []), source, ...(route ? { route: route.name } : {}) };
+  },
+  places: (a) => points(a),
   labels: (a) => {
     const code = a.field((a.given.code as string | undefined) ?? a.bad("labels needs code: the field that goes into the code"), "code");
     const value = a.given.value === undefined ? null : a.number("value");
