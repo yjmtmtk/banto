@@ -129,7 +129,9 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
     file: files, header: [1], delimiter: [","], encoding: ["utf-8"], columns: [{ code: "code", note: "note" }, { t: "title" }, { note: "note", who: "person.name" }], key: ["code"], skip: [true], create: [false], clear: [true], dates: ["ymd"], decimal: [","], hooks: [true],
     guide: [false], title: ["n"], does: [["touch"], ["update people"]], wide: [true], for: [["staff"], ["owner"]],
     view: [[{ show: "table", of: "jobs" }], [{ show: "cards", of: "jobs", image: "picture" }], [{ show: "table", of: "people" }], [{ show: "table", of: "vault" }], [{ show: "table", of: "jobs", fields: ["secret"] }], [{ show: "table", of: "jobs", where: "secret != ''" }],
-      [{ show: "bars", of: "jobs", by: "person" }], [{ show: "bars", of: "jobs", by: "secret" }], [{ show: "bars", of: "jobs", by: "person.name" }], [{ show: "numbers", of: "jobs", measures: { n: "max(title)" } }], [{ show: "calendar", of: "people" }], [{ show: "board", of: "jobs" }]],
+      [{ show: "bars", of: "jobs", by: "person" }], [{ show: "bars", of: "jobs", by: "secret" }], [{ show: "bars", of: "jobs", by: "person.name" }], [{ show: "numbers", of: "jobs", measures: { n: "max(title)" } }], [{ show: "calendar", of: "people" }], [{ show: "board", of: "jobs" }],
+      [{ show: "record", of: "jobs", with: ["vault"] }], [{ show: "record", of: "people", with: ["jobs"] }], [{ show: "feed", of: "jobs" }], [{ show: "progress", of: "jobs", value: "cost", goal: 9 }], [{ show: "matrix", of: "jobs", by: "person", across: "mine" }], [{ show: "matrix", of: "jobs", by: "person.name", across: "secret" }],
+      [{ show: "bars", of: "jobs", by: "mine", split: "person" }], [{ show: "bars", of: "jobs", by: "mine", split: "both" }], [{ show: "gantt", of: "people", from: "from", to: "to" }], [{ show: "gantt", of: "jobs", from: "createdAt", to: "updatedAt", lane: "person" }], [{ show: "week", of: "jobs", from: "createdAt" }]],
     leaveChanged: [true], preview: [true], reason: ["r"], requestId: ["r1"], plugin: ["site"], person: [person],
   };
   return { ...s, go, values };
@@ -184,7 +186,7 @@ for (const setup of [{ journal: true, own: true }, { journal: false, own: true }
                 const { view } = answer as { view?: { id: string } };
                 if (op.name === "show_view" && view) {
                   const card = s.workspace.shortcuts.drawn(reader, s.workspace.shortcuts.open(reader, view.id).card);
-                  const taps = Object.keys(card.data).filter((n) => n.startsWith("one")).flatMap((n) => s.values.id!.map((id) => s.workspace.shortcuts.ask(reader, card, n, { id }).rows));
+                  const taps = Object.keys(card.data).filter((n) => /^(one|with)/.test(n)).flatMap((n) => s.values.id!.map((id) => s.workspace.shortcuts.ask(reader, card, n, { id }).rows));
                   answer = [answer, card.html, s.workspace.shortcuts.answers(reader, card).data, taps];
                 }
                 throw back;

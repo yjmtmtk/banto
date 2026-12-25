@@ -185,3 +185,91 @@ test("only where the plugin is in use, and one that was kept says so once it is 
   assert.match(JSON.stringify(t.do(banto, "apply", { patch: { plugins: { view: null } } })), /\\"Kept\\"/);
   assert.match((await t.pages("ken").enter()).cards[0].problem, /cannot be shown/);
 });
+
+const works = {
+  name: "Works", timezone: "Asia/Tokyo", plugins: { view: {} },
+  collections: {
+    groups: { fields: { name: { type: "text" } } },
+    rooms: { label: "Rooms", fields: { code: { type: "text" }, group: { type: "ref", to: "groups" }, kind: { type: "select", options: ["big", "small"], labels: { big: "Large", small: "Little" }, label: "Kind" } } },
+    stays: {
+      fields: {
+        note: { type: "text" }, guest: { type: "text", label: "Guest" }, room: { type: "ref", to: "rooms", label: "Room" }, from: { type: "date" }, to: { type: "date" }, at: { type: "datetime" }, end: { type: "datetime" },
+        price: { type: "number" }, goal: { type: "number" }, month: { type: "text", pattern: "\\d{4}-\\d{2}" }, last: { type: "formula", expr: "add(from, 2, 'days')" }, state: { type: "select", options: ["on", "off"] },
+      },
+      title: "guest",
+    },
+    paid: { label: "Payments", fields: { stay: { type: "ref", to: "stays" }, day: { type: "date" }, amount: { type: "number" }, secret: { type: "text" } } },
+  },
+  roles: { staff: { can: { stays: { read: true }, paid: { read: { fields: ["day", "amount"] } } } } },
+};
+/** A workspace with rooms and stays, and what one display asks and gets. */
+function inn() {
+  const t = open(works);
+  const group = t.do(owner, "create", { collection: "groups", data: { name: "North" } }).record.id;
+  const rooms = ["101", "102"].map((code) => t.do(owner, "create", { collection: "rooms", data: { code, group, kind: "big" } }).record.id as string);
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(t.clock.now);
+  const day = (n: number) => new Date(Date.parse(`${today}T00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  const stay = (guest: string, data: Data) => t.do(owner, "create", { collection: "stays", data: { guest, room: rooms[0], price: 10, goal: 40, month: today.slice(0, 7), state: "on", ...data } }).record.id as string;
+  const card = (one: Data, who: Actor = owner) => { const { id } = t.do(who, "show_view", { title: "x", view: [one] }).view; return t.workspace.shortcuts.drawn(who, t.workspace.shortcuts.open(who, id).card); };
+  const ask = (one: Data, name: string, input: Data = {}, who: Actor = owner) => t.workspace.shortcuts.ask(who, card(one, who), name, input).rows;
+  return { ...t, rooms, today, day, stay, card, ask };
+}
+
+test("a Gantt chart gets whatever touches its window: to counts as the last day, until is free again, and without an end it goes on", () => {
+  const t = inn();
+  t.stay("long ago", { from: t.day(-90), to: t.day(-60) });
+  t.stay("ends today", { from: t.day(-3), to: t.day(0) });
+  t.stay("goes on", { from: t.day(-90) });
+  t.stay("begins later", { from: t.day(1), to: t.day(4) });
+  const names = (one: Data, input: Data) => t.ask({ show: "gantt", of: "stays", from: "from", lane: "room", ...one }, "gantt1", input).map((r) => r.guest).sort();
+  const day = { from: t.day(0), to: t.day(1) };
+  assert.deepEqual(names({ to: "to" }, day), ["ends today", "goes on"]);
+  assert.deepEqual(names({ until: "to" }, day), ["goes on"]);
+  assert.deepEqual(names({ to: "last" }, { from: t.day(-1), to: t.day(0) }), ["ends today"], "a computed day will do");
+  assert.deepEqual(t.ask({ show: "gantt", of: "stays", from: "from", to: "to", lane: "room" }, "lanes1").map((r) => r.code), ["101", "102"], "a room without a stay has its row too");
+  t.stay("at ten", { from: t.day(0), at: `${t.today}T10:00`, end: `${t.today}T11:00` });
+  assert.deepEqual(t.ask({ show: "week", of: "stays", from: "at", to: "end" }, "week1").map((r) => r.guest), ["at ten"]);
+  assert.equal(t.ask({ show: "calendar", of: "stays", by: "last" }, "calendar1", { from: t.day(3), to: t.day(4) }).length, 1);
+});
+
+test("a record comes with those that belong to it, and only what the reader may see of them", () => {
+  const t = inn();
+  const id = t.stay("Ada", { from: t.day(0) });
+  t.do(owner, "create", { collection: "paid", records: [{ stay: id, amount: 5, day: t.day(0) }, { amount: 7 }] });
+  const one = { show: "record", of: "stays", with: ["paid"] };
+  assert.deepEqual(t.ask(one, "with1x1", { id }).map((r) => r.amount), [5]);
+  assert.match(t.card(one).html, /"label":"Payments"/);
+  const staff = t.member("sam", "staff");
+  refuses("invalid", () => t.card(one, staff), /refers to stays/);
+  refuses("invalid", () => t.card({ show: "record", of: "stays", with: ["rooms"] }), /refers to stays/);
+  // Neither the rooms nor their names are for them.
+  assert.equal(t.card({ show: "gantt", of: "stays", from: "from", to: "to", lane: "room" }, staff).data.lanes1, undefined);
+  assert.deepEqual(t.ask({ show: "gantt", of: "stays", from: "from", to: "to", lane: "room" }, "gantt1", {}, staff)[0]!.room, { id: t.rooms[0], name: "" });
+  refuses("invalid", () => t.card({ show: "bars", of: "stays", by: "room.kind" }, staff));
+});
+
+test("figures by two things, over months that are kept as text, and by what stands in another record", () => {
+  const t = inn();
+  t.stay("a", { price: 10 }); t.stay("b", { price: 30, room: t.rooms[1], state: "off" });
+  const sales = { of: "stays", measures: { Sales: "sum(price)" } };
+  const month = t.today.slice(0, 7);
+  assert.deepEqual(t.ask({ show: "matrix", by: "state", across: "month", ...sales }, "matrix1").map((r) => [r.state, r.month, r.Sales]).sort(), [["off", month, 30], ["on", month, 10]]);
+  assert.match(t.card({ show: "bars", by: "month", split: "room", ...sales }).html, /"time":true/);
+  assert.deepEqual(t.ask({ show: "bars", by: "month", split: "room", ...sales }, "bars1").map((r) => (r.room as Data).name).sort(), ["101", "102"]);
+  assert.match(t.card({ show: "bars", by: "room.kind", ...sales }).html, /"label":"Kind".*"big":"Large"/);
+  assert.deepEqual(t.ask({ show: "bars", by: "room.group", ...sales }, "bars1"), [{ "room.group.name": "North", Sales: 40 }]);
+  assert.deepEqual(t.ask({ show: "progress", of: "stays", value: "price", goal: "goal", sort: "price" }, "progress1").map((r) => [r.guest, r.price, r.goal]), [["a", 10, 40], ["b", 30, 40]]);
+  assert.equal(t.ask({ show: "line", of: "stays", by: "createdAt" }, "line1").reduce((n, r) => n + Number(r.count), 0), 2);
+  assert.equal(t.ask({ show: "feed", of: "stays" }, "feed1").length, 0 + 2);
+  const no = (one: Data, message: RegExp) => refuses("invalid", () => t.card({ of: "stays", ...one }), message);
+  no({ show: "gantt", from: "from" }, /needs to/);
+  no({ show: "gantt", from: "guest", to: "to" }, /no date/);
+  no({ show: "gantt", from: "from", to: "to", span: "day" }, /span is week/);
+  no({ show: "gantt", from: "from", to: "to", color: "guest" }, /one of several/);
+  no({ show: "week", from: "from" }, /no time of day/);
+  no({ show: "matrix", by: "state" }, /needs across/);
+  no({ show: "bars", by: "state", split: "room", measures: { x: "avg(price)" } }, /add up/);
+  no({ show: "progress", value: "guest", goal: 3 }, /number/);
+  no({ show: "progress", value: "price" }, /needs goal/);
+  no({ show: "record", limit: 21 }, /1 to 20/);
+});

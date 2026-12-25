@@ -1206,6 +1206,11 @@ const timeType = (...of: Parameters<typeof kindOf>) => time(kindOf(...of));
 
 /** Whether an expression answers yes or no. SQLite says 1 and 0, and what comes back should say true and false. */
 export const isCondition = (source: string, bp: Blueprint, collection?: string, vars: Record<string, Var> = {}) => kindOf(parse(source), bp, collection, vars) === "boolean";
+/** Whether an expression gives a day or a moment. null when it gives neither, or only sometimes. */
+export function timeOf(source: string, bp: Blueprint, collection?: string): "date" | "datetime" | null {
+  const kind = kindOf(parse(source), bp, collection, {});
+  return kind === "date" ? "date" : kind === "datetime" || kind === "either" ? "datetime" : null;
+}
 
 const computes = (n: Node): boolean => n.t === "binary" && ["+", "-", "*", "/"].includes(n.op);
 const adds = (n: Node): boolean => n.t === "binary" && (n.op === "+" || n.op === "-");
