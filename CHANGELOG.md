@@ -4,6 +4,15 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.27.0
+
+2026-12-25
+
+- A new plugin, `view`: when someone says "show me", their AI names what to show in a few lines and hands over a link. Banto draws it, as numbers, a table, cards, bars, a line, a board or a calendar. Turn it on with `"plugins": { "view": {} }`.
+- The link opens once the device shows who it is. Whoever opens it sees the records as they are now, and only what they may read. It is gone after 7 days unless it is kept on the dashboard.
+- `show_view` is the name of a standard tool now, so no action can be called that.
+- Take the plugin out of the blueprint before going back to an earlier version, which does not know it.
+
 ## 0.26.0
 
 2026-12-25
