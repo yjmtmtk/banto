@@ -11,6 +11,8 @@ import type { Actor, Blueprint, Data, Kind, Role } from "./types.ts";
 
 const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const INVITE_MAX = 20;
+/** How long a sign-in to an app lasts unless it says otherwise. */
+const APP_STAY = "1d";
 
 /** What this needs of the workspace. */
 export interface House {
@@ -141,7 +143,7 @@ export class People {
     return { ...key, message: "This key is shown only now." };
   }
 
-  newKey(member: string, label: string | null, scope: "all" | "mcp" | "cli" | "join" | "dashboard", days: number | null) {
+  newKey(member: string, label: string | null, scope: "all" | "mcp" | "cli" | "join" | "dashboard" | `app:${string}`, days: number | null) {
     if (!this.member(member)) return fail("not_found", `There is no member "${member}"`);
     const id = newId("key", this.home.time().getTime());
     const secret = newSecret("bnt");
@@ -156,7 +158,7 @@ export class People {
 
   /** An AI gives back the key it got through a sign-in. Whoever holds the key may end it; other keys are left alone. */
   endKey(secret: string) {
-    const row = this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND scope IN ('mcp', 'cli', 'dashboard') AND revoked_at IS NULL RETURNING id", this.home.time().toISOString(), sha256(secret))[0];
+    const row = this.db.all("UPDATE keys SET revoked_at = ? WHERE hash = ? AND (scope IN ('mcp', 'cli', 'dashboard') OR scope LIKE 'app:%') AND revoked_at IS NULL RETURNING id", this.home.time().toISOString(), sha256(secret))[0];
     if (row) this.db.all("DELETE FROM sessions WHERE connection = ?", String(row.id));
   }
 
@@ -226,8 +228,28 @@ export class People {
   authenticate(secret: string): { actor: Actor; scope: string } {
     const row = this.db.all("SELECT id, member, scope, label FROM keys WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", sha256(secret), this.home.time().toISOString())[0];
     const actor = row ? this.member(String(row.member)) : null;
-    if (!row || !actor) return failTo("badKey", "unauthorized", "This key does not work", "Check that it is right and has not expired.");
+    const app = String(row?.scope).startsWith("app:") ? String(row!.scope).slice(4) : null;
+    // An app that was taken out of the blueprint, or from this role, is out at once.
+    if (!row || !actor || (app !== null && !this.mayEnter(actor, app))) return failTo("badKey", "unauthorized", "This key does not work", "Check that it is right and has not expired.");
+    if (app !== null) return { actor: { ...actor, connection: String(row.id), app: appName(this.home.blueprint.apps![app]!.label ?? app) }, scope: String(row.scope) };
     return { actor: { ...actor, connection: String(row.id), ...(row.label ? { app: appName(String(row.label).replace(/ ?[(（]MCP[)）]$/, "")) } : {}) }, scope: String(row.scope) };
+  }
+
+  /** Whether this person may sign in to an app made elsewhere. */
+  mayEnter(actor: Actor, app: string): boolean {
+    const own = Object.hasOwn(this.home.blueprint.apps ?? {}, app) ? this.home.blueprint.apps![app]! : null;
+    return !!own && actor.kind === "person" && (actor.role === "owner" || !own.roles || own.roles.includes(actor.role));
+  }
+  /** The key an app gets for somebody who signed in to it. Those that ended are of no more use to anyone. */
+  appKey(member: string, app: string) {
+    const ms = duration(this.home.blueprint.apps![app]!.stay ?? APP_STAY)!;
+    this.db.all("DELETE FROM keys WHERE member = ? AND scope LIKE 'app:%' AND expires_at < ?", member, this.home.time().toISOString());
+    return { ...this.newKey(member, app, `app:${app}`, ms / DAY), seconds: Math.floor(ms / 1000) };
+  }
+  /** The key that signs who somebody is. Given one, keeps it unless there is one already. */
+  signKey(made?: string): string | null {
+    if (made) this.db.all("INSERT OR IGNORE INTO meta(key,value) VALUES('sign_key',?)", made);
+    return recall(this.db, "sign_key");
   }
 
   /** Makes the keys of the owner and banto, once. */

@@ -9,7 +9,7 @@ An action works over HTTP, MCP and the CLI as soon as it is written.
   "description": "Workshop sessions and their bookings",
   "timezone": "Europe/London",
   "collections": {}, "actions": {}, "roles": {}, "hooks": {},
-  "jobs": {}, "when": {}, "inbox": {}, "plugins": {}
+  "jobs": {}, "when": {}, "inbox": {}, "apps": {}, "plugins": {}
 }
 ```
 
@@ -351,6 +351,32 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 
 Both move in small batches in the background, and each file is read back and compared before anything is deleted here. `purge` erases from the archive too, and `banto rewind` works as before. Once something has moved, the workspace cannot go back to a version of Banto that does not know the archive: 0.24.0 for old changes, 0.25.0 for records.
 
+## apps: signing in to apps made elsewhere
+
+An app that someone builds outside Banto, such as a dashboard on a server or Worker of its own, can leave its sign-in to the workspace. Nobody gets another password, and whoever is stopped here is out there too.
+
+```json
+"apps": {
+  "sales": {
+    "label": "Sales board",
+    "returns": ["https://sales.example.com/callback"],
+    "roles": ["sales", "sales_head"],
+    "work": true,
+    "stay": "12h"
+  }
+}
+```
+
+- `returns` lists the full addresses people go back to after signing in. Nothing is sent anywhere else.
+- `roles` says who may sign in, besides the owner. Without it, every person who is a member.
+- `work: true` lets the app read and write records and run actions, with the rights of whoever signed in and nothing beyond. An `ask` holds there too, and the app cannot approve. The blueprint, members, keys and undo are closed to it, also when the owner signed in. Without `work`, the app only hears the name and the role.
+- `stay` is how long one sign-in lasts, `1d` unless set, `90d` at most.
+- People show their device (Face ID, a fingerprint) at each sign-in. A key does not do, since an AI may hold it.
+- Removing the app, or a role from it, throws people out at once. So does stopping a member. `revoke_key` ends one sign-in.
+- The journal says who changed something and in which app (`via`).
+
+How the app does it: [Sign-in for your own app](rest.md#sign-in-for-your-own-app).
+
 ## plugins: more uses
 
 That was the core. Plugins add other uses. Write a name and settings and it works; remove them and it stops.
@@ -370,7 +396,7 @@ Add and change them with `patch` like anything else, and go back to earlier revi
    - a formula, sum, answer or notice that shows someone a stored field they may not read. Computed fields are worked out with the rights of the blueprint, so this shows as much as the right to read it. Other numbers in a condition that is there already go through
    - a change of a `lock` or a formula by which records that are closed would open, or show something else
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
-   - adding or changing `hooks` or `inbox`
+   - adding or changing `hooks`, `inbox` or `apps`
    - changes that a plugin wants confirmed
    - changing an action that has `ask`, or the `locked` fields only it writes, so that nothing slips past. Adding an `ask` or making one stricter (`> 50` to `> 30`, or `old condition or new condition`) goes through
 

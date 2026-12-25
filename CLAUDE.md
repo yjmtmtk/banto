@@ -25,6 +25,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - What a card is for whoever opens it, a view of a plugin included: `drawn()` in src/shortcuts.ts. Whose link opens for others: `open()` there.
   - What a reader sees of a change: `glimpse()`.
   - What a role may do with a collection, and whether it runs an action: `grantOf()` and `runOf()` in src/rights.ts. Never read `can` or `run` of a role elsewhere.
+  - Who may sign in to an app made elsewhere: `mayEnter()` in src/people.ts. It is asked again with every request. What such an app may do here: `OUTSIDE` in src/ops.ts.
   - What `true` of a role stands for: `writtenOut()` in src/rights.ts when a blueprint is read, `spelledOut()` in src/reach.ts when one is saved.
   - Whether a refusal may quote its condition: `quotes()` in src/workspace.ts. Whatever new refuses by an expression asks it.
   - Whether two values say the same: `alike()` in src/json.ts.

@@ -56,6 +56,8 @@ const WRITE: Record<string, Schema> = {
 };
 /** What may also be asked with GET, because it changes nothing and shows no secret. */
 export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "changes", "blueprint", "members", "messages", "file_link", "files", "history", "shortcuts"]);
+/** What an app made elsewhere may use of these. Actions of the workspace come beside them. How the workspace works, its people and its keys are not for it, whoever signed in. */
+const OUTSIDE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "create", "update", "delete", "history", "changes", "file_link", "files"]);
 const collection = text("Name of the collection");
 const id = text("id of the record");
 const itsId = text("id of the record. Leave it out where describe says single, since there is only one");
@@ -405,7 +407,7 @@ function custom(workspace: Workspace, actor: Actor): Op[] {
 }
 
 export const available = (workspace: Workspace, actor: Actor): Op[] => [
-  ...STANDARD.filter((o) => o.open(workspace, actor)).map((o) => (o.name === "show_view" ? { ...o, input: { ...o.input, view: { ...o.input.view, description: drawing(workspace)!.cards!.how } } } : o)),
+  ...STANDARD.filter((o) => o.open(workspace, actor) && (!actor.outside || OUTSIDE.has(o.name))).map((o) => (o.name === "show_view" ? { ...o, input: { ...o.input, view: { ...o.input.view, description: drawing(workspace)!.cards!.how } } } : o)),
   ...custom(workspace, actor),
 ];
 

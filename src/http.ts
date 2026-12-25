@@ -187,11 +187,15 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (known && ["owner", "banto"].includes(known.actor.role)) workspace.base = url.origin;
   if (header && !known) fail("unauthorized", "Send it as Authorization: Bearer <key>");
 
+  const app = known?.scope.startsWith("app:") ? workspace.blueprint.apps![known.scope.slice(4)]! : null;
+  if (app && !app.work) fail("forbidden", "This app only hears who signed in", 'To let it read and write with the rights of whoever signed in, the owner sets "work": true for it in apps of the blueprint.');
+  if (app && path === "/mcp") fail("forbidden", "The key of an app works at /api");
+
   if (path === "/mcp") return await converse(request, url, backend, known?.actor);
 
   // Keys given through OAuth are for MCP only. They do not open the API, where they would act as the person. The one of the command line acts as an AI there too.
-  if (known && !["all", "cli"].includes(known.scope)) fail("forbidden", "This key only works for MCP");
-  const actor: Actor = known ? (known.scope === "cli" ? asAgent(known.actor) : known.actor) : visitor;
+  if (known && !app && !["all", "cli"].includes(known.scope)) fail("forbidden", "This key only works for MCP");
+  const actor: Actor = known ? (app ? { ...asAgent(known.actor), outside: true } : known.scope === "cli" ? asAgent(known.actor) : known.actor) : visitor;
   const signed = (path.startsWith("/files/") && url.searchParams.has("sign")) || path.startsWith("/files/csv/");
   // What a plugin shows to everyone is there for everyone, also where visitors have no role.
   const shown = () => workspace.shelf.shown(/^\/files\/([\w-]+)$/.exec(path)?.[1] ?? "");

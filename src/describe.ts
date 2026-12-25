@@ -56,7 +56,7 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
     you: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind, ...(actor.kind === "agent" && workspace.people.sessionOf(actor.connection) ? { confirmsInChatUntil: workspace.people.sessionOf(actor.connection)!.until } : {}) },
     collections,
     actions,
-    ...(!only && ["owner", "banto"].includes(actor.role) ? Object.fromEntries((["jobs", "when", "inbox"] as const).filter((k) => Object.keys(bp[k] ?? {}).length).map((k) => [k, bp[k]])) : {}),
+    ...(!only && ["owner", "banto"].includes(actor.role) ? Object.fromEntries((["jobs", "when", "inbox", "apps"] as const).filter((k) => Object.keys(bp[k] ?? {}).length).map((k) => [k, bp[k]])) : {}),
     ...(!only && ["owner", "banto"].includes(actor.role) && askNotes(bp).length ? { attention: askNotes(bp) } : {}),
     ...(!only && workspace.plugins.length && ["owner", "banto"].includes(actor.role) ? { plugins: plugins(workspace) } : {}),
     ...(only ? {} : {

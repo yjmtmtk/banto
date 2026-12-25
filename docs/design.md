@@ -93,6 +93,12 @@ If every key had its own permissions and limits, reading the blueprint would no 
 
 An AI whose role has no limit still stops at 1000 writes an hour. Ordinary work never gets there, and one stuck in a loop stops.
 
+### Apps are made elsewhere, and only sign in here
+
+Banto does not host applications. A company builds its own dashboard with whatever it likes, and the workspace answers two questions for it: who is this, and what may they do here. The entrance is OpenID Connect, because every language has a library for it. Which apps there are stands in the blueprint, so one place says who gets in and one line shuts it.
+
+An app acts for a person, but Banto cannot see whether the person really pressed something there. So it may do what an AI may: work within the role, wait where a confirmation is set, never approve. There is no client secret. PKCE and the fixed addresses in `returns` do that work, and nobody has a secret to lose.
+
 ### A frame for shortcuts, and nothing in it
 
 Some work is the same every day, and not everyone has an AI. For that people have a dashboard. Banto still brings no screen: the dashboard is only a frame, and an AI makes what stands in it, for the person or the team who asked. Better AIs make better ones, and Banto does not stand in their way.

@@ -2219,7 +2219,7 @@ export class Workspace {
   private log(tx: Tx, list: (Partial<Entry> & { after: Data | null })[], said: string | null = null) {
     const at = tx.now.toISOString();
     const rows = list.map((e) => [e.collection ?? null, e.record ?? null, e.version ?? null, e.before ? JSON.stringify(e.before) : null, e.after ? JSON.stringify(e.after) : null]);
-    const common = [tx.id, at, tx.actor.id, tx.approver, tx.op, tx.reason, tx.actor.kind === "agent" ? 1 : null, tx.proof ?? null, tx.actor.kind === "agent" ? (tx.actor.app ?? null) : null, workOf(tx.actor)];
+    const common = [tx.id, at, tx.actor.id, tx.approver, tx.op, tx.reason, tx.actor.kind === "agent" && !tx.actor.outside ? 1 : null, tx.proof ?? null, tx.actor.kind === "agent" ? (tx.actor.app ?? null) : null, workOf(tx.actor)];
     let first = [tx.undoes ?? null, said];
     for (const part of packed(rows, (r) => r.reduce<number>((n, v) => n + String(v ?? "").length, 0))) {
       // One that is large takes more room inside a list than by itself.
@@ -2279,7 +2279,7 @@ export class Workspace {
   private asNow(who: Actor): Actor | null {
     const now = who.kind === "public" ? who : this.people.member(who.id, who.kind);
     // The owner's AI asks as banto, and it runs as banto too.
-    return now && { ...now, role: who.role === "banto" && now.role === "owner" ? "banto" : now.role, ...(who.app ? { app: who.app } : {}), ...(who.connection ? { connection: who.connection } : {}), ...(who.work ? { work: who.work } : {}) };
+    return now && { ...now, role: who.role === "banto" && now.role === "owner" ? "banto" : now.role, ...(who.app ? { app: who.app } : {}), ...(who.outside ? { outside: true as const } : {}), ...(who.connection ? { connection: who.connection } : {}), ...(who.work ? { work: who.work } : {}) };
   }
 
   /** One write to records, the way its operation does it. */

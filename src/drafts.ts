@@ -348,8 +348,8 @@ export class Drafts {
     const rows = this.home.net(then);
     tx.shown.push(...rows);
     tx.plan = { now: at, rows };
-    const { id, name, role, kind, app } = tx.actor;
-    if (!tx.asks.length) this.home.changes.move(c, "planned", { due: at, asker: { id, name, role, kind, ...(app ? { app } : {}) }, reason: tx.reason, decidedBy: tx.approver, basis: seen ? { now: at, rows } : null, error: null, say: null, note: null, result: null, ended: null, ...(seen ? {} : { subject: [], why: [], named: null, shown: [] }) });
+    const { id, name, role, kind, app, outside } = tx.actor;
+    if (!tx.asks.length) this.home.changes.move(c, "planned", { due: at, asker: { id, name, role, kind, ...(app ? { app } : {}), ...(outside ? { outside } : {}) }, reason: tx.reason, decidedBy: tx.approver, basis: seen ? { now: at, rows } : null, error: null, say: null, note: null, result: null, ended: null, ...(seen ? {} : { subject: [], why: [], named: null, shown: [] }) });
     return { change: c.id, state: "planned", at };
   }
 
