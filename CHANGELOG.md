@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.25.0
+
+2026-12-25
+
+- Records that are done with can move out of the database too, such as the lines of paid orders and old stock moves: `"archive": { "records": { "lines": { "after": "90d", "when": "invoice != null" } } }`. In a made-up food wholesaler the database became 72 % smaller. Totals stay as they are, and every question finds the records as before, only slower. Whoever changes one has it back. Without the setting nothing moves.
+- Only collections nothing refers to can move, and `apply` says what else stands in the way. A question that needs more than 80 files of the archive is refused, with the advice to ask for a shorter time.
+- Once records have moved, that workspace cannot go back to a version before this one. All others can.
+
 ## 0.24.2
 
 2026-12-25
