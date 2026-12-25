@@ -4,6 +4,7 @@ import { openDb } from "../src/node.ts";
 import { csvStream } from "../src/imports.ts";
 import { call, callAndWait } from "../src/ops.ts";
 import type { Blobs } from "../src/store.ts";
+import { formerly } from "../src/schema.ts";
 import { PLUGINS } from "../src/plugins.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Actor, Data } from "../src/types.ts";
@@ -89,7 +90,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["get", 2, () => s.do(ai, "get", { collection: "bookings", id })],
     ["book", 12, () => s.do(visitor, "book", { session: sessions[1], name: "山田", seats: 2 })],
     ["update", 12, () => (tx = s.do(ai, "update", { collection: "bookings", id, data: { note: "窓側" } }).change)],
-    ["undo", 15, () => s.do(ai, "undo", { change: tx })],
+    ["undo", 17, () => s.do(ai, "undo", { change: tx })],
     ["changes", 8, () => s.do(ai, "changes")],
     ["journal", 6, () => s.do(ai, "changes", { state: "done" })],
     ["one's own part of the journal", 8, () => s.do(clerk, "changes", { state: "done" })],
@@ -109,8 +110,8 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["purge", 21, () => s.do(owner, "purge", { collection: "bookings", id })],
     ["telling a person", 14, () => s.do(ai, "ring", { id: sessions[2] })],
     ["messages", 9, () => s.do(ai, "messages")],
-    ["the regular round", 20, () => s.workspace.tick()],
-    ["the next wake", 7, () => s.workspace.nextWake()],
+    ["the regular round", 21, () => s.workspace.tick()],
+    ["the next wake", 8, () => s.workspace.nextWake()],
   ];
   // Once a minute, a read also looks whether a job is late.
   assert.ok((await s.watch("late jobs", () => s.workspace.jobs.overdue())) <= 2);
@@ -253,7 +254,9 @@ test("a filter and an order together are found by one index, without sorting", (
   // An earlier address is found without going through the journal.
   run("apply", { patch: { plugins: { site: {} }, collections: { plain: { fields: { slug: { type: "text", unique: true } } } }, roles: { public: { can: { plain: "read" } } } } });
   made.former({ id: "public", name: "", role: "public", kind: "public" }, "plain", "slug", "x");
-  assert.match(db.all(`EXPLAIN QUERY PLAN ${last}`).map((r) => String(r.detail)).join(), /^SEARCH journal USING INDEX i_journal__was_plain\.slug/);
+  const [now, before] = formerly("plain", "slug").map((sql) => db.all(`EXPLAIN QUERY PLAN ${sql}`).map((r) => String(r.detail)).join());
+  assert.match(now!, /^SEARCH journal USING INDEX i_journal__was_plain\.slug/);
+  assert.match(before!, /^SEARCH former USING INDEX former_value/);
   // Taken out of the blueprint, it is gone, and a mistake in one is said.
   run("apply", { patch: { collections: { parts: { index: null } } } });
   assert.match(plan({ collection: "parts", where: "group == 'g1'", sort: "code" }), /TEMP B-TREE/);

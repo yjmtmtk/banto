@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import iconv from "iconv-lite";
 import { convertV4MiniflareOptions, Miniflare, Response as Reply } from "miniflare";
 import { bundled } from "./worker.ts";
-import { device, preset } from "./helpers.ts";
+import { device, open, owner, preset } from "./helpers.ts";
 
 test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
   const mf = new Miniflare(convertV4MiniflareOptions({
@@ -313,6 +313,56 @@ test("only whoever holds the Cloudflare account can take a workspace back", asyn
     assert.match((await post("/api/rewind", { to: now, token: "t" }, secret)).body.error.message, /no copy of that moment/);
     await post("/api/apply", { blueprint: preset("booking") }, keys.owner);
     assert.deepEqual((await post("/api/find", { collection: "sessions" }, keys.banto)).body.records, []);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("old rows of the journal move to R2 on workerd, and are read, taken back and erased there", async () => {
+  // Made elsewhere, because the clock of workerd cannot be moved.
+  const s = open({ name: "x", archive: { journal: "90d" }, collections: { a: { fields: { t: { type: "text" }, u: { type: "text" } } } } }, "2026-01-01T00:00:00.000Z");
+  const ids: string[] = [];
+  for (let i = 0; i < 14; i++) ids.push(...s.do(owner, "create", { collection: "a", records: Array.from({ length: 500 }, (_, n) => ({ t: `こんにちは ${i} ${n}`, u: "x".repeat(200) })) }).ids), s.advance(3_600_000);
+  const change = s.do(owner, "update", { collection: "a", id: ids[0], data: { t: "二つ目" } }).change;
+  s.do(owner, "create", { collection: "a", records: Array.from({ length: 200 }, () => ({ t: "later" })) });
+  const tables: Record<string, unknown[]> = {};
+  for (const table of (s.do(owner, "dump") as { tables: string[] }).tables)
+    for (let offset: number | null = 0; offset !== null; ) {
+      const page = s.do(owner, "dump", { table, offset }) as { rows: unknown[]; next: number | null };
+      (tables[table] ??= []).push(...page.rows);
+      offset = page.next;
+    }
+  // Its own keys go on working there.
+  delete tables.keys;
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
+  }));
+  try {
+    const url = "http://workspace.example";
+    let key = "0123456789abcdef-setup";
+    const post = async (op: string, body: unknown) => (await (await mf.dispatchFetch(`${url}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body) })).json()) as any;
+    key = (await post("open", {})).owner;
+    const loaded = await post("load", { tables });
+    assert.equal(loaded.loaded, 7200, JSON.stringify(loaded));
+    const bucket = await mf.getR2Bucket("FILES");
+    for (let i = 0; i < 100 && !(await bucket.list()).objects.length; i++) await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 1500));
+    const count = (await bucket.list()).objects.length;
+    assert.ok(count >= 1, "a file arrived");
+    const past = await post("history", { collection: "a", id: ids[0] });
+    assert.deepEqual(past.versions?.map((v: any) => v.version), [2, 1], JSON.stringify(past));
+    assert.equal((await post("history", { collection: "a", id: ids[0], version: 1 })).record.t, "こんにちは 0 0");
+    assert.equal((await post("undo", { change })).undone, change);
+    assert.equal((await post("get", { collection: "a", id: ids[0] })).record.t, "こんにちは 0 0");
+    const old = (await bucket.list()).objects.map((o) => o.key);
+    await post("delete", { collection: "a", id: ids[0] });
+    const asked = await post("purge", { collection: "a", id: ids[0] });
+    assert.ok(asked.purged, JSON.stringify(asked));
+    for (let i = 0; i < 50 && (await bucket.list()).objects.some((o) => o.key === old[0]); i++) await new Promise((r) => setTimeout(r, 200));
+    const left = (await bucket.list()).objects.map((o) => o.key);
+    assert.ok(!left.includes(old[0]!) && left.length === count, `${old} became ${left}`);
+    assert.equal((await post("history", { collection: "a", id: ids[1] })).versions.length, 1);
   } finally {
     await mf.dispose();
   }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { call, callAndWait } from "../src/ops.ts";
+import { COLUMNS, pack, textOf } from "../src/stacks.ts";
 import type { Blobs } from "../src/store.ts";
 import type { Data } from "../src/types.ts";
 import { COPIES, NO_COPIES } from "../src/schema.ts";
@@ -94,6 +95,13 @@ test("a purge leaves the words of a record nowhere", async () => {
   s.workspace.tick();
   s.do(as("banto", "banto", "agent"), "catch_up");
 
+  // Part of it has moved to the archive, with what the record was called before.
+  const lines = s.db.all(`SELECT ${COLUMNS.join()} FROM journal WHERE seq <= (SELECT min(seq) + 3 FROM journal WHERE record = ?) ORDER BY seq`, first);
+  const load = { first: Number(lines[0]!.seq), last: Number(lines.at(-1)!.seq), lines, text: textOf(lines) };
+  kept.set("file_archive", await pack(load.text));
+  assert.ok(load.text.includes(WORD) && s.workspace.stacks.settle(load, { id: "file_archive", size: 1 }, "own"));
+  s.db.all("INSERT INTO former VALUES(1,'people',?,'name',?,1,'2026-01-01','{}')", first, `${WORD} One`);
+
   const before = holding();
   for (const r of s.db.all(`SELECT id FROM c_people`)) if (!ids.includes(String(r.id))) keep(String(r.id));
   s.do(owner, "delete", { collection: "people", ids, reason: `${WORD} asked us to` });
@@ -104,4 +112,11 @@ test("a purge leaves the words of a record nowhere", async () => {
   const left = holding().map((name) => s.db.all(`SELECT * FROM "${name}"`).filter((r) => JSON.stringify(r).includes(WORD)).map((r) => `${name}: ${JSON.stringify(Object.fromEntries(Object.entries(r).filter(([, v]) => String(v).includes(WORD))))}`));
   assert.deepEqual(left.flat(), []);
   assert.deepEqual(stillInFiles.sort(), ["file_b", "file_c"]);
+  // The file of the archive is written anew without it. The old one goes.
+  const stained = s.workspace.stacks.stained()!;
+  const text = await s.workspace.stacks.cleaned(stained);
+  assert.ok(!text.includes(WORD) && text.split("\n").length === lines.length);
+  s.workspace.stacks.replace(stained, text, { id: "file_anew", size: 1 }, "own");
+  assert.equal(s.workspace.stacks.stained(), null);
+  assert.equal(s.db.all("SELECT gone FROM files WHERE id = 'file_archive'")[0]!.gone, 1);
 });

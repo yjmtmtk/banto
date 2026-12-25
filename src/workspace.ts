@@ -34,6 +34,7 @@ import { type Counter, Requests, ROLE } from "./requests.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { type Keeper, Shelf } from "./shelf.ts";
 import { type Desk, type Offer, Shortcuts } from "./shortcuts.ts";
+import { type Cellar, Stacks } from "./stacks.ts";
 import { Since, type Witness } from "./since.ts";
 import { type Broke, Broken, measure, placeOf } from "./worse.ts";
 import { lengthOf, openHours, timeOf } from "./spans.ts";
@@ -205,6 +206,7 @@ export class Workspace {
     get changes() { return on.changes; },
     get requests() { return on.requests; },
     get past() { return on.past; },
+    get stacks() { return on.stacks; },
     get people() { return on.people; },
     get eraser() { return on.eraser; },
     get design() { return on.design; },
@@ -308,7 +310,7 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Witness & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window)(this);
+  }) satisfies Reader & Witness & Home & Desk & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar)(this);
 
   readonly changes = new Changes(this.own);
   readonly requests = new Requests(this.own);
@@ -326,6 +328,7 @@ export class Workspace {
   readonly drafts = new Drafts(this.own);
   readonly eraser = new Eraser(this.own);
   readonly past = new Past(this.own);
+  readonly stacks = new Stacks(this.own);
   readonly since = new Since(this.own);
   readonly design = new Design(this.own);
   private readonly overlaps = new Overlaps(this.own);
@@ -727,7 +730,7 @@ export class Workspace {
   /** The record that had this value here before, if this reader may see it now, could see it then, and it has another one now. */
   former(actor: Actor, collection: string, field: string, value: string): string | null {
     if (!this.names().some((n) => n.collection === collection && n.field === field) || !this.grant(actor, collection, "read") || !this.readable(actor, collection).has(field)) return null;
-    const ids = new Set(this.db.all(formerly(collection, field), value).map((r) => String(r.record)));
+    const ids = new Set(formerly(collection, field).flatMap((sql) => this.db.all(sql, value)).map((r) => String(r.record)));
     for (const id of ids) {
       const now = this.visible(actor, collection, id, { only: [field] })?.[field];
       if (typeof now === "string" && now && now !== value && this.wasSeen(actor, collection, id, field, value)) return id;
@@ -739,7 +742,7 @@ export class Workspace {
   private wasSeen(actor: Actor, collection: string, id: string, field: string, value: string): boolean {
     const { where } = this.grant(actor, collection, "read")!;
     // Each state it was in ended with an entry. Whatever was going to show by itself, at a time set before, had shown by then.
-    return !where || this.db.all(stagesOf(field), collection, id, value).some(({ at, before }) =>
+    return !where || stagesOf(field).flatMap((sql) => this.db.all(sql, collection, id, value)).some(({ at, before }) =>
       this.holds(where, this.over(collection, new Date(String(at)), { actor: actorVar(actor) }), { collection, id, was: JSON.parse(String(before)) }));
   }
 
@@ -2399,6 +2402,7 @@ export class Workspace {
     for (const what of ["inbox WHERE next_at IS NULL AND", "proofs WHERE"]) this.db.all(`DELETE FROM ${what} at < ?`, ago(90 * DAY));
     this.db.all("DELETE FROM seen WHERE at < ?", ago(90 * DAY));
     this.shelf.sweep(now);
+    this.stacks.sweep(now);
   }
 
   private tidied = 0;
@@ -2414,7 +2418,7 @@ export class Workspace {
       "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL)",
     )[0];
     const change = this.changes.nextDue();
-    const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake()];
+    const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake(), ...[this.stacks.nextWake() ?? []].flat()];
     return times.length ? Math.min(...times) : null;
   }
 

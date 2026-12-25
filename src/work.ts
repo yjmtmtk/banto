@@ -3,6 +3,7 @@ import type { Backend } from "./http.ts";
 import { runImports } from "./imports.ts";
 import type { Message } from "./post.ts";
 import { push } from "./push.ts";
+import { shelve } from "./stacks.ts";
 import type { Workspace } from "./workspace.ts";
 
 /** Sends queued messages and clears files that can go. Whoever runs the workspace calls it regularly. */
@@ -21,6 +22,7 @@ export async function work(backend: Backend, secrets: Record<string, string | un
   await runImports(workspace);
   workspace.busy ||= workspace.imports.next() !== null;
   await tidy(backend);
+  await shelve(workspace, backend.blobs);
 }
 
 /** Why a message was not sent, in words of our own. */

@@ -1,5 +1,6 @@
 import { notAgain } from "./changes.ts";
 import { fail } from "./errors.ts";
+import { stacksAfter } from "./stacks.ts";
 import type { Db, SqlRow } from "./sql.ts";
 import { DAY } from "./time.ts";
 
@@ -26,6 +27,8 @@ export interface Kept {
   erased: string[];
   /** Files sent since. Their contents stay in the store, so they need a row to be cleaned up by. */
   files: SqlRow[];
+  /** The files of the archive. Missing from versions before it. */
+  stacks?: SqlRow[];
   /** Files whose contents are gone. */
   gone: SqlRow[];
   /** Files in a store other than the workspace's own. */
@@ -36,7 +39,7 @@ export interface Kept {
 export const ACCESS = ["members", "keys", "passkeys", "devices", "oauth", "proofs"];
 /** Every other table, and what becomes of it. A new table belongs in one of the two; a test asks for it. */
 export const GOES_BACK: Record<string, string> = {
-  marks: "goes back", opened: "goes back with the journal", journal: "goes back, but its numbers go on", blueprints: "goes back, as a revision of its own", meta: "goes back, but for SETTINGS",
+  stacks: "goes back, but files written since wait to be cleared, and rewritten ones stay so", former: "goes back with the journal", marks: "goes back", opened: "goes back with the journal", journal: "goes back, but its numbers go on", blueprints: "goes back, as a revision of its own", meta: "goes back, but for SETTINGS",
   files: "goes back, but for what the store has or no longer has", uploads: "goes back; the store refuses what is no longer there", upload_parts: "the same", links: "goes back", file_uses: "goes back",
   changes: "goes back; what waited is withdrawn, what was planned for since is prepared again, and an import goes on", outbox: "goes back; what waited is not sent", notices: "the same", inbox: "goes back; what waited is not dealt with again",
   jobs: "planned anew", sessions: "emptied, so everyone shows their device again",
@@ -103,6 +106,7 @@ export function keep(db: Db, how: Pick<Kept, "token" | "at" | "to" | "undo">): K
     meta: db.all("SELECT key, value FROM meta WHERE key IN (SELECT value FROM json_each(?))", list),
     erased: db.all("SELECT DISTINCT json_extract(after,'$.purged') what FROM journal WHERE seq > ? AND collection IS NULL AND json_extract(after,'$.purged') IS NOT NULL", after(db, from)).map((r) => String(r.what)),
     files: db.all("SELECT * FROM files WHERE at > ?", from),
+    stacks: db.all("SELECT 1 FROM sqlite_master WHERE name = 'stacks'").length ? db.all("SELECT * FROM stacks") : [],
     // One erased for good has lost its name at once, and its contents soon after.
     gone: db.all("SELECT id, gone, gone_at, name FROM files WHERE gone_at > ? OR (gone = 1 AND name = '')", from),
     stores,
@@ -128,6 +132,7 @@ export function putBack(db: Db, kept: Kept) {
 
   insert("files", kept.files, "INSERT OR IGNORE");
   for (const { id, gone, gone_at, name } of kept.gone) db.all("UPDATE files SET gone = ?1, gone_at = ?2, name = CASE WHEN ?3 = '' THEN '' ELSE name END, due_at = NULL WHERE id = ?4", gone!, gone_at!, name!, id!);
+  if (kept.stacks) stacksAfter(db, kept.stacks, kept.at);
   // One that was to go then may have been put to use since. Nothing goes before there was time to think again.
   const later = new Date(Date.parse(kept.at) + 7 * DAY).toISOString();
   db.all("UPDATE files SET due_at = ?1 WHERE gone = 0 AND due_at < ?1", later);

@@ -11,6 +11,7 @@ import { lines } from "./lines.ts";
 import type { Subject } from "./overlap.ts";
 import { apart, type Links } from "./links.ts";
 import { inTheWay, type Later, short, type Since } from "./since.ts";
+import type { Stacks } from "./stacks.ts";
 import { type Db, PAGE_MAX, type Params, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Actor, type Blueprint, type Collection, type Data, type Grant, isComputed, isFound, type Role, type Row, type Verb } from "./types.ts";
 
@@ -29,6 +30,7 @@ export interface Archive {
   readonly links: Links;
   readonly locks: Locks;
   readonly since: Since;
+  readonly stacks: Stacks;
   time(): Date;
 
   // What they may do.
@@ -121,6 +123,15 @@ export class Past {
    * and stands where it wrote last. So this goes from one change to the one before it, past all rows of the first.
    */
   done(actor: Actor, asked: { collection?: string; id?: string; by?: string; before?: number; limit: number }): { items: Data[]; next: number | null } {
+    const by = asked.by ?? (this.mayRead(actor) ? undefined : actor.id);
+    return this.home.stacks.along({ collection: asked.collection, id: asked.id, by }, asked.before, (floor) => {
+      const page = this.page(actor, asked);
+      // What is older than the last one shown may be in the archive.
+      return { answer: { items: page.items, next: page.next ?? (floor ? floor + 1 : null) }, enough: page.next !== null || page.items.length >= asked.limit };
+    });
+  }
+
+  private page(actor: Actor, asked: { collection?: string; id?: string; by?: string; before?: number; limit: number }): { items: Data[]; next: number | null } {
     const { of, among, values } = this.open(actor, asked);
     const [before, count] = [`?${values.length + 1}`, `?${values.length + 2}`];
     const first = (rest: string) => `SELECT j.seq FROM journal j WHERE ${rest}${of("j")} ORDER BY j.seq DESC LIMIT 1`;
@@ -136,7 +147,9 @@ export class Past {
   }
 
   /** One change of the journal, as one entry. null when there is none, or none of it is for them. */
-  whole(actor: Actor, tx: string): Data | null {
+  whole = (actor: Actor, tx: string): Data | null => this.home.stacks.whole(tx, () => this.one(actor, tx));
+
+  private one(actor: Actor, tx: string): Data | null {
     const seen = this.told(actor, [tx], PAGE_MAX, {})[0];
     if (seen) return seen;
     // Whoever only writes, and reads nothing of it, still hears that what they did is there.
@@ -177,7 +190,7 @@ export class Past {
   /** The undo that took this back, unless that was taken back too. */
   undoneBy(tx: string, depth = 0): string | null {
     if (depth > 50) return null;
-    return this.home.db.all("SELECT tx FROM journal WHERE undoes = ? ORDER BY seq DESC LIMIT 10", tx).map((r) => String(r.tx)).find((by) => !this.undoneBy(by, depth + 1)) ?? null;
+    return this.home.db.all("SELECT tx FROM journal WHERE undoes = ? ORDER BY seq DESC LIMIT 10", tx).map((r) => String(r.tx)).concat(this.home.stacks.undoneBy(tx)).find((by) => !this.undoneBy(by, depth + 1)) ?? null;
   }
 
   lastBy(collection: string, id: string): string {
@@ -190,11 +203,10 @@ export class Past {
   undo(actor: Actor, input: Data, options: WriteOptions) {
     if (!this.mayUndo(actor)) fail("forbidden", "You may not undo");
     const id = this.home.changes.txOf(String(input.change));
-    const design = this.designIn(id);
+    const { first, design } = this.home.stacks.whole(id, () => ({ first: this.home.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0], design: this.designIn(id) }));
     // Going back to the blueprint before is a change of the blueprint, with the same questions. With a requestId it may be the answer to the first try that is asked for.
     if (design && (design.revision === this.home.rev || options.requestId)) return { ...this.home.apply(actor, { revision: design.revision - 1, baseRevision: design.revision, rename: design.rename }, options), undone: id };
     return this.home.write(actor, "undo", input, options, (tx) => {
-      const first = this.home.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0];
       const own = first?.actor === actor.id;
       if (!first || (!own && !this.home.runsWorkspace(actor))) return fail("not_found", `Nothing was done as "${String(input.change)}"`, "changes lists what was done. What is still open ends with withdraw.");
       // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
@@ -214,8 +226,9 @@ export class Past {
     tx.undoes = id;
     const of = this.home.changes.of(id);
     const imported = of.find((c) => c.kind === "import");
+    if (imported && this.home.stacks.holds(id)) return fail("refused", "This import is in the archive, and cannot be taken back as a whole", "Find its records and change or delete those. What they were before is in their history.");
     if (imported) return this.home.imports.giveBack(tx, imported, leave);
-    const changes = this.changesIn(id);
+    const changes = this.home.stacks.whole(id, () => this.changesIn(id));
     if (changes.some((r) => r.collection === null))
       return fail("refused", "undo does not work on members, and of the blueprint only on the newest change", `To go back to an earlier blueprint, pass its number as revision to apply${((n) => (n ? `: the one before this was ${n - 1}` : ""))(this.designIn(id)?.revision)}.`);
     const backs = this.weigh(tx, changes);
@@ -366,7 +379,11 @@ export class Past {
     if (version === undefined) {
       if (compare !== undefined) return fail("invalid", "compare goes with version");
       const limit = Math.min(Math.max(1, Number(input.limit ?? 20)), PAGE_MAX);
-      const rows = this.home.db.all(`SELECT * FROM journal WHERE collection = ? AND record = ?${before ? " AND version < ?" : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, collection, id, ...(before ? [before] : []));
+      const { rows, more } = this.home.stacks.along({ collection, id }, undefined, (floor) => {
+        const rows = this.home.db.all(`SELECT * FROM journal WHERE collection = ? AND record = ?${before ? " AND version < ?" : ""} ORDER BY seq DESC LIMIT ${limit + 1}`, collection, id, ...(before ? [before] : []));
+        const all = rows.some((r) => r.version === 1);
+        return { answer: { rows, more: rows.length > limit || (floor > 0 && !all) }, enough: rows.length > limit || all };
+      });
       const seen = this.home.glimpse(actor, rows.slice(0, limit).map(change), true);
       const versions = rows.slice(0, limit).map((r, i) => {
         // The number of a version goes on also when all that changed is hidden, or the versions would seem to have gaps.
@@ -376,7 +393,7 @@ export class Past {
           ...(a && b ? { changed: Object.fromEntries(differing(b, a).map((n) => [n, { before: short(b[n]), after: short(a[n]) }])) } : {}),
         };
       });
-      return { current: row.version, versions, next: rows.length > limit ? rows[limit - 1]!.version : null };
+      return { current: row.version, versions, next: more && rows.length ? rows[Math.min(limit, rows.length) - 1]!.version : null };
     }
     const read = (n: number) => {
       if (n === 0 || n === row.version) return { data: pick(row.data), about: { version: row.version, current: true } };
@@ -401,7 +418,10 @@ export class Past {
   }
 
   private versionOf(collection: string, id: string, version: number): { data: Data; entry: SqlRow } {
-    const entry = this.home.db.all("SELECT * FROM journal WHERE collection = ? AND record = ? AND version = ?", collection, id, version)[0];
+    const entry = this.home.stacks.along({ collection, id }, undefined, () => {
+      const found = this.home.db.all("SELECT * FROM journal WHERE collection = ? AND record = ? AND version = ?", collection, id, version)[0];
+      return { answer: found, enough: found ? true : null };
+    });
     if (!entry) return fail("not_found", `"${id}" has no version ${version}`, "history lists the versions.");
     if (!entry.after) return fail("refused", `Version ${version} is where it was deleted`, "Choose the one before it.");
     return { data: JSON.parse(String(entry.after)) as Data, entry };
@@ -424,7 +444,7 @@ export class Past {
     const { collection, id, version } = input as { collection: string; id: string; version: number };
     const grant = this.home.need(tx.actor, collection, "update");
     if (this.home.runsWorkspace(tx.actor) && this.home.raw(collection, id)?.deletedAt) {
-      const last = this.home.db.all("SELECT tx FROM journal WHERE collection = ? AND record = ? ORDER BY seq DESC LIMIT 1", collection, id)[0];
+      const last = this.home.stacks.along({ collection, id }, undefined, () => { const found = this.home.db.all("SELECT tx FROM journal WHERE collection = ? AND record = ? ORDER BY seq DESC LIMIT 1", collection, id)[0]; return { answer: found, enough: found ? true : null }; });
       fail("refused", "It is deleted", `Bring it back first, with undo of ${String(last?.tx)}.`);
     }
     const row = this.home.target(tx, collection, id, undefined, grant);

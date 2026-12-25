@@ -81,6 +81,9 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   for (const [key, careful] of Object.entries(single) as [keyof typeof single, () => boolean][])
     if (before[key] !== after[key]) changes.push({ path: key, kind: kindOf(before[key], after[key]), careful: careful() });
 
+  // Where it is kept changes nothing about what is there or who may see it.
+  if (!alike(before.archive, after.archive)) changes.push({ path: "archive", kind: kindOf(before.archive, after.archive), careful: false });
+
   // Showing a field that is new holds nothing back: there is nothing in it yet. What comes out through a computed one is judged as such.
   const usesAfter = usesOf(after);
   const shown = Object.fromEntries(Object.entries(before.roles ?? {}).map(([name, role]) => [name, withNew(name, role, after.roles?.[name], before, after, usesAfter, (c, f) => known(c, f, name))]));

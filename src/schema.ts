@@ -33,6 +33,19 @@ CREATE TABLE IF NOT EXISTS opened (
   tx TEXT NOT NULL, collection TEXT NOT NULL, record TEXT NOT NULL, data TEXT NOT NULL, kept TEXT NOT NULL,
   PRIMARY KEY (tx, collection, record)
 );
+CREATE TABLE IF NOT EXISTS stacks (
+  id TEXT PRIMARY KEY, file TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, since TEXT NOT NULL, until TEXT NOT NULL, count INTEGER NOT NULL,
+  hash TEXT NOT NULL, back TEXT, renames TEXT NOT NULL DEFAULT '[]', erase TEXT NOT NULL DEFAULT '[]',
+  collections TEXT NOT NULL, actors TEXT NOT NULL, undoes TEXT NOT NULL, marks TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stacks_last ON stacks(last);
+CREATE INDEX IF NOT EXISTS stacks_erase ON stacks(id) WHERE erase != '[]';
+CREATE TABLE IF NOT EXISTS former (
+  seq INTEGER NOT NULL, collection TEXT NOT NULL, record TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, left INTEGER NOT NULL, at TEXT NOT NULL, before TEXT NOT NULL,
+  PRIMARY KEY (seq, field)
+);
+CREATE INDEX IF NOT EXISTS former_value ON former(collection, field, value, seq);
+CREATE INDEX IF NOT EXISTS former_record ON former(collection, record);
 CREATE TABLE IF NOT EXISTS marks (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, mark TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS journal_tx ON journal(tx);
 CREATE INDEX IF NOT EXISTS journal_record ON journal(collection, record, seq);
@@ -115,15 +128,16 @@ CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body 
 `;
 
 /** The tables that keep words of records besides the records themselves. purge clears each of them, in this order. */
-export const COPIES = ["changes", "outbox", "journal", "opened", "requests", "notes", "notices", "inbox", "files"] as const;
+export const COPIES = ["changes", "outbox", "journal", "former", "opened", "requests", "notes", "notices", "inbox", "files"] as const;
 /** The others, and why nothing of a record gets there. A new table belongs in one of the two lists; a test asks for it. */
 export const NO_COPIES: Record<string, string> = {
+  stacks: "ids and times. The files it lists hold words, and are cleared together with former",
   marks: "places in the history that Cloudflare keeps", meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
   uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read",
   shortcuts: "pages, which get their records when opened", shortcut_versions: "the same",
 };
 
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "opened", "changes", "files", "links", "file_uses", "notes", "notices", "shortcuts", "shortcut_versions"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "stacks", "former", "opened", "changes", "files", "links", "file_uses", "notes", "notices", "shortcuts", "shortcut_versions"] as const;
 
 export function createSystem(db: Db) {
   db.tx(() => {
@@ -214,10 +228,16 @@ function createValues(db: Db, bp: Blueprint) {
 const was = (field: string) => `json_extract(before,'$.${field}')`;
 /** The entries of the journal in which a record got another value here. */
 const renamed = (collection: string, field: string) => `collection = '${collection}' AND ${was(field)} IS NOT json_extract(after,'$.${field}')`;
-/** Which records had a value before, the last one first. */
-export const formerly = (collection: string, field: string) => `SELECT record FROM journal WHERE ${renamed(collection, field)} AND ${was(field)} = ? ORDER BY seq DESC LIMIT 20`;
+/** Which records had a value before, the last one first. Whoever moves rows of the journal to the archive leaves these behind in former, so both are asked. */
+export const formerly = (collection: string, field: string) => [
+  `SELECT record FROM journal WHERE ${renamed(collection, field)} AND ${was(field)} = ? ORDER BY seq DESC LIMIT 20`,
+  `SELECT record FROM former WHERE collection = '${collection}' AND field = '${field}' AND value = ? AND left ORDER BY seq DESC LIMIT 20`,
+];
 /** What a record was like while it had a value, the last state first. */
-export const stagesOf = (field: string) => `SELECT at, before FROM journal WHERE collection = ? AND record = ? AND ${was(field)} = ? ORDER BY seq DESC LIMIT 50`;
+export const stagesOf = (field: string) => [
+  `SELECT at, before FROM journal WHERE collection = ? AND record = ? AND ${was(field)} = ? ORDER BY seq DESC LIMIT 50`,
+  `SELECT at, before FROM former WHERE collection = ? AND record = ? AND field = '${field}' AND value = ? ORDER BY seq DESC LIMIT 50`,
+];
 
 /**
  * Makes a table for each collection, and indexes for references, unique fields and sorting.

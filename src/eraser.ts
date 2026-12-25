@@ -10,6 +10,7 @@ import { alike } from "./json.ts";
 import { type Kept, putBack } from "./rewind.ts";
 import { COPIES } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
+import type { Stacks } from "./stacks.ts";
 import { type Db, remember } from "./sql.ts";
 import type { Actor, Blueprint, Collection, Data, Row } from "./types.ts";
 
@@ -26,6 +27,7 @@ export interface Ground {
   readonly drafts: Drafts;
   readonly jobs: Jobs;
   readonly locks: Locks;
+  readonly stacks: Stacks;
   time(): Date;
   /** Reads the blueprint again. */
   forget(): void;
@@ -61,6 +63,7 @@ export class Eraser {
 
   dropFile(tx: Tx, id: string): Data {
     this.home.shelf.info(id);
+    if (this.home.stacks.uses(id)) fail("refused", "This file is the archive of the journal", "It holds what was done to many records. purge erases single records from it too.");
     const links = this.home.db.all("SELECT DISTINCT collection, record FROM links WHERE file = ? AND collection != ''", id);
     let removed = 0;
     for (const { collection: c, record } of links) {
@@ -165,6 +168,8 @@ export class Eraser {
         for (const file of found.files) if (this.home.db.all("SELECT 1 FROM files WHERE id = ? AND gone = 0", file).length) sources.add(file);
         this.home.drafts.lessened(found.sets, tx.now.toISOString());
       },
+      // And the files of the archive.
+      former: () => this.home.stacks.without(collection, id),
       opened: () => this.home.locks.without(collection, id),
       requests: () => this.home.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id),
       notes: () => this.home.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id),

@@ -447,7 +447,7 @@ export const waits = (name: unknown, input: unknown) => name === "changes" && ty
  */
 export async function callAndWait(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp = false): Promise<unknown> {
   const until = Date.now() + Math.min(Number((input as Data | null)?.wait) || 0, WAIT_MAX) * 1000;
-  let result = await call(workspace, actor, name, input, viaMcp);
+  let result = await workspace.stacks.reaching(() => call(workspace, actor, name, input, viaMcp));
   if (!waits(name, input)) return result;
   const state = () => (result as Data).state;
   const open = () => state() === "waiting" || state() === "running";

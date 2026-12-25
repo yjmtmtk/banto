@@ -17,6 +17,7 @@ import { createCollections } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
 import type { Shortcuts } from "./shortcuts.ts";
 import type { Db } from "./sql.ts";
+import type { Stacks } from "./stacks.ts";
 import { type Actor, type Blueprint, type Data, isComputed, isFound, isSystemField } from "./types.ts";
 
 /** How many records of a collection a new blueprint is held against. */
@@ -34,6 +35,7 @@ export interface Basis {
   readonly jobs: Jobs;
   readonly links: Links;
   readonly locks: Locks;
+  readonly stacks: Stacks;
   readonly post: Post;
   readonly phones: Phones;
   readonly shortcuts: Shortcuts;
@@ -242,7 +244,7 @@ export class Design {
   }
 
   /** Whether anything was ever written, or a device registered. */
-  used = () => this.home.db.all("SELECT 1 FROM journal WHERE collection IS NOT NULL LIMIT 1").length > 0 || this.home.db.all("SELECT 1 FROM passkeys LIMIT 1").length > 0;
+  used = () => this.home.db.all("SELECT 1 FROM journal WHERE collection IS NOT NULL LIMIT 1").length > 0 || this.home.stacks.any() || this.home.db.all("SELECT 1 FROM passkeys LIMIT 1").length > 0;
 
   apply(actor: Actor, input: Data, options: WriteOptions) {
     if (!this.home.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");
@@ -274,6 +276,7 @@ export class Design {
       this.home.db.all(`UPDATE ${table(collection)} SET data = ${move("data")} WHERE ${has("data")}`);
       for (const col of ["before", "after"])
         this.home.db.all(`UPDATE journal SET ${col} = ${move(col)} WHERE collection = ? AND ${has(col)}`, collection);
+      this.home.stacks.rename(collection, field, to);
       this.home.db.all("UPDATE links SET field = ? WHERE collection = ? AND field = ?", to, collection, field);
       this.home.db.all("UPDATE OR IGNORE links SET field = ? WHERE collection = ? AND field = ?", `~${to}`, collection, `~${field}`);
     }
@@ -293,6 +296,7 @@ export class Design {
     if (!this.home.isOwner(tx.actor) && !tx.approver) tx.asks.push(...lost.map((why) => ({ why: `blueprint: ${why}` })));
     this.home.shelf.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles"))) this.home.shelf.weighFree(tx.now.toISOString());
+    if (changes.some((c) => c.path === "archive")) this.home.stacks.replan();
     const misfits = this.misfits(tx, old);
     notes.push(...this.home.shortcuts.broken((id) => this.home.member(id)));
     tx.notes.push({ blueprint: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), ...(misfits.length ? { misfits } : {}) });

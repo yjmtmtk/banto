@@ -254,7 +254,7 @@ export class Shelf {
     return {
       files: rows.slice(0, limit).map((r) => ({
         id: r.id, name: r.name, type: r.type, size: r.size, at: r.at, by: r.by, ...(r.due_at ? { deletedAfter: r.due_at } : {}),
-        usedIn: this.db.all("SELECT collection, record, field FROM links WHERE file = ? LIMIT 5", r.id!).filter((l) => all || (l.collection && this.home.visible(actor, String(l.collection), String(l.record)))).map((l) => (l.collection ? { collection: l.collection, id: l.record, field: String(l.field).replace("~", "") } : l.record === "blueprint" ? { blueprint: true } : { prepared: l.record })),
+        usedIn: this.db.all("SELECT collection, record, field FROM links WHERE file = ? LIMIT 5", r.id!).filter((l) => all || (l.collection && this.home.visible(actor, String(l.collection), String(l.record)))).map((l) => (l.collection ? { collection: l.collection, id: l.record, field: String(l.field).replace("~", "") } : l.field === "~archive" ? { archive: true } : l.record === "blueprint" ? { blueprint: true } : { prepared: l.record })),
       })),
       ...(rows.length > limit && !input.largest ? { next: rows[limit - 1]!.id } : {}),
       total: { count: total.n, bytes: total.bytes, unusedBytes: total.unused },

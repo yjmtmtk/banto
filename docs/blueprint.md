@@ -323,6 +323,15 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 
 **Files** stay for 90 days after the last use, so that undo works, and then go by themselves. `"keepFiles": "30d"` or `"forever"`, at the top or on a collection, changes that.
 
+## archive: moving old changes out
+
+`"archive": { "journal": "365d" }` at the top moves entries of the journal older than that out of the database, into compressed files where the workspace keeps its files. Without it nothing moves, and at least 90 days always stay (`"90d"`). It is worth it when the database grows large: the journal is a good third of what an order takes up.
+
+- Records, totals and rules are not touched. Only the entries of changes move, the oldest first, in small batches in the background. Each file is read back and compared before anything is deleted here.
+- `history`, `changes`, `undo` and `restore` reach into the archive by themselves, and rights hold there as before. Old changes take a little longer, since a file has to be fetched. Only an import that has moved cannot be undone as a whole any more.
+- `purge` erases from the archive too. `banto rewind` works as before.
+- Taking the setting away stops the moving. What has moved stays where it is and stays readable.
+
 ## plugins: more uses
 
 That was the core. Plugins add other uses. Write a name and settings and it works; remove them and it stops.

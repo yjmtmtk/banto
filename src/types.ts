@@ -233,6 +233,8 @@ export interface Blueprint {
   sessionMax?: string;
   /** How long a file stays after its last use ends, such as "90d", or "forever". */
   keepFiles?: string;
+  /** What is old and moves out of the database into files. */
+  archive?: { /** How long rows of the journal stay in it, such as "365d". */ journal?: string };
   collections: Record<string, Collection>;
   actions?: Record<string, Action>;
   roles?: Record<string, Role>;
