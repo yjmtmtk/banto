@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.31.1
+
+2026-12-25
+
+- The displays of the plugin `view` were looked through one by one. On a phone the amounts and the total of an invoice are in sight, amounts are never cut off, and what goes on to the side fades at its edge.
+- `attendance`, `plan` and others colored by a yes or no field drew nothing. The bars of `movers` did not begin on one line. A `tree` of many levels ran off the side of a phone. All are repaired.
+
 ## 0.31.0
 
 2026-12-25
