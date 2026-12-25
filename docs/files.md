@@ -47,7 +47,7 @@ There is no trash to empty. As soon as nothing uses a file, its time starts:
 - A file that was in use stays for **90 days**, so that undo and earlier versions keep working. Using it again stops the time.
 - A file that nothing ever used goes after 7 days.
 
-"Uses" means a field, a text that mentions it, a page of the website, or a request still waiting for an answer. Change the time with `"keepFiles": "30d"` at the top of the blueprint or on one collection; `"forever"` keeps everything. If several collections used a file, the longest time counts. Making it shorter asks a person.
+"Uses" means a field, a text that mentions it, or a request still waiting for an answer. Change the time with `"keepFiles": "30d"` at the top of the blueprint or on one collection; `"forever"` keeps everything. If several collections used a file, the longest time counts. Making it shorter asks a person.
 
 `files` shows what is stored, how much space it takes, and when each unused file goes.
 

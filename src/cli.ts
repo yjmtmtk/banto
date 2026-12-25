@@ -58,8 +58,6 @@ History
 
 Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|changes|decide|blueprint|plan|apply|undo|load|dump)$/.test(n)).join(", ")}
 Move: banto export workspace.json --owner / banto import workspace.json --owner
-Website: banto draw /news/opening            what a visitor gets, as HTML (--out page.html writes it to a file)
-      banto draw @page.html [news/slug/opening]    the same for a page of your own site, through /draw
 CSV:  banto read-csv customers.csv customers        headings, first rows, which column could go where
       banto import-csv customers.csv customers --key code --columns '{"No.":"code","Name":"name"}' --preview
       banto export-csv customers --out customers.csv
@@ -279,18 +277,8 @@ async function takeOut({ rest, flags }: Call, workspace: Connection) {
   return print(`Exported to ${path}.${files ? ` It has the content of ${files} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
 }
 
-async function draw({ rest, flags }: Call, workspace: Connection) {
-  const out = said(flags, "out");
-  const [page = "/", about = ""] = rest;
-  const response = page.startsWith("/") ? await workspace.request(page, { headers: { "Cache-Control": "no-cache" } }) : await workspace.request(`/draw${about && `/${about.replace(/^\//, "")}`}`, { method: "POST", body: page.startsWith("@") ? readFileSync(page.slice(1), "utf8") : page });
-  const text = await response.text();
-  if (!response.ok) process.exitCode = 1;
-  if (response.status === 404 && !page.startsWith("/")) return print(text);
-  return out ? (writeFileSync(out, text), print(`${response.status} ${out}`)) : print(text);
-}
-
 const USE: Record<string, (call: Call, workspace: Connection) => Promise<unknown>> = {
-  upload, open: firstKeys, wait, draw, export: takeOut,
+  upload, open: firstKeys, wait, export: takeOut,
   import: async ({ rest }, workspace) => print(await importFrom(workspace.request, rest[0] ?? fail("invalid", "A file name is needed"))),
 };
 

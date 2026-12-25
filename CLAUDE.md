@@ -8,9 +8,9 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 - Every write goes through `Workspace.write()`, every read through `Workspace.select()`. Do not check permissions anywhere else.
 - Expressions only become SQL. Do not add an evaluator in JavaScript.
 - To add an operation, add one entry to the table in src/ops.ts. HTTP, MCP and the CLI pick it up.
-- The core (files directly in src/) knows no particular use, such as websites. Uses live in src/plugins/, and only src/plugins.ts imports them.
+- The core (files directly in src/) knows no particular use, such as websites. Sites and apps are made outside and use the API. Banto comes without plugins; only src/plugins.ts would import one.
 - src/workspace.ts must not import node: modules that Workers lacks.
-- After changing web/, docs/blueprint.md, docs/rest.md, docs/guides/ or docs/plugins/, run `npm run assets`.
+- After changing web/, docs/blueprint.md, docs/rest.md or docs/guides/, run `npm run assets`.
 - Markdown is turned into HTML by the Rust crate in md2html/ (see its README). The built src/md2html.wasm is in the repository, so nobody needs Rust to use Banto. After changing the crate, run `cargo test` in it, then `npm run md2html`. `npm run md2html -- --check` tells whether the file is what the source builds.
 - Keep it fast. One operation asks the database few times, never once per row, and reads no growing table from end to end. test/speed.test.ts checks this with query plans; add new operations there. Measure at 100,000 rows. Add an index only when a measurement shows it pays. Background work goes in small batches. Never trade permission checks or the journal for speed.
 - Fix causes, not places. When something is wrong, look for the same cause elsewhere, repair it where it is decided, and add a test that would find the next one by itself.

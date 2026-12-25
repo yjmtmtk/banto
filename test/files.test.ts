@@ -13,6 +13,7 @@ import { call } from "../src/ops.ts";
 import { type Blobs, places, s3 } from "../src/store.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { cli, as, banto, inUse, open, owner, refuses } from "./helpers.ts";
+import { paper } from "./paper.ts";
 import { DAY } from "../src/time.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "banto-files-"));
@@ -96,7 +97,7 @@ const media = {
 
 let made = 0;
 function studio(blobs: Blobs = fileBlobs(join(folder, `s${made++}`)), others: Blobs[] = []) {
-  const s = open(media);
+  const s = open(media, undefined, [paper]);
   const backend: Backend = { workspace: s.workspace, blobs, others };
   s.workspace.shelf.stores = [blobs, ...others].map((b) => b.name);
   call(s.workspace, owner, "save_member", { id: "ed", role: "editor" });
@@ -202,7 +203,7 @@ test("a file stays while anything uses it, then for 90 days, and coming back int
   const [a, b] = [make({ title: "a", film: shared }), make({ title: "b", stills: [shared, twice] })];
   const c = make({ title: "c", memo: `see ${plain} for this` });
   const d = make({ title: "d", pdf: paper }, "contracts");
-  s.do(owner, "apply", { patch: { plugins: { site: { pages: { "/": { html: `<video src="/files/${page}">` } } } } } });
+  s.do(owner, "apply", { patch: { plugins: { paper: { of: "cuts", text: "title", words: `<video src="/files/${page}">` } } } });
   const pass = async (days: number) => {
     s.advance(days * DAY);
     s.workspace.tick();
@@ -223,7 +224,7 @@ test("a file stays while anything uses it, then for 90 days, and coming back int
   assert.deepEqual([await s.has(shared), await s.has(twice), await s.has(plain), await s.has(page), await s.has(paper)], [true, true, false, true, true]);
   // Nothing uses them any more: the time runs from now, not from the first deletion.
   s.do(owner, "update", { collection: "cuts", id: b, data: { stills: [twice] } });
-  s.do(owner, "apply", { patch: { plugins: { site: null } } });
+  s.do(owner, "apply", { patch: { plugins: { paper: null } } });
   const unused = s.do(banto, "files", { unused: true });
   assert.ok(unused.files.some((f: Data) => f.id === shared && f.deletedAfter));
   await pass(89);

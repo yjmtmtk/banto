@@ -46,7 +46,7 @@ For: a spreadsheet, a CSV file, another system, or a pile of paper.
 2. Shape: one collection for each kind of page or list, with `slug` (`unique`), `state` and `publishedAt` for what has drafts, and a field of your own for the day something was written, since `createdAt` is the day it came here. What was public before is what `public` may read now, drafts left out.
 3. Files before texts: `banto upload` each and keep a list from old address to new id. Put the id into file fields, and `/files/<id>` into texts in the place of the old address.
 4. Records with `create`, 500 at a time, what others refer to first. Records that refer to each other are filled in with `update` afterwards. A `requestId` for each call makes a second run safe.
-5. With the plugin site, pages keep their old addresses, so links from outside go on working.
+5. Pages of the new site keep their old addresses, so links from outside go on working. See the guide `rest`, "A website".
 6. Compare the counts for each kind, and open a few pages beside the old ones. People and keys do not come over: invite them.
 
 Another Banto workspace moves with `banto export` and `banto import`.

@@ -26,7 +26,7 @@ You answer in the conversation. Once at the start you show it is you, the way yo
 - **Work that does itself.** "On the 1st at 9, charge the monthly fees." "When stock falls below 5, make an order." "When Stripe says it is paid, confirm the booking." A time, a change or a notice from another service sets off an action, and a confirmation you set holds there too. See [What runs by itself](docs/blueprint.md#what-runs-by-itself).
 - **People work through their AI, or without one.** Whoever is invited can connect an AI of their own, which does what their role allows. For work done over and over, an AI makes a shortcut: a card on the dashboard of one person or a whole team, which they press without any AI. See [People without an AI](docs/people.md#people-without-an-ai).
 - **Your own apps, the same sign-in.** A dashboard you build elsewhere can let people in with this workspace, and work with the records as each of them may. See [Sign-in for your own app](docs/rest.md#sign-in-for-your-own-app).
-- **Plugins add uses.** The core only has what every kind of work needs. Serving a website is a plugin that a workspace adds if it wants one.
+- **Websites and apps stay outside.** Banto holds the records and the rules. Your AI builds the site or the app with the best tools of its day, and visitors see only what you opened to them. See [A website](docs/rest.md#a-website).
 - **Your language.** Pages and confirmations follow your device, in English and Japanese, and you can [add others](docs/pages.md). You talk to the AI in any language.
 - **Runs where you like.** The same engine runs on Node.js and on Cloudflare. It has no runtime dependencies.
 - **Stays fast.** Permissions and computed fields become one SQLite query, and rollups get their own index. See "Speed" below.
@@ -89,17 +89,11 @@ A workspace on the internet also works with AIs such as claude.ai and ChatGPT. P
 
 Then just say what you want to keep track of. The AI reads how to write a blueprint by itself.
 
-## Plugins
+## Websites and apps
 
-| Name | What it does |
-|---|---|
-| [`site`](docs/plugins/site.md) | Serves a website at the workspace's URL: pages, forms, RSS, sitemap. Also puts lists and forms on a site you already have, in the browser or before a server of its own answers |
+They are made outside, with whatever your AI finds best, and use the workspace over [REST](docs/rest.md). A website shows what the role `public` may read and sends its forms, without a key. An app for members leaves its sign-in to the workspace. `banto init --preset news` starts with news and an inquiry form.
 
-Ask for a booking site and the AI adds `site` to the blueprint and writes the pages. When you no longer need it, remove it. Neither touches your records.
-
-The core with `site` is called **Banto CMS**. To start that way, use `banto init --preset news`.
-
-To make your own, see [Plugins](docs/plugins.md).
+For code that has to run inside, see [Plugins](docs/plugins.md). None comes with Banto.
 
 ## On Cloudflare
 
@@ -179,7 +173,7 @@ Sorting by a field without an index and summarizing everything grow with the num
 - [Using a workspace from a program](docs/rest.md): REST, and an OpenAPI description made for each workspace and key
 - Guides your AI reads by itself: [setting up](docs/guides/start.md), [bringing records in](docs/guides/import.md) or a whole site over, [making shortcuts](docs/guides/shortcuts.md), and [looking after a workspace](docs/guides/care.md)
 - [The pages people see](docs/pages.md): change the look, add a language, build them into your own app
-- [Plugins](docs/plugins.md): what is included, and how to make one
+- [Plugins](docs/plugins.md): how to make one
 - [Why it is built this way](docs/design.md): what it protects, and what it does not
 
 ## Where it stands
@@ -199,7 +193,7 @@ Sorting by a field without an index and summarizing everything grow with the num
 npm install
 npm test          # Node, HTTP, MCP, OAuth, CLI, workerd
 npm run check     # types
-npm run assets    # after changing web/, docs/blueprint.md, docs/rest.md, docs/guides/ or docs/plugins/
+npm run assets    # after changing web/, docs/blueprint.md, docs/rest.md or docs/guides/
 ```
 
 ## Licence

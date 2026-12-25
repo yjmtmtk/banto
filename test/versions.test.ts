@@ -5,10 +5,11 @@ import { lines } from "../src/lines.ts";
 import { work } from "../src/work.ts";
 import type { Blobs } from "../src/store.ts";
 import type { Data } from "../src/types.ts";
+import { paper } from "./paper.ts";
 import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 const news = () => {
-  const s = open(preset("news"));
+  const s = open({ ...preset("news"), plugins: { paper: { of: "news", text: "title" } } }, undefined, [paper]);
   const make = (data: Data) => s.do(banto, "create", { collection: "news", data }).record.id as string;
   const live = (data: Data) => {
     const id = make(data);
@@ -204,8 +205,8 @@ test("who sees prepared changes, and that a prepared file stays", async () => {
       staff: { can: { items: true }, upload: true },
       partner: { can: { items: { read: { where: "who == actor.id" }, create: true, update: true } } },
     },
-    plugins: { site: { pages: { "/": { html: "<ul data-banto='items'><template><li>{name}<img src='{photo|file}'></li></template></ul>" } } } },
-  });
+    plugins: { paper: { of: "items", text: "name", picture: "photo" } },
+  }, undefined, [paper]);
   const [a, b, c, d] = [s.member("a", "staff"), s.member("b", "staff"), s.member("c", "partner"), s.member("d", "partner")];
   s.workspace.shelf.add(a, { id: "file_pic", name: "p.png", type: "image/png", size: 3 });
   const { change: prepared } = s.do(a, "prepare", { steps: [{ op: "create", collection: "items", data: { name: "新", photo: "file_pic", openAt: "2027-01-10" } }] });

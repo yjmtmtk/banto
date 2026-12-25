@@ -252,7 +252,7 @@ test("a filter and an order together are found by one index, without sorting", (
   // A yes/no field alone, as people write it.
   for (const where of ["top", "top and price > 3", "top == true"]) assert.match(plan({ collection: "parts", where, sort: "price" }), /SEARCH r USING INDEX i_parts_x_top_price/, where);
   // An earlier address is found without going through the journal.
-  run("apply", { patch: { plugins: { site: {} }, collections: { plain: { fields: { slug: { type: "text", unique: true } } } }, roles: { public: { can: { plain: "read" } } } } });
+  run("apply", { patch: { collections: { plain: { fields: { slug: { type: "text", unique: true } } } }, roles: { public: { can: { plain: "read" } } } } });
   made.former({ id: "public", name: "", role: "public", kind: "public" }, "plain", "slug", "x");
   const [now, before] = formerly("plain", "slug").map((sql) => db.all(`EXPLAIN QUERY PLAN ${sql}`).map((r) => String(r.detail)).join());
   assert.match(now!, /^SEARCH journal USING INDEX i_journal__was_plain\.slug/);

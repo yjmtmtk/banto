@@ -78,25 +78,5 @@
       "run": { "*": true },
       "approve": true, "journal": true, "undo": true, "upload": true
     }
-  },
-  "plugins": {
-    "site": {
-      "pages": {
-        "*": { "html": "<style>body{margin:0 auto;padding:24px 20px 64px;max-width:44rem;font:17px/1.7 system-ui,sans-serif;color:#1d2226}img{max-width:100%;height:auto}h1{line-height:1.45}time{color:#5d6770}li{margin:.5em 0}input,textarea,button{display:block;box-sizing:border-box;width:100%;margin:.3em 0 1em;padding:.6em;font:inherit}</style><header><a href='/'>Home</a></header><main>{content}</main><footer><a href='/feed.xml'>RSS</a></footer>" },
-        "/": {
-          "title": "News",
-          "html": "<h1>News</h1><ul data-banto='news' data-limit='20'><template><li><time>{publishAt|date}</time> <a href='/news/{id}'>{title}</a></li></template><li data-empty>No news yet</li></ul><p><a href='/contact'>Contact us</a></p>"
-        },
-        "/news/{id}": {
-          "of": "news", "title": "{title}", "description": "{body|excerpt}", "image": "{image|file}",
-          "html": "<article><time>{publishAt|date}</time><h1>{title}</h1><img data-if='image' src='{image|file}' alt=''><div data-html='body'></div></article>"
-        },
-        "/contact": {
-          "title": "Contact us",
-          "html": "<h1>Contact us</h1><form data-banto-create='inquiries' data-done='Sent. Thank you.'><label>Name <input name='name' required></label><label>Email <input name='email' type='email' required></label><label>Message <textarea name='message' rows='6' required></textarea></label><button>Send</button><p data-message></p></form>"
-        },
-        "/feed.xml": { "feed": "news", "title": "News", "body": "body", "date": "publishAt", "link": "/news/{id}" }
-      }
-    }
   }
 }

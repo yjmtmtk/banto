@@ -75,24 +75,17 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     assert.match(await (await mf.dispatchFetch(link.url)).text(), /later/);
     await post("release", { change: prepared }, keys.banto);
     assert.equal((await post("get", { collection: "articles", id: art }, keys.banto)).body.record.title, "later");
-    // A page made elsewhere, drawn by the plugin, with an index for a filter and its order.
-    const made = await post("apply", { patch: { plugins: { site: {} }, collections: { goods: { index: [["kind", "-price"]], fields: { kind: { type: "text" }, price: { type: "number" }, sizes: { type: "list", fields: { size: { type: "text" } } } } } }, roles: { public: { can: { goods: "read" } } } } }, keys.owner);
+    // For a site made elsewhere: a list by an index for a filter and its order, and an earlier address.
+    const made = await post("apply", { patch: { collections: { goods: { index: [["kind", "-price"]], fields: { kind: { type: "text" }, slug: { type: "text", unique: true }, price: { type: "number" }, sizes: { type: "list", fields: { size: { type: "text" } } } } } }, roles: { public: { can: { goods: "read" } } } } }, keys.owner);
     assert.equal(made.status, 200, JSON.stringify(made.body));
-    await post("create", { collection: "goods", records: [{ kind: "a", price: 1 }, { kind: "a", price: 2, sizes: [{ size: "S" }, { size: "M" }] }] }, keys.banto);
-    const drawn = await mf.dispatchFetch(`${url}/draw`, { method: "POST", body: `<p data-banto="goods" data-where="kind == 'a'" data-sort="-price"><template>{price}<b data-each="sizes">{item.size}</b></template></p>` });
-    assert.equal(await drawn.text(), "<p>2<b>S</b><b>M</b>1</p>");
-    // Pages for everyone come through an entry of their own, which Cloudflare keeps answers of. Nothing else may be kept.
-    await post("apply", { patch: { plugins: { site: { pages: { "/": { html: '<p data-banto="goods" data-limit="1"><template>{price}</template><a data-more>x</a></p>' }, "/g/{kind}": { of: "goods", html: "{price}" } } } } } }, keys.owner);
-    const shownTo = async (path: string, headers: Record<string, string> = {}) => mf.dispatchFetch(url + path, { headers, redirect: "manual" });
-    const everyone = await shownTo("/?utm_source=a");
-    assert.match(await everyone.text(), /<a data-more href="\?more=[\w-]+">/);
-    assert.match(everyone.headers.get("Cache-Control")!, /public/);
-    assert.equal((await shownTo("/", { "If-None-Match": everyone.headers.get("ETag")! })).status, 304);
-    assert.equal((await shownTo("/nothing")).headers.get("Cache-Control"), "no-store");
-    const one = (await post("find", { collection: "goods", where: "price == 1" }, keys.banto)).body.records[0].id;
-    await post("update", { collection: "goods", id: one, data: { kind: "z" } }, keys.banto);
-    await post("update", { collection: "goods", id: one, data: { kind: "y" } }, keys.banto);
-    assert.equal((await shownTo("/g/z")).headers.get("Location"), "/g/y");
+    await post("create", { collection: "goods", records: [{ kind: "a", slug: "one", price: 1 }, { kind: "a", slug: "two", price: 2, sizes: [{ size: "S" }, { size: "M" }] }] }, keys.banto);
+    const reads = async (query: string) => { const r = await mf.dispatchFetch(`${url}/api/${query}`); return { status: r.status, kept: r.headers.get("Cache-Control"), body: await r.json() as any }; };
+    const list = await reads(`find?collection=goods&where=${encodeURIComponent("kind == 'a'")}&sort=-price`);
+    assert.deepEqual([list.kept, list.body.records.map((r: any) => r.price)], ["public, max-age=15", [2, 1]]);
+    await post("update", { collection: "goods", id: list.body.records[1].id, data: { slug: "first" } }, keys.banto);
+    const moved = (await reads("get?collection=goods&field=slug&value=one")).body;
+    assert.deepEqual([moved.moved, moved.record.slug], [true, "first"]);
+    assert.equal((await reads("get?collection=goods&field=slug&value=none")).status, 404);
     // The dashboard: a shortcut, the session in a cookie, and a change that would break it.
     const card = await post("save_shortcut", { title: "b", html: "<p>x</p>", does: ["update articles"], data: { all: { collection: "articles", where: "title == input.t or empty(input.t)", input: { t: { type: "text" } } }, n: { collection: "articles", measures: { n: "count()" } } } }, keys.owner);
     assert.ok(card.body.shortcut, JSON.stringify(card.body));

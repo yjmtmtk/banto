@@ -2,18 +2,10 @@
 
 [日本語](ja/plugins.md)
 
-The core of Banto is collections, rules, actions, confirmations and the journal. Plugins add everything else.
+The core of Banto is collections, rules, actions, confirmations and the journal. Websites and apps are made outside and use them [over REST](rest.md). A plugin is for code that has to run inside. Banto comes without any.
 
 - Whoever runs Banto **installs** a plugin, by listing its code in `src/plugins.ts`.
 - The workspace **uses** it, by writing its name and settings in `plugins` of the blueprint. Remove them and it stops. That takes one conversation, and earlier revisions can be restored.
-
-## Included
-
-| Name | What it does |
-|---|---|
-| [`site`](plugins/site.md) | Serves a website at the workspace's URL. Puts lists and forms on a site you already have, in the browser or before a server of its own answers |
-
-The core with `site` is called **Banto CMS**. It is not another product, just the name of the combination that `banto init --preset news` starts with.
 
 ## Make one
 
@@ -44,7 +36,6 @@ Add it to the array in `src/plugins.ts`. The types, and what each part is for, a
 |---|---|
 | `summary` `guide` | Tell an AI when to use it, and how |
 | `check` | Returns mistakes in the settings, with their place, before `apply` |
-| `inspect` | Checks something made outside the workspace, such as a page on another site, for the operation `check` |
 | `notes` | Points out what is not a mistake but will not work as meant |
 | `changes` | Says what changed and whether to ask a person. Without it, every change asks |
 | `describe` | A summary of the settings for AIs |

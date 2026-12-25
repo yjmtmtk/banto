@@ -6,6 +6,7 @@ import { PLUGINS } from "../src/plugins.ts";
 import { call } from "../src/ops.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Data } from "../src/types.ts";
+import { paper } from "./paper.ts";
 import { banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 const get = async (t: ReturnType<typeof open>, path: string) => {
@@ -17,21 +18,20 @@ test("the core alone: collections, actions and requests work without plugins", a
   const t = open(preset("booking"), undefined, []);
   assert.equal(t.do(banto, "describe").plugins, undefined);
   assert.match((await get(t, "/")).text, /Connect an AI/);
-  assert.equal((await get(t, "/banto.js")).status, 404);
   const wrong = refuses("invalid", () => t.do(banto, "apply", { patch: { plugins: { site: {} } } }));
   assert.match(JSON.stringify(wrong.details), /not installed/);
 });
 
 test("a plugin works only where the blueprint has it, and stops when removed; data stays", async () => {
-  const t = open(preset("booking"));
-  assert.ok(t.do(banto, "describe").plugins.canAdd.site);
-  assert.match(t.do(banto, "blueprint", { guide: true }).guide, /`site`/);
-  assert.match(t.do(banto, "blueprint", { plugin: "site" }).guide, /data-banto/);
-  assert.equal((await get(t, "/banto.js")).status, 404);
-  assert.notEqual(t.do(banto, "apply", { patch: { plugins: { site: { pages: { "/": { title: "店", html: "<h1>ようこそ</h1>" } } } } } }).state, "waiting");
+  const t = open(preset("news"), undefined, [paper]);
+  assert.ok(t.do(banto, "describe").plugins.canAdd.paper);
+  assert.match(t.do(banto, "blueprint", { guide: true }).guide, /`paper`/);
+  assert.match(t.do(banto, "blueprint", { plugin: "paper" }).guide, /"of"/);
+  assert.match((await get(t, "/")).text, /Connect an AI/);
+  assert.notEqual(t.do(banto, "apply", { patch: { plugins: { paper: { of: "news", text: "title", words: "ようこそ" } } } }).state, "waiting");
   assert.match((await get(t, "/")).text, /ようこそ/);
-  assert.deepEqual(t.do(banto, "describe").plugins.site.pages, ["/（店）"]);
-  t.do(banto, "apply", { patch: { plugins: { site: null } } });
+  assert.equal(t.do(banto, "describe").plugins.paper.shows, "news");
+  t.do(banto, "apply", { patch: { plugins: { paper: null } } });
   assert.match((await get(t, "/")).text, /Connect an AI/);
   t.do(banto, "apply", { revision: 2 });
   assert.match((await get(t, "/")).text, /ようこそ/);

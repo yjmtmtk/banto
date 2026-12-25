@@ -65,7 +65,6 @@ const version = number("The version you read. If a field you write has changed s
 const WHERE = "A condition, such as state == 'open' and total >= 1000";
 
 const keeper = (workspace: Workspace, actor: Actor) => ["owner", "banto"].includes(actor.role);
-const checkers = (workspace: Workspace) => active(workspace.plugins, workspace.blueprint).filter(({ plugin }) => plugin.inspect);
 /** What the owner and banto can also do as another member would, to check a role: look, and try what writes. */
 const AS_OTHERS = new Set(["describe", "find", "get", "summarize", "free_time", "history", "changes", "create", "update", "delete", "restore"]);
 const LOOK_AS = { as: text("For the owner and banto, to check a role: answers as this member would see it, or as a visitor with public") };
@@ -149,7 +148,7 @@ function guide(workspace: Workspace, name?: string): string {
 
 /** The standard operations. HTTP, MCP and the CLI all work from this table alone. */
 export const STANDARD: Op[] = [
-  op("guide", "How to do larger work", "Returns a short guide for one kind of work: setting up a workspace, bringing records in, looking after a workspace, using it from a program, or a plugin such as a website. Without topic, lists them.", "read",
+  op("guide", "How to do larger work", "Returns a short guide for one kind of work: setting up a workspace, bringing records in, looking after a workspace, using it from a program or a website, or a plugin. Without topic, lists them.", "read",
     { topic: text("Name of the guide") }, [], (_, actor) => actor.kind !== "public", (workspace, _, input) => {
       const topics: Record<string, string> = { ...GUIDES, blueprint: GUIDE, ...Object.fromEntries(workspace.plugins.map((p) => [p.name, p.guide])) };
       if (input.topic === undefined) return { topics: Object.fromEntries(Object.entries(topics).map(([name, body]) => [name, /^# (?:Plugin: )?(.+)/.exec(body)?.[1] ?? name])) };
@@ -304,7 +303,7 @@ export const STANDARD: Op[] = [
     (workspace, actor, input, options) => soon(workspace, actor, workspace.past.undo(actor, input, options))),
 
   op("blueprint", "Read the blueprint", "Returns the blueprint of the workspace. With guide: true, returns how to write one. Read that once before writing.", "read",
-    { path: text("Only this part, such as roles, actions.book or plugins.site"), revision: number("An earlier revision"), guide: flag("Return the guide"), plugin: text("With guide, return the guide of this plugin") }, [], keeper,
+    { path: text("Only this part, such as roles or actions.book"), revision: number("An earlier revision"), guide: flag("Return the guide"), plugin: text("With guide, return the guide of this plugin") }, [], keeper,
     (workspace, actor, input) => (input.guide || input.plugin ? { guide: guide(workspace, input.plugin as string | undefined) } : workspace.design.read(actor, input))),
 
   op("plan", "Try a change to the blueprint", "Returns what would change, what it does to existing records, and whether a person must approve. Changes nothing.", "read", {
@@ -317,18 +316,6 @@ export const STANDARD: Op[] = [
     rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), show: object('Fields that roles are to see, such as {"orders.note": ["staff"]}. A new field shows only to roles named here or in their list'), revision: number("The revision to go back to"),
     baseRevision: number("The revision you read. If it has changed since, you get conflict"),
   }, [], keeper, (workspace, actor, input, options) => workspace.design.apply(actor, input, options)),
-
-  op("check", "Check a page of another website", "Only for something made outside the workspace, such as the HTML of another website that shows records with banto.js or /draw: says what does not fit this workspace. It does not check the workspace itself. plan and apply do that, pages in plugins.site.pages included.", "read", {
-    text: text("The content, such as the HTML of a page"), of: text("The collection, when the page is about one record of it"),
-    plugin: text("Name of the plugin. Only needed when several can check"),
-  }, ["text"], keeper, (workspace, _, input) => {
-    const all = checkers(workspace).filter(({ plugin }) => input.plugin === undefined || plugin.name === input.plugin);
-    if (!checkers(workspace).length) fail("refused", "No plugin that checks such things is in use here", "For a website, add plugins.site to the blueprint first.");
-    if (all.length !== 1) fail("invalid", `plugin must be one of ${checkers(workspace).map(({ plugin }) => plugin.name).join(", ")}`);
-    if (input.of !== undefined && !Object.hasOwn(workspace.blueprint.collections, String(input.of))) fail("not_found", `There is no collection "${String(input.of)}"`);
-    const { problems, notes } = all[0]!.plugin.inspect!(all[0]!.config, workspace.blueprint, String(input.text), input.of as string | undefined);
-    return { ok: !problems.length, problems, ...(notes.length ? { notes } : {}) };
-  }, { args: ["text"] }),
 
   op("members", "See the members", "Returns the people and AIs, their roles, and when their keys expire. Never the keys themselves.", "read", {}, [], keeper,
     (workspace, actor) => workspace.people.list(actor)),

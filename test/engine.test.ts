@@ -942,7 +942,6 @@ test("a time joined from empty parts is empty, and one with only a date is refus
 test("what a role cannot use is said, and looking comes before the first collection", () => {
   const s = open({ name: "a", timezone: "Asia/Tokyo", collections: {} });
   refuses("invalid", () => s.do(banto, "read_csv", {}), /file/);
-  refuses("refused", () => s.do(banto, "check", { text: "<p>" }), /plugin/);
   s.do(owner, "apply", { patch: { collections: { a: { fields: { t: { type: "text" } } } }, roles: { staff: { can: { a: "read" } } } } });
   refuses("forbidden", () => s.do(as("staff"), "apply"), /Your role cannot use apply/);
   refuses("not_found", () => s.do(as("staff"), "secret_action"), /no operation/);

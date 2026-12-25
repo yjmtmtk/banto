@@ -30,7 +30,6 @@ const blueprint = {
     clerk: { undo: true, can: { orders: true, lines: true }, run: { sell: true } },
     public: { can: { orders: { read: { where: "state == 'sent'" } } } },
   },
-  plugins: { site: {} },
 };
 
 /** A store in memory. */

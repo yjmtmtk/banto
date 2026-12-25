@@ -46,6 +46,29 @@ const { records, next } = await banto("find", { collection: "news" });
 
 `message` is a sentence for people, `hint` is for whoever wrote the program.
 
+## A website
+
+The workspace holds the content and decides what visitors get. The site is made and served elsewhere, with whatever suits it. What the role `public` may do needs no key and works from any website, so there is nothing to connect.
+
+- **On a server, while building, or in the page.** All three make the same calls. Build the HTML on a server where search engines should read it. In the page, show that something could not be loaded instead of an empty list: `error` and "none" are two things.
+- **An address goes by a `unique` text field**, such as `slug`. `/api/get?collection=news&field=slug&value=opening` answers with the record. With `moved: true` the address is an earlier one: send a 301 to the address of the `slug` in the answer, so that links from outside go on working. This is for collections `public` may read. A 404 means there is no such page, or not for visitors.
+- **Values are text, except Markdown.** With `html: true` the answer lists in `html` the fields that are safe HTML already. Escape every other value. It also has `labels`, the words for the options of a field, and `zone`, the time zone. Files are at `/files/<id>` of the workspace, so put its address in front, also in the HTML of a Markdown field.
+- **A value inside `where`** stands in quotes, with `\'` for a quote and `\\` for a backslash. `contains()` ignores case.
+- **Fresh.** Answers to GET without a key may be kept for 15 seconds, so a change shows soon after. Keep them longer in front of a busy page, or build again when a [hook](#hearing-about-changes) says so.
+- **Forms.** The page sends `POST /api/create`, or an action, itself. Refusals come in the language of `Accept-Language`, which browsers send: show `message`, and the `details` beside the fields. Before publishing, look at what visitors get with `"as": "public"`.
+- **Before a release**, `preview_link` gives an address whose `/api/<name>` answers with POST as if the prepared changes were done.
+
+### Protecting a form
+
+Whatever `public` may create, anyone may send, from anywhere, up to 30 a minute from one address. That is the address the call comes from: if a server of the site sends for everyone, they share the 30. For most inquiry forms it is enough. When you make one, mention in a sentence that a check against bots can be added, and leave it at that unless the person wants it.
+
+For such a check (Cloudflare Turnstile, hCaptcha and the like), or to take a form from one place only, a small server of the site stands in between, such as a Worker:
+
+1. A role that may only create these records, with only the fields of the form: `"contact_form": { "can": { "inquiries": { "create": { "fields": ["name", "text"] } } }, "limit": "30/minute" }`. All visitors now come with one key, so this limit counts them together.
+2. A member with this role and `"kind": "agent"`, and a key for it (`issue_key`). A person approves it, sees the key once and enters it as a secret of that server themselves. It never goes into a page.
+3. **Take the right to create these records from `public`.** Otherwise the way around stays open, and the check protects nothing. The same goes for a widget on the page that no server asks about.
+4. The form sends to that server. It asks the service whether the token is genuine, and only then calls `POST /api/create` here with the key.
+
 ## Sign-in for your own app
 
 Your app can leave its sign-in to the workspace. Ask the AI of the workspace to add it to [`apps`](blueprint.md#apps-signing-in-to-apps-made-elsewhere); the owner approves it once.

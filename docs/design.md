@@ -160,9 +160,9 @@ What programs and AIs read is in English. What people read, on pages, in confirm
 
 femtocms was made for websites. The core of Banto does not know what a website is. It has collections, rules, actions, confirmations and a journal, and works the same for bookings, stock and claims.
 
-Websites are the first [plugin](plugins.md). Its settings are in the blueprint, so adding and changing pages takes a conversation, can be tried first, and can go back. A typo like `{titel}` shows before it is published.
+Websites are made outside. Until 0.34.0 a plugin, `site`, served them from the workspace, with marks of its own for lists and forms. We let AIs build twelve sites, half with it and half without. Nothing leaked and every form worked either way, because the core sees to that, and pages were as quick. What it saved was writing, and that is what AIs get better at. One thing they could not do as well by themselves was to send old addresses on, so that is in `get` now. The rest was taken out.
 
-The core draws the line for plugins. They read data only as a visitor without a key, so the `public` role applies as it is. Their pages always run with `sandbox`, in an origin of their own. If a page an AI wrote ran in the same place as the confirmation page, it could pose as a login and use the person's Face ID to approve.
+The core draws the line for [plugins](plugins.md). They read data only as a visitor without a key, so the `public` role applies as it is. Their pages always run with `sandbox`, in an origin of their own. If a page an AI wrote ran in the same place as the confirmation page, it could pose as a login and use the person's Face ID to approve.
 
 ### Versions and what comes next
 
@@ -229,7 +229,7 @@ Every business has a file from Excel, so reading one is part of the core. The AI
 ## Shape
 
 ```
-plugins (site…)
+plugins (none comes with Banto)
   │  as a visitor without a key
 HTTP    MCP    CLI
   └──────┴──────┘
