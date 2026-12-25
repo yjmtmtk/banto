@@ -1,9 +1,9 @@
 //! CJK-friendly emphasis: `**`, `*` and
 //! `~~` next to Chinese, Japanese and Korean text, following https://github.com/tats-u/markdown-cjk-friendly. The
 //! files in testdata/cjk-friendly are that repository's test cases with its reference implementation's output
-//! (see md2html/vendor/README.md for the commit).
+//! (commit caa37236186e0d294cd6da255a1bdde81dbc0f50).
 
-use super::to_html;
+use crate::tests::to_html;
 
 fn p(inner: &str) -> String {
     format!("<p>{inner}</p>\n")

@@ -1,5 +1,5 @@
 /**
- * Builds src/md2html.wasm, the Markdown renderer, from the Rust crate in md2html/. Ported from femtocms (MIT).
+ * Builds src/md2html.wasm, the Markdown renderer, from the Rust crate in md2html/.
  *
  * Only after changing that crate: the .wasm is in the repository, so using, testing and deploying Banto never need Rust.
  * It needs rustup and the toolchain pinned in md2html/rust-toolchain.toml. With --check it writes nothing and fails when
@@ -40,7 +40,7 @@ const build = spawnSync(which("cargo"), ["build", "--release", "--locked", "--ta
     RUSTC: which("rustc"),
     RUSTC_WRAPPER: join(root, "scripts", "md2html-rustc.sh"),
     RUSTUP_TOOLCHAIN: channel,
-    CARGO_ENCODED_RUSTFLAGS: [`--remap-path-prefix=${crate}=/md2html`, `--remap-path-prefix=${cargoHome}=/cargo`].join("\x1f"),
+    CARGO_ENCODED_RUSTFLAGS: ["-Ctarget-feature=+simd128", `--remap-path-prefix=${crate}=/md2html`, `--remap-path-prefix=${cargoHome}=/cargo`].join("\x1f"),
   },
 });
 if (build.status !== 0) stop("cargo build did not work");
@@ -50,7 +50,7 @@ for (const path of [homedir(), "/Users/", "/home/"]) if (bytes.includes(path)) s
 const module = new (WebAssembly.Module as unknown as new (bytes: Uint8Array) => WebAssembly.Module)(bytes);
 if (WebAssembly.Module.imports(module).length) stop("the module imports something");
 const names = WebAssembly.Module.exports(module).map((e) => e.name);
-for (const name of ["memory", "alloc", "dealloc", "render", "free_output"]) if (!names.includes(name)) stop(`the module does not export ${name}`);
+for (const name of ["memory", "room", "render", "written"]) if (!names.includes(name)) stop(`the module does not export ${name}`);
 
 if (process.argv.includes("--check")) {
   if (!bytes.equals(readFileSync(target))) stop("src/md2html.wasm is not what md2html/ builds. Run: npm run md2html");

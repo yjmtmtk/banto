@@ -203,4 +203,4 @@ npm run assets    # web/、docs/blueprint.md、docs/rest.md、docs/guides/、doc
 
 ## ライセンス
 
-[MIT](LICENSE) です。Markdown を HTML にする部分は [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) を使っています。こちらも MIT です。くわしくは [md2html](md2html/README.md) をご覧ください。
+[MIT](LICENSE)
