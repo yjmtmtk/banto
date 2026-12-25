@@ -4,6 +4,12 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.24.2
+
+2026-12-25
+
+- A condition such as `customer == target.id and invoice == null` is looked for at the customer. Before, everything still without an invoice was gone through, of all customers, so closing one bill took longer the more was open. The same goes for a state, as in `customer == target.id and state == 'open'`.
+
 ## 0.24.1
 
 2026-12-25
