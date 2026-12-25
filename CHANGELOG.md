@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.25.1
+
+2026-12-25
+
+- Markdown is turned into HTML by a converter of our own, written from the specifications without any library. Japanese articles are done 3 to 4.5 times faster.
+- What comes out is the same but for rare cases: a table may stand right below a line of text, and `- [ ]` with nothing behind it shows a box.
+
 ## 0.25.0
 
 2026-12-25
