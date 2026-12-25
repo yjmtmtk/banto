@@ -4,6 +4,14 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.31.0
+
+2026-12-25
+
+- The plugin `view` has a map with streets: `map` puts pins where the records are, and `route` numbers and joins them, such as the deliveries of a day. A tap opens the record, with a link to a map app.
+- The map behind the pins comes from another server, so it stays off until the workspace names one: `"plugins": { "view": { "map": "gsi" } }` for Japan, or an address of your own, to which a person has to agree. That server learns which part of the map somebody looks at, and nothing else from a record. Every other page stays closed to the network.
+- Records need a latitude and a longitude. Banto looks up no addresses; the AI that writes the record does.
+
 ## 0.30.0
 
 2026-12-25
