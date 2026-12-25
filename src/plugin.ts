@@ -64,7 +64,9 @@ export interface Cards<C = Data> {
    * Makes the card from what an AI wrote in `view`. This happens anew each time one is opened, for whoever opens it, so a card goes by the blueprint
    * and the plugin as they are now. It only shows: a card made here does nothing. Refuses with fail() what does not work for this reader.
    */
-  draw(desk: CardDesk<C>, view: unknown): { data: Record<string, Question>; html: string; wide?: boolean };
+  draw(desk: CardDesk<C>, view: unknown): { data: Record<string, Question>; html: string; wide?: boolean; pictures?: boolean };
+  /** Other servers that a card made here may show pictures from, such as https://maps.example. Only one whose draw() says `pictures` can, and never a page an AI wrote. */
+  pictures?(config: C): string[];
 }
 export interface CardDesk<C = Data> {
   config: C;

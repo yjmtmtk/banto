@@ -59,6 +59,8 @@ export interface Card {
   data: Record<string, Question>;
   does: string[];
   wide?: boolean;
+  /** A plugin made it, and it shows pictures of the servers in pictures(). Whatever an AI wrote never has this. */
+  pictures?: boolean;
   /** Written instead of html, data and does: what a plugin makes the card from when somebody opens it. */
   view?: unknown;
 }
@@ -177,6 +179,11 @@ export class Shortcuts {
       readable: (collection) => (Object.hasOwn(blueprint.collections, collection) ? this.on.readable(actor, collection) : new Set()),
     }, card.view);
     return { ...card, ...made, does: [], wide: card.wide ?? made.wide ?? false };
+  }
+  /** The servers from which a card of a plugin may show pictures. */
+  pictures(): string[] {
+    const { plugin, config } = this.drawer() ?? {};
+    return plugin?.cards!.pictures?.(config) ?? [];
   }
   private drawer = () => active(this.on.plugins, this.on.blueprint).find(({ plugin }) => plugin.cards);
   private canDraw = () => {

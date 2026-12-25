@@ -5,7 +5,7 @@ import type { Question } from "../../shortcuts.ts";
 import { type Data, type Field, isSystemField } from "../../types.ts";
 import { EACH, KINDS, type Show, usage } from "./kinds.ts";
 
-const TEXTS = ["of", "where", "title", "by", "sort", "image", "image2", "split", "across", "from", "to", "until", "lane", "color", "span", "after", "x", "y", "size", "parent", "row", "column", "open", "high", "close", "icon", "code", "sum"];
+const TEXTS = ["of", "where", "title", "by", "sort", "image", "image2", "split", "across", "from", "to", "until", "lane", "color", "span", "after", "x", "y", "route", "size", "parent", "row", "column", "open", "high", "close", "icon", "code", "sum"];
 const WITH_MAX = 4;
 export const LIMIT_MAX = 200;
 

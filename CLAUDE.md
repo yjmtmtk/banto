@@ -7,6 +7,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 - Every write goes through `Workspace.write()`, every read through `Workspace.select()`. Do not check permissions anywhere else.
 - Expressions only become SQL. Do not add an evaluator in JavaScript.
 - To add an operation, add one entry to the table in src/ops.ts. HTTP, MCP and the CLI pick it up.
+- Someone else's code that a page needs is in web/vendor/ with its licence. Leaflet is the only one, and only the display `map` loads it.
 - The core (files directly in src/) knows no particular use, such as websites. Uses live in src/plugins/, and only src/plugins.ts imports them.
 - src/workspace.ts must not import node: modules that Workers lacks.
 - After changing web/, docs/blueprint.md, docs/rest.md, docs/guides/ or docs/plugins/, run `npm run assets`.
