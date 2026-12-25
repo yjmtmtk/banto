@@ -11,6 +11,7 @@ import { filter, mayHold, shelve } from "../src/stacks.ts";
 import type { Blobs } from "../src/store.ts";
 import { DAY } from "../src/time.ts";
 import type { Actor, Data } from "../src/types.ts";
+import { ARCHIVED, FORMAT } from "../src/version.ts";
 import { Workspace } from "../src/workspace.ts";
 import { dice } from "./dice.ts";
 import { banto, inUse, open, owner, refuses } from "./helpers.ts";
@@ -349,6 +350,30 @@ test("an import that is in the archive is not taken back in half", async () => {
     refuses("refused", () => call(t.workspace, owner, "undo", { change: made.change }), /archive/);
   } finally {
     t.end();
+  }
+});
+
+test("an engine that does not know the archive is kept out only once something is in it", async () => {
+  const s = open(blueprint, "2026-01-01T00:00:00.000Z");
+  s.do(owner, "apply", { patch: { archive: { journal: "90d" } } });
+  s.do(owner, "create", { collection: "orders", records: Array.from({ length: 100 }, (_, i) => ({ name: `n${i}` })) });
+  const t = twin(s, () => new Date(s.clock.now)), other = openDb(":memory:");
+  try {
+    await t.shelve();
+    assert.equal(t.workspace.format, FORMAT, "the setting alone changes nothing");
+    s.advance(200 * DAY);
+    await t.shelve();
+    assert.ok(rowsIn(t.db, "stacks") > 0);
+    assert.equal(t.workspace.format, ARCHIVED);
+    assert.equal(new Workspace(t.db, () => new Date(s.clock.now), PLUGINS).format, ARCHIVED, "opening it again leaves that");
+    // An export takes it along.
+    const tables: Record<string, unknown[]> = {};
+    for (const table of (call(t.workspace, owner, "dump", {}) as { tables: string[] }).tables) tables[table] = (call(t.workspace, owner, "dump", { table }) as { rows: unknown[] }).rows;
+    const there = new Workspace(other, () => new Date(s.clock.now), PLUGINS);
+    call(there, owner, "load", { tables });
+    assert.equal(there.format, ARCHIVED);
+  } finally {
+    t.end(), other.close();
   }
 });
 

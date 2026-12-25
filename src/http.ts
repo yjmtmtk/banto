@@ -15,7 +15,7 @@ import { handlePreview } from "./preview.ts";
 import { json as plain } from "./reply.ts";
 import { type Blobs, OWN } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
-import { FORMAT, VERSION } from "./version.ts";
+import { VERSION } from "./version.ts";
 import type { Workspace } from "./workspace.ts";
 
 export interface Backend {
@@ -154,7 +154,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (path === "/" && request.method === "GET")
     return new Response(`${workspace.blueprint.name}\n\nThis is a Banto workspace. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   // Whoever sets the workspace up can see here whether their file store works. Nothing about it that is secret.
-  if (path === "/health") return json({ ok: true, version: VERSION, format: FORMAT, ...(workspace.shelf.unproven || workspace.shelf.problem ? { files: workspace.shelf.problem ?? "checking the store" } : {}) });
+  if (path === "/health") return json({ ok: true, version: VERSION, format: workspace.format, ...(workspace.shelf.unproven || workspace.shelf.problem ? { files: workspace.shelf.problem ?? "checking the store" } : {}) });
   const preview = await handlePreview(request, url, backend, visitor, () => readJson(request, JSON_MAX), json);
   if (preview) return preview;
 

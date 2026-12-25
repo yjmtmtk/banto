@@ -6,6 +6,7 @@ import type { Shelf } from "./shelf.ts";
 import { type Blobs, type Content } from "./store.ts";
 import { DAY, duration, HOUR } from "./time.ts";
 import type { Blueprint, Data } from "./types.ts";
+import { ARCHIVED } from "./version.ts";
 
 /**
  * The archive: old rows of the journal, moved out of the database into files. Where the journal ends, whoever asks for the history of a record goes on in
@@ -397,6 +398,7 @@ export class Stacks {
           this.db.all("INSERT OR IGNORE INTO former(seq,collection,record,field,value,left,at,before) VALUES(?,?,?,?,?,?,?,?)", l.seq!, collection, l.record!, field, was[field] as string, Number(was[field] !== is?.[field]), l.at!, JSON.stringify(short));
         }
       this.db.all("DELETE FROM journal WHERE seq BETWEEN ? AND ?", first, last);
+      mark(this.db);
       return true;
     });
   }
@@ -468,6 +470,9 @@ export class Stacks {
   }
 }
 
+/** From here on only an engine that knows the archive may open this workspace. */
+const mark = (db: Db) => remember(db, "format", String(Math.max(ARCHIVED, Number(recall(db, "format") ?? 0))));
+
 /**
  * The database went back in time, the store did not. What files written since hold is in the journal again, so they only wait. One that was
  * written anew because something was erased takes the place of the old one, which is gone.
@@ -483,6 +488,7 @@ export function stacksAfter(db: Db, now: SqlRow[], at: string) {
     db.all("INSERT INTO links(collection,record,field,file) VALUES('',?,'~archive',?)", row.id!, row.file!);
   }
   db.all("DELETE FROM meta WHERE key = 'stacks_next'");
+  if (now.length) mark(db);
 }
 
 /** Moves what is old enough, one file after the other, and rewrites files that have something that was erased. Whoever runs the workspace calls it regularly. */

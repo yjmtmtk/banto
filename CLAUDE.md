@@ -52,7 +52,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 
 - People upgrade from version to version with `banto upgrade`. A version is the commit on main that raises VERSION in src/version.ts, so what comes after it reaches them with the next one.
 - To release: have everything tested on main, then in one last commit raise the version in src/version.ts, package.json and package-lock.json, and add what changed for people to CHANGELOG.md and docs/ja/changelog.md. Push.
-- Raise FORMAT in src/version.ts only when an earlier engine could not work with the data any more. After that nobody can go back, so prefer additions an earlier engine ignores.
+- Raise FORMAT in src/version.ts only when an earlier engine could not work with the data any more, and then above ARCHIVED, which a workspace gets by using the archive. After that nobody can go back, so prefer additions an earlier engine ignores.
 
 ## Language
 

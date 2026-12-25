@@ -8,7 +8,7 @@ import { fail } from "./errors.ts";
 import { workspacesKnown } from "./login.ts";
 import { copyLocal, hasLocal } from "./node.ts";
 import { DAY } from "./time.ts";
-import { compareVersions, FORMAT, VERSION } from "./version.ts";
+import { ARCHIVED, compareVersions, FORMAT, VERSION } from "./version.ts";
 
 /**
  * Brings this copy of the engine, and the workspace of a folder, to another version.
@@ -151,6 +151,9 @@ export async function upgrade(folder: string, options: { self: string; look: boo
   const theirs = place ? await versionAt(place.url) : null;
   if (place && !theirs) fail("internal", `${place.url} does not answer`, "Nothing has changed. Try again in a moment.");
   const local = !place && hasLocal(folder);
+  // It reads more than it writes when it knows the archive.
+  const reads = move ? Number(/ARCHIVED = (\d+)/.exec((await git("show", `${target}:src/version.ts`)).out)?.[1] ?? format) : ARCHIVED;
+  if (back && theirs?.format && theirs.format > reads) fail("refused", `Going back to ${wanted} is not possible: part of the journal is in the archive, which that version does not know`, "Nothing has changed.");
   const outdated = !!place && theirs!.version !== next;
 
   const log = move && !back ? changes((await git("show", `${target}:${options.ja ? "docs/ja/changelog.md" : "CHANGELOG.md"}`)).out, VERSION, wanted) : "";

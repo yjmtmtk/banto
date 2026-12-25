@@ -58,7 +58,7 @@ import {
   type Unique,
   type Verb,
 } from "./types.ts";
-import { FORMAT } from "./version.ts";
+import { ARCHIVED, FORMAT } from "./version.ts";
 
 /** What nobody can take back once it is done, and what hands out a way in, which an AI would see in the conversation. An answer alone is not enough for these. */
 
@@ -168,11 +168,16 @@ export class Workspace {
     this.upgrade();
   }
 
+  /** How its data is laid out, see version.ts. */
+  get format() {
+    return Number(recall(this.db, "format") ?? 1);
+  }
+
   /** Brings a workspace from an earlier version up to date, once. A confirmation the owner decided on must not silently stop working. */
   private upgrade() {
-    const format = Number(recall(this.db, "format") ?? 1);
-    if (format > FORMAT) fail("refused", "This workspace was last used with a newer version of Banto", "Bring this copy up to date: banto upgrade");
-    if (format === FORMAT) return;
+    const { format } = this;
+    if (format > ARCHIVED) fail("refused", "This workspace was last used with a newer version of Banto", "Bring this copy up to date: banto upgrade");
+    if (format >= FORMAT) return;
     this.db.tx(() => {
       const at = this.clock().toISOString();
       const next = format < 2 && this.rev ? liftAsks(this.blueprint) : null;
@@ -2493,7 +2498,7 @@ export class Workspace {
           this.db.all(`INSERT OR REPLACE INTO "${name}"(${columns.map((c) => `"${c}"`).join(",")}) VALUES(${columns.map(() => "?").join(",")})`, ...columns.map((c) => row[c]!));
         }
       };
-      if (Number((tables.meta ?? []).find((r) => r.key === "format")?.value ?? 1) > FORMAT) fail("refused", "This export comes from a newer version of Banto", "Bring this copy up to date first: banto upgrade");
+      if (Number((tables.meta ?? []).find((r) => r.key === "format")?.value ?? 1) > ARCHIVED) fail("refused", "This export comes from a newer version of Banto", "Bring this copy up to date first: banto upgrade");
       // It was accepted where it comes from, perhaps before Banto grew stricter. As in an upgrade, only a change is judged again.
       for (const row of tables.blueprints ?? []) wellNamed(JSON.parse(String(row.body)));
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);

@@ -331,6 +331,7 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 - `history`, `changes`, `undo` and `restore` reach into the archive by themselves, and rights hold there as before. Old changes take a little longer, since a file has to be fetched. Only an import that has moved cannot be undone as a whole any more.
 - `purge` erases from the archive too. `banto rewind` works as before.
 - Taking the setting away stops the moving. What has moved stays where it is and stays readable.
+- Once something has moved, the workspace cannot go back to a version of Banto before 0.24.0, which would not know the archive.
 
 ## plugins: more uses
 

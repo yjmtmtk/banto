@@ -7,6 +7,12 @@ export const VERSION = "0.23.4";
  */
 export const FORMAT = 5;
 
+/**
+ * What a workspace has instead once part of its journal is in the archive. An engine that does not know the archive would neither find nor
+ * erase what is there, so it refuses. Whoever never used it can still go back. The next FORMAT has to be above this.
+ */
+export const ARCHIVED = 6;
+
 /** Below 0 when a is the earlier one. Anything unknown counts as earlier than everything. */
 export function compareVersions(a: string | null, b: string | null): number {
   const parts = (v: string | null) => (/^\d+\.\d+\.\d+$/.test(v ?? "") ? v!.split(".").map(Number) : [-1, 0, 0]);
