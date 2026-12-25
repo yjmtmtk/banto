@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { parseArgs } from "../src/args.ts";
 import { validate } from "../src/blueprint.ts";
 import { BantoError } from "../src/errors.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import { PUBLIC } from "../src/actors.ts";
 import { DAY, normalizeDateTime } from "../src/time.ts";
 import type { Data } from "../src/types.ts";
@@ -13,7 +12,7 @@ import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 
 test("every preset is a valid blueprint", () => {
-  for (const name of ["booking", "stock", "news", "approval"]) assert.equal(validate(preset(name), PLUGINS).timezone, "Asia/Tokyo");
+  for (const name of ["booking", "stock", "news", "approval"]) assert.equal(validate(preset(name)).timezone, "Asia/Tokyo");
 });
 
 test("bookings: never over capacity, cancelling frees the seats, and only once", () => {
@@ -1099,6 +1098,6 @@ test("a part sent as the whole blueprint is told where it belongs", () => {
 });
 
 test("a flag that is only true or false needs no value, whatever operation it belongs to", () => {
-  assert.deepEqual(parseArgs(["preview-link", "tx_1", "--compare", "--days", "30"]).flags, { compare: true, days: "30" });
+  assert.deepEqual(parseArgs(["undo", "tx_1", "--leave-changed", "--reason", "x"]).flags, { "leave-changed": true, reason: "x" });
   assert.deepEqual(parseArgs(["history", "a", "b", "--version", "2", "--compare", "0"]).flags, { version: "2", compare: "0" });
 });

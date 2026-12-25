@@ -9,7 +9,7 @@ An action works over HTTP, MCP and the CLI as soon as it is written.
   "description": "Workshop sessions and their bookings",
   "timezone": "Europe/London",
   "collections": {}, "actions": {}, "roles": {}, "hooks": {},
-  "jobs": {}, "when": {}, "inbox": {}, "apps": {}, "plugins": {}
+  "jobs": {}, "when": {}, "inbox": {}, "apps": {}
 }
 ```
 
@@ -377,16 +377,6 @@ An app that someone builds outside Banto, such as a dashboard on a server or Wor
 
 How the app does it: [Sign-in for your own app](rest.md#sign-in-for-your-own-app).
 
-## plugins: more uses
-
-That was the core. Banto comes without plugins. Where whoever runs it has installed one, write its name and settings and it works; remove them and it stops. A website or an app is made outside instead: see [Using a workspace from a program](rest.md).
-
-```json
-"plugins": { "status": { "collection": "news" } }
-```
-
-Add and change them with `patch` like anything else, and go back to earlier revisions the same way. `describe` lists the plugins you can use.
-
 ## Changing it
 
 1. Give `plan` a `patch` with only what changes. `null` removes.
@@ -397,7 +387,6 @@ Add and change them with `patch` like anything else, and go back to earlier revi
    - a change of a `lock` or a formula by which records that are closed would open, or show something else
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
    - adding or changing `hooks`, `inbox` or `apps`
-   - changes that a plugin wants confirmed
    - changing an action that has `ask`, or the `locked` fields only it writes, so that nothing slips past. Adding an `ask` or making one stricter (`> 50` to `> 30`, or `old condition or new condition`) goes through
 
 - **Who sees a new field?** Say it in the same call: `{ "patch": { "collections": { "orders": { "fields": { "note": { "type": "text" } } } } }, "show": { "orders.note": ["staff", "public"] } }`. For a role that only fills in a form, `show` adds it to the form. Without `show`, `notShown` in the answer names the roles that work with the collection and do not see it. If you do not know whether they should, ask the person. Showing a field in the change that adds it asks nobody, and neither does giving a role a collection made in the same change. Later it does, as giving a role more. Opening a collection to `public` always asks.

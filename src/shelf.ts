@@ -41,8 +41,6 @@ export interface Keeper {
   visible(actor: Actor, collection: string, id: string): Data | null;
   /** Whether they may see these prepared changes. */
   sharesPrepared(actor: Actor, id: string): boolean;
-  /** Whether a plugin shows the file to everyone, such as a picture on a page of the site. */
-  shows(file: string): boolean;
   countWrite(actor: Actor, op?: string, count?: number): void;
   sign(text: string): string;
 }
@@ -263,14 +261,10 @@ export class Shelf {
     };
   }
 
-  /** Whether a plugin shows it to everyone. */
-  shown = (id: string): boolean => !!id && this.home.shows(id);
-
   /** A file is visible to whoever can read the field that uses it, and to the one who uploaded it. */
   canOpen(actor: Actor, id: string): boolean {
     if (this.home.runsWorkspace(actor)) return true;
     const own = this.db.all("SELECT by, at FROM files WHERE id = ?", id)[0];
-    if (this.shown(id)) return true;
     const links = this.db.all("SELECT collection, record, field FROM links WHERE file = ?", id);
     if (own?.by === actor.id && (actor.kind !== "public" || !links.length)) return true;
     return links.some((l) => {

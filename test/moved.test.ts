@@ -7,7 +7,6 @@ import { gunzipSync } from "node:zlib";
 import { runImports } from "../src/imports.ts";
 import { openDb } from "../src/node.ts";
 import { call, callAndWait } from "../src/ops.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import type { Blobs } from "../src/store.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { Workspace } from "../src/workspace.ts";
@@ -28,7 +27,7 @@ function before(now = "2026-12-23T01:00:00Z") {
   const clock = { now: new Date(now) };
   const db = openDb(path);
   const attach = () => {
-    const made = new Workspace(db, () => new Date(clock.now), PLUGINS);
+    const made = new Workspace(db, () => new Date(clock.now));
     const rows = new TextEncoder().encode(["name,code", ...Array.from({ length: 900 }, (_, i) => `b ${i},b${i}`)].join("\n"));
     made.shelf.places = [{ name: "own", get: async (id: string) => (id === "file_b" ? rows : null) } as unknown as Blobs];
     return made;

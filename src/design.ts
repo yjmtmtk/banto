@@ -9,7 +9,6 @@ import { alike, mergePatch } from "./json.ts";
 import type { Links } from "./links.ts";
 import type { Locks } from "./locks.ts";
 import type { Phones } from "./phones.ts";
-import { active, type AnyPlugin } from "./plugin.ts";
 import type { Post } from "./post.ts";
 import { askNotes, holdsBack, silentTells, spelledOut } from "./reach.ts";
 import { blindTo, cannotCreate, grantOf, readable, showTo, writtenOut } from "./rights.ts";
@@ -31,7 +30,6 @@ export interface Basis {
   readonly rev: number;
   readonly zone: string;
   readonly base: string;
-  readonly plugins: readonly AnyPlugin[];
   readonly shelf: Shelf;
   readonly jobs: Jobs;
   readonly links: Links;
@@ -72,16 +70,15 @@ export class Design {
     });
     const lost = Object.entries({ ...bp.collections, ...bp.actions }).flatMap(([name, { approver }]) =>
       approver && !isExpression(approver) && !this.home.peopleNamed(bp, approver).length ? [`The approver of ${name} is "${approver}", but no person has this id or role, so only the owner can approve`] : []);
-    const idle = Object.keys(bp.plugins ?? {}).filter((name) => !this.home.plugins.some((p) => p.name === name))
-      .map((name) => `The plugin ${name} is not installed any more, so plugins.${name} does nothing. Take it out: { "patch": { "plugins": { "${name}": null } } }`);
-    return [...askNotes(bp), ...idle, ...unset, ...lost, ...silentTells(bp), ...new Set(silent), ...active(this.home.plugins, bp).flatMap(({ plugin, config }) => plugin.notes?.(config, bp) ?? [])];
+    const idle = Object.keys(bp.plugins ?? {}).map((name) => `Banto has no plugins any more, so plugins.${name} does nothing. Take it out: { "patch": { "plugins": { "${name}": null } } }`);
+    return [...askNotes(bp), ...idle, ...unset, ...lost, ...silentTells(bp), ...new Set(silent)];
   }
 
   /** The blueprint that is sent: all of it, a patch, or an earlier revision. As it will be stored, with what the roles read written out. */
   next = (input: Data): Blueprint => this.sent(input).next;
 
   private sent(input: Data): { next: Blueprint; notes: string[] } {
-    const { bp, notes } = input.revision === undefined ? spelledOut(this.written(input)) : { bp: validate(this.revision(Number(input.revision)), this.home.plugins, this.revision(Number(input.revision)).plugins), notes: [] };
+    const { bp, notes } = input.revision === undefined ? spelledOut(this.written(input)) : { bp: validate(this.revision(Number(input.revision)), this.revision(Number(input.revision)).plugins), notes: [] };
     const next = input.show ? structuredClone(bp) : bp;
     for (const [path, roles] of Object.entries((input.show ?? {}) as Record<string, unknown>)) {
       const [collection = "", field = ""] = path.split(".");
@@ -104,7 +101,7 @@ export class Design {
       return fail("invalid", "blueprint is all of it, and this has no name, so it looks like a part", "Send what changes in patch. On the command line: --patch @file.json");
     const rename = (input.rename as Record<string, string> | undefined) ?? {};
     const base = this.renamed(this.home.blueprint, rename);
-    return validate(this.withoutGone((input.blueprint ?? mergePatch(base, patch)) as Blueprint, rename), this.home.plugins, this.home.blueprint.plugins);
+    return validate(this.withoutGone((input.blueprint ?? mergePatch(base, patch)) as Blueprint, rename), this.home.blueprint.plugins);
   }
 
   /** What was removed goes out of what the roles read, too. What was never there is a mistake, and stays for validate() to name. */
@@ -143,7 +140,7 @@ export class Design {
   private changesTo(next: Blueprint, rename: Record<string, string>): Change[] {
     return [
       ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: holdsBack(this.home.blueprint, from) })),
-      ...diff(this.before(next, rename), next, this.home.plugins, new Set(this.home.db.all("SELECT DISTINCT role FROM members").map((r) => String(r.role))), this.wasHidden),
+      ...diff(this.before(next, rename), next, new Set(this.home.db.all("SELECT DISTINCT role FROM members").map((r) => String(r.role))), this.wasHidden),
     ];
   }
 

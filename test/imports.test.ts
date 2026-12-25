@@ -157,7 +157,7 @@ test("an import goes on where it was after a stop, and is taken back when it can
   for (let i = 0; i < 40 && s.workspace.imports.status(owner, id).state === "running"; i++) {
     // No time at all: one batch, then stop. Another process takes over while it is written.
     const running = s.workspace.imports.status(owner, id).doing === "writing";
-    const next = running ? s.attach(new Workspace(s.db, () => s.clock.now, s.workspace.plugins)) : s.workspace;
+    const next = running ? s.attach(new Workspace(s.db, () => s.clock.now)) : s.workspace;
     await runImports(next, 0);
     states.push(`${String(s.workspace.imports.status(owner, id).doing ?? "done")} ${s.count("customers")}`);
   }

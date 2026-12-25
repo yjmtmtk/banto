@@ -5,11 +5,10 @@ import { lines } from "../src/lines.ts";
 import { work } from "../src/work.ts";
 import type { Blobs } from "../src/store.ts";
 import type { Data } from "../src/types.ts";
-import { paper } from "./paper.ts";
 import { as, banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 const news = () => {
-  const s = open({ ...preset("news"), plugins: { paper: { of: "news", text: "title" } } }, undefined, [paper]);
+  const s = open(preset("news"));
   const make = (data: Data) => s.do(banto, "create", { collection: "news", data }).record.id as string;
   const live = (data: Data) => {
     const id = make(data);
@@ -98,19 +97,17 @@ test("prepared changes wait, are seen through the link, and are released togethe
   assert.equal(set.steps.length, 3, "the same record is changed once");
   assert.deepEqual(set.steps[0].before, { title: "夏祭り", body: "7月20日です" });
 
-  const { path } = s.do(banto, "preview_link", { change: made.change }) as { path: string };
-  assert.match(path, new RegExp(`/news/${id}$`));
+  const { path, hidden } = s.do(banto, "preview_link", { change: made.change }) as { path: string; hidden?: Data[] };
+  assert.equal(hidden, undefined);
+  /** What the site shows, from the workspace or from the preview. */
+  const titles = async (base = "") => ((await (await s.web(`${base}/api/find`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collection: "news" }) })).json()) as any).records.map((r: Data) => r.title).sort();
+  const base = path;
+  assert.deepEqual(await titles(base), ["お詫び", "夏祭りは延期"], "a site that asks there shows its pages as they will be");
+  assert.deepEqual(await titles(), ["夏祭り"]);
   const shown = await s.web(path);
-  const html = await shown.text();
-  assert.match(html, /夏祭りは延期/);
-  assert.match(html, /公開前|Preview/);
-  assert.match(shown.headers.get("Content-Security-Policy")!, /sandbox/);
-  assert.equal(shown.headers.get("Cache-Control"), "private, no-store");
-  const base = path.replace(/\/news.*/, "");
-  // Links stay inside, and lists show the new article too.
-  const top = await s.page(`${base}/`);
-  assert.match(top, new RegExp(`href="${base}/news/${extra}"`));
-  assert.doesNotMatch(await s.page("/"), /お詫び|延期/);
+  assert.match(await shown.text(), /<del>夏祭り<\/del> <ins>夏祭りは延期<\/ins>/);
+  assert.match(shown.headers.get("Cache-Control")!, /no-store/);
+  assert.equal((await s.web(`${path}/news/${extra}`)).status, 404);
   // A form can be tried, and nothing is kept.
   const sent = await s.web(`${base}/api/create`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collection: "inquiries", data: { name: "客", email: "a@example.com", message: "テスト" } }) });
   assert.equal(sent.status, 200);
@@ -118,20 +115,17 @@ test("prepared changes wait, are seen through the link, and are released togethe
   // It is a visitor's view, whatever is asked.
   assert.notEqual((await s.web(`${base}/api/members`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 200);
   assert.equal((await s.web(`${base.slice(0, -1)}${base.endsWith("x") ? "y" : "x"}/`)).status, 404);
-  // Side by side.
-  const list = s.do(banto, "preview_link", { change: made.change, compare: true });
-  assert.match(await s.page(list.path), /<del>夏祭り<\/del> <ins>夏祭りは延期<\/ins>/);
 
   const done = s.do(owner, "release", { change: made.change });
   assert.equal(done.records, 2);
-  assert.match(await s.page("/"), /お詫び/);
+  assert.ok((await titles()).includes("お詫び"));
   assert.equal((await s.web(path)).status, 404, "the link ends with the release");
   // Undoing it brings the prepared changes back too.
   const { preparedAgain } = s.do(owner, "undo", { change: done.change });
   assert.notEqual(preparedAgain, made.change, "the first one stays what was done");
-  assert.doesNotMatch(await s.page("/"), /お詫び/);
+  assert.deepEqual(await titles(), ["夏祭り"]);
   s.do(owner, "release", { change: preparedAgain });
-  assert.match(await s.page("/"), /お詫び/);
+  assert.ok((await titles()).includes("お詫び"));
 });
 
 test("a change made meanwhile is not overwritten without knowing", () => {
@@ -205,8 +199,7 @@ test("who sees prepared changes, and that a prepared file stays", async () => {
       staff: { can: { items: true }, upload: true },
       partner: { can: { items: { read: { where: "who == actor.id" }, create: true, update: true } } },
     },
-    plugins: { paper: { of: "items", text: "name", picture: "photo" } },
-  }, undefined, [paper]);
+  });
   const [a, b, c, d] = [s.member("a", "staff"), s.member("b", "staff"), s.member("c", "partner"), s.member("d", "partner")];
   s.workspace.shelf.add(a, { id: "file_pic", name: "p.png", type: "image/png", size: 3 });
   const { change: prepared } = s.do(a, "prepare", { steps: [{ op: "create", collection: "items", data: { name: "新", photo: "file_pic", openAt: "2027-01-10" } }] });
@@ -223,16 +216,19 @@ test("who sees prepared changes, and that a prepared file stays", async () => {
   refuses("forbidden", () => s.do(c, "preview_link", { at: "2030-01-01" }));
   s.clock.now = new Date("2026-12-24T00:00:00Z");
   const blobs = { name: "own", get: async () => new Uint8Array([1, 2, 3]) } as unknown as Blobs;
+  // What a site gets that asks at the address of the preview.
+  const at = async (path: string) => (await (await handle(new Request(`https://x.test${path}/api/find`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collection: "items" }) }), { workspace: s.workspace, blobs })).json() as any).records;
   const now = s.do(b, "preview_link", { change: prepared });
-  assert.doesNotMatch(await (await handle(new Request(`https://x.test${now.path}`), { workspace: s.workspace, blobs })).text(), /新/);
+  assert.deepEqual([await at(now.path), now.hidden.length], [[], 1], "it opens later");
   const later = s.do(b, "preview_link", { change: prepared, at: "2027-01-11" });
-  const html = await (await handle(new Request(`https://x.test${later.path}`), { workspace: s.workspace, blobs })).text();
-  assert.match(html, /新/);
-  const src = /src="([^"]+file_pic)"/.exec(html)![1]!;
-  assert.match(src, /^\/preview\//);
-  const picture = await handle(new Request(`https://x.test${src}`), { workspace: s.workspace, blobs });
+  const [item] = await at(later.path);
+  assert.deepEqual([item.name, item.photo, later.hidden], ["新", "file_pic", undefined]);
+  const picture = await handle(new Request(`https://x.test${later.path}/files/file_pic`), { workspace: s.workspace, blobs });
   assert.equal(picture.status, 200);
   assert.equal((await handle(new Request("https://x.test/files/file_pic"), { workspace: s.workspace, blobs })).status, 404);
+  // Only a time has nothing to compare, but a site can ask there too.
+  const alone = s.do(b, "preview_link", { at: "2027-01-11" });
+  assert.deepEqual([(await handle(new Request(`https://x.test${alone.path}`), { workspace: s.workspace, blobs })).status, await at(alone.path)], [404, []]);
   s.do(b, "release", { change: prepared });
   s.do(a, "withdraw", { change: s.do(a, "prepare", { steps: [{ op: "create", collection: "items", data: { name: "y" } }] }).change });
   // Erasing a record erases it here too.

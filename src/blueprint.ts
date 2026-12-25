@@ -4,7 +4,6 @@ import { BantoError, fail } from "./errors.ts";
 import { actorVar, compile, computeAll, daysOf, namesNobody, scope, type Scope, sentVar, type Var } from "./expr.ts";
 import { type Problem, record } from "./fields.ts";
 import { SIGNATURES } from "./inbox.ts";
-import type { AnyPlugin } from "./plugin.ts";
 import { BUILTIN_ROLES, fileSize, parseLimit } from "./rights.ts";
 import { scheduleProblems } from "./schedule.ts";
 import { Params } from "./sql.ts";
@@ -53,7 +52,7 @@ const kindOf = (value: unknown) =>
  * Checks a blueprint. Returns every mistake at once, because one at a time costs an AI many round trips.
  * Expressions are compiled to SQL here, so unknown names and typos are found before anything runs.
  */
-export function validate(input: unknown, plugins: readonly AnyPlugin[] = [], had: Blueprint["plugins"] = {}): Blueprint {
+export function validate(input: unknown, had: Blueprint["plugins"] = {}): Blueprint {
   const problems: Problem[] = [];
   const bad = (field: string, message: string) => void problems.push({ field, message });
 
@@ -435,15 +434,8 @@ export function validate(input: unknown, plugins: readonly AnyPlugin[] = [], had
     for (const r of roles ?? []) if (r === "public" || !Object.hasOwn(bp.roles ?? {}, r)) bad(`${at}.roles`, `there is no role "${String(r)}" with people who sign in${r === "owner" ? ". The owner may always sign in" : ""}`);
     if (stay !== undefined && !(duration(stay) !== null && duration(stay)! >= MINUTE && duration(stay)! <= 90 * DAY)) bad(`${at}.stay`, 'is how long a sign-in lasts, such as "8h" or "30d". 90d at most');
   }
-  for (const [name, config] of entries("plugins", bp.plugins, NAME)) {
-    const plugin = plugins.find((p) => p.name === name);
-    // One that Banto had and no longer has does nothing. As it was, it must not stand in the way of every other change. Written anew it would wait there, looked at by nobody, until the plugin is back.
-    if (!plugin && Object.hasOwn(had, name) && alike(config, had[name])) continue;
-    if (!plugin) bad(`plugins.${name}`, `this plugin is not installed (you can use: ${plugins.map((p) => p.name).join(", ") || "none"})`);
-    else if (kindOf(config) !== "object") bad(`plugins.${name}`, "must be an object");
-    // A plugin cannot check its settings against broken collections.
-    else if (!problems.length) plugin.check(config as Data, bp, (at, message) => bad(`plugins.${name}${at ? `.${at}` : ""}`, message));
-  }
+  // Until 0.34.0 there were plugins. Settings of one do nothing now. As they were, they must not stand in the way of every other change.
+  for (const [name, config] of entries("plugins", bp.plugins, NAME)) if (!Object.hasOwn(had, name) || !alike(config, had[name])) bad(`plugins.${name}`, "there are no plugins any more. A website or an app is made outside and uses the API: see the guide rest");
   // Compiling expressions over a broken shape would only list follow-on mistakes.
   if (problems.length) throwProblems(problems);
   expressions(bp, bad);

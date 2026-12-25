@@ -8,8 +8,6 @@ import { height } from "../src/height.ts";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import { type Db, Params } from "../src/sql.ts";
-import type { AnyPlugin } from "../src/plugin.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Actor, Blueprint, Data } from "../src/types.ts";
 
@@ -67,11 +65,11 @@ export function assertTotals(db: Db, blueprint: Blueprint) {
 }
 
 /** A workspace in memory with a clock moved by hand. */
-export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z", plugins: readonly AnyPlugin[] = PLUGINS) {
+export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z") {
   const clock = { now: new Date(start) };
   const plain = openDb(":memory:");
   const db = sameWithoutIndexes(asOnCloudflare(plain));
-  const workspace = new Workspace(db, () => new Date(clock.now), plugins);
+  const workspace = new Workspace(db, () => new Date(clock.now));
   workspace.people.open();
   if (blueprint) call(workspace, owner, "apply", { blueprint });
   return {

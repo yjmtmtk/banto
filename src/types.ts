@@ -244,7 +244,7 @@ export interface Blueprint {
   inbox?: Record<string, Inbox>;
   /** Apps made elsewhere that members sign in to with this workspace. */
   apps?: Record<string, App>;
-  /** Plugins in use, with their settings. */
+  /** Settings of plugins, which there were until 0.34.0. They do nothing. */
   plugins?: Record<string, Data>;
 }
 

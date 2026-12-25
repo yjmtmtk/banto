@@ -69,8 +69,6 @@ export interface Look {
   set: string | null;
   actor: Actor;
   at: Date;
-  /** Shows what changes, field by field, instead of the pages of a plugin. */
-  list: boolean;
 }
 /** A step in short: which record it is about, or what an action was given. */
 const brief = ({ op, id, input }: Step, i: number): Data => ({
@@ -435,9 +433,8 @@ export class Drafts {
     if (days < 1 || days > LOOK_DAYS_MAX) return fail("invalid", `days goes from 1 to ${LOOK_DAYS_MAX}`);
     const at = input.at === undefined ? null : (normalizeDateTime(String(input.at), this.home.zone) ?? fail("invalid", "at is a time such as 2027-04-01T00:00"));
     if (at && !this.seesAhead(actor)) return fail("forbidden", "You may not look at another time", "Your role does not read everything that visitors will see then.");
-    if (input.compare && !p) return fail("invalid", "compare goes with change");
     const until = this.home.time().getTime() + days * DAY;
-    const body = [`${input.compare ? "pc" : "pv"}_${p?.id ?? "-"}`, actor.id, until.toString(36), at ? Date.parse(at).toString(36) : "0"].join(".");
+    const body = [`pv_${p?.id ?? "-"}`, actor.id, until.toString(36), at ? Date.parse(at).toString(36) : "0"].join(".");
     return { look: this.look(`${body}.${this.lookSign(body)}`), until: new Date(until).toISOString() };
   }
 
@@ -445,13 +442,13 @@ export class Drafts {
 
   /** Reads a preview link. It ends with its time, with the release, and when whoever made it leaves. */
   look(token: string): Look {
-    const [, body = "", kind, set, member = "", until = "", at = ""] = /^(p([vc])_(-|\w+)\.([\w-]+)\.([0-9a-z]+)\.([0-9a-z]+))\./.exec(token) ?? [];
+    const [, body = "", set, member = "", until = "", at = ""] = /^(p[vc]_(-|\w+)\.([\w-]+)\.([0-9a-z]+)\.([0-9a-z]+))\./.exec(token) ?? [];
     const actor = body && same(this.lookSign(body), token.slice(body.length + 1)) && Number.parseInt(until, 36) > this.home.time().getTime() ? this.home.member(member) : null;
     const found = set && set !== "-" ? this.home.changes.find(set) : null;
     const c = found?.kind === "set" && found.state !== "done" ? found : null;
     if (!actor || (set !== "-" && !c)) return failTo("previewEnded", "not_found", "This preview has ended");
     const planned = c && this.seesAhead(actor) ? this.releaseTime(c) : undefined;
-    return { token, set: c ? c.id : null, actor, at: at !== "0" ? new Date(Number.parseInt(at, 36)) : (planned ?? this.home.time()), list: kind === "c" };
+    return { token, set: c ? c.id : null, actor, at: at !== "0" ? new Date(Number.parseInt(at, 36)) : (planned ?? this.home.time()) };
   }
 
   /** Runs fn in the workspace as the link shows it. Whatever fn writes is gone afterwards, so a form can be tried. */

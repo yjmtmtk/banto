@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { openDb } from "../src/node.ts";
 import { call, callAndWait } from "../src/ops.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import { keep } from "../src/rewind.ts";
 import { filter, mayHold, shelve } from "../src/stacks.ts";
 import type { Blobs } from "../src/store.ts";
@@ -50,7 +49,7 @@ function twin(from: { db: { all(sql: string, ...p: any[]): unknown } }, now: () 
   const folder = mkdtempSync(join(tmpdir(), "banto-archive-"));
   from.db.all("VACUUM INTO ?", join(folder, "x.db"));
   const db = openDb(join(folder, "x.db"));
-  const workspace = new Workspace(db, now, PLUGINS);
+  const workspace = new Workspace(db, now);
   const place = shelfOf();
   workspace.shelf.useStores({ blobs: place.blobs });
   workspace.stacks.limits = { rows, stay: 5 };
@@ -364,11 +363,11 @@ test("an engine that does not know the archive is kept out only once something i
     await t.shelve();
     assert.ok(rowsIn(t.db, "stacks") > 0);
     assert.equal(t.workspace.format, ARCHIVED);
-    assert.equal(new Workspace(t.db, () => new Date(s.clock.now), PLUGINS).format, ARCHIVED, "opening it again leaves that");
+    assert.equal(new Workspace(t.db, () => new Date(s.clock.now)).format, ARCHIVED, "opening it again leaves that");
     // An export takes it along.
     const tables: Record<string, unknown[]> = {};
     for (const table of (call(t.workspace, owner, "dump", {}) as { tables: string[] }).tables) tables[table] = (call(t.workspace, owner, "dump", { table }) as { rows: unknown[] }).rows;
-    const there = new Workspace(other, () => new Date(s.clock.now), PLUGINS);
+    const there = new Workspace(other, () => new Date(s.clock.now));
     call(there, owner, "load", { tables });
     assert.equal(there.format, ARCHIVED);
   } finally {

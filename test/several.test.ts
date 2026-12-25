@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Workspace } from "../src/workspace.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import { as, banto, open, owner, refuses } from "./helpers.ts";
 
 const blueprint = {
@@ -106,17 +105,17 @@ test("changing the blueprint or the version of Banto keeps the values right", ()
   assert.equal(s.titles("has(sorts, 'b')"), "q");
   // An earlier version left no such tables. They are made on opening.
   for (const { type, name } of s.db.all(`SELECT type, name FROM sqlite_master WHERE name LIKE 'm:%' ORDER BY type DESC`)) s.db.all(`DROP ${type} IF EXISTS "${name}"`);
-  new Workspace(s.db, () => new Date(s.clock.now), PLUGINS);
+  new Workspace(s.db, () => new Date(s.clock.now));
   assert.equal(s.db.all(`SELECT count(*) n FROM "m:posts:tags"`)[0]!.n, 3);
   assert.equal(s.titles(`has(tags, '${s.x}')`), "pq");
   // So are triggers it wrote differently.
   s.db.all(`DROP TRIGGER "m:posts:tags:changed"`);
   s.db.all(`CREATE TRIGGER "m:posts:tags:changed" AFTER UPDATE ON c_posts BEGIN SELECT 1; END`);
   const triggers = () => s.db.all("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name");
-  new Workspace(s.db, () => new Date(s.clock.now), PLUGINS);
+  new Workspace(s.db, () => new Date(s.clock.now));
   const made = triggers();
   assert.doesNotMatch(JSON.stringify(made), /SELECT 1;/);
-  new Workspace(s.db, () => new Date(s.clock.now), PLUGINS);
+  new Workspace(s.db, () => new Date(s.clock.now));
   assert.deepEqual(triggers(), made);
   s.do(banto, "update", { collection: "posts", id: s.p, data: { tags: [] } });
   assert.equal(s.titles(`has(tags, '${s.x}')`), "q");

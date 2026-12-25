@@ -1,12 +1,10 @@
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { DurableObject } from "cloudflare:workers";
 import { BantoError, fail } from "./errors.ts";
 import { handle } from "./http.ts";
 import { sha256 } from "./ids.ts";
 import { useMarkdown } from "./markdown.ts";
 import md2html from "./md2html.wasm";
-import { PAGES, type Pages as Look } from "./pages.ts";
-import { PLUGINS } from "./plugins.ts";
-import { answerFor, reusable, shared } from "./reuse.ts";
+import { PAGES, type Pages } from "./pages.ts";
 import { after, aim, type Kept, keep, moment, pieces, since } from "./rewind.ts";
 import { type Db, recall, remember, type SqlRow } from "./sql.ts";
 import { type Blobs, type Content, OWN, type Places, places, type Sized } from "./store.ts";
@@ -58,7 +56,7 @@ const unavailable = (e: unknown) => fail("refused", `Cloudflare has no copy of t
 /** The names BantoShop, SHOP and "shop" are where the data lives on Cloudflare. Changing one would leave it behind. */
 export class BantoShop extends DurableObject<Env> {
   /** Extend this class to give one Worker its own look. */
-  protected readonly pages: Look = PAGES;
+  protected readonly pages: Pages = PAGES;
   private readonly db: Db;
   private readonly places: Places;
   private workspace: Promise<Workspace> | null = null;
@@ -109,7 +107,7 @@ export class BantoShop extends DurableObject<Env> {
     const { env } = this;
     // Whoever takes the workspace back sets the secret first and removes it last, so at any other time nobody has to be asked.
     const kept = env.BANTO_REWIND ? await this.pending() : null;
-    const workspace = new Workspace(this.db, undefined, PLUGINS);
+    const workspace = new Workspace(this.db);
     if (kept) {
       await this.remember(workspace);
       workspace.eraser.afterReturn(kept);
@@ -247,29 +245,6 @@ export class BantoShop extends DurableObject<Env> {
   }
 }
 
-const shop = (env: Env) => env.SHOP.get(env.SHOP.idFromName("shop"));
-
-/**
- * Pages for everyone. Cloudflare keeps what this answers (see exports in wrangler.jsonc) as long as Cache-Control says, and asks here only
- * when it has none. Without Cache-Control it would keep an answer for hours, so whatever is not marked public says that it must not be kept.
- */
-export class Pages extends WorkerEntrypoint<Env> {
-  override async fetch(request: Request): Promise<Response> {
-    const response = await shop(this.env).fetch(request);
-    if (reusable(response)) return response;
-    const headers = new Headers(response.headers);
-    headers.set("Cache-Control", "no-store");
-    return new Response(response.body, { status: response.status, headers });
-  }
-}
-
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    // A Worker with an entry of its own may not have Pages. Then every view reaches the workspace.
-    const pages = (ctx.exports as { Pages?: Fetcher } | undefined)?.Pages;
-    const page = pages && shared(request);
-    if (!page) return shop(env).fetch(request);
-    // The host belongs to it: a page names its own address, and one Worker can have several.
-    return answerFor(request, await pages.fetch(page, { cf: { cacheKey: page.url } }));
-  },
+  fetch: (request: Request, env: Env): Promise<Response> => env.SHOP.get(env.SHOP.idFromName("shop")).fetch(request),
 };

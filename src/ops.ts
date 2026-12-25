@@ -6,7 +6,6 @@ import { BantoError, fail } from "./errors.ts";
 import { jsonSchema } from "./fields.ts";
 import { finished, readCsv, runImports, STILL } from "./imports.ts";
 import { openapi } from "./openapi.ts";
-import { active } from "./plugin.ts";
 import type { Actor, Data } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -119,39 +118,23 @@ function planned(workspace: Workspace, actor: Actor, change: Data, i: number): D
 }
 
 function previewLink(workspace: Workspace, actor: Actor, input: Data): Data {
-  if (input.path !== undefined && !/^\/(?![/\\])/.test(String(input.path))) fail("invalid", "path starts with /");
   const { look, until } = workspace.drafts.link(actor, input);
-  const end = { until, message: "Give this link to the person. Whoever has it can open it, so it is only for those who may see it. It ends with the release." };
-  if (look.list) return { path: `/preview/${look.token}`, shows: "every change, before and after", ...end };
-  const pages = active(workspace.plugins, workspace.blueprint).filter(({ plugin }) => plugin.fetch);
-  const visit = (op: string, given: Data) => call(workspace, PUBLIC, op, given) as Data;
-  const found = workspace.drafts.inside(look, (records) => records.flatMap(({ collection, id }) => pages.flatMap(({ plugin, config }) => {
-    const at = plugin.page?.({ config, blueprint: workspace.blueprint, visit, former: (...of) => workspace.former(PUBLIC, ...of) }, collection, id);
-    return at === undefined ? [] : [{ collection, id, at }];
-  })));
-  const path = (input.path as string | undefined) ?? found.find((f) => f.at)?.at;
-  if (!path && look.set && !pages.length) return previewLink(workspace, actor, { ...input, compare: true });
-  const hidden = found.filter((f) => f.at === null).map(({ collection, id }) => ({ collection, id }));
+  // What visitors may read of a collection, but not of this record.
+  const hidden = workspace.drafts.inside(look, (records) => records.filter(({ collection, id }) => workspace.grant(PUBLIC, collection, "read") && !workspace.visible(PUBLIC, collection, id)));
+  const path = `/preview/${look.token}`;
   return {
-    path: `/preview/${look.token}${path ?? "/"}`, at: look.at.toISOString(), ...end,
+    path, at: look.at.toISOString(), until,
+    message: `${look.set ? "Give this link to the person. It shows every change, before and after. " : ""}Whoever has it can open it, so it is only for those who may see it. It ends with the release. A website or an app shows its own pages as they will be when it asks ${path}/api/<operation> instead of /api/<operation>, with POST.`,
     ...(hidden.length ? { hidden, note: "Visitors will not see the records in hidden, even after the release. If they should, prepare what is missing too, such as the action that publishes them." } : {}),
   };
 }
 
-function guide(workspace: Workspace, name?: string): string {
-  if (name === undefined) {
-    const list = workspace.plugins.map((p) => `- \`${p.name}\`: ${p.summary}`).join("\n");
-    return list ? `${GUIDE}\n### Plugins you can use\n\n${list}\n\nTo read how to use one, pass \`{ "plugin": "name" }\` to \`blueprint\`.\n` : GUIDE;
-  }
-  return workspace.plugins.find((p) => p.name === name)?.guide ?? fail("not_found", `The plugin "${name}" is not installed`, `You can use: ${workspace.plugins.map((p) => p.name).join(", ") || "none"}`);
-}
-
 /** The standard operations. HTTP, MCP and the CLI all work from this table alone. */
 export const STANDARD: Op[] = [
-  op("guide", "How to do larger work", "Returns a short guide for one kind of work: setting up a workspace, bringing records in, looking after a workspace, using it from a program or a website, or a plugin. Without topic, lists them.", "read",
+  op("guide", "How to do larger work", "Returns a short guide for one kind of work: setting up a workspace, bringing records in, looking after a workspace, or using it from a program or a website. Without topic, lists them.", "read",
     { topic: text("Name of the guide") }, [], (_, actor) => actor.kind !== "public", (workspace, _, input) => {
-      const topics: Record<string, string> = { ...GUIDES, blueprint: GUIDE, ...Object.fromEntries(workspace.plugins.map((p) => [p.name, p.guide])) };
-      if (input.topic === undefined) return { topics: Object.fromEntries(Object.entries(topics).map(([name, body]) => [name, /^# (?:Plugin: )?(.+)/.exec(body)?.[1] ?? name])) };
+      const topics: Record<string, string> = { ...GUIDES, blueprint: GUIDE };
+      if (input.topic === undefined) return { topics: Object.fromEntries(Object.entries(topics).map(([name, body]) => [name, /^# (.+)/.exec(body)?.[1] ?? name])) };
       const topic = String(input.topic);
       return { guide: Object.hasOwn(topics, topic) ? topics[topic] : fail("not_found", `There is no guide "${topic}"`, `You can use: ${Object.keys(topics).join(", ")}`) };
     }, { args: ["topic"] }),
@@ -264,9 +247,9 @@ export const STANDARD: Op[] = [
     drop: { type: "array", items: { type: "integer" }, description: "Numbers (n) of steps to take out" },
   }, [], writes, (workspace, actor, input, options) => workspace.drafts.prepare(actor, input.steps ? { ...input, steps: (input.steps as Data[]).map((c, i) => planned(workspace, actor, c, i)) } : input, options)),
 
-  op("preview_link", "Show how it will look", "Makes a link where a person sees the workspace as a visitor will after prepared changes, at a time, or both. Only whoever has the link sees it. Forms work there, but nothing is kept. Without a page to show, or with compare: true, the link compares before and after.", "read", {
-    change: text("id of the prepared change"), at: text("The time to look at. Left out, the planned time, or now"), path: text("The page to open. Left out, the page of the first change"),
-    compare: flag("true shows a comparison of every change instead of the page"), days: number("How long the link works. 7 unless set, 30 at most", 1),
+  op("preview_link", "Show how it will look", "Makes a link for prepared changes, a time, or both. A person who opens it sees every change, before and after. A website or an app that asks the same address gets what visitors will get then. Only whoever has the link sees it. Forms work there, but nothing is kept.", "read", {
+    change: text("id of the prepared change"), at: text("The time to look at. Left out, the planned time, or now"),
+    days: number("How long the link works. 7 unless set, 30 at most", 1),
   }, [], writes, previewLink, { args: ["change"] }),
 
   op("release", "Release a prepared change", "Does all its steps in one go, now or at a time. If the computer was off at that time, it happens at the next start. The usual rules, permissions and approvals apply, and a yes that comes after the time is too late. If someone changed the same field meanwhile, you get conflict. undo takes the release back, and the steps are prepared again.", "write", {
@@ -303,8 +286,8 @@ export const STANDARD: Op[] = [
     (workspace, actor, input, options) => soon(workspace, actor, workspace.past.undo(actor, input, options))),
 
   op("blueprint", "Read the blueprint", "Returns the blueprint of the workspace. With guide: true, returns how to write one. Read that once before writing.", "read",
-    { path: text("Only this part, such as roles or actions.book"), revision: number("An earlier revision"), guide: flag("Return the guide"), plugin: text("With guide, return the guide of this plugin") }, [], keeper,
-    (workspace, actor, input) => (input.guide || input.plugin ? { guide: guide(workspace, input.plugin as string | undefined) } : workspace.design.read(actor, input))),
+    { path: text("Only this part, such as roles or actions.book"), revision: number("An earlier revision"), guide: flag("Return the guide") }, [], keeper,
+    (workspace, actor, input) => (input.guide ? { guide: GUIDE } : workspace.design.read(actor, input))),
 
   op("plan", "Try a change to the blueprint", "Returns what would change, what it does to existing records, and whether a person must approve. Changes nothing.", "read", {
     blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),

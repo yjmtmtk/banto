@@ -5,7 +5,6 @@ import { csvStream } from "../src/imports.ts";
 import { call, callAndWait } from "../src/ops.ts";
 import type { Blobs } from "../src/store.ts";
 import { formerly } from "../src/schema.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { banto, owner, preset } from "./helpers.ts";
@@ -30,7 +29,7 @@ function workspace() {
   const inner = openDb(":memory:");
   let log: string[] | null = null;
   const clock = { now: new Date("2026-12-23T00:00:00Z") };
-  const made = new Workspace({ all: (sql, ...p) => (log?.push(sql), inner.all(sql, ...p)), tx: inner.tx }, () => new Date(clock.now), PLUGINS);
+  const made = new Workspace({ all: (sql, ...p) => (log?.push(sql), inner.all(sql, ...p)), tx: inner.tx }, () => new Date(clock.now));
   made.people.open();
   return {
     workspace: made, clock, all: inner.all,
@@ -231,7 +230,7 @@ test("a CSV file goes in with a few questions for a batch, not for a row", async
 test("a filter and an order together are found by one index, without sorting", () => {
   const db = openDb(":memory:");
   let last = "";
-  const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
+  const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"));
   made.people.open();
   const run = (op: string, input: Data) => call(made, owner, op, input) as any;
   const kind = { type: "select", options: ["a", "b"] };
@@ -268,7 +267,7 @@ test("the page of what belongs to one record, or is in one state, comes without 
     const blueprint = preset(name);
     const db = openDb(":memory:");
     let last = "";
-    const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx }, undefined, PLUGINS);
+    const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx });
     made.people.open();
     call(made, owner, "apply", { blueprint });
     for (const [collection, { fields }] of Object.entries(blueprint.collections))
@@ -284,7 +283,7 @@ test("the page of what belongs to one record, or is in one state, comes without 
 test("what belongs to one record and is still open is looked for at that record, not among all that is open", () => {
   const db = openDb(":memory:");
   let last = "";
-  const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx }, undefined, PLUGINS);
+  const made = new Workspace({ all: (sql, ...p) => ((last = sql), db.all(sql, ...p)), tx: db.tx });
   made.people.open();
   const state = { type: "select", options: ["open", "sent"] };
   call(made, owner, "apply", { blueprint: { name: "x", collections: {
@@ -307,7 +306,7 @@ test("what belongs to one record and is still open is looked for at that record,
 test("the end of a change asks the same number of questions for many records as for a few, and the refusal is about the first", () => {
   const db = openDb(":memory:");
   let asked: string[] = [];
-  const made = new Workspace({ all: (sql, ...p) => (asked.push(sql), db.all(sql, ...p)), tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
+  const made = new Workspace({ all: (sql, ...p) => (asked.push(sql), db.all(sql, ...p)), tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"));
   made.people.open();
   const run = (op: string, input: Data) => ((asked = []), call(made, owner, op, input) as any);
   run("apply", { blueprint: { name: "x", collections: {
@@ -350,7 +349,7 @@ test("the rows of one change are found by it alone, however large the collection
     if (/journal/.test(sql) && /^\s*(SELECT|WITH)/.test(sql)) asked.push(...db.all(`EXPLAIN QUERY PLAN ${sql}`, ...params).map((r) => String(r.detail)));
     return db.all(sql, ...params);
   };
-  const made = new Workspace({ all, tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
+  const made = new Workspace({ all, tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"));
   made.people.open();
   call(made, owner, "apply", { blueprint: { name: "x", collections: { items: { fields: { title: { type: "text" } } } } } });
   call(made, owner, "create", { collection: "items", data: { title: "a" } });

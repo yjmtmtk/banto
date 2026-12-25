@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handle } from "../src/http.ts";
+import { call } from "../src/ops.ts";
 import type { Data } from "../src/types.ts";
-import { banto, open, owner, preset, refuses } from "./helpers.ts";
+import { Workspace } from "../src/workspace.ts";
+import { banto, inUse, open, owner, preset, refuses } from "./helpers.ts";
 
 /** What a website made elsewhere gets, and what it may send. */
 const visitor = { id: "public", name: "", role: "public", kind: "public" as const };
@@ -90,4 +92,27 @@ test("files: pictures in published text are public; unused ones go after 7 days"
   t.advance(84 * 86_400_000);
   t.workspace.tick();
   assert.deepEqual(gone().sort(), ["file_a", "file_b", "file_e"], "90 days after their record was deleted; a text that only mentions one keeps it");
+});
+
+test("what a workspace still says of a plugin stands in nobody's way, and nothing new can wait there", async () => {
+  const t = open(preset("news"));
+  t.do(owner, "create", { collection: "news", data: { title: "a" } });
+  // As a workspace from before looks: written while the plugin was there.
+  const old = { ...t.workspace.blueprint, plugins: { site: { pages: { "/": { html: "<h1>Hello</h1>" } } } } };
+  t.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", t.workspace.rev + 1, t.clock.now.toISOString(), "owner", null, JSON.stringify(old));
+  const workspace = new Workspace(t.db, () => t.clock.now);
+  inUse(workspace);
+  const act = (input: Data) => call(workspace, banto, "apply", input) as Data;
+  const before = workspace.rev;
+  const top = await handle(new Request("https://x.test/"), { workspace, blobs: null });
+  assert.match(await top.text(), /Connect an AI/);
+  assert.equal(((call(workspace, banto, "find", { collection: "news" }) as Data).records as Data[]).length, 1);
+  assert.match(JSON.stringify(act({ patch: { description: "x" } }).notes), /no plugins any more.*plugins\.site/);
+  assert.equal(workspace.blueprint.description, "x");
+  refuses("invalid", () => act({ patch: { plugins: { other: {} } } }));
+  refuses("invalid", () => act({ patch: { plugins: { site: { pages: { "/": null } } } } }));
+  assert.notEqual(act({ patch: { plugins: { site: null } } }).state, "waiting", "nobody has to be asked about what does nothing");
+  assert.deepEqual(workspace.blueprint.plugins ?? {}, {});
+  const back = act({ revision: before });
+  assert.equal(back.state, "waiting", "an earlier blueprint that had it can come back, once a person has seen what is in it");
 });

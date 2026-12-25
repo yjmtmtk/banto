@@ -156,13 +156,15 @@ A simple condition is shown in words with the labels of the workspace, next to h
 
 What programs and AIs read is in English. What people read, on pages, in confirmations and on forms, follows their device, from one catalogue in [`src/messages.ts`](../src/messages.ts). English is the base and Japanese comes with it. Missing words fall back to English. The labels in a blueprint belong to the workspace and are never translated.
 
-### Core and plugins
+### No plugins
 
 femtocms was made for websites. The core of Banto does not know what a website is. It has collections, rules, actions, confirmations and a journal, and works the same for bookings, stock and claims.
 
 Websites are made outside. Until 0.34.0 a plugin, `site`, served them from the workspace, with marks of its own for lists and forms. We let AIs build twelve sites, half with it and half without. Nothing leaked and every form worked either way, because the core sees to that, and pages were as quick. What it saved was writing, and that is what AIs get better at. One thing they could not do as well by themselves was to send old addresses on, so that is in `get` now. The rest was taken out.
 
-The core draws the line for [plugins](plugins.md). They read data only as a visitor without a key, so the `public` role applies as it is. Their pages always run with `sandbox`, in an origin of their own. If a page an AI wrote ran in the same place as the confirmation page, it could pose as a login and use the person's Face ID to approve.
+With `site` gone nothing used the way to add code to the engine, so that went too. What people would add has a better place. Rules, actions, times and messages belong in the blueprint, where they can be tried first and taken back. Screens and everything that talks to other services belong in an app outside, which signs people in with the workspace and uses the API. Such an app is the person's own: an upgrade of Banto does not touch it. Code inside the engine did not have that, since `banto upgrade` stops at a copy that was changed.
+
+It also keeps the line simple. No page that an AI wrote for visitors comes from the address of the workspace, where it could pose as a login and use the person's Face ID to approve.
 
 ### Versions and what comes next
 
@@ -170,7 +172,7 @@ The journal keeps every version of every record, in any collection, so going bac
 
 The next version is not a second copy with a draft flag. `prepare` keeps a list of changes: edits, new records, deletions, actions. They are tried at once and rolled back, so a mistake shows now. The live records stay as they are for everyone. `release` does the whole list in one transaction, by the same rules, permissions and approvals as if someone did it now, or at a time that was set. This fits an article, but as well a price list or terms that must switch together at midnight. If someone changed the same field meanwhile, the release stops instead of overwriting it. Undoing a release puts the list back, ready to be corrected.
 
-A preview works the same way. Every request through a preview link does the changes, answers as a visitor would see it at that time, and rolls back. Lists, sums, search and forms need no special case, and what is typed into a form there is not kept. The link is signed, ends by itself, and ends with the release. Without a page to show, it compares before and after.
+A preview works the same way. Every request through a preview link does the changes, answers as a visitor would see it at that time, and rolls back. Lists, sums, search and forms need no special case, and what is typed into a form there is not kept. The link is signed, ends by itself, and ends with the release. A person who opens it sees before and after side by side. A site or an app that asks the same address shows its own pages as they will be.
 
 ### Several AIs at once
 
@@ -229,8 +231,8 @@ Every business has a file from Excel, so reading one is part of the core. The AI
 ## Shape
 
 ```
-plugins (none comes with Banto)
-  │  as a visitor without a key
+websites and apps
+  │  as a visitor without a key, or with a key or a sign-in
 HTTP    MCP    CLI
   └──────┴──────┘
         ops.ts        the table of operations; every entrance goes through it
@@ -257,7 +259,6 @@ HTTP    MCP    CLI
 
 - **One workspace is one database.** Writes go one after another in synchronous transactions, and nothing comes in between. The writes of one workspace cannot be spread out. For the work of a small business we chose being right.
 - **A record is one JSON column, and SQLite reads the fields out of it once.** What is written is `data`, a record as it is. Beside it each field with one short value has a column that SQLite makes from `data` itself (src/tables.ts), so looking through 100,000 records does not read through 100,000 pieces of JSON: two to three times faster. The two cannot differ, and nothing has to be moved when a field comes, goes or gets another type. In a table with more than 1,000 records a new field is read from `data` each time instead, so adding one writes nothing. Lists, fields with several values, long text and what is beyond 60 fields stay in `data` alone.
-- **Pages for everyone do not reach the workspace each time.** One database answers one question after the other, so a rush of visitors must not become a rush of questions. On Cloudflare an entry of its own, `Pages`, stands before the workspace, and the cache of Workers keeps only what comes through it: never the API, files, previews, the dashboard or a request with a key. On Node the same is kept in memory, until the next change. See src/reuse.ts.
 - **An old address is found in the journal.** It knows every earlier value anyway, so a small index over the entries that changed such a field is enough. Only when entries move to the archive are the earlier addresses in them kept in a table, `former`, since a visitor must not set off the fetching of files. `purge` forgets them in both. A visitor hears of the new address only when they may read the record as it is now. What it was called while they could not see it stays unsaid, since a working title can be a secret.
 - **What is old can live outside the database, and nobody has to know.** With `archive` the oldest entries of the journal go into files of up to 5,000 (src/stacks.ts), about eighteen times smaller. For each the database keeps one row: its time span, its hash, and a small filter that says which records may be in it. Whoever asks for something old runs into `Fetch`, the files are fetched, and the same question is asked again with their entries laid into the journal, in a transaction that is taken back. So permissions, undo and versions have no second way for old things. The files are ordinary files of the workspace, so moving to another store, exporting and `rewind` know them already. They never change, except that `purge` writes a new one without what was erased.
 - **Records that are done with can go there too, and still count.** A workspace fills up with lines and stock moves, not with customers. With `archive.records` they go into files as well (src/cold.ts), and every question is answered as if they had stayed. For each file the database knows the smallest and the largest value of every stored field and a filter of the ids and references in it. Compiling a condition tells what it demands of the record's own fields, and so which files can have some of the answer. Their rows are laid into the table of the collection, the usual question runs, and they are taken out again. So nothing had to learn a second way of reading. What totals got from the records stays in them, since the triggers look away while records move, and the table `carried` has it for when totals are counted anew. A record somebody writes to comes back for good. So whether the condition was a wise one never touches correctness, only speed.

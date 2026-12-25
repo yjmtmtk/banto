@@ -11,9 +11,6 @@ import { handle } from "./http.ts";
 import { underWay } from "./imports.ts";
 import { useMarkdown } from "./markdown.ts";
 import type { Pages } from "./pages.ts";
-import type { AnyPlugin } from "./plugin.ts";
-import { PLUGINS } from "./plugins.ts";
-import { answerFor, reusable, shared } from "./reuse.ts";
 import type { Db, SqlRow, SqlValue } from "./sql.ts";
 import { type Blobs, type Content, counted, OWN, places } from "./store.ts";
 import { work } from "./work.ts";
@@ -181,7 +178,7 @@ export function copyLocal(folder: string, to: string) {
 export const hasLocal = (folder: string) => existsSync(database(folder));
 
 /** Opens folder/.banto. Makes it if asked, and puts the keys of the owner and banto in keys.json. */
-export function openLocal(folder: string, create = false, plugins: readonly AnyPlugin[] = PLUGINS): LocalWorkspace & { created: boolean } {
+export function openLocal(folder: string, create = false): LocalWorkspace & { created: boolean } {
   const home = join(folder, ".banto");
   const path = database(folder);
   const created = !existsSync(path);
@@ -190,7 +187,7 @@ export function openLocal(folder: string, create = false, plugins: readonly AnyP
   if (created) writeFileSync(join(home, ".gitignore"), "*\n");
   const db = openDb(path);
   chmodSync(path, 0o600);
-  const workspace = new Workspace(db, undefined, plugins);
+  const workspace = new Workspace(db);
   if (!workspace.people.isOpen) writeFileSync(join(home, "keys.json"), `${JSON.stringify(workspace.people.open(), null, 2)}\n`, { mode: 0o600 });
   const found = places(fileBlobs(join(home, "files")), process.env);
   if (found.problem) console.error(`${found.problem}. Files stay in ${join(home, "files")} until this is right.`);
@@ -204,39 +201,12 @@ export function localKeys(folder: string): { owner: string; banto: string; invit
   return JSON.parse(readFileSync(join(folder, ".banto", "keys.json"), "utf8"));
 }
 
-/** Keeps the pages for everyone in memory, as Cloudflare does in front of the workspace there. Any change makes them old at once. */
-function pagesFor(ms: number) {
-  const kept = new Map<string, { until: number; latest: number; body: Uint8Array; response: Response }>();
-  let size = 0;
-  const drop = (key: string) => {
-    size -= kept.get(key)?.body.byteLength ?? 0;
-    kept.delete(key);
-  };
-  return async (request: Request, now: () => number, answer: (request: Request) => Promise<Response>): Promise<Response> => {
-    const page = shared(request);
-    if (!page) return answer(request);
-    const latest = now();
-    const known = kept.get(page.url);
-    if (known && known.until > Date.now() && known.latest === latest) return answerFor(request, new Response(known.body as BodyInit, known.response));
-    drop(page.url);
-    const response = await answer(page);
-    if (!reusable(response)) return answerFor(request, response);
-    const body = new Uint8Array(await response.arrayBuffer());
-    for (const key of kept.keys()) if (size + body.byteLength > KEPT_MAX || kept.size >= 1000) drop(key);
-    drop(page.url);
-    kept.set(page.url, { until: Date.now() + ms, latest, body, response: new Response(null, response) });
-    size += body.byteLength;
-    return answerFor(request, new Response(body as BodyInit, response));
-  };
-}
-const KEPT_MAX = 50_000_000;
 
 export async function serve(
   local: Pick<LocalWorkspace, "workspace" | "blobs"> & { others?: Blobs[] },
   options: { port?: number; host?: string; publicUrl?: string; trustProxy?: boolean; every?: number; pages?: Pages } = {},
 ): Promise<{ url: string; server: Server; stop: () => Promise<void> }> {
   const host = options.host ?? "127.0.0.1";
-  const reuse = pagesFor(60_000);
   const server = createServer(async (req, res) => {
     try {
       const base = options.publicUrl ?? `http://${req.headers.host ?? `${host}:${options.port}`}`;
@@ -246,7 +216,7 @@ export async function serve(
       const body = req.method === "GET" || req.method === "HEAD" ? null : (Readable.toWeb(req) as unknown as ReadableStream);
       const request = new Request(new URL(req.url ?? "/", base), { method: req.method ?? "GET", headers, ...(body ? { body, duplex: "half" } : {}) } as RequestInit);
       const forwarded = options.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1)!.trim() : "";
-      const response = await reuse(request, () => local.workspace.latest, (request) => handle(request, { ...local, secrets: process.env, origin: forwarded || (req.socket.remoteAddress ?? ""), ...(options.pages ? { pages: options.pages } : {}), ...(process.env.BANTO_RECOVER ? { recover: process.env.BANTO_RECOVER } : {}) }));
+      const response = await handle(request, { ...local, secrets: process.env, origin: forwarded || (req.socket.remoteAddress ?? ""), ...(options.pages ? { pages: options.pages } : {}), ...(process.env.BANTO_RECOVER ? { recover: process.env.BANTO_RECOVER } : {}) });
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body && req.method !== "HEAD") pipe(Readable.fromWeb(response.body as unknown as NodeStream), res, () => {});
       else res.end();

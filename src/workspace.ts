@@ -25,7 +25,6 @@ import { takeOver } from "./moved.ts";
 import { type Archive, Past } from "./past.ts";
 import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
-import { active, type AnyPlugin } from "./plugin.ts";
 import { Post, type Sender } from "./post.ts";
 import { restsOnHidden, usesOf } from "./reach.ts";
 import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf, writtenOut } from "./rights.ts";
@@ -143,11 +142,9 @@ export class Workspace {
   mark: string | null = null;
   /** Only peek() swaps it, for the time of one synchronous call. */
   private clock: () => Date;
-  /** Plugins this workspace may use. Only those in the blueprint do anything. */
-  readonly plugins: readonly AnyPlugin[];
   private loaded: { rev: number; blueprint: Blueprint } | null = null;
 
-  constructor(db: Db, clock: () => Date = () => new Date(), plugins: readonly AnyPlugin[] = []) {
+  constructor(db: Db, clock: () => Date = () => new Date()) {
     let depth = 0;
     this.db = {
       ...db,
@@ -165,7 +162,6 @@ export class Workspace {
       },
     };
     this.clock = clock;
-    this.plugins = plugins;
     createSystem(db);
     // Indexes differ between versions. Opening with a newer version adds the missing ones.
     if (this.rev) db.tx(() => createCollections(db, this.blueprint));
@@ -223,7 +219,6 @@ export class Workspace {
     get design() { return on.design; },
     get post() { return on.post; },
     get shortcuts() { return on.shortcuts; },
-    get plugins() { return on.plugins; },
     time: () => on.clock(),
     sign: (text) => on.sign(text),
     wake: () => on.wake?.(),
@@ -266,7 +261,6 @@ export class Workspace {
     glimpse: (...given) => on.glimpse(...given),
     changesIn: (...given) => on.past.changesIn(...given),
     file: (...given) => on.shelf.get(...given),
-    shows: (file) => active(on.plugins, on.blueprint).some(({ plugin, config }) => plugin.shows?.(config, file)),
 
     write: (...given) => on.write(...given),
     begin: (...given) => on.begin(...given),
@@ -669,7 +663,7 @@ export class Workspace {
     });
   }
 
-  private visible(actor: Actor, collection: string, id: string, options: { html?: boolean; only?: string[] | undefined } = {}): Record_ | null {
+  visible(actor: Actor, collection: string, id: string, options: { html?: boolean; only?: string[] | undefined } = {}): Record_ | null {
     if (!this.grant(actor, collection, "read")) return null;
     return this.select(actor, collection, (p) => ({ where: `r.id = ${p.add(id)}`, ids: [String(id)] }), options)[0] ?? null;
   }

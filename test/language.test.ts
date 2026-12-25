@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { validate } from "../src/blueprint.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import { PUBLIC } from "../src/actors.ts";
 import type { Actor, Blueprint } from "../src/types.ts";
 import { banto, open, owner, preset, refuses } from "./helpers.ts";
@@ -14,7 +13,7 @@ test("presets come in English and Japanese, and do the same", () => {
   const names = readdirSync(new URL("../blueprints", import.meta.url)).filter((n) => n.endsWith(".json"));
   assert.deepEqual(names, readdirSync(new URL("../blueprints/ja", import.meta.url)));
   for (const name of names) {
-    const [en, ja] = [`blueprints/${name}`, `blueprints/ja/${name}`].map((p) => validate(JSON.parse(read(p)), PLUGINS));
+    const [en, ja] = [`blueprints/${name}`, `blueprints/ja/${name}`].map((p) => validate(JSON.parse(read(p))));
     assert.equal(JAPANESE.test(JSON.stringify(en)), false, name);
     const shape = (bp: Blueprint) => JSON.stringify([
       Object.entries(bp.collections).map(([n, c]) => [n, Object.entries(c.fields).map(([f, d]) => [f, d.type])]),

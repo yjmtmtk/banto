@@ -1,12 +1,17 @@
 import { keepMs, SESSION, SESSION_MAX } from "./blueprint.ts";
 import { alike, canonical } from "./json.ts";
-import type { AnyPlugin, PluginChange } from "./plugin.ts";
 import { guarded, newlyReached, type Uses, usesOf } from "./reach.ts";
 import { grantOf, looser, narrower, readable, runOf, tighter } from "./rights.ts";
 import { duration } from "./time.ts";
 import { type Action, type Blueprint, type Collection, type Data, type Field, isComputed, isFound, type Role, type Trigger } from "./types.ts";
 
-export type Change = PluginChange;
+export interface Change {
+  path: string;
+  kind: "add" | "change" | "remove";
+  careful: boolean;
+  before?: unknown;
+  after?: unknown;
+}
 
 /** Changes that loosen how we make sure it is the person. These need the device again, even while the session is open. */
 export const loosensProof = (changes: Change[]) => changes.some((c) => c.careful && (
@@ -17,7 +22,7 @@ export const loosensProof = (changes: Change[]) => changes.some((c) => c.careful
  * what cannot be taken back once outside (what is public, where messages go), and an AI loosening its own limits (roles, confirmations).
  * held are the roles that members have. Adding one of these back gives them something at once. known are fields there were before and that this role did not see then: they can hold something.
  */
-export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyPlugin[] = [], held: ReadonlySet<string> = new Set(), known: (collection: string, field: string, role: string) => boolean = () => false): Change[] {
+export function diff(before: Blueprint, after: Blueprint, held: ReadonlySet<string> = new Set(), known: (collection: string, field: string, role: string) => boolean = () => false): Change[] {
   const changes: Change[] = [];
   const uses = usesOf(before);
   const guard = guarded(before, uses);
@@ -133,11 +138,8 @@ export function diff(before: Blueprint, after: Blueprint, plugins: readonly AnyP
   const parts: Change[] = [...new Set([...Object.keys(before.plugins ?? {}), ...Object.keys(after.plugins ?? {})])].flatMap((name) => {
     const [old, now] = [before.plugins?.[name] ?? null, after.plugins?.[name] ?? null];
     if (alike(old, now)) return [];
-    // Taking out one that is not installed changes nothing, so nobody needs to look.
-    const plugin = plugins.find((p) => p.name === name);
-    const own = plugin?.changes?.(old, now);
-    if (own) return own.map((c) => ({ ...c, path: `plugins.${name}${c.path ? `.${c.path}` : ""}` }));
-    return [{ path: `plugins.${name}`, kind: kindOf(old, now), careful: !!plugin || now !== null, before: old, after: now }];
+    // Taking one out changes nothing, so nobody needs to look.
+    return [{ path: `plugins.${name}`, kind: kindOf(old, now), careful: now !== null, before: old, after: now }];
   });
   return [
     ...changes.map((c) => (c.careful ? { ...c, before: at(before, c.path) ?? null, after: at(after, c.path) ?? null } : c)),

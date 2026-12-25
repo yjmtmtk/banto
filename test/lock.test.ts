@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { BantoError } from "../src/errors.ts";
 import { openDb } from "../src/node.ts";
 import { call, callAndWait } from "../src/ops.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import type { Blobs } from "../src/store.ts";
 import type { Blueprint, Data } from "../src/types.ts";
 import { Workspace } from "../src/workspace.ts";
@@ -436,7 +435,7 @@ test("a moved workspace keeps what is closed as it was", () => {
   const { go, get, send, bill, order, tea, workspace } = ready();
   send();
   go("update", { collection: "products", id: tea, data: { price: 99 } });
-  const other = new Workspace(openDb(":memory:"), undefined, PLUGINS);
+  const other = new Workspace(openDb(":memory:"));
   const run = (op: string, input: Data) => call(other, owner, op, input) as any;
   run("load", { tables: Object.fromEntries((go("dump", {}).tables as string[]).map((table) => [table, go("dump", { table }).rows])) });
   assert.deepEqual(run("get", { collection: "bills", id: bill }).record.total, get("bills", bill).total);

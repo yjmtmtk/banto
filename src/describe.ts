@@ -1,6 +1,5 @@
 import { fail } from "./errors.ts";
 import { FUNCTIONS } from "./expr.ts";
-import { active } from "./plugin.ts";
 import { askNotes } from "./reach.ts";
 import { STAMPS } from "./rights.ts";
 import { type Actor, type Data, type Field, type Grant, isOpen } from "./types.ts";
@@ -58,7 +57,6 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
     actions,
     ...(!only && ["owner", "banto"].includes(actor.role) ? Object.fromEntries((["jobs", "when", "inbox", "apps"] as const).filter((k) => Object.keys(bp[k] ?? {}).length).map((k) => [k, bp[k]])) : {}),
     ...(!only && ["owner", "banto"].includes(actor.role) && askNotes(bp).length ? { attention: askNotes(bp) } : {}),
-    ...(!only && workspace.plugins.length && ["owner", "banto"].includes(actor.role) ? { plugins: plugins(workspace) } : {}),
     ...(only ? {} : {
       notes: [
         "Times come back as ISO 8601 in UTC. A time sent without an offset is read in the workspace's time zone.",
@@ -68,16 +66,6 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
       ],
       expressions: `Compare with == != < <= > >=, combine with and or not, in ['a','b'], arithmetic, & joins text. Follow references like session.title. Functions: ${FUNCTIONS.join(" / ")}`,
     }),
-  };
-}
-
-/** The plugins in use, and when to add the others. */
-function plugins(workspace: Workspace): Data {
-  const using = active(workspace.plugins, workspace.blueprint);
-  const others = workspace.plugins.filter((p) => !using.some((u) => u.plugin === p));
-  return {
-    ...Object.fromEntries(using.map(({ plugin, config }) => [plugin.name, { ...plugin.describe?.(config), ...(workspace.base ? { url: workspace.base } : {}) }])),
-    ...(others.length ? { canAdd: Object.fromEntries(others.map((p) => [p.name, p.summary])) } : {}),
   };
 }
 

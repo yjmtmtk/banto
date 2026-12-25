@@ -7,18 +7,17 @@ import { heard, type Voice, voice } from "./messages.ts";
 import { call, linked } from "./ops.ts";
 import { PAGES } from "./pages.ts";
 import { page } from "./person.ts";
-import { active, apart } from "./plugin.ts";
 import { escape } from "./reply.ts";
 import type { Actor, Data } from "./types.ts";
 import { moment, type Row, type Slip, view } from "./view.ts";
 
 /**
  * The workspace as it will be, for whoever has the link: prepared changes done, at the planned time, seen by a visitor.
+ * A person gets every change side by side. A site or an app asks /preview/<token>/api/<operation> and shows its own pages with it.
  * Every request does the changes, answers, and takes them back. So lists, sums, search and forms are all as they will be,
  * and nothing that happens here stays.
  */
 const PATH = /^\/preview\/([\w.-]+)(\/.*)?$/;
-const PRIVATE = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
 
 export async function handlePreview(request: Request, url: URL, backend: Backend, visitor: Actor, read: () => Promise<unknown>, json: (body: unknown, status?: number) => Response): Promise<Response | null> {
   const [, token, rest] = PATH.exec(url.pathname) ?? [];
@@ -35,7 +34,7 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
     }
     if (request.method !== "GET" && request.method !== "HEAD") return fail("refused", speak.t("previewOnly"));
     const look = workspace.drafts.look(token);
-    if (look.list) return changes((await workspace.stacks.reaching(() => workspace.drafts.comparison(look))) as unknown as Slip, look, speak, pages);
+    if (look.set && !rest?.replace("/", "")) return changes((await workspace.stacks.reaching(() => workspace.drafts.comparison(look))) as unknown as Slip, look, speak, pages);
     const file = /^\/files\/(?:([\w-]+)|([a-z][a-z0-9_]*)\/([\w-]+)\/([A-Za-z]\w*))$/.exec(rest ?? "");
     if (file) {
       const info = workspace.drafts.inside(look, () => (file[1] ? workspace.shelf.get(visitor, file[1]) : workspace.shelf.at(visitor, file[2]!, file[3]!, file[4]!)));
@@ -43,9 +42,7 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
       const to = new URL(workspace.shelf.link(look.actor, info.id).path, url.origin);
       return await handleFiles(request, to, backend, visitor, read, json, true);
     }
-    const answer = await visit(request, new URL(`${rest ?? "/"}${url.search}`, url.origin), backend, visitor, look);
-    if (!answer) return note(speak.t("previewNothing"), 404);
-    return apart(await inPreview(answer, `/preview/${token}`, url.origin, speak));
+    return note(speak.t("previewNothing"), 404);
   } catch (e) {
     // A script gets the error as every other call does. A person gets a page.
     if (!(e instanceof BantoError) || api) throw e;
@@ -58,44 +55,7 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
   }
 }
 
-async function visit(request: Request, url: URL, { workspace }: Backend, visitor: Actor, look: Look): Promise<Response | null> {
-  for (const { plugin, config } of active(workspace.plugins, workspace.blueprint)) {
-    // What a plugin reads before it first waits is read in one go. Anything later does the changes again.
-    let together = false;
-    const within = <T>(ask: () => T) => (together ? ask() : workspace.drafts.inside(look, ask));
-    const done = await workspace.stacks.reaching(() => {
-      together = true;
-      try {
-        return workspace.drafts.inside(look, () => plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => within(() => call(workspace, visitor, op, input) as Data), former: (...of) => within(() => workspace.former(visitor, ...of)) }, request, url));
-      } finally {
-        together = false;
-      }
-    });
-    if (done) return done;
-  }
-  return null;
-}
-
-/** Keeps the person inside the preview: addresses of the workspace get the link in front, and a line says what this is. */
-async function inPreview(answer: Response, base: string, origin: string, speak: Voice): Promise<Response> {
-  const headers = new Headers(answer.headers);
-  for (const [name, value] of Object.entries(PRIVATE)) headers.set(name, value);
-  headers.delete("ETag");
-  const to = headers.get("Location");
-  if (to) headers.set("Location", to.startsWith(origin) ? base + to.slice(origin.length) : to.startsWith("/") && !to.startsWith("//") ? base + to : to);
-  if (!(headers.get("Content-Type") ?? "").startsWith("text/html") || !answer.body) return new Response(answer.body, { status: answer.status, headers });
-  const here = (path: string) => (path.startsWith(`${origin}/`) ? base + path.slice(origin.length) : /^\/(?![/\\])/.test(path) ? base + path : path);
-  const html = (await answer.text())
-    .replace(/(\s(?:href|src|action|poster|formaction)\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi, (_, name: string, a?: string, b?: string) => `${name}"${here(a ?? b ?? "").replace(/"/g, "&#34;")}"`)
-    .replace(/(\ssrcset\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi, (_, name: string, a?: string, b?: string) => `${name}"${(a ?? b ?? "").split(",").map((s) => here(s.trim())).join(", ").replace(/"/g, "&#34;")}"`)
-    .replace(/url\((['"]?)(\/(?![/\\])[^'")]*)\1\)/g, (_, q: string, path: string) => `url(${q}${here(path)}${q})`);
-  const bar = `<div role="note" style="position:fixed;z-index:2147483647;left:50%;bottom:12px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:6px 14px;border-radius:99px;background:#1c3557;color:#fff;font:14px/1.5 system-ui,sans-serif;pointer-events:none;box-shadow:0 2px 12px rgba(0,0,0,.3)">${escape(speak.t("previewBar"))}</div>`;
-  const end = html.toLowerCase().lastIndexOf("</body");
-  headers.delete("Content-Length");
-  return new Response(end < 0 ? html + bar : html.slice(0, end) + bar + html.slice(end), { status: answer.status, headers });
-}
-
-/** Every change of a set, side by side, when there is no page to look at or the person wants to compare. */
+/** Every change of a set, side by side. */
 function changes(slip: Slip & { name?: string | null; releaseAt?: string | null }, _: Look, speak: Voice, pages: NonNullable<Backend["pages"]>): Response {
   const { t } = speak;
   const line = (r: Row) => {

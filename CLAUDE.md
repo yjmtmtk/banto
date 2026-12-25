@@ -8,7 +8,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 - Every write goes through `Workspace.write()`, every read through `Workspace.select()`. Do not check permissions anywhere else.
 - Expressions only become SQL. Do not add an evaluator in JavaScript.
 - To add an operation, add one entry to the table in src/ops.ts. HTTP, MCP and the CLI pick it up.
-- The core (files directly in src/) knows no particular use, such as websites. Sites and apps are made outside and use the API. Banto comes without plugins; only src/plugins.ts would import one.
+- The core (files directly in src/) knows no particular use, such as websites. Sites and apps are made outside and use the API. There are no plugins.
 - src/workspace.ts must not import node: modules that Workers lacks.
 - After changing web/, docs/blueprint.md, docs/rest.md or docs/guides/, run `npm run assets`.
 - Markdown is turned into HTML by the Rust crate in md2html/ (see its README). The built src/md2html.wasm is in the repository, so nobody needs Rust to use Banto. After changing the crate, run `cargo test` in it, then `npm run md2html`. `npm run md2html -- --check` tells whether the file is what the source builds.
@@ -30,7 +30,6 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - Which fields reach someone who may not read them: `reaches()` in src/reach.ts. Whatever new comes out to people, or leaves the workspace, is added there.
   - What an expression depends on, the fields and the time zone: compiling says so (`Scope.reads`, `Scope.zoned`). Never look for words in its text.
   - How long a question may take: `limitWork()` in src/workspace.ts. What one of a visitor took: `asked()` there.
-  - What may be sent to several visitors: `shared()` and `reusable()` in src/reuse.ts.
   - What waits until a change is complete, such as notices and the confirmations of a role: `tx.last`. Answers are functions, called at the very end.
   - What comes along when the whole database goes back to an earlier moment: src/rewind.ts. A new table must be put in `ACCESS` or `GOES_BACK`.
   - Where copies of a record's words are: `COPIES` in src/schema.ts. `purge` goes through it, and a new table must be put there or in `NO_COPIES`.

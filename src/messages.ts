@@ -245,7 +245,6 @@ const en = {
 
   // Looking before the release
   previewTitle: "Preview",
-  previewBar: "Preview. Not public yet",
   previewNotYet: "Prepared, and not in use yet",
   previewPlanned: "Planned for {time}",
   previewOnly: "This is a preview, so nothing can be sent here.",
@@ -622,7 +621,6 @@ const ja: Messages = {
   uploadKeep: "終わるまで、このページを開いたままにしてください。途中で止まったら、同じファイルをもう一度選ぶと続きから送ります。",
 
   previewTitle: "公開前の確認",
-  previewBar: "公開前の確認です。まだ公開していません",
   previewNotYet: "準備した変更です。まだ反映していません",
   previewPlanned: "{time} に反映する予定",
   previewOnly: "公開前の確認用のページなので、ここからは送れません。",

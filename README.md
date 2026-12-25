@@ -93,8 +93,6 @@ Then just say what you want to keep track of. The AI reads how to write a bluepr
 
 They are made outside, with whatever your AI finds best, and use the workspace over [REST](docs/rest.md). A website shows what the role `public` may read and sends its forms, without a key. An app for members leaves its sign-in to the workspace. `banto init --preset news` starts with news and an inquiry form.
 
-For code that has to run inside, see [Plugins](docs/plugins.md). None comes with Banto.
-
 ## On Cloudflare
 
 ```sh
@@ -173,7 +171,6 @@ Sorting by a field without an index and summarizing everything grow with the num
 - [Using a workspace from a program](docs/rest.md): REST, and an OpenAPI description made for each workspace and key
 - Guides your AI reads by itself: [setting up](docs/guides/start.md), [bringing records in](docs/guides/import.md) or a whole site over, [making shortcuts](docs/guides/shortcuts.md), and [looking after a workspace](docs/guides/care.md)
 - [The pages people see](docs/pages.md): change the look, add a language, build them into your own app
-- [Plugins](docs/plugins.md): how to make one
 - [Why it is built this way](docs/design.md): what it protects, and what it does not
 
 ## Where it stands
@@ -184,7 +181,6 @@ Sorting by a field without an index and summarizing everything grow with the num
 - On your own computer the keys are in `.banto/keys.json`. An AI that can read that folder can read the owner's key. If confirmations must hold, keep the workspace where the AI cannot reach.
 - Devices are registered per domain. If you change the domain, register again.
 - Whether a picture pasted into a conversation reaches the workspace depends on the AI's app. If not, send it with the CLI or the API.
-- Plugins only have settings and HTTP for now.
 - Pictures are not resized or converted. Make large ones smaller before sending.
 
 ## Development

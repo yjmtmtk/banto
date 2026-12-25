@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import { ACCESS, aim, GOES_BACK, keep, type Kept, moment, pieces, since } from "../src/rewind.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Data } from "../src/types.ts";
@@ -34,7 +33,7 @@ function travel() {
     back: () => {
       const kept = JSON.parse(pieces(keep(s.db, { token: "t1", at: s.clock.now.toISOString(), to: moment(s.db, to, s.clock.now), undo: "u" })).join("")) as Kept;
       const db = openDb(path);
-      const workspace = new Workspace(db, () => new Date(s.clock.now), PLUGINS);
+      const workspace = new Workspace(db, () => new Date(s.clock.now));
       workspace.eraser.afterReturn(kept);
       return { db, workspace, do: (op: string, input: Data = {}, actor = owner) => call(workspace, actor, op, input) as any };
     },

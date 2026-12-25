@@ -8,7 +8,6 @@ import { handle } from "../src/http.ts";
 import { csvStream, runImports } from "../src/imports.ts";
 import { openDb } from "../src/node.ts";
 import { call, callAndWait } from "../src/ops.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import { keep } from "../src/rewind.ts";
 import { shelve } from "../src/stacks.ts";
 import type { Blobs } from "../src/store.ts";
@@ -51,7 +50,7 @@ function twin(from: { db: { all(sql: string, ...p: any[]): unknown } }, now: () 
   const folder = mkdtempSync(join(tmpdir(), "banto-cold-"));
   from.db.all("VACUUM INTO ?", join(folder, "x.db"));
   const db = openDb(join(folder, "x.db"));
-  const workspace = new Workspace(db, now, PLUGINS);
+  const workspace = new Workspace(db, now);
   const kept = new Map<string, Uint8Array>();
   const store = { reads: 0 };
   const blobs = {

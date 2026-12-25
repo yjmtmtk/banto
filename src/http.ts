@@ -7,10 +7,9 @@ import { contentOf, genuine, wayOf } from "./inbox.ts";
 import { asAgent, type Extras, handleMcp } from "./mcp.ts";
 import { spoken, voice } from "./messages.ts";
 import { handleOauth } from "./oauth.ts";
-import { available, call, callAndWait, DEEP, deeper, isAsked, linked, SAFE } from "./ops.ts";
+import { available, callAndWait, DEEP, deeper, isAsked, linked, SAFE } from "./ops.ts";
 import { PAGES, type Pages } from "./pages.ts";
 import { handlePerson } from "./person.ts";
-import { active, apart, CORE_PATH } from "./plugin.ts";
 import { handlePreview } from "./preview.ts";
 import { json as plain } from "./reply.ts";
 import { type Blobs, OWN } from "./store.ts";
@@ -144,13 +143,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   const lang = request.headers.get("Accept-Language");
   const visitor: Actor = { ...PUBLIC, visit: { seconds: 0 }, ...(origin ? { origin } : {}), ...(lang ? { lang } : {}) };
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-  // A page of a site may have this address too. Only what is sent goes to the inbox.
   if (request.method === "POST" && path.startsWith("/inbox/")) return receive(request, path.slice(7), backend);
-  if (!CORE_PATH.test(path))
-    for (const { plugin, config } of active(workspace.plugins, workspace.blueprint)) {
-      const answer = await workspace.stacks.reaching(() => plugin.fetch?.({ config, blueprint: workspace.blueprint, visit: (op, input) => call(workspace, visitor, op, input) as Data, former: (...of) => workspace.former(visitor, ...of) }, request, url));
-      if (answer) return apart(answer);
-    }
   if (path === "/" && request.method === "GET")
     return new Response(`${workspace.blueprint.name}\n\nThis is a Banto workspace. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   // Whoever sets the workspace up can see here whether their file store works. Nothing about it that is secret.
@@ -197,9 +190,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (known && !app && !["all", "cli"].includes(known.scope)) fail("forbidden", "This key only works for MCP");
   const actor: Actor = known ? (app ? { ...asAgent(known.actor), outside: true } : known.scope === "cli" ? asAgent(known.actor) : known.actor) : visitor;
   const signed = (path.startsWith("/files/") && url.searchParams.has("sign")) || path.startsWith("/files/csv/");
-  // What a plugin shows to everyone is there for everyone, also where visitors have no role.
-  const shown = () => workspace.shelf.shown(/^\/files\/([\w-]+)$/.exec(path)?.[1] ?? "");
-  if (!known && !signed && !workspace.role(actor) && !shown()) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
+  if (!known && !signed && !workspace.role(actor)) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
   if (/^\/(api\/)?(files|uploads)(\/|$)/.test(path) && !(path === "/api/files" && request.method === "GET")) {
     const answer = await files(actor, !known);
     if (answer) {

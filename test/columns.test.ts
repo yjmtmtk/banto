@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { columnsOf } from "../src/expr.ts";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import type { Data } from "../src/types.ts";
 import { Workspace } from "../src/workspace.ts";
 import { open, owner } from "./helpers.ts";
@@ -73,7 +72,7 @@ test("a collection with more fields than a table takes works", () => {
 
 test("a workspace whose tables have no such columns gets them when it opens, with everything as it was", () => {
   const db = openDb(":memory:");
-  const made = () => new Workspace(db, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
+  const made = () => new Workspace(db, () => new Date("2026-12-23T00:00:00Z"));
   const first = made();
   first.people.open();
   const run = (w: Workspace, op: string, input: Data) => call(w, owner, op, input) as any;
@@ -108,7 +107,7 @@ test("a workspace whose tables have no such columns gets them when it opens, wit
   // Opened again, nothing is left to do.
   const { all } = db;
   const written: string[] = [];
-  new Workspace({ ...db, all: (sql, ...params) => (/^(CREATE|DROP|ALTER|INSERT|DELETE)/.test(sql) && !sql.includes("IF NOT EXISTS") && written.push(sql), all(sql, ...params)) }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
+  new Workspace({ ...db, all: (sql, ...params) => (/^(CREATE|DROP|ALTER|INSERT|DELETE)/.test(sql) && !sql.includes("IF NOT EXISTS") && written.push(sql), all(sql, ...params)) }, () => new Date("2026-12-23T00:00:00Z"));
   assert.deepEqual(written, []);
 });
 

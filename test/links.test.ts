@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { BantoError } from "../src/errors.ts";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
-import { PLUGINS } from "../src/plugins.ts";
 import type { Blueprint, Data } from "../src/types.ts";
 import { dice } from "./dice.ts";
 import { Workspace } from "../src/workspace.ts";
@@ -367,7 +366,7 @@ test("a match that shows a role what it may not read asks a person, like a formu
 test("a late price for 300 stays, and 300 stays that need new bills, ask no more questions than for three", () => {
   const db = openDb(":memory:");
   let asked: string[] = [];
-  const workspace = new Workspace({ all: (sql, ...p) => (asked.push(sql), db.all(sql, ...p)), tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"), PLUGINS);
+  const workspace = new Workspace({ all: (sql, ...p) => (asked.push(sql), db.all(sql, ...p)), tx: db.tx }, () => new Date("2026-12-23T00:00:00Z"));
   workspace.people.open();
   const run = (op: string, input: Data) => ((asked = []), call(workspace, owner, op, input) as any);
   run("apply", { blueprint: JSON.parse(JSON.stringify(rent()).replace(',"default":"=rate.price"', "").replace(',"default":"=bill.number"', "")) });
@@ -392,7 +391,7 @@ test("whatever a match hangs on, no table is read from end to end to find what i
     const workspace = new Workspace({ all: (sql, ...p) => {
       if (/^\s*(SELECT|UPDATE)/.test(sql)) for (const { detail } of db.all(`EXPLAIN QUERY PLAN ${sql}`)) if (/^SCAN (r|t0|x|s|c_\w+)\b(?! .*VIRTUAL)/.test(String(detail))) slow.push(`${detail}: ${sql}`);
       return db.all(sql, ...p);
-    }, tx: db.tx }, undefined, PLUGINS);
+    }, tx: db.tx }, undefined);
     workspace.people.open();
     const run = (op: string, input: Data) => call(workspace, owner, op, input) as any;
     run("apply", { blueprint: company(rule, { sheets: true }) });
