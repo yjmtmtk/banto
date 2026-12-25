@@ -193,7 +193,9 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (known && !["all", "cli"].includes(known.scope)) fail("forbidden", "This key only works for MCP");
   const actor: Actor = known ? (known.scope === "cli" ? asAgent(known.actor) : known.actor) : visitor;
   const signed = (path.startsWith("/files/") && url.searchParams.has("sign")) || path.startsWith("/files/csv/");
-  if (!known && !signed && !workspace.role(actor)) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
+  // What a plugin shows to everyone is there for everyone, also where visitors have no role.
+  const shown = () => workspace.shelf.shown(/^\/files\/([\w-]+)$/.exec(path)?.[1] ?? "");
+  if (!known && !signed && !workspace.role(actor) && !shown()) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
   if (/^\/(api\/)?(files|uploads)(\/|$)/.test(path) && !(path === "/api/files" && request.method === "GET")) {
     const answer = await files(actor, !known);
     if (answer) {

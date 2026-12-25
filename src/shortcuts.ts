@@ -1,7 +1,7 @@
 import { BantoError, fail, failTo } from "./errors.ts";
 import type { Var } from "./expr.ts";
 import { newId } from "./ids.ts";
-import { active, type AnyPlugin } from "./plugin.ts";
+import { active, type AnyPlugin, type Reach } from "./plugin.ts";
 import type { Db, SqlRow } from "./sql.ts";
 import { localDate } from "./time.ts";
 import type { Actor, Blueprint, Data, Field, Grant, Role, Verb } from "./types.ts";
@@ -59,7 +59,7 @@ export interface Card {
   data: Record<string, Question>;
   does: string[];
   wide?: boolean;
-  /** A plugin made it, and it shows pictures of the servers in pictures(). Whatever an AI wrote never has this. */
+  /** A plugin made it, and it shows pictures of the servers in reaches(), or reads from there. Whatever an AI wrote never has this. */
   pictures?: boolean;
   /** Written instead of html, data and does: what a plugin makes the card from when somebody opens it. */
   view?: unknown;
@@ -180,10 +180,10 @@ export class Shortcuts {
     }, card.view);
     return { ...card, ...made, does: [], wide: card.wide ?? made.wide ?? false };
   }
-  /** The servers from which a card of a plugin may show pictures. */
-  pictures(): string[] {
+  /** What a card of a plugin may reach beyond what every card may. */
+  reaches(): Reach {
     const { plugin, config } = this.drawer() ?? {};
-    return plugin?.cards!.pictures?.(config) ?? [];
+    return plugin?.cards!.reaches?.(config) ?? { pictures: [], reads: [] };
   }
   private drawer = () => active(this.on.plugins, this.on.blueprint).find(({ plugin }) => plugin.cards);
   private canDraw = () => {

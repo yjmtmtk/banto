@@ -2,7 +2,8 @@ import { alike } from "../../json.ts";
 import type { Plugin } from "../../plugin.ts";
 import { GUIDE } from "./assets.gen.ts";
 import { draw, HOW } from "./draw.ts";
-import { checkMap, type Config, serverOf } from "./sources.ts";
+import { mapCommand } from "./command.ts";
+import { checkMap, type Config, copyOf, MAP_TYPE, reachOf } from "./sources.ts";
 
 /** Ready-made displays: an AI says what to show, and nobody writes HTML for it. */
 export const view: Plugin<Config> = {
@@ -15,8 +16,11 @@ export const view: Plugin<Config> = {
   },
   // It reads as whoever opens it, and writes nothing. A server that an AI chose learns who looks at which place, so a person decides on that one.
   changes: (before, after) => {
-    const own = typeof after?.map === "object" && !alike(after.map, before?.map);
+    const own = typeof after?.map === "object" && !copyOf(after) && !alike(after.map, before?.map);
     return [{ path: own ? "map" : "", kind: !before ? "add" : !after ? "remove" : "change", careful: own, ...(own ? { before: before?.map, after: after.map } : {}) }];
   },
-  cards: { how: HOW, draw, pictures: serverOf },
+  // Where the streets are is no secret, and a card reads them without a key. A file of any other type stays closed, whoever names it here.
+  shows: (config, file, type) => type === MAP_TYPE && copyOf(config) === file,
+  commands: { map: mapCommand },
+  cards: { how: HOW, draw, reaches: reachOf },
 };

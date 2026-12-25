@@ -296,7 +296,7 @@ test("figures beside those of another time, a calendar of what takes several day
   assert.match(t.card({ show: "table", of: "stays", fields: ["guest", "state"] }).html, /"options":\["on","off"\]/);
 });
 
-test("a map with streets needs a source, and only its page may show pictures from there", async () => {
+test("a map with streets needs a source, and only its page may reach it", async () => {
   const pins = { show: "map", of: "stays", x: "price", y: "goal", route: "from" };
   const t = inn();
   t.stay("a", {});
@@ -309,17 +309,26 @@ test("a map with streets needs a source, and only its page may show pictures fro
   assert.equal(t.card(pins).pictures, true);
   assert.equal(t.card({ show: "places", of: "stays", x: "price", y: "goal" }).pictures, false);
   assert.ok((await frame("/dashboard/card?pictures")).includes(`/files/ ${gsi};`));
-  assert.ok(!(await frame("/dashboard/card")).includes(gsi), "not the page of an AI, nor any other display");
+  assert.ok(!(await frame("/dashboard/card?pictures")).includes("connect-src"), "pictures are shown, and nothing is read");
+  assert.ok(!t.card(pins).html.includes("function tileOf"), "what draws the ground is only there where it is needed");
+  const world = "https://tiles.openfreemap.org";
+  assert.notEqual(set(true).state, "waiting");
+  assert.ok((await frame("/dashboard/card?pictures")).includes(`; connect-src ${world};`));
+  assert.ok(t.card(pins).html.includes("function tileOf"));
+  set({ file: "file_abc" });
+  assert.ok((await frame("/dashboard/card?pictures")).includes(`; connect-src ${site}/files/file_abc;`));
+  for (const server of [gsi, world, "connect-src"]) assert.ok(!(await frame("/dashboard/card")).includes(server), "not the page of an AI, nor any other display");
+  set("gsi");
   // One an AI wrote cannot say so of itself.
   refuses("invalid", () => t.do(owner, "save_shortcut", { title: "x", html: "<p>x</p>", pictures: true }));
   const url = "https://tiles.example/{z}/{x}/{y}.png";
-  for (const wrong of ["osm", {}, { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", credit: "x" }, { url }, { url: "http://tiles.example/{z}/{x}/{y}.png", credit: "x" }, { url: "https://*.example/{z}/{x}/{y}.png", credit: "x" }, { url: "https://a.example https://b.example/{z}/{x}/{y}.png", credit: "x" }, { url: "https://{x}.example/{z}/{y}.png", credit: "x" }, { url: "https://tiles.example/map.png", credit: "x" }, { url, credit: "x", max: 40 }, { url, credit: "x", more: 1 }]) refuses("invalid", () => set(wrong));
+  for (const wrong of ["osm", false, {}, { file: "x y" }, { file: "file_a", max: 3 }, { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", credit: "x" }, { url }, { url: "http://tiles.example/{z}/{x}/{y}.png", credit: "x" }, { url: "https://*.example/{z}/{x}/{y}.png", credit: "x" }, { url: "https://a.example https://b.example/{z}/{x}/{y}.png", credit: "x" }, { url: "https://{x}.example/{z}/{y}.png", credit: "x" }, { url: "https://tiles.example/map.png", credit: "x" }, { url, credit: "x", max: 40 }, { url, credit: "x", more: 1 }]) refuses("invalid", () => set(wrong));
   assert.equal(set({ url, credit: "© Example" }).state, "waiting", "a server that an AI chose is for a person to decide");
 });
 
 /** A workspace with a field of every sort, and each display once, with all that it needs. */
 const all = {
-  name: "All", timezone: "Asia/Tokyo", plugins: { view: { map: "gsi" } },
+  name: "All", timezone: "Asia/Tokyo", plugins: { view: { map: true } },
   collections: {
     shops: { fields: { name: { type: "text" }, opened: { type: "date" }, pref: { type: "text" } } },
     things: {

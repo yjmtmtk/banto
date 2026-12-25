@@ -5,6 +5,7 @@ import { heard, type Messages, voice } from "./messages.ts";
 import { opOf } from "./changes.ts";
 import { call, isAsked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
+import type { Reach } from "./plugin.ts";
 import { challenge, cookie, deviceName, page, proven, script, signedIn } from "./person.ts";
 import { escape, json } from "./reply.ts";
 import { type Card, Shortcuts } from "./shortcuts.ts";
@@ -24,17 +25,19 @@ const PATH = "/dashboard";
 
 /**
  * The same for every card and nothing secret. The frame hands over the content once it is there.
- * One that a plugin drew may show pictures of the servers the workspace named. No page of an AI gets this one: it could tell those servers what it shows.
+ * One that a plugin drew may read and show what the servers give that the workspace named, such as those of a map. No page of an AI gets this one: it could tell those servers what it shows.
  * Should one lead its frame here itself, it is gone by then, and the dashboard hands nothing to what follows it.
  */
-const cardPage = (url: URL, pictures: string[]) =>
-  new Response(`<!doctype html><meta charset="utf-8"><script>${CARD}</script>`, {
+const cardPage = (url: URL, reach: Reach | null) => {
+  const [pictures, reads] = [reach?.pictures ?? [], reach?.reads ?? []].map((names) => names.map((name) => (name.startsWith("/") ? url.origin + name : name)));
+  return new Response(`<!doctype html><meta charset="utf-8"><script>${CARD}</script>`, {
     headers: {
       "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-DNS-Prefetch-Control": "off",
       "Permissions-Policy": "publickey-credentials-get=(), publickey-credentials-create=(), geolocation=(), camera=(), microphone=()",
-      "Content-Security-Policy": `sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: ${[`${url.origin}/files/`, ...pictures].join(" ")}; media-src blob: ${url.origin}/files/; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
+      "Content-Security-Policy": `sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: ${[`${url.origin}/files/`, ...pictures!].join(" ")}; media-src blob: ${url.origin}/files/; font-src data:; ${reads!.length ? `connect-src ${reads!.join(" ")}; ` : ""}base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
     },
   });
+};
 
 export async function handleDashboard(workspace: Workspace, request: Request, url: URL, read: () => Promise<unknown>, pages: Pages): Promise<Response | null> {
   const path = url.pathname;
@@ -43,7 +46,7 @@ export async function handleDashboard(workspace: Workspace, request: Request, ur
   const seen = { onPage: true, ...(accept ? { lang: accept } : {}) };
   if (request.method === "GET") {
     if (path === "/dashboard.js") return script(DASHBOARD);
-    if (path === `${PATH}/card`) return cardPage(url, url.searchParams.has("pictures") ? workspace.shortcuts.pictures() : []);
+    if (path === `${PATH}/card`) return cardPage(url, url.searchParams.has("pictures") ? workspace.shortcuts.reaches() : null);
     if (path === PATH) return page(speak.t("dashboardTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "dashboard", frame: `${url.origin}${PATH}/card`, speak, pages, app: workspace.blueprint.name });
     return null;
   }

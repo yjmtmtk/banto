@@ -1,7 +1,7 @@
 /* ---- A map with streets, drawn by Leaflet. Only its pictures come from outside, and they are asked for by their place and nothing else. ---- */
 Object.assign(t, ja
-  ? { noStreets: "背景の地図を読み込めませんでした。場所は正しく出ています", unplaced: (n) => `場所の入っていないもの：${n}件`, twoFingers: "地図は 2 本の指で動かせます", nearer: "近づく", farther: "離れる", allOfThem: "全体", outside: "地図アプリで開く", gsi: "地理院タイルに地点を追記", these: (n) => `ここに${n}件` }
-  : { noStreets: "The map behind could not be loaded. The places are where they belong", unplaced: (n) => `Without a place: ${n}`, twoFingers: "Move the map with two fingers", nearer: "Closer", farther: "Farther", allOfThem: "All", outside: "Open in a map app", these: (n) => `${n} here` });
+  ? { noStreets: "背景の地図を読み込めませんでした。場所は正しく出ています", beyond: "ここは、ワークスペースに置いた地図の範囲の外です", unplaced: (n) => `場所の入っていないもの：${n}件`, twoFingers: "地図は 2 本の指で動かせます", nearer: "近づく", farther: "離れる", allOfThem: "全体", outside: "地図アプリで開く", gsi: "地理院タイルに地点を追記", these: (n) => `ここに${n}件` }
+  : { noStreets: "The map behind could not be loaded. The places are where they belong", beyond: "This is outside of the map kept in the workspace", unplaced: (n) => `Without a place: ${n}`, twoFingers: "Move the map with two fingers", nearer: "Closer", farther: "Farther", allOfThem: "All", outside: "Open in a map app", these: (n) => `${n} here` });
 
 const { L } = window;
 /** Pins nearer to each other than this stand together as one with their number. */
@@ -16,6 +16,7 @@ function map(view) {
   let rows = [];
   let known = "";
   let to = null;
+  let names = null;
   const at = (r) => [r[view.y.name], r[view.x.name]];
   const everywhere = () => to.fitBounds(L.latLngBounds(rows.map(at)), { paddingTopLeft: [36, 48], paddingBottomRight: [70, 44], maxZoom: 16, animate: false });
 
@@ -23,12 +24,9 @@ function map(view) {
   function begin() {
     // One finger scrolls the page, as everywhere. Otherwise nobody gets past the map on a phone.
     to = L.map(board, { dragging: !touch, scrollWheelZoom: false, zoomControl: false, zoomSnap: touch ? 0 : 1, minZoom: source.min, maxZoom: source.max, worldCopyJump: true, attributionControl: false, fadeAnimation: !matchMedia("(prefers-reduced-motion: reduce)").matches });
-    const pictures = L.tileLayer(source.url, { minZoom: source.min, maxZoom: source.max, className: "ground1" }).addTo(to);
-    pictures.on("tileerror", () => (failed.textContent = t.noStreets));
-    pictures.on("tileload", () => (failed.textContent = ""));
     const credit = h("div.credit", {});
     const whose = (source.gsi && t.gsi) || source.credit;
-    const thank = () => credit.replaceChildren(source.link ? h("a", { href: source.link }, whose) : whose, source.far && to.getZoom() < source.far.below ? ` ${source.far.credit}` : "");
+    const thank = () => credit.replaceChildren(...[whose].flat().flatMap((one) => (typeof one === "string" ? (source.link ? h("a", { href: source.link }, one) : one) : [h("a", { href: one.link }, one.name), " "])), source.far && to.getZoom() < source.far.below ? ` ${source.far.credit}` : "");
     const button = (label, sign, act) => h("button", { type: "button", "aria-label": label, title: label, onclick: act }, sign);
     const buttons = h("div.zoom1", {}, button(t.nearer, "+", () => to.zoomIn()), button(t.farther, "−", () => to.zoomOut()), button(t.allOfThem, "⤢", everywhere));
     L.DomEvent.disableClickPropagation(buttons);
@@ -51,6 +49,14 @@ function map(view) {
     everywhere();
     layer.addTo(to);
     line.addTo(to);
+    pins();
+    // Last, since the places are there whatever becomes of what lies behind them.
+    const { ground, names: written } = source.url ? { ground: L.tileLayer(source.url, { minZoom: source.min, maxZoom: source.max, className: "ground1" }) } : groundOf(source, board);
+    ground.on("tileerror", () => (failed.textContent = t.noStreets));
+    ground.on("tileload", () => (failed.textContent = ""));
+    ground.on("load", () => { const tiles = [...board.querySelectorAll(".ground2 canvas")]; if (tiles.length && tiles.every((one) => one.rough)) failed.textContent = t.beyond; });
+    ground.addTo(to);
+    names = written?.addTo(to);
     pins();
   }
 
@@ -88,6 +94,12 @@ function map(view) {
         });
       } else pin.on("click", () => { const box = L.latLngBounds(items.map(([one]) => at(one))); to.getBoundsZoom(box) > to.getZoom() ? to.fitBounds(box, { padding: [50, 50], maxZoom: source.max }) : to.setView(box.getCenter(), source.max); });
     }
+    // The names of the map make room for the pins, and for what stands under them.
+    names?.leave(groups.map(({ items: [[r], ...more] }) => {
+      const { x, y } = to.latLngToLayerPoint(more.length ? L.latLngBounds([r, ...more.map(([one]) => one)].map(at)).getCenter() : at(r));
+      const half = more.length ? 24 : Math.max(16, named ? wideOf(cutTo(titleOf(view, r), 10)) * 6.5 : 0);
+      return more.length ? [x - half, y - half, x + half, y + half] : [x - half, y - 38, x + half, y + (named ? 20 : 2)];
+    }));
     pick.mark();
   }
 
@@ -120,11 +132,11 @@ Object.assign(kinds, { map });
 css.push(`
 .streets{border-radius:14px;overflow:hidden;isolation:isolate;z-index:0;background:color-mix(in srgb,var(--ink) 6%,var(--card));font:inherit}.streets img{max-width:none!important}.streets b{font-weight:700}
 .spot2{background:none;border:0}.pin1{position:relative}.pin1 i{position:absolute;left:2px;top:2px;width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:currentColor;box-shadow:0 0 0 2px #fff,0 2px 5px 1px #0006;display:grid;place-items:center}.pin1 b{transform:rotate(45deg);font:700 12px/1 system-ui;font-style:normal;color:#fff;min-width:9px;min-height:9px;text-align:center}.pin1 b:empty{border-radius:50%;background:#fff}
-.pin1 span{position:absolute;left:15px;top:39px;transform:translateX(-50%);white-space:nowrap;font-size:.75rem;line-height:1.3;font-weight:650;color:#14181f;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff,0 0 2px #fff}.spot2[aria-pressed=true]{z-index:9999!important}.spot2[aria-pressed=true] i{box-shadow:0 0 0 3px #fff,0 0 0 6px currentColor}.spot2:focus-visible{outline:3px solid var(--main);outline-offset:2px;border-radius:8px}
+.pin1 span{position:absolute;left:15px;top:39px;transform:translateX(-50%);white-space:nowrap;font-size:.75rem;line-height:1.3;font-weight:650;color:#14181f;--halo:#fff;text-shadow:0 0 3px var(--halo),0 0 3px var(--halo),0 0 2px var(--halo),0 0 2px var(--halo)}.night1 .pin1 span{color:#fff;--halo:#14181f}.spot2[aria-pressed=true]{z-index:9999!important}.spot2[aria-pressed=true] i{box-shadow:0 0 0 3px #fff,0 0 0 6px currentColor}.spot2:focus-visible{outline:3px solid var(--main);outline-offset:2px;border-radius:8px}
 .many1{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:var(--main);color:var(--on-main);box-shadow:0 0 0 3px #fff,0 0 0 7px color-mix(in srgb,var(--main) 35%,transparent),0 3px 8px 5px #0003;font-size:.875rem;box-sizing:border-box}
 .route1{stroke:var(--main);stroke-width:4;stroke-opacity:.75;stroke-dasharray:1 8;fill:none}
 .zoom1{position:absolute;right:10px;top:10px;z-index:1001;display:grid;gap:1px;border-radius:10px;overflow:hidden;box-shadow:0 1px 6px #0004}.zoom1 button{width:44px;min-height:44px;padding:0;border-radius:0;background:var(--card);color:var(--ink);font-size:1.25rem;font-weight:500}
-.credit{position:absolute;right:0;bottom:0;z-index:1001;max-width:100%;box-sizing:border-box;padding:.1em .5em;background:#fffc;color:#222;font-size:.6875rem;line-height:1.5;border-radius:6px 0 0 0}.credit a{color:inherit}
+.credit{position:absolute;right:0;bottom:0;z-index:1001;max-width:100%;box-sizing:border-box;padding:.1em .5em;background:#fffc;color:#222;font-size:.6875rem;line-height:1.5;border-radius:6px 0 0 0}.credit a{color:inherit}.night1 .credit{background:#14181fcc;color:#cfd4da}
 .fingers{position:absolute;inset:0;z-index:1002;display:grid;place-items:center;background:#0007;color:#fff;font-weight:600;pointer-events:none}.fingers[hidden]{display:none}
 @media(prefers-color-scheme:dark){.ground1{filter:brightness(.82)}}
 `);
