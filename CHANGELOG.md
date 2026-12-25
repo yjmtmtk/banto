@@ -4,6 +4,13 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.23.3
+
+2026-12-25
+
+- A collection can say what its records go by: `"title": "customer"`, a text or a reference. Without it nothing has to be written, and the first text or reference names them as before.
+- A record that belongs to one that belongs to another, such as the meal of a stay, goes by the name at the end of that way.
+
 ## 0.23.2
 
 2026-12-25
