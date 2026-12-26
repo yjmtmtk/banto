@@ -4,6 +4,17 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.41.0
+
+2026-12-26
+
+- Personal data goes by itself when its time is up: `"erase": { "when": "leftOn < add(today(), -60, 'months')" }` on a collection. Every day Obanto erases for good what the condition has held for 7 days (`wait`), out of the journal, earlier versions, files and the archive too. With `fields` only some fields are emptied and the figures stay. `"deleted": "30d"` erases what was deleted that long ago. See [What goes by itself when its time is up](docs/blueprint.md#what-goes-by-itself-when-its-time-is-up-erase).
+- A person agrees once, when such a rule is set or reaches further, and sees how many records it concerns now and when the first go.
+- The new operation `erasures` tells what waits, and what stays because other records refer to it.
+- `purge` of records in the archive also erases what the list of archived files kept of them, the smallest and largest values of a file.
+- Repaired: after `obanto rewind`, jobs, retries and other work that begins by itself could stay asleep for good. Workspaces where that happened wake up with the next request.
+- **Before you go back to 0.40.0:** take `erase` out of the blueprint. With it the earlier version refuses changes to the blueprint, and erases nothing.
+
 ## 0.40.0
 
 2026-12-26
