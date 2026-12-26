@@ -360,7 +360,7 @@ export class Requests {
     try {
       if (c.due && c.due <= answer.decidedAt) failTo("tooLate", "conflict", `The time it was meant for has passed (${c.due})`);
       return this.home.bearing((again) => this.home.db.tx(() => {
-        const as = c.asker!.kind === "system" ? SYSTEM_ACTOR : this.home.asNow(c.asker!) ?? fail("refused", "The one who asked is no longer a member of this workspace");
+        const as = c.asker!.kind === "system" ? SYSTEM_ACTOR : this.home.asNow(c.asker!) ?? fail("refused", `The one who asked ${this.home.people.out(c.asker!)}`);
         const tx: Tx = again({ ...this.home.begin(as, opOf(c), c.reason, actor.id), proof });
         const { result } = this.home.concluded(tx, this.perform(tx, c));
         this.home.commit(tx);
@@ -377,6 +377,9 @@ export class Requests {
     } catch (e) {
       this.home.forget();
       if (!(e instanceof ObantoError) || e.code === "internal") throw e;
+      // Whoever is only away comes back to it. What was asked waits, and nobody has used up their yes.
+      const back = e.code === "forbidden" || !this.home.asNow(c.asker!) ? this.home.people.back(c.asker!) : null;
+      if (back) return failTo("away", "conflict", `The one who asked is away, so it cannot run before ${back}`, "Nothing changed, and it still waits. Approve it then, or decline it.", { day: back });
       // It cannot run as approved. Leave the reason for the one who asked.
       over("failed", { result: e.toJSON() as unknown as Data, error: e.message, say: e.say ?? null });
       throw new ObantoError(e.code, `It could not run: ${e.message}`, "Nothing changed. If it is still needed, ask again.", e.details, e.say);

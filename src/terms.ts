@@ -1,4 +1,5 @@
 import { fail } from "./errors.ts";
+import { alike } from "./json.ts";
 import type { Data } from "./types.ts";
 import { DAY, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 
@@ -48,15 +49,21 @@ export const FORGOTTEN = `terms IS NOT NULL AND CASE role WHEN '' THEN '[]' ELSE
 const nextDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
 const dayBefore = (at: string, zone: string) => localDate(new Date(Date.parse(at) - 1), zone);
 
+const text = (at: string, last: boolean, zone: string) => {
+  const day = last ? dayBefore(at, zone) : localDate(new Date(at), zone);
+  return moment(day, last, zone) === at ? day : localTime(new Date(at), zone);
+};
+/** When the first of these roles begins that does not hold yet, as it is said. null when none of them comes. */
+export function comesBack(spans: Span[], roles: string[], at: string, zone: string): string | null {
+  const from = spans.filter((s) => s.from !== null && s.from > at && roles.includes(s.role)).map((s) => s.from!).sort()[0];
+  return from === undefined ? null : text(from, false, zone);
+}
+
 /** The terms of a member as they are said, and can be sent back: a day stands for all of it, so until is the last one. */
 export function said(spans: Span[], zone: string): { terms?: Record<string, Term | Term[]> } {
-  const text = (at: string, last: boolean) => {
-    const day = last ? dayBefore(at, zone) : localDate(new Date(at), zone);
-    return moment(day, last, zone) === at ? day : localTime(new Date(at), zone);
-  };
   const terms: Record<string, Term | Term[]> = {};
   for (const { role, from, until } of spans.filter(limited)) {
-    const term = { ...(from ? { from: text(from, false) } : {}), ...(until ? { until: text(until, true) } : {}) };
+    const term = { ...(from ? { from: text(from, false, zone) } : {}), ...(until ? { until: text(until, true, zone) } : {}) };
     terms[role] = terms[role] ? [terms[role], term].flat() : term;
   }
   return Object.keys(terms).length ? { terms } : {};
@@ -87,6 +94,8 @@ export function spansFor(roles: string[], named: boolean, old: Span[], terms: un
       return fail("invalid", Array.isArray(sent) ? `terms of "${role}" takes 1 to ${SPANS} stretches of time` : `"${role}" holds for several stretches of time`, 'Send all of them, such as [{"until": "2027-05-31"}, {"from": "2027-09-01"}].');
     // A list says everything there is. One alone changes what it names.
     const spans = [sent].flat().map((one) => read(role, one, Array.isArray(sent) ? { role, from: null, until: null } : was));
+    // Sent back as it is shown it changes nothing, also when all of it is over.
+    if (!named && alike(spans, all)) return all;
     const left = spans.filter((s) => !ended(s, at)).sort((a, b) => ((a.from ?? "") < (b.from ?? "") ? -1 : 1));
     if (!left.length) return fail("invalid", `until of "${role}" has already passed`, "To end a role now, leave it out of roles. To stop somebody altogether, use disabled.");
     if (left.some((s, i) => i && (left[i - 1]!.until === null || left[i - 1]!.until! > s.from!))) return fail("invalid", `The times of "${role}" overlap`, "Each one begins after the one before has ended.");

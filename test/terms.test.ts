@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handle } from "../src/http.ts";
 import type { Actor, Data } from "../src/types.ts";
-import { voice } from "../src/messages.ts";
+import { heard, voice } from "../src/messages.ts";
 import { view } from "../src/view.ts";
 import { Workspace } from "../src/workspace.ts";
 import { DAY, HOUR } from "../src/time.ts";
@@ -103,9 +103,9 @@ test("somebody who is away and comes back has the role twice, with a gap", () =>
   assert.equal(s.member("ann"), null);
   assert.deepEqual(s.workspace.people.among([], ["support"]), []);
   s.workspace.tick();
-  // While they are away their own link can still be sent back as it is shown, and what is not sent stays.
+  // While they are away it can still be sent back as it is shown, and what is not sent stays.
   assert.deepEqual(s.save({ id: "ann", name: "Anna", roles: ["support"] }).terms, away);
-  assert.deepEqual(s.save({ id: "ann", terms: away }).terms, { support: { from: "2027-09-01" } });
+  assert.deepEqual(s.save({ id: "ann", terms: away }).terms, away);
   s.to("2027-08-31T15:00:00.000Z");
   s.workspace.tick();
   assert.equal(s.workspace.people.authenticate(key).actor.role, "support");
@@ -123,6 +123,40 @@ test("somebody who is away and comes back has the role twice, with a gap", () =>
     const rows = view(s.workspace.requests.slip(change, owner), voice("en")).sections[0]!.rows;
     assert.match(String(rows.find((r) => r.label === voice("en").t("role"))!.after), /through Sun, Oct 31, 2027\), [Ss]upport \(from Wed, Dec 1, 2027 through/);
   }
+});
+
+test("what somebody asked for before they went away waits until they are back", () => {
+  const s = start();
+  inUse(s.workspace);
+  s.do(owner, "apply", { patch: { roles: { guest: { can: { orders: "read" } } } } });
+  const gone = [{ until: "2026-12-31" }, { from: "2027-02-01" }];
+  s.save({ id: "ann", role: "support", terms: { support: gone } });
+  // One who is still in, but without the role it takes.
+  s.save({ id: "ben", roles: ["guest", "sales"], terms: { sales: gone } });
+  s.save({ id: "kim", role: "sales", terms: { sales: { until: "2026-12-31" } } });
+  const asked = ["ann", "ben", "kim"].map((who) => {
+    const id = s.do(owner, "create", { collection: "orders", data: { title: "a" } }).record.id as string;
+    return { id, change: s.do(s.member(who)!, "close", { id }).change as string };
+  });
+  const { change: no } = s.do(s.member("ann")!, "close", { id: asked[0]!.id });
+  s.to("2027-01-10T00:00:00.000Z");
+  const yes = (change: string) => s.do(owner, "decide", { change, approve: true });
+  for (const { change } of asked.slice(0, 2)) {
+    const e = refuses("conflict", () => yes(change), /away, so it cannot run before 2027-02-01/);
+    assert.equal(heard(e, voice("ja")), "頼んだ人は今お休みです。2027-02-01から認められます。断るのは今でもできます。");
+    assert.equal(s.do(owner, "changes", { change }).state, "waiting");
+  }
+  assert.equal(s.do(owner, "decide", { change: no, approve: false }).state, "declined");
+  refuses("refused", () => yes(asked[2]!.change), /no longer a member/);
+  assert.equal(s.do(owner, "changes", { change: asked[2]!.change }).state, "failed");
+  s.to("2027-02-01T00:00:00.000Z");
+  for (const { id, change } of asked.slice(0, 2)) {
+    assert.equal(yes(change).state, "done");
+    assert.equal(s.do(owner, "get", { collection: "orders", id }).record.title, "closed");
+  }
+  // What members shows can be sent back, also when all of it is over.
+  const over = s.listed("kim").terms;
+  assert.deepEqual(s.save({ id: "kim", name: "Kim", terms: over }).terms, over);
 });
 
 test("the workspace keeps an owner without an end, beside whom one can stand in for a while", () => {

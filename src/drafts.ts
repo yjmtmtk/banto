@@ -1,4 +1,5 @@
 import { PUBLIC, rolesOf } from "./actors.ts";
+import type { People } from "./people.ts";
 import { changesOf, distinct, type Glimpse, type Need, reasons, type Tx, type WriteOptions } from "./change.ts";
 import { type Basis, type Change, type Changes, type Step } from "./changes.ts";
 import { ObantoError, fail, failTo } from "./errors.ts";
@@ -25,6 +26,7 @@ export interface Stage {
   member(id: string): Actor | null;
   /** Someone who wrote earlier, with the role they have now. null when they are no longer a member. */
   asNow(who: Actor): Actor | null;
+  readonly people: People;
 
   // What they may do.
   isOwner(actor: Actor): boolean;
@@ -91,7 +93,7 @@ export class Drafts {
     steps.forEach((c, i) => {
       const what = `Step ${i + 1} (${c.op.replace("run.", "")})`;
       const actor = how.authors ? this.home.asNow(c.who) : tx.actor;
-      if (!actor) return fail("refused", `${what}: whoever prepared it is no longer a member`, "Drop it, or prepare it again.");
+      if (!actor) return fail("refused", `${what}: whoever prepared it ${this.home.people.out(c.who)}`, "Drop it, or prepare it again.");
       try {
         const collection = c.input.collection as string;
         const row = c.was || c.version !== undefined ? this.home.raw(collection, c.input.id) : null;
@@ -394,7 +396,7 @@ export class Drafts {
   private releaseDue(c: Change, now: Date) {
     let error = "";
     try {
-      const who = this.home.asNow(c.asker!) ?? fail("refused", "Whoever planned it is no longer a member");
+      const who = this.home.asNow(c.asker!) ?? fail("refused", `Whoever planned it ${this.home.people.out(c.asker!)}`);
       const result = this.home.write(who, "release", { change: c.id }, c.reason ? { reason: c.reason } : {}, (tx) => {
         tx.due = true;
         return this.home.perform(tx, this.home.changes.one(c.id));

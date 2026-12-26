@@ -2526,7 +2526,7 @@ export class Workspace {
     if (op.startsWith("run.")) {
       const action = op.slice(4);
       const grants = this.runGrants(tx.actor, action);
-      if (!grants.length) return fail("refused", `${tx.actor.id} may not run ${action}`);
+      if (!grants.length) return fail("forbidden", `${tx.actor.id} may not run ${action}`);
       return this.perform(tx, action, grants, input.id as string | undefined, input.version, (input.input as Data | undefined) ?? {});
     }
     const collection = input.collection as string;

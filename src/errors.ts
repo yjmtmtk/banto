@@ -63,4 +63,4 @@ export const fail = (code: ErrorCode, message: string, hint?: string, details?: 
 export const refuse = (message: string, hint?: string): never => fail("refused", message, hint, undefined, { words: message });
 
 /** An error a person can meet on a page, by its entry in the catalogue without "error_". Programs read this message. */
-export const failTo = (name: string, code: ErrorCode, message: string, hint?: string): never => fail(code, message, hint, undefined, { entry: `error_${name}` });
+export const failTo = (name: string, code: ErrorCode, message: string, hint?: string, values?: Record<string, string | number>): never => fail(code, message, hint, undefined, { entry: `error_${name}`, ...(values ? { values } : {}) });

@@ -8,7 +8,7 @@ import { newId, newSecret, sha256 } from "./ids.ts";
 import { alike } from "./json.ts";
 import { grantOf, runOf, VERBS } from "./rights.ts";
 import { type Db, recall, remember } from "./sql.ts";
-import { ended, holdsNow, inEffect, lasting, nextTurn, said, spansFor, spansOf, stored } from "./terms.ts";
+import { comesBack, ended, holdsNow, inEffect, lasting, nextTurn, said, spansFor, spansOf, stored } from "./terms.ts";
 import { DAY, duration } from "./time.ts";
 import type { Actor, Blueprint, Data, Kind, Role } from "./types.ts";
 
@@ -63,6 +63,19 @@ export class People {
     const r = this.db.all("SELECT * FROM members WHERE id = ? AND disabled = 0", id)[0];
     const spans = r ? spansOf(r) : [];
     return r && lasting(spans, this.at) ? { who: { id: String(r.id), name: String(r.name), role: "", kind: String(r.kind) as Kind }, all: spans.filter((s) => !ended(s, this.at)).map((s) => s.role) } : null;
+  }
+
+  /** From when on somebody has a role again that they had then. null when nothing says so. The AI of an owner has what the owner has. */
+  back(who: Actor): string | null {
+    const r = this.db.all("SELECT * FROM members WHERE id = ? AND disabled = 0", who.id)[0];
+    const had = rolesOf(who);
+    return r ? comesBack(spansOf(r), had.includes("banto") ? [...had, "owner"] : had, this.at, this.home.zone) : null;
+  }
+
+  /** Why somebody who asked for something, or prepared it, cannot have it done now. */
+  out(who: Actor): string {
+    const back = this.back(who);
+    return back ? `is away until ${back}` : "is no longer a member of this workspace";
   }
 
   /** The people with these ids or in these roles at this moment, each once. */

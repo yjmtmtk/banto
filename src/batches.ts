@@ -1,4 +1,5 @@
 import { joined, noTwins, type Pair, toldTwins, type Twins, twinsOf } from "./similar.ts";
+import type { People } from "./people.ts";
 import type { Cold } from "./cold.ts";
 import { workOf } from "./actors.ts";
 import { add, changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
@@ -74,6 +75,7 @@ export interface Books {
   waitsFor(c: Change): Data;
   /** Someone who wrote earlier, with the role they have now. null when they are no longer a member. */
   asNow(who: Actor): Actor | null;
+  readonly people: People;
 
   // What they may do.
   isOwner(actor: Actor): boolean;
@@ -210,7 +212,7 @@ export class Imports {
   }
 
   actorOf(job: Importing): Actor {
-    return this.home.asNow(job.actor) ?? fail("refused", "The one who asked is no longer a member of this workspace");
+    return this.home.asNow(job.actor) ?? fail("refused", `The one who asked ${this.home.people.out(job.actor)}`);
   }
 
   /** Whether they may write these fields, before anything is said about their values. Returns those that are filled although only actions change them. */
