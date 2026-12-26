@@ -1,5 +1,5 @@
 import { SYSTEM_ACTOR, sender } from "./actors.ts";
-import type { Tx, WriteOptions } from "./change.ts";
+import { add, type Places, type Tx, type WriteOptions } from "./change.ts";
 import type { Changes } from "./changes.ts";
 import type { Drafts } from "./drafts.ts";
 import { fail } from "./errors.ts";
@@ -9,14 +9,17 @@ import type { Locks } from "./locks.ts";
 import { alike } from "./json.ts";
 import { type Kept, putBack } from "./rewind.ts";
 import { COPIES } from "./schema.ts";
-import type { Shelf } from "./shelf.ts";
+import { indexRecord, searched } from "./search.ts";
+import { mentions, type Shelf } from "./shelf.ts";
 import type { Cold } from "./cold.ts";
 import type { Stacks } from "./stacks.ts";
-import { type Db, remember } from "./sql.ts";
+import { commonStart, type Db, hasOne, namesOne, remember, strip, stripped } from "./sql.ts";
 import type { Actor, Blueprint, Collection, Data, Row } from "./types.ts";
 
 /** How many records one purge erases. A person looks through them before approving. */
 const PURGE_MAX = 100;
+/** How many go in one go when there are more. */
+export const BATCH = 200;
 
 /** What this needs of the workspace. */
 export interface Ground {
@@ -109,7 +112,15 @@ export class Eraser {
     if (!all.length || all.length > PURGE_MAX) return fail("invalid", `records takes 1 to ${PURGE_MAX}`);
     if (all.some((r) => typeof r?.collection !== "string" || typeof r.id !== "string")) return fail("invalid", "purge needs collection and id, or records with both for each");
     const sources = new Set<string>();
-    const purged = all.map((r) => this.erase(tx, r.collection as string, r.id as string, sources));
+    const some: Places = new Map();
+    for (const { collection, id } of all as { collection: string; id: string }[]) {
+      this.home.collection(collection);
+      const row = this.home.raw(collection, id) ?? fail("not_found", `There is no "${id}" in ${collection}`);
+      if (!row.deletedAt) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
+      add(some, collection, [id]);
+    }
+    for (const [collection, ids] of some) this.erase(tx, collection, [...ids], sources);
+    const purged = all.map((r) => r.id);
     this.home.db.scrub?.();
     return {
       purged: input.records ? purged : purged[0],
@@ -132,10 +143,19 @@ export class Eraser {
       tx.silent = true;
       tx.notes.push({ rewound: kept.to });
       const sources = new Set<string>();
-      for (const what of kept.erased) {
+      const gone: Places = new Map();
+      for (const what of kept.erased) { const [collection, id] = what.split("/") as [string, string]; add(gone, collection, [id]); }
+      const there = ([collection]: [string, unknown]) => this.home.db.all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", `c_${collection}`).length > 0;
+      const each = (collection: string, ids: string[], fields?: Data) => { for (let i = 0; i < ids.length; i += BATCH) this.erase(tx, collection, ids.slice(i, i + BATCH), sources, { again: true, fields }); };
+      for (const [collection, ids] of [...gone].filter(there)) each(collection, [...ids]);
+      // Of records whose fields went, those with the same fields go together.
+      const less = new Map<string, { collection: string; fields: Data; ids: string[] }>();
+      for (const { what, fields } of kept.emptied ?? []) {
         const [collection, id] = what.split("/") as [string, string];
-        if (this.home.db.all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", `c_${collection}`).length) this.erase(tx, collection, id, sources, true);
+        const key = JSON.stringify([collection, fields]);
+        less.set(key, { collection, fields, ids: [...(less.get(key)?.ids ?? []), id] });
       }
+      for (const { collection, fields, ids } of less.values()) if (there([collection, null])) each(collection, ids, fields);
       this.home.db.scrub?.();
       this.home.commit(tx);
       remember(this.home.db, "rewound", JSON.stringify({ token: kept.token, at: kept.at, to: kept.to, undo: kept.undo, last }));
@@ -143,59 +163,102 @@ export class Eraser {
     this.home.forget();
   }
 
-  /** again: it was erased before, and an older copy of the database brought it back, perhaps from when it was in use. */
-  private erase(tx: Tx, collection: string, id: string, sources: Set<string>, again = false): string {
-    if (!again) this.home.collection(collection);
-    // Then nobody waits for the archive, and what is there need not come back only to go.
-    if (!again) {
-      const row = this.home.raw(collection, id) ?? fail("not_found", `There is no "${id}" in ${collection}`);
-      this.home.cold.back(collection, [id]);
-      if (!row.deletedAt) return fail("refused", "Delete it first", "delete can be undone. purge cannot.");
-    }
-    // Earlier versions of the record may have used other files. They go too.
-    this.home.db.all("DELETE FROM file_uses WHERE collection = ? AND record >= ? AND record < ?", `~${collection}`, `${id}/`, `${id}0`);
-    const files = this.home.db.all("DELETE FROM file_uses WHERE collection = ? AND record = ? RETURNING file", collection, id);
-    if (again) this.home.db.all("DELETE FROM links WHERE collection = ? AND record = ?", collection, id);
-    this.home.db.all(`DELETE FROM ${table(collection)} WHERE id = ?`, id);
+  /**
+   * Takes records out of everything that has their words, or only some fields of them, with what takes the place of each (null for nothing). It is the one way
+   * out: purge, going back in time and the rules of a blueprint come through here. again: it was erased before, and an older copy of the database brought
+   * it back, perhaps from when it was in use.
+   */
+  erase(tx: Tx, collection: string, ids: string[], sources: Set<string>, { fields, again = false }: { fields?: Data | undefined; again?: boolean } = {}) {
+    if (!ids.length) return;
+    const { db, blueprint: bp } = this.home;
+    const at = tx.now.toISOString();
+    // When it is erased again nobody waits for the archive, and what is there need not come back only to go.
+    if (!again) this.home.cold.back(collection, ids);
+    const [list, start] = [JSON.stringify(ids), commonStart(ids)];
+    const mine = (column = "record") => `${column} IN (SELECT value FROM json_each(?1))`;
+    const names = (column: string) => namesOne(column, "?1", "?2");
+    const files = fields ? this.filesOf(collection, list, fields) : this.outOfUse(collection, list);
     // What a person approved ran again, with ids of its own. Such a request is known by the transaction it became, or the file it brought in.
-    const made = this.home.db.all("SELECT DISTINCT tx FROM journal WHERE collection = ? AND record = ?", collection, id).map((r) => String(r.tx));
+    const made = db.all(`SELECT DISTINCT tx FROM journal WHERE collection = ?2 AND ${mine()}`, list, collection).map((r) => String(r.tx));
     let asked: string[] = [];
     // One for each table that schema.ts says holds words of records. A test looks into all tables for what is left.
     const clear: Record<(typeof COPIES)[number], () => void> = {
       journal: () => {
-        this.home.db.all("UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ? AND record = ?", collection, id);
+        if (fields) db.all(`UPDATE journal SET before = ${stripped("before", fields, "?3")}, after = ${stripped("after", fields, "?3")}, reason = NULL WHERE collection = ?2 AND ${mine()} AND (${hasOne("before", "?3")} OR ${hasOne("after", "?3")} OR reason IS NOT NULL)`, list, collection, JSON.stringify(fields));
+        else db.all(`UPDATE journal SET before = NULL, after = NULL, reason = NULL WHERE collection = ?2 AND ${mine()}`, list, collection);
         // Whoever guesses what was sent could check it with this.
-        this.home.db.all("UPDATE journal SET said = NULL WHERE said IS NOT NULL AND tx IN (SELECT value FROM json_each(?))", JSON.stringify(made));
+        db.all("UPDATE journal SET said = NULL WHERE said IS NOT NULL AND tx IN (SELECT value FROM json_each(?))", JSON.stringify(made));
       },
       changes: () => {
-        const found = this.home.changes.without(id, made);
+        const found = this.home.changes.without(ids, made);
         asked = found.asked;
-        for (const file of found.files) if (this.home.db.all("SELECT 1 FROM files WHERE id = ? AND gone = 0", file).length) sources.add(file);
-        this.home.drafts.lessened(found.sets, tx.now.toISOString());
+        for (const file of found.files) if (db.all("SELECT 1 FROM files WHERE id = ? AND gone = 0", file).length) sources.add(file);
+        this.home.drafts.lessened(found.sets, at);
       },
       // And the files of the archive.
-      former: () => (this.home.stacks.without(collection, id), this.home.cold.without(collection, id)),
-      opened: () => this.home.locks.without(collection, id),
-      requests: () => this.home.db.all("DELETE FROM requests WHERE instr(response, ?) > 0", id),
-      notes: () => this.home.db.all("DELETE FROM notes WHERE record = ?1 OR instr(text, ?1) > 0", id),
+      former: () => (this.home.stacks.without(collection, ids, fields), this.home.cold.without(collection, ids, fields)),
+      opened: () => this.home.locks.without(collection, ids, fields),
+      requests: () => db.all(`DELETE FROM requests WHERE ${names("response")}`, list, start),
+      notes: () => db.all(`DELETE FROM notes WHERE ${mine()} OR ${names("text")}`, list, start),
       outbox: () => {
         // What was sent by versions before 0.8.3 still has its words.
-        this.home.db.all("UPDATE outbox SET body = '' WHERE state = 'sent' AND hook != '' AND body != ''");
+        db.all("UPDATE outbox SET body = '' WHERE state = 'sent' AND hook != '' AND body != ''");
         // A message may hold its words without its id. Then it is known by the record or the moment it was about. One still waiting is not sent any more.
-        this.home.db.all("DELETE FROM outbox WHERE record = ?1 OR instr(body, ?1) > 0 OR (hook != '' AND state != 'sent' AND at IN (SELECT at FROM journal WHERE collection = ?2 AND record = ?1 UNION ALL SELECT value FROM json_each(?3)))", id, collection, JSON.stringify(asked));
+        db.all(`DELETE FROM outbox WHERE ${mine()} OR ${names("body")} OR (hook != '' AND state != 'sent' AND at IN (SELECT at FROM journal WHERE collection = ?3 AND ${mine()} UNION ALL SELECT value FROM json_each(?4)))`, list, start, collection, JSON.stringify(asked));
       },
-      notices: () => this.home.db.all("UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE title IS NOT NULL AND instr(records, ?) > 0", id),
-      inbox: () => this.home.db.all("DELETE FROM inbox WHERE body IS NOT NULL AND instr(body, ?) > 0", id),
+      notices: () => db.all(`UPDATE notices SET title = NULL, text = NULL, records = NULL WHERE title IS NOT NULL AND ${names("records")}`, list, start),
+      inbox: () => db.all(`DELETE FROM inbox WHERE body IS NOT NULL AND ${names("body")}`, list, start),
+      // What something else uses, now or in an earlier version, stays with the usual time.
       files: () => {
-        for (const { file } of files)
-          // What something else uses, now or in an earlier version, stays with the usual time.
-          this.home.db.all(`UPDATE files SET gone = 1, name = '' WHERE id = ?1 AND NOT EXISTS(SELECT 1 FROM links WHERE file = ?1)
-            AND NOT EXISTS(SELECT 1 FROM file_uses WHERE file = ?1)`, file!);
+        db.all(`UPDATE files SET gone = 1, name = '' WHERE id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM links WHERE file = id) AND NOT EXISTS (SELECT 1 FROM file_uses WHERE file = id)`, JSON.stringify(files));
+        for (const file of files) this.home.shelf.weigh(file, at);
       },
     };
     for (const name of COPIES) clear[name]();
+    // Last, because what is closed together with it was found through it.
+    const c = bp.collections[collection];
+    const rows = searched(c).length || !fields ? db.all(`SELECT id, data, deleted_at FROM ${table(collection)} WHERE ${mine("id")}`, list) : [];
+    if (fields) db.all(`UPDATE ${table(collection)} SET data = ${stripped("data", fields, "?2")} WHERE ${mine("id")} AND ${hasOne("data", "?2")}`, list, JSON.stringify(fields));
+    else db.all(`DELETE FROM ${table(collection)} WHERE ${mine("id")}`, list);
+    for (const { id, data, deleted_at } of rows) {
+      if (deleted_at !== null) continue;
+      const before = JSON.parse(String(data)) as Data;
+      const after = fields ? { ...before } : null;
+      if (after) strip(after, fields!);
+      indexRecord(db, c, collection, String(id), before, after);
+    }
     tx.subjects.add(collection);
-    tx.notes.push({ purged: `${collection}/${id}` });
-    return id;
+    for (const id of ids) tx.notes.push({ purged: `${collection}/${id}`, ...(fields ? { fields } : {}) });
+  }
+
+  /** The files that records use or once used. From here on they do not. */
+  private outOfUse(collection: string, list: string): string[] {
+    const { db } = this.home;
+    db.all("DELETE FROM links WHERE collection = ?2 AND record IN (SELECT value FROM json_each(?1))", list, collection);
+    // Behind the record stands the field there.
+    db.all("DELETE FROM file_uses WHERE rowid IN (SELECT f.rowid FROM json_each(?1) j CROSS JOIN file_uses f ON f.collection = ?2 AND f.record >= j.value || '/' AND f.record < j.value || '0')", list, `~${collection}`);
+    return [...new Set(db.all("DELETE FROM file_uses WHERE collection = ?2 AND record IN (SELECT value FROM json_each(?1)) RETURNING file", list, collection).map((r) => String(r.file)))];
+  }
+
+  /** Of these fields only. What another field of the record names, now or in an earlier version, goes on being used. */
+  private filesOf(collection: string, list: string, fields: Data): string[] {
+    const { db } = this.home;
+    const uses = db.all("SELECT record, file FROM file_uses WHERE collection = ?2 AND record IN (SELECT value FROM json_each(?1))", list, collection);
+    if (!uses.length) return [];
+    const [there, gone] = [new Map<string, Set<string>>(), new Map<string, Set<string>>()];
+    const note = (map: typeof there, id: string, files: string[]) => map.set(id, new Set([...(map.get(id) ?? []), ...files]));
+    for (const { id, data } of db.all(`SELECT id, data FROM ${table(collection)} WHERE id IN (SELECT value FROM json_each(?1)) UNION ALL SELECT record, before FROM journal WHERE collection = ?2 AND record IN (SELECT value FROM json_each(?1)) AND before IS NOT NULL
+      UNION ALL SELECT record, after FROM journal WHERE collection = ?2 AND record IN (SELECT value FROM json_each(?1)) AND after IS NOT NULL`, list, collection)) {
+      const all = Object.entries(JSON.parse(String(data)) as Data);
+      for (const [map, mine] of [[gone, true], [there, false]] as const) note(map, String(id), all.flatMap(([name, value]) => (Object.hasOwn(fields, name) === mine ? mentions(value) : [])));
+    }
+    // What only the archive of the journal names can be of either sort. It is of these fields where no other holds files.
+    const others = Object.entries(this.home.blueprint.collections[collection]?.fields ?? {}).some(([name, f]) => !Object.hasOwn(fields, name) && (f.type === "file" || f.type === "markdown"));
+    const out = uses.map((u) => [String(u.record), String(u.file)] as const).filter(([id, file]) => !there.get(id)?.has(file) && (!others || gone.get(id)?.has(file)));
+    const pairs = JSON.stringify(out);
+    db.all("DELETE FROM file_uses WHERE (file, collection, record) IN (SELECT value->>1, ?2, value->>0 FROM json_each(?1))", pairs, collection);
+    db.all("DELETE FROM file_uses WHERE (file, collection, record) IN (SELECT j.value->>1, ?2, j.value->>0 || '/' || f.key FROM json_each(?1) j, json_each(?3) f)", pairs, `~${collection}`, JSON.stringify(fields));
+    db.all("DELETE FROM links WHERE collection = ?2 AND record IN (SELECT value FROM json_each(?1)) AND field IN (SELECT key FROM json_each(?3) UNION ALL SELECT '~' || key FROM json_each(?3))", list, collection, JSON.stringify(fields));
+    return [...new Set(uses.map((u) => String(u.file)))];
   }
 }

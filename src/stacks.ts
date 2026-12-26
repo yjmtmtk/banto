@@ -1,7 +1,7 @@
 import { change } from "./change.ts";
 import { ObantoError, fail } from "./errors.ts";
 import { newId, sha256 } from "./ids.ts";
-import { type Db, packed, recall, remember, type SqlRow, type SqlValue } from "./sql.ts";
+import { type Db, hasOne, namedBefore, packed, recall, remember, strip, stripped, type SqlRow, type SqlValue } from "./sql.ts";
 import type { Cold } from "./cold.ts";
 import { namesOf } from "./schema.ts";
 import type { Shelf } from "./shelf.ts";
@@ -117,8 +117,8 @@ interface Stack {
   hash: string;
   /** Fields that got another name since it was written: collection, from, to. */
   renames: [string, string, string][];
-  /** Records erased for good that the file still has. */
-  erase: [string, string][];
+  /** What was erased for good and the file still has: records, or only these fields of them, by the names they have in the file. */
+  erase: [collection: string, record: string, fields?: Data][];
 }
 const stackOf = (r: SqlRow): Stack => ({
   id: String(r.id), file: String(r.file), first: Number(r.first), last: Number(r.last), hash: String(r.hash),
@@ -271,8 +271,19 @@ export class Stacks {
   }
 
   private blank(erase: Stack["erase"], lines: Line[]) {
-    const gone = new Set(erase.map(([c, r]) => `${c}/${r}`));
-    if (gone.size) for (const line of lines) if (line.collection && gone.has(`${line.collection}/${line.record}`)) line.before = line.after = line.reason = null;
+    const gone = new Map<string, Data | null>();
+    for (const [c, r, fields] of erase) { const key = `${c}/${r}`; gone.set(key, fields && gone.get(key) !== null ? { ...gone.get(key), ...fields } : null); }
+    if (gone.size) for (const line of lines) {
+      const fields = line.collection ? gone.get(`${line.collection}/${line.record}`) : undefined;
+      if (fields === undefined) continue;
+      line.reason = null;
+      for (const col of ["before", "after"] as const) {
+        if (line[col] === null) continue;
+        const data = fields && (JSON.parse(String(line[col])) as Data);
+        if (data) strip(data, fields);
+        line[col] = data && JSON.stringify(data);
+      }
+    }
   }
 
   /** The files that may have something about this, the newest first. below: only what lies before this row. */
@@ -468,15 +479,20 @@ export class Stacks {
     this.db.all("UPDATE former SET field = ? WHERE collection = ? AND field = ?", to, collection, from);
   }
 
-  /** A record is erased for good. From now on no answer has it, and soon neither has the file, also one that only waits to be cleared. */
-  without(collection: string, id: string) {
-    this.db.all("DELETE FROM former WHERE collection = ? AND record = ?", collection, id);
+  /** Records are erased for good, or some fields of them. From now on no answer has that, and soon neither has the file, also one that only waits to be cleared. */
+  without(collection: string, ids: string[], fields?: Data) {
+    const list = JSON.stringify(ids);
+    this.db.all(`DELETE FROM former WHERE collection = ?1 AND record IN (SELECT value FROM json_each(?2))${fields ? " AND field IN (SELECT key FROM json_each(?3))" : ""}`, collection, list, ...(fields ? [JSON.stringify(fields)] : []));
+    if (fields) this.db.all(`UPDATE former SET before = ${stripped("before", fields, "?3")} WHERE collection = ?1 AND record IN (SELECT value FROM json_each(?2)) AND ${hasOne("before", "?3")}`, collection, list, JSON.stringify(fields));
     let found = false;
-    for (const r of this.db.all("SELECT id, marks FROM stacks WHERE EXISTS (SELECT 1 FROM json_each(collections) WHERE value = ?)", collection))
-      if (mayHold(Buffer.from(String(r.marks), "base64"), id)) {
-        this.db.all("UPDATE stacks SET erase = json_insert(erase, '$[#]', json(?)) WHERE id = ?", JSON.stringify([collection, id]), r.id!);
-        found = true;
-      }
+    for (const r of this.db.all("SELECT id, renames, erase, marks FROM stacks WHERE EXISTS (SELECT 1 FROM json_each(collections) WHERE value = ?)", collection)) {
+      const marks = Buffer.from(String(r.marks), "base64");
+      const there = ids.filter((id) => mayHold(marks, id));
+      if (!there.length) continue;
+      const names = fields && namedBefore(fields, (JSON.parse(String(r.renames)) as Stack["renames"]).flatMap(([c, from, to]) => (c === collection ? [[from, to]] : [])));
+      this.db.all("UPDATE stacks SET erase = ? WHERE id = ?", JSON.stringify([...(JSON.parse(String(r.erase)) as Stack["erase"]), ...there.map((id) => (names ? [collection, id, names] : [collection, id]))]), r.id!);
+      found = true;
+    }
     if (found) this.home.wake();
   }
 
@@ -526,6 +542,8 @@ export const mark = (db: Db, format: typeof ARCHIVED | typeof MOVED = ARCHIVED) 
 export function stacksAfter(db: Db, now: SqlRow[], at: string, name: "stacks" | "cold" = "stacks") {
   for (const row of now) {
     if (db.all(`SELECT 1 FROM ${name} WHERE id = ?`, row.id!).length) {
+      // What the file has for smallest and largest may be a word of what was erased.
+      if (name === "cold") db.all("UPDATE cold SET ranges = CASE WHEN renames = ? THEN ? ELSE '{}' END WHERE id = ? AND ranges != ?", row.renames!, row.ranges!, row.id!, row.ranges!);
       db.all(`UPDATE ${name} SET file = ?, hash = ?, erase = ? WHERE id = ?`, row.file!, row.hash!, row.erase!, row.id!);
     } else {
       const names = Object.keys(row);

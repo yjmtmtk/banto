@@ -2,7 +2,7 @@ import { fail } from "./errors.ts";
 import { columnsOf, condition, keptOf, scope, staysOf, SYSTEM_COLUMNS, table } from "./expr.ts";
 import { newId, sha256 } from "./ids.ts";
 import type { Shelf } from "./shelf.ts";
-import { type Db, packed, Params, recall, remember, type SqlRow, type SqlValue } from "./sql.ts";
+import { type Db, namedBefore, packed, Params, recall, remember, strip, type SqlRow, type SqlValue } from "./sql.ts";
 import { filter, mark, mayHold, type Stacks, unpack } from "./stacks.ts";
 import { DAY, duration } from "./time.ts";
 import { carry } from "./totals.ts";
@@ -107,13 +107,13 @@ interface File {
   renames: [string, string][];
   /** Records that are back in the database. The file still has them. */
   out: Set<string>;
-  /** Those of them that were erased for good since. The file is written anew without them. */
-  erase: string[];
+  /** What was erased for good since: records, all of them out, or some fields of one, by the names they have in the file. It is written anew without that. */
+  erase: (string | [id: string, fields: Data])[];
 }
 const fileOf = (r: SqlRow): File => ({
   id: String(r.id), file: String(r.file), hash: String(r.hash), ranges: JSON.parse(String(r.ranges)) as File["ranges"],
   renames: JSON.parse(String(r.renames)) as File["renames"], out: new Set(JSON.parse(String(r.out)) as string[]),
-  erase: JSON.parse(String(r.erase ?? "[]")) as string[],
+  erase: JSON.parse(String(r.erase ?? "[]")) as File["erase"],
 });
 
 /** A file about to be written. */
@@ -127,6 +127,25 @@ const valueOf = (line: Line, data: Data, field: string): SqlValue => {
   return v === undefined || v === null ? null : typeof v === "boolean" ? Number(v) : typeof v === "object" ? JSON.stringify(v) : (v as string | number);
 };
 const isKey = (field: string, def: Field | undefined) => field === "id" || def?.type === "ref" || def?.type === "member";
+
+/** What each record of a file has lost of its fields. */
+const lessIn = (f: File) => f.erase.reduce<Map<string, Data>>((all, e) => (typeof e === "string" ? all : all.set(e[0], { ...all.get(e[0]), ...e[1] })), new Map());
+const renameIn = (data: Data, renames: File["renames"]) => { for (const [was, is] of renames) if (Object.hasOwn(data, was)) (data[is] = data[was]), delete data[was]; };
+
+/** The smallest and the largest value of every field, and the ids that a question may name. */
+function sumUp(bp: Blueprint, collection: string, lines: (readonly [Line, Data])[]): { ranges: File["ranges"]; keys: Set<string> } {
+  const { fields } = bp.collections[collection]!;
+  const ranges: File["ranges"] = {};
+  const keys = new Set<string>();
+  for (const name of [...Object.keys(SYSTEM_FIELDS), ...columnsOf(bp, collection)]) {
+    const values = lines.map(([l, data]) => valueOf(l, data, name)).filter((v) => v !== null) as (string | number)[];
+    if (isKey(name, fields[name])) for (const v of values) keys.add(String(v));
+    if (new Set(values.map((v) => typeof v)).size > 1) continue;
+    const range = values.reduce<[string | number, string | number] | null>((r, v) => (r ? [compare(v, r[0]) < 0 ? v : r[0], compare(v, r[1]) > 0 ? v : r[1]] : [v, v]), null);
+    if (!range || range.every((v) => String(v).length <= 60)) ranges[name] = range;
+  }
+  return { ranges, keys };
+}
 
 /** What this needs of the workspace. */
 export interface Store {
@@ -175,7 +194,7 @@ export class Cold {
   private files(collection: string, limits: Limit[]): File[] {
     const { fields } = this.home.blueprint.collections[collection] ?? { fields: {} };
     const keys = limits.filter((l) => l.op === "==" && isKey(l.field, fields[l.field]));
-    return this.db.all(`SELECT id, file, hash, ranges, renames, out${keys.length ? ", marks" : ""} FROM cold WHERE collection = ? AND back IS NULL ORDER BY id`, collection).flatMap((r) => {
+    return this.db.all(`SELECT id, file, hash, ranges, renames, out, erase${keys.length ? ", marks" : ""} FROM cold WHERE collection = ? AND back IS NULL ORDER BY id`, collection).flatMap((r) => {
       const file = fileOf(r);
       if (!limits.every((limit) => {
         const range = file.ranges[limit.field];
@@ -215,7 +234,7 @@ export class Cold {
   private lines(collection: string, files: File[], limits: Limit[], heed?: (files: number) => void): Line[] {
     if (files.length > MOST) return fail("too_large", `This needs too much of the archive of ${collection}: ${files.length} files, and at most ${MOST} are read at once`, "Ask for less at once, such as a shorter time, by comparing a date or a reference of the record itself in where.");
     // What was read for an earlier try is only good while the file has the same records.
-    const place = (f: File) => JSON.stringify([f.id, f.hash, f.out.size, f.renames.length, limits]);
+    const place = (f: File) => JSON.stringify([f.id, f.hash, f.out.size, f.erase.length, f.renames.length, limits]);
     return this.home.stacks.read(files.map(place), (missing) => async (put) => {
       const wanted = files.filter((f) => missing.has(place(f)));
       heed?.(wanted.length);
@@ -234,6 +253,7 @@ export class Cold {
   /** The records of a file that the limits let through, with the names fields have now. */
   private asNow(f: File, text: string, limits: Limit[] = []): Line[] {
     const found: Line[] = [];
+    const less = lessIn(f);
     const words = limits.find((l) => l.op === "==" && l.values.length === 1 && typeof l.values[0] === "string" && /^[\w-]+$/.test(l.values[0]))?.values[0] as string | undefined;
     for (let from = 0; from < text.length; ) {
       const end = text.indexOf("\n", from);
@@ -243,10 +263,10 @@ export class Cold {
       const line = Object.fromEntries((JSON.parse(raw) as SqlValue[]).map((v, i) => [COLUMNS[i]!, v]));
       if (f.out.has(String(line.id))) continue;
       const data = JSON.parse(String(line.data)) as Data;
-      if (f.renames.length) {
-        for (const [was, is] of f.renames) if (Object.hasOwn(data, was)) (data[is] = data[was]), delete data[was];
-        line.data = JSON.stringify(data);
-      }
+      const gone = less.get(String(line.id));
+      if (gone) strip(data, gone);
+      renameIn(data, f.renames);
+      if (gone || f.renames.length) line.data = JSON.stringify(data);
       if (limits.every((l) => passes(l, valueOf(line, data, l.field)))) found.push(line);
     }
     return found;
@@ -385,18 +405,7 @@ export class Cold {
       const ids = lines.map((l) => String(l.id));
       const now = this.db.all(`SELECT ${COLUMNS.join()} FROM ${table(collection)} WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid`, JSON.stringify(ids));
       if (textOf(now) !== text) return false;
-      const { fields } = bp.collections[collection]!;
-      const names = [...Object.keys(SYSTEM_FIELDS), ...columnsOf(bp, collection)];
-      const ranges: File["ranges"] = {};
-      const keys = new Set<string>();
-      const all = lines.map((l) => [l, JSON.parse(String(l.data)) as Data] as const);
-      for (const name of names) {
-        const values = all.map(([l, data]) => valueOf(l, data, name)).filter((v) => v !== null) as (string | number)[];
-        if (isKey(name, fields[name])) for (const v of values) keys.add(String(v));
-        if (new Set(values.map((v) => typeof v)).size > 1) continue;
-        const range = values.reduce<[string | number, string | number] | null>((r, v) => (r ? [compare(v, r[0]) < 0 ? v : r[0], compare(v, r[1]) > 0 ? v : r[1]] : [v, v]), null);
-        if (!range || range.every((v) => String(v).length <= 60)) ranges[name] = range;
-      }
+      const { ranges, keys } = sumUp(bp, collection, lines.map((l) => [l, JSON.parse(String(l.data)) as Data] as const));
       const at = this.home.time().toISOString();
       const id = newId("cold", this.home.time().getTime());
       this.keep(id, collection, file, store, at);
@@ -438,15 +447,20 @@ export class Cold {
     }
   }
 
-  /** A record is erased for good. From now on no answer has it, and soon neither has the file. */
-  without(collection: string, id: string) {
+  /** Records are erased for good, or some fields of them. From now on no answer has that, and soon neither has the file. */
+  without(collection: string, ids: string[], fields?: Data) {
     let found = false;
-    for (const r of this.db.all("SELECT id, marks, out FROM cold WHERE collection = ?", collection))
-      if (mayHold(Buffer.from(String(r.marks), "base64"), id)) {
-        const out = new Set(JSON.parse(String(r.out)) as string[]).add(id);
-        this.db.all("UPDATE cold SET erase = json_insert(erase, '$[#]', ?), out = ? WHERE id = ?", id, JSON.stringify([...out]), r.id!);
-        found = true;
-      }
+    for (const r of this.db.all("SELECT * FROM cold WHERE collection = ?", collection)) {
+      const marks = Buffer.from(String(r.marks), "base64");
+      const there = ids.filter((id) => mayHold(marks, id));
+      if (!there.length) continue;
+      const f = fileOf(r);
+      const names = fields && namedBefore(fields, f.renames);
+      // Whoever went back in time may find a record in the file that was back in the database when this was erased. So the file keeps the rest of it.
+      const out = fields ? f.out : new Set([...f.out, ...there]);
+      this.db.all("UPDATE cold SET erase = ?, out = ? WHERE id = ?", JSON.stringify([...f.erase, ...there.map((id) => (names ? [id, names] : id))]), JSON.stringify([...out]), f.id);
+      found = true;
+    }
     if (found) this.home.wake();
   }
 
@@ -456,19 +470,39 @@ export class Cold {
   /** What such a file says without it. Records that are only back in the database stay, because the database may go back to when they were not. */
   async cleaned(f: File): Promise<string> {
     const text = await this.checked(f, new Uint8Array(await new Response((await this.content(f)) as BodyInit).arrayBuffer()));
-    const erase = new Set(f.erase);
-    return text.split("\n").filter((l) => l && !erase.has(String((JSON.parse(l) as SqlValue[])[0]))).join("\n");
+    const [erase, less] = [new Set(f.erase), lessIn(f)];
+    return text.split("\n").flatMap((l) => {
+      if (!l) return [];
+      const values = JSON.parse(l) as SqlValue[];
+      const id = String(values[0]);
+      if (erase.has(id)) return [];
+      if (!less.has(id)) return [l];
+      const at = COLUMNS.indexOf("data");
+      const data = JSON.parse(String(values[at])) as Data;
+      strip(data, less.get(id)!);
+      values[at] = JSON.stringify(data);
+      return [JSON.stringify(values)];
+    }).join("\n");
   }
 
   replace(f: File, text: string, file: { id: string; size: number }, store: string) {
     this.db.tx(() => {
-      const r = this.db.all("SELECT collection, erase FROM cold WHERE id = ?", f.id)[0]!;
+      const r = this.db.all("SELECT collection, erase, renames FROM cold WHERE id = ?", f.id)[0]!;
       this.db.all("DELETE FROM links WHERE file = ?", f.file);
       this.db.all("UPDATE files SET gone = 1 WHERE id = ?", f.file);
       this.keep(f.id, String(r.collection), file, store, this.home.time().toISOString());
       // Something else may have been erased meanwhile.
-      const left = (JSON.parse(String(r.erase)) as string[]).slice(f.erase.length);
-      this.db.all("UPDATE cold SET file = ?, hash = ?, erase = ? WHERE id = ?", file.id, sha256(text), JSON.stringify(left), f.id);
+      const left = (JSON.parse(String(r.erase)) as File["erase"]).slice(f.erase.length);
+      // The smallest or the largest value may have been that of what is gone. Without any, the file counts as one that may have everything.
+      const renames = JSON.parse(String(r.renames)) as File["renames"];
+      const lines = text.split("\n").filter(Boolean).map((l) => {
+        const line = Object.fromEntries((JSON.parse(l) as SqlValue[]).map((v, i) => [COLUMNS[i]!, v])) as Line;
+        const data = JSON.parse(String(line.data)) as Data;
+        renameIn(data, renames);
+        return [line, data] as const;
+      });
+      const ranges = Object.hasOwn(this.home.blueprint.collections, String(r.collection)) ? sumUp(this.home.blueprint, String(r.collection), lines).ranges : {};
+      this.db.all("UPDATE cold SET file = ?, hash = ?, ranges = ?, erase = ? WHERE id = ?", file.id, sha256(text), JSON.stringify(ranges), JSON.stringify(left), f.id);
     });
   }
 

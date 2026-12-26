@@ -1,6 +1,6 @@
 import type { Entry, Need, Proof } from "./change.ts";
 import { fail, type Say } from "./errors.ts";
-import type { Db, SqlRow, SqlValue } from "./sql.ts";
+import { commonStart, type Db, namesOne, type SqlRow, type SqlValue } from "./sql.ts";
 import type { Actor, Data } from "./types.ts";
 
 /** One change that does not end with the call that made it: it is prepared, waits for a person, is planned for a time, or runs for a while. */
@@ -241,13 +241,13 @@ export class Changes {
   }
 
   /**
-   * Takes out whatever holds the words of a record that is erased for good. made are the transactions that wrote it. Answers when somebody was asked about it,
-   * which files it was imported from, and which sets hold less now.
+   * Takes out whatever holds the words of records that are erased for good. made are the transactions that wrote them. Answers when somebody was asked about
+   * them, which files they were imported from, and which sets hold less now.
    */
-  without(id: string, made: string[]): { asked: string[]; files: string[]; sets: Change[] } {
+  without(ids: string[], made: string[]): { asked: string[]; files: string[]; sets: Change[] } {
     const out: ReturnType<Changes["without"]> = { asked: [], files: [], sets: [] };
-    const holds = ["steps", "shown", "basis", "result", "work", "error"].map((c) => `instr(${c}, ?1) > 0`).join(" OR ");
-    for (const c of this.rows(`tx IN (SELECT value FROM json_each(?2)) OR ${holds}`, id, JSON.stringify(made))) {
+    const holds = ["steps", "shown", "basis", "result", "work", "error"].map((c) => namesOne(c, "?1", "?2")).join(" OR ");
+    for (const c of this.rows(`tx IN (SELECT value FROM json_each(?3)) OR ${holds}`, JSON.stringify(ids), commonStart(ids), JSON.stringify(made))) {
       const op = opOf(c);
       // The one that is running this very purge stays, because its result is written to it.
       if (op === "purge" && c.state === "waiting") continue;
@@ -258,7 +258,7 @@ export class Changes {
         this.note(c.id, { steps: [{ ...step, input }], work: { ...c.work, problems: [] }, shown: [], basis: null, result: null });
         continue;
       }
-      const steps = c.kind === "set" && c.state !== "done" ? c.steps.filter((s) => !JSON.stringify(s).includes(id)) : [];
+      const steps = c.kind === "set" && c.state !== "done" ? c.steps.filter((s) => { const text = JSON.stringify(s); return !ids.some((id) => text.includes(id)); }) : [];
       if (c.kind === "set" && c.state !== "done") out.sets.push({ ...c, steps });
       if (!steps.length) this.db.all("DELETE FROM changes WHERE id = ?", c.id);
       else if (c.state === "prepared") this.note(c.id, { ...cleared, steps, error: null, say: null, note: null, ended: null });

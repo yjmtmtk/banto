@@ -201,7 +201,7 @@ export class ObantoWorkspace extends DurableObject<Env> {
         await storage.sync();
         const undo = unfinished?.undo ?? (await storage.getCurrentBookmark());
         const kept = keep(this.db, { token: input.token, at: now.toISOString(), to, undo });
-        if (unfinished) Object.assign(kept, unfinished, { token: input.token, to }, Object.fromEntries((["erased", "files", "gone"] as const).map((n) => [n, [...unfinished[n], ...kept[n]]])));
+        if (unfinished) Object.assign(kept, unfinished, { token: input.token, to }, Object.fromEntries((["erased", "emptied", "files", "gone"] as const).map((n) => [n, [...(unfinished[n] ?? []), ...(kept[n] ?? [])]])));
         const beside = this.beside();
         await beside.forget();
         for (const [n, piece] of pieces(kept).entries()) await beside.keep(n, piece);

@@ -63,6 +63,43 @@ export const remember = (db: Db, key: string, value: string) => void db.all("INS
 /** A value as it stands in a column. */
 export const sqlScalar = (value: unknown) => (typeof value === "boolean" ? Number(value) : typeof value === "object" ? JSON.stringify(value) : value);
 
+/** The beginning all of these have in common. */
+export function commonStart(ids: string[]): string {
+  let start = ids[0] ?? "";
+  for (const id of ids) while (!id.startsWith(start)) start = start.slice(0, -1);
+  return start;
+}
+/** Whether a text names one of these ids: list is their JSON array, start what they all begin with. Most texts have not even that, and are passed over at once. */
+export const namesOne = (text: string, list: string, start: string) => `(instr(${text}, ${start}) > 0 AND EXISTS (SELECT 1 FROM json_each(${list}) w WHERE instr(${text}, w.value) > 0))`;
+
+/** Takes fields out of a JSON text, or puts something else in their place where there was a value. values is the parameter that has what goes there. */
+export function stripped(column: string, fields: Record<string, unknown>, values: string): string {
+  const names = Object.keys(fields);
+  let sql = column;
+  // A Durable Object takes 32 values in one function.
+  const each = (some: string[], write: (part: string[]) => string) => { for (let i = 0; i < some.length; i += 12) sql = write(some.slice(i, i + 12)); };
+  each(names.filter((n) => fields[n] !== null), (part) => `json_replace(${sql},${part.map((n) => `'$.${n}',json(${values}->'$.${n}')`).join(",")})`);
+  each(names.filter((n) => fields[n] === null), (part) => `json_remove(${sql},${part.map((n) => `'$.${n}'`).join(",")})`);
+  return sql;
+}
+/** The same for data in memory. */
+export function strip(data: Record<string, unknown>, fields: Record<string, unknown>) {
+  for (const [name, value] of Object.entries(fields)) if (Object.hasOwn(data, name)) value === null ? delete data[name] : (data[name] = value);
+}
+/** Whether it has one of the fields that values names. */
+export const hasOne = (column: string, values: string) => `EXISTS (SELECT 1 FROM json_each(${values}) f WHERE json_type(${column}, '$.' || f.key) IS NOT NULL)`;
+/**
+ * What fields were called before they got the names they have now. renames has every change of a name since, the oldest first. One that did not exist then
+ * is left out: it may have the name of another.
+ */
+export function namedBefore(fields: Record<string, unknown>, renames: [from: string, to: string][]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).flatMap(([name, value]) => {
+    let was: string | null = name;
+    for (const [from, to] of [...renames].reverse()) was = was === to ? from : was === from ? null : was;
+    return was === null ? [] : [[was, value]];
+  }));
+}
+
 /** How much text goes into one parameter. A Durable Object takes 2 MB, and three bytes are one letter in Japanese. */
 const PACK = 400_000;
 /** Splits a list into parts that fit into one parameter each. What is larger by itself is alone in its part. */

@@ -76,6 +76,18 @@ export interface Collection {
   faceId?: boolean;
   /** Writes down who read which records, each once a day, and can stop somebody who reads too many. */
   reads?: true | ReadLimits;
+  /** What goes for good by itself once its time is up, out of the journal and the archive too. */
+  erase?: Erase;
+}
+export interface Erase {
+  /** A condition on the record, such as leftOn < add(today(), -60, 'months'). */
+  when?: string;
+  /** How long it has to hold before anything goes, such as "7d". Until then, whoever makes it untrue again keeps the record. */
+  wait?: string;
+  /** Only these fields go, and the record stays. A value other than null takes the place of what was there. */
+  fields?: Record<string, unknown>;
+  /** Records that were deleted go this long after. */
+  deleted?: string;
 }
 export interface ReadLimits {
   /** How many different records one member may read a day. One number for everybody, or by role, where "*" is every other one. Never for the owner in person. */
