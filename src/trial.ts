@@ -192,6 +192,8 @@ export class Trial {
   /** Begins anew, because what was copied so far does not fit any more. */
   again() {
     const t = this.running;
+    // The journal may have gone back behind where it was then.
+    if (t) this.note(t.token, { seq: Math.min(t.seq, this.last) });
     if (t?.state === "copying") this.db.tx(() => this.begin(t));
   }
 
@@ -572,13 +574,15 @@ export class Trial {
     return { ...(changes.length ? { changes } : {}), ...(clashes.length ? { conflicts: clashes.map((c) => c.path) } : {}) };
   }
 
-  /** How it stands. */
-  async status(): Promise<Data> {
+  /** How it stands. The rules themselves are for those who can take them over. */
+  async status(actor: Actor): Promise<Data> {
     const t = this.current ?? fail("not_found", "There is no trial", "start_trial makes a copy to work in.");
     if (t.state === "copying") await this.within(this.go(20), 20);
     const now = this.running ?? t;
-    const base = { trial: { since: t.since, until: t.until, by: t.by, state: now.state, ...(t.blank.length ? { blank: t.blank } : {}) } };
+    const keeps = this.home.runsWorkspace(actor);
+    const base = { trial: { since: t.since, until: t.until, by: t.by, state: now.state, ...(keeps && t.blank.length ? { blank: t.blank } : {}) } };
     if (now.state === "copying") return { ...base, message: "The copy is still being made. It goes on by itself. Ask again in a moment." };
+    if (!keeps) return { ...base, message: "in_trial with op works in the copy, such as op: describe." };
     const { changes = [], conflicts } = await this.differences();
     return { ...base, changes, ...(conflicts ? { conflicts } : {}), message: "changes is what apply with fromTrial: true would take over from the copy. in_trial with op works in it." };
   }

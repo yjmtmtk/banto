@@ -28,6 +28,7 @@ const { records, next } = await obanto("find", { collection: "news" });
 - **Sending again.** After a timeout, send the same call with the same `requestId`. It never runs twice. If you sent it without one, the answer to the second has `alike`, with the `change` of the first from the last 10 minutes. Both are saved, since two equal sales are normal. Take one back if it was a mistake.
 - **Two writers.** Send the `version` you read. If someone changed a field you write since, you get `conflict`, and `details` says who, when and to what. If they changed only others, yours is saved and `meanwhile` lists theirs. For `delete` and actions any change is a `conflict`.
 - **CSV.** Send the file, then `import_csv` with its id. It answers when it is done, or after 20 seconds with `state: "running"`: then ask `changes` with its `change` and `wait: 45`. Only `done` means that something was saved. `export_csv` returns a `url` that streams the file.
+- **Trying things out.** While the workspace has a [trial](blueprint.md#trying-it-first-a-trial), the same calls to `/trial/api/<operation>`, with the same key and as POST, work in its copy. The answers have `inTrial: true`.
 - **Files.** See [Files](files.md#over-http). `/files/<collection>/<id>/<field>` always gives the current file.
 
 ## Answers

@@ -308,13 +308,13 @@ export const STANDARD: Op[] = [
   }, [], keeper, async (workspace, actor, input, options) => {
     const done = workspace.trial.start(actor, input, options);
     if (options.preview) return done;
-    return { ...done, ...(await workspace.trial.status()) };
+    return { ...done, ...(await workspace.trial.status(actor)) };
   }),
 
   op("in_trial", "Work in the trial", "Runs an operation or an action in the copy of the trial instead of in this workspace: op is its name, input what it takes, just as here. Start with op: describe, since the rules there may differ. Everybody has the role there that they have here, unless it was changed there. Without op, tells how the trial stands and what it changed. Say to people that it happened in the trial.", "write", {
     op: text("The operation or action, such as describe, find, apply or an action of the copy"), input: object("What it takes, with its reason, preview and so on"),
   }, [], (workspace, actor) => actor.kind !== "public" && workspace.trial.on, async (workspace, actor, input) => {
-    if (input.op === undefined) return workspace.trial.status();
+    if (input.op === undefined) return workspace.trial.status(actor);
     return { inTrial: true, answer: await workspace.trial.call(actor, String(input.op), (input.input as Data | undefined) ?? {}, true) };
   }, { args: ["op"], bare: true }),
 

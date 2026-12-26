@@ -3,11 +3,13 @@ import { test } from "node:test";
 import { hear } from "../src/hear.ts";
 import { handle } from "../src/http.ts";
 import { ObantoError } from "../src/errors.ts";
+import { type Clash, merge } from "../src/merge.ts";
 import { openDb } from "../src/node.ts";
 import { available, callAndWait } from "../src/ops.ts";
 import { DAY } from "../src/time.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { Workspace } from "../src/workspace.ts";
+import { dice } from "./dice.ts";
 import { as, assertTotals, banto, device, inUse, open, owner } from "./helpers.ts";
 
 const WORD = "Canary";
@@ -87,6 +89,8 @@ test("a copy has the same records, works on its own, and only its rules come bac
 
   const stands = await s.run(banto, "in_trial");
   assert.ok(JSON.stringify(stands).includes("look_over"), JSON.stringify(stands));
+  assert.ok(JSON.stringify(await s.run(banto, "apply", { fromTrial: true, preview: true, reason: "look" })).includes("look_over"));
+  assert.equal(s.workspace.rev, 1);
   const plan = await s.run(banto, "plan", { fromTrial: true });
   assert.ok(JSON.stringify(plan).includes("look_over"));
   const done = await s.run(banto, "apply", { fromTrial: true });
@@ -130,6 +134,9 @@ test("who may do what is one with the real workspace, until the trial changes it
   await no("forbidden", () => s.run(sato, "start_trial"));
   await no("forbidden", () => s.run(sato, "apply", { fromTrial: true }));
   await no("unauthorized", () => s.inside(as("public", "x", "public" as never), "find", { collection: "customers" }));
+  // The rules tried may name what a role does not see.
+  assert.equal((await s.run(sato, "in_trial")).changes, undefined);
+  assert.ok((await s.run(banto, "in_trial")).changes);
   // Whoever comes later or goes, does so there too.
   const mori = s.member("mori", "staff");
   await s.inside(mori, "find", { collection: "quotes" });
@@ -275,6 +282,7 @@ test("a request in the copy is answered on a page of its own, with the device kn
   const asked = await s.inside({ ...banto, connection: "c1" }, "big", { id: quote });
   assert.match(asked.url, /^https:\/\/office\.example\/trial\/ask\//, JSON.stringify(asked));
   const path = new URL(asked.url).pathname;
+  assert.deepEqual((await s.run(banto, "describe")).trial.waiting.map((w: Data) => w.url), [asked.url]);
   const page = await ask(s, new Request(site + path));
   assert.equal(page.status, 200);
   const first = await send(path, {}, { "Accept-Language": "ja" });
@@ -317,4 +325,31 @@ test("going back to an earlier moment keeps the trial apart", async () => {
   await s.run(owner, "end_trial");
   await s.run(banto, "start_trial");
   await s.inside(banto, "find", { collection: "customers" });
+});
+
+test("whatever only one side changed comes along, and what both changed alike is no conflict", () => {
+  const words = ["a", "b", "c", "d", "e"];
+  for (let seed = 0; seed < 3000; seed++) {
+    const roll = dice(seed);
+    const tree = (deep: number): Data => Object.fromEntries(words.flatMap((w) => (roll.upTo(3) ? [[w, deep && roll.upTo(2) ? tree(deep - 1) : roll.upTo(4)]] : [])));
+    const change = (t: Data): Data => Object.fromEntries([...words.flatMap((w): [string, unknown][] => {
+      if (!roll.upTo(5)) return roll.upTo(2) ? [] : [[w, 10 + roll.upTo(3)]];
+      if (!Object.hasOwn(t, w)) return [];
+      return [[w, typeof t[w] === "object" ? change(t[w] as Data) : t[w]]];
+    })]);
+    const before = tree(2);
+    const [real, trial] = [change(before), change(before)];
+    const same = (a: unknown, b: unknown) => assert.deepEqual(a, b, `seed ${seed}`);
+    const go = (b: Data, r: Data, t: Data) => { const clashes: Clash[] = []; return { is: merge(b, r, t, clashes), clashes: clashes.length }; };
+    same(go(before, real, before), { is: real, clashes: 0 });
+    same(go(before, before, trial), { is: trial, clashes: 0 });
+    same(go(before, real, real), { is: real, clashes: 0 });
+    // Which of the two comes first makes no difference, unless both want the same place.
+    const [one, other] = [go(before, real, trial), go(before, trial, real)];
+    same(one.clashes, other.clashes);
+    if (!one.clashes) same(one.is, other.is);
+  }
+  const clashes: Clash[] = [];
+  const lists = merge({ options: ["a", "b"], sort: "x" }, { options: ["a", "b", "c"], sort: "x" }, { options: ["b", "d"], sort: "y" }, clashes) as Data;
+  assert.deepEqual([[...(lists.options as string[])].sort(), lists.sort, clashes], [["b", "c", "d"], "y", []]);
 });

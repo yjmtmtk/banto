@@ -147,6 +147,18 @@ Half-width kana, a space in a name, an old form of a kanji: these are not questi
 - **It costs little.** SQLite cannot do this itself, so the outcome lies beside the record, in the column `plain`, only where it differs from the text. Of 100,000 customers a search that finds nothing takes 0.17 seconds instead of 0.10, a new record 0.43 milliseconds instead of 0.36, and 0.6 with three fields in `similar`. An index finds the ones that look the same, however many there are.
 - **An older version may come in between.** It writes records without `plain`. But whichever version opens a workspace takes away indexes it does not know, so a missing one says that an older version was here, and everything is read in again.
 
+### Rules are tried in a copy, and only the rules come back
+
+An AI writes an approval in two steps in a minute. Whether people can work with it, no AI can say beforehand, and undoing a change of rules after a week of work under them helps little. So a workspace can make a copy of itself (`start_trial`, src/trial.ts), in which everything goes on as if it were real. It costs a table entry, not a second installation with keys, devices and AIs of its own, because nobody would set that up for a try.
+
+- **The copy is only reached through the real one.** Whoever calls is checked there, and handed over with their name and roles. So a copy has no keys to give away, a passkey works at the same address, whoever is shut out is shut out of both at once, and an AI needs no second connection. One operation, `in_trial`, holds every other, so the tools an AI sees stay few.
+- **It is no second way of doing things.** Inside it is a workspace like any other, with its own rules, journal, requests and totals. Only the edge differs (src/copy.ts): messages are held, and what belongs to the real one, such as keys and files, is refused.
+- **What may not be got around stays one.** Whoever may read 300 customers a day would otherwise read 300 more in the copy, and what was erased for good would live on there. So each call brings along what the person read today and takes back what was read, and what is erased here goes there before anybody reads there again. If the copy cannot be told, nobody gets in.
+- **Fields are left out before they leave.** Not hidden in the copy, where the next rule might show them, but never sent.
+- **Copying holds nobody up.** Records go over a page at a time. Triggers note what is written meanwhile, whoever writes it, and that goes over once more, until nothing is left. 100,000 records take 7 seconds in steps of 40 ms, and an operation in the copy takes 0.2 ms longer than here. A workspace without a trial does nothing for it.
+- **Only the blueprint comes back, by comparing three.** The one both began with, the one here and the one there. What only one side changed is taken, a renamed field is followed, and where both differ nobody guesses. What comes out goes through `apply` like a blueprint somebody sent. Merging records was never considered: which of two invoices with the number 48 is right is not for a program to say.
+- **It goes by itself.** A copy that everybody forgot is a second pile of personal data. So it always has an end, and even when the real workspace is gone, the copy deletes itself a day after it.
+
 ### Apps are made elsewhere, and only sign in here
 
 Obanto does not host applications. A company builds its own dashboard with whatever it likes, and the workspace answers two questions for it: who is this, and what may they do here. The entrance is OpenID Connect, because every language has a library for it. Which apps there are stands in the blueprint, so one place says who gets in and one line shuts it.
@@ -297,6 +309,7 @@ HTTP    MCP    CLI
           │     reads.ts    who read what, and how much is enough
           │     expiry.ts   what is erased by itself, and when
           │     similar.ts  what looks like something that is there
+          │     trial.ts    copies for a trial               copy.ts      what such a copy does itself
           │     stacks.ts   old journal entries in files
           │     cold.ts     records that are done with in files
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
@@ -321,6 +334,7 @@ HTTP    MCP    CLI
 
 - Anyone who can touch the database file or `.obanto/keys.json`.
 - What `purge` or `erase` took out stays in earlier exports, and in the point in time history of Cloudflare for 30 days. `obanto rewind` erases it again. The database file and its log on your own computer keep nothing.
+- The copy of a trial holds what was copied, unless fields were left out. Whoever may read it there reads real data.
 - Anyone who has the owner's key can do everything.
 - Adding `rules` does not fix older records. They are checked the next time they are written.
 - In places with daylight saving time, every date in an expression uses the offset of its own day. A time that is skipped counts on from before the change, and one that comes twice is the first.

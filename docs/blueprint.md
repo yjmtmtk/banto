@@ -509,3 +509,21 @@ How the app does it: [Sign-in for your own app](rest.md#sign-in-for-your-own-app
 - A role sent again with `true` gets the fields of now, those added since included.
 - To rename, use `rename`: `{ "rename": { "customers.tel": "phone" } }`. The values and the journal follow, and so does every place that names the field by itself, such as `sort`, `title`, `unique`, `set` and what roles read. Fix the old name in expressions in the same `patch`.
 - A removed field goes out of what the roles read by itself. Values of a removed field or collection are kept. Put it back and they are there. `{ "revision": 3 }` goes back to an earlier blueprint.
+
+## Trying it first: a trial
+
+`plan` tells what a change does to the records of now. How people get on with it shows only when they work with it for some days. For a change of how they work, such as an approval in two steps, make a copy of the whole workspace and change the rules there. Offer it when someone is unsure about such a change, not for a new field.
+
+1. `start_trial` with `days` (30 unless set, 90 at most). 100,000 records take about 10 seconds, and everybody goes on working meanwhile.
+2. `in_trial` runs any operation or action in the copy: `{ "op": "apply", "input": { "patch": {…} } }`, then `{ "op": "send_quote", "input": { "id": "…" } }`. Begin with `{ "op": "describe" }`. Everything else goes on concerning the real workspace. When you tell people what you did, say that it was in the trial. A program sends to `/trial/api/<operation>` instead of `/api/<operation>`, the command line takes `--trial`.
+3. `in_trial` without `op` lists what the copy has changed of the blueprint. `plan` with `fromTrial: true` shows what it would do to the real records.
+4. `apply` with `fromTrial: true` takes the rules over, like any other change: what needs a person asks one. `end_trial` throws the copy away. Try that with `preview: true` first, since it names what was not taken over.
+
+- **Only the blueprint comes over.** Records made or changed in the copy stay there, and so do roles given to members. The real records never change by a trial.
+- **Nothing leaves the copy.** Messages to `hooks` and notices to phones are kept back; `messages` in the copy shows what would have been sent. `jobs` and `when` run there. Keys, invitations, exports, imports and links to files are not to be had there.
+- **Everybody is who they are here**, with the same key, device and AI. Someone who gets another role here gets it there too. To try another role, use `save_member` in the copy. A request there has a page of its own that says it is a trial.
+- **The contents are real.** To let more people look, leave fields out: `"blank": ["customers.name", "customers.phone"]`. A text becomes the name of the field and a number, such as `Name 12`. Anything else is empty, and names of files go too. It happens before anything is copied. A field that is `required` can be left out only when it is a text without `pattern`.
+- What `purge` or `erase` takes out here goes from the copy as well, and what somebody reads there counts toward the `limit` of `reads` here.
+- When both changed the blueprint, they come together. Where both changed the same thing differently, `apply` refuses and `details` has both. Decide which is meant, make it so in the copy, and try again.
+- Records in the `archive` and the contents of files stay out. Totals count archived records all the same.
+- There is one trial at a time. It ends by itself when its time is up, and the copy goes with it. Three days before, a note says so if rules would be lost. `start_trial` with `days` moves the end.

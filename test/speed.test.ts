@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDb } from "../src/node.ts";
+import { hear } from "../src/hear.ts";
 import { csvStream } from "../src/imports.ts";
 import { call, callAndWait } from "../src/ops.ts";
 import type { Blobs } from "../src/store.ts";
@@ -453,4 +454,19 @@ test("looking for whose time is up goes along the rows a window at a time, and e
   assert.equal(count(), 450);
   assert.ok(first <= 8 && many <= few + 1 && many <= 60, `${first}, ${many}, ${few}`);
   assert.ok(await s.watch("erasures", () => s.do(owner, "erasures")) <= 6);
+});
+
+test("a trial takes records over a page at a time, and passing work on to it costs a few questions", async () => {
+  const s = workspace();
+  const copy = new Workspace(openDb(":memory:"), () => new Date(s.clock.now));
+  s.workspace.trial.place = () => ({ hear: (message) => hear(copy, message, undefined), end: async () => {} });
+  s.do(owner, "apply", { blueprint: { name: "Shop", collections: { customers: { sort: "name", reads: { limit: 9000 }, fields: { name: { type: "text" }, sum: { type: "rollup", from: "orders", via: "customer", op: "sum", field: "n" } } }, orders: { fields: { n: { type: "number" }, customer: { type: "ref", to: "customers" } } } } } });
+  for (let i = 0; i < 6; i++) s.do(owner, "create", { collection: "customers", records: Array.from({ length: 500 }, (_, n) => ({ name: `c${i} ${n}` })) });
+  const whole = await s.watch("start_trial", () => callAndWait(s.workspace, owner, "start_trial", {}, true));
+  assert.equal(copy.db.all("SELECT count(*) n FROM c_customers")[0]!.n, 3000);
+  const inside = (op: string, input: Data) => () => callAndWait(s.workspace, banto, "in_trial", { op, input }, true);
+  const counts = [await s.watch("find in a trial", inside("find", { collection: "orders" })), await s.watch("reads in a trial", inside("find", { collection: "customers", limit: 200 }))];
+  const plain = await s.watch("find", () => s.do(banto, "find", { collection: "orders" }));
+  // Whether there is a trial at all costs nothing.
+  assert.ok(whole <= 170 && counts[0]! <= 10 && counts[1]! <= 16 && plain <= 3, `${whole}, ${counts.join()}, ${plain}`);
 });
