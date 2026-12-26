@@ -4,6 +4,17 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.37.0
+
+2026-12-26
+
+- A member can have several roles, and a group such as a committee is a role too. `save_member` and `invite` take `roles`, the main one first. Of each record people see what one of their roles shows of it, and a change needs one role that allows all of it. See [Several roles, and groups](docs/blueprint.md#several-roles-and-groups).
+- A `member` field takes `"multiple": true`, for the people of a project or the several in charge.
+- `approver` can stand for several people, any one of whom approves, and `tell` reaches each of them once.
+- Apps that sign in with Banto hear every role, in `roles`.
+- Repaired: after a field was changed to hold several values, counting by it or asking with `has()` could fail until the older records were written anew. They count as one value now.
+- Going back to 0.36.0 works. There each member has only the first of their roles.
+
 ## 0.36.0
 
 2026-12-26
