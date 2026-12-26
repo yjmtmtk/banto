@@ -4,6 +4,17 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.38.0
+
+2026-12-26
+
+- `when` hears more than changes to records: exports and opened files (`customers.export`, `customers.open`), a request that was declined or has waited too long (`ask.decline`, `ask.wait`), work that failed (`work.fail`), and members who join, leave or get other roles (`member.join`, `member.leave`, `member.change`). Each runs an ordinary action, so you decide what is written down and who is told. See [when: something else happens](docs/blueprint.md#when-something-else-happens).
+- What an export or an opened file sets off runs first. If its action is refused, nothing goes out. Nobody can undo what it wrote down, and an AI cannot switch it off without asking a person.
+- `export_csv` takes a `reason`.
+- Repaired: on Cloudflare, jobs, messages and new tries were put off for as long as a workspace was asked more than once a second.
+- Links to single files made before the upgrade stop working. They last 15 minutes to 4 hours anyway; make a new one.
+- **Before you go back to 0.37.0:** take the new kinds of entries out of `when`. With them the earlier version still reads and writes records, but refuses changes to the blueprint.
+
 ## 0.37.0
 
 2026-12-26
