@@ -259,6 +259,8 @@ A member can have several roles: `save_member` with `"roles": ["sales", "safety"
 - **A change has to be allowed as a whole by one of the roles**: the record, every field, and running the action. It asks a person only if none of the roles that allow it does so without asking.
 - `approve` for a request, and `undo` or `journal` with what they are used on, come from one role as well. Two roles never add up to something neither allows.
 - Of several `limit`, the tightest holds. Of several `upload`, the largest.
+- **A role can hold for a time only.** `save_member` and `invite` take `terms`: `"roles": ["sales", "support"], "terms": { "support": { "from": "2027-01-10", "until": "2027-03-31" } }`. Both days count as a whole, by the clock of the workspace; a time such as `"2027-03-31 18:00"` works too. When somebody only helps out, stands in for a colleague or starts next month, say so when you give the role, so that nobody has to remember. The role ends at that moment, with nothing running for it. Whoever has no other role is out: their keys, devices, AIs and sign-ins do nothing until a role holds again. What they prepared is not carried out, and requests go to others.
+- In a later `save_member`, a term that is not sent stays, and so does the part that is not sent. `null` takes it away: `"terms": { "support": null }` gives the role for good. A role given anew after it ended needs a new term. `members` shows as `role` and `roles` what holds now, and in `terms` what begins and ends.
 - `actor.role` is the main one. To ask for any, write `has(actor.roles, 'safety')`.
 - When who belongs to it differs from record to record, such as the team of a project, use a field instead of a role: `"team": { "type": "member", "multiple": true }`. Then `"where": "has(team, actor.id)"` lets those read it, and `"approver": "=team"` or `"tell": "=target.team"` reaches them.
 
@@ -357,7 +359,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 | `ask.decline` | A person declined a request | `change` `what` `reason` `by` `byName` (who asked) `approver` (whom it waited for, empty when the roles say so) `since` `url` `decidedBy` `note` |
 | `ask.wait` | A request still waits, `after` this long | The same, without `decidedBy` and `note` |
 | `work.fail` | A job, a message of a hook, a notice in an inbox, or an entry of `when` did not go through | `kind` (`job` `hook` `inbox` `when`) `name` `error` `id` (for `retry`) |
-| `member.join` `member.leave` `member.change` | Somebody was added or let back in, was stopped, has other roles | `member` `name` `kind` (`person`, `agent`) `role` `roles` `before` (the roles until then) `by` |
+| `member.join` `member.leave` `member.change` | Somebody was added or let back in, was stopped, has other roles. Also when roles begin or end by their `terms` | `member` `name` `kind` (`person`, `agent`) `role` `roles` (with `leave`, those they had) `before` (the roles until then) `by` (`system` when a term did it) |
 
 ```json
 "late":     { "on": "ask.wait", "after": "3d", "run": "tell_owner", "input": { "text": "=happened.what & ' for ' & happened.byName & ' still waits'" } },

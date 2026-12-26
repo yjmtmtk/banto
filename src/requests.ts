@@ -383,7 +383,7 @@ export class Requests {
     tx.input = input;
     // The person approved this role as it was then.
     if ((op === "invite" || op === "save_member") && basis.rev !== this.home.rev)
-      for (const role of ((input.people as Data[] | undefined) ?? [input]).flatMap((one) => [one.role ?? one.roles ?? []].flat()))
+      for (const role of ((input.people as Data[] | undefined) ?? [input]).flatMap((one) => [one.role ?? one.roles ?? [], Object.keys((one.terms as Data | undefined) ?? {})].flat()))
         if (typeof role === "string" && !alike((basis.rev ? this.home.design.revision(basis.rev).roles?.[role] : null) ?? null, this.home.blueprint.roles?.[role]))
           return fail("conflict", `What the role "${role}" may do changed after this was asked`);
     if (op.startsWith("run.") || ["create", "update", "delete"].includes(op)) return this.home.redo(tx, op, input);

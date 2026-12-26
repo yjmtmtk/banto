@@ -64,6 +64,15 @@ function value(def: Def | undefined, v: unknown, slip: Slip, speak: Voice): stri
 export const moment = (iso: string, timeZone: string, { locale }: Voice) =>
   new Intl.DateTimeFormat(locale, { timeZone, year: "numeric", month: "short", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 
+type Term = { from?: string; until?: string } | undefined;
+/** A role with from when and until when it holds. Both are as the clock of the workspace shows them. */
+function termed(role: string, term: Term, { t, locale }: Voice): string {
+  const day = (text: string) => new Intl.DateTimeFormat(locale, { timeZone: "UTC", year: "numeric", month: "short", day: "numeric", weekday: "short", ...(text.length > 10 ? { hour: "numeric", minute: "2-digit" } : {}) } as Intl.DateTimeFormatOptions).format(new Date(text.length > 10 ? `${text.replace(" ", "T")}Z` : text));
+  const { from, until } = term ?? {};
+  const parts = [...(from ? [t("termFrom", { day: day(from) })] : []), ...(until ? [t(until.length > 10 ? "termUntil" : "termThrough", { day: day(until) })] : [])];
+  return parts.length ? t("termed", { role, term: parts.join(t("termJoin")) }) : role;
+}
+
 function row(name: string, def: Def | undefined, before: Data | null, after: Data | null, slip: Slip, speak: Voice): Row {
   return {
     label: named(name, def).label,
@@ -202,11 +211,11 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
   if (member?.id)
     return [{
       title: t("member"),
-      rows: [only("memberName", `${String(member.name)} (${String(member.id)})`), only("role", ((member.roles as string[] | undefined) ?? [member.role]).join(", ")), only("kind", t(member.kind === "agent" ? "agent" : "person")), ...(member.disabled ? [only("state", t("disabled"))] : [])],
+      rows: [only("memberName", `${String(member.name)} (${String(member.id)})`), only("role", ((member.roles as string[] | undefined) ?? [member.role]).map((role) => termed(String(role), (member.terms as Data | undefined)?.[String(role)] as Term, speak)).join(", ")), only("kind", t(member.kind === "agent" ? "agent" : "person")), ...(member.disabled ? [only("state", t("disabled"))] : [])],
     }];
   // Of an earlier version. Its title is all there is left to say.
   if (c.shortcut) return [{ title: "", rows: [only("memberName", (c.shortcut as Data).title)] }];
-  if (c.invited) return [{ title: t(c.added ? "invitedNew" : "invited"), rows: [only("memberName", c.name), only("role", c.role)], note: t("invitedNote") }];
+  if (c.invited) return [{ title: t(c.added ? "invitedNew" : "invited"), rows: [only("memberName", c.name), only("role", c.terms ? (c.terms as { role: string; from?: string; until?: string }[]).map((one) => termed(safe(one.role), one, speak)).join(", ") : c.role)], note: t("invitedNote") }];
   if (c.issuedKey) return [{ title: t("newKey"), rows: [only("keyFor", c.member)], note: t("newKeyNote") }];
   if (c.revokedKey) return [{ title: t("oldKey"), rows: [only("keyFor", c.member), only("key", c.revokedKey)] }];
   if (c.scheduled) return [{ title: t("scheduled"), rows: [...((c.scheduled as Data).name ? [only("memberName", (c.scheduled as Data).name)] : []), { label: t("scheduledAt"), before: null, after: moment(String((c.scheduled as Data).at), slip.workspace.timezone, speak) }] }];

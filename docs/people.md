@@ -10,6 +10,7 @@ There is no screen for this. Say it to your AI, and approve on your device.
 | "I want to use my computer too" | A link for another device of yours |
 | "Who can get in?" | People, AIs, their roles, devices, and when keys end |
 | "Mr. Sato is a manager now" | The role changes after you approve |
+| "Ms. Ito helps out until the end of March" | The role ends by itself after March 31. A role can also begin on a day, such as the first at work |
 | "Mr. Sato has left" | All devices and keys of Mr. Sato stop at once. The history stays |
 | "I lost my old phone" | That device stops. See [When a device is lost](pages.md#when-a-device-is-lost) |
 
@@ -25,7 +26,8 @@ First [put it online](../README.md#on-cloudflare). On this computer only, the li
 - **The role decides everything**: what they see, what they may change, what they may approve. Somebody who does several things, or belongs to a group such as a committee, has several. Roles are in the blueprint. Ask "what can the front desk do?" before you invite.
 - **Inviting always needs your device**, also while you answer in the conversation. An AI must not let anyone in, itself included.
 - They then connect an AI of their own to `https://your-workspace.example/mcp` and confirm it is them. That AI can do what their role allows.
-- The workspace needs an owner. The last one cannot be stopped or given another role. A second owner is wise.
+- **Someone who starts later can be invited now.** They register their device with the link, and it lets them in from the first day of their role.
+- The workspace needs an owner. The last one cannot be stopped or given another role, or one that ends. A second owner is wise.
 
 ## People without an AI
 
@@ -43,4 +45,4 @@ A person can have the role `banto`, the one of the AI that runs the workspace: "
 
 A program gets a member of kind `agent` with a role of its own, and a key: "make a key for the till that may only add sales". The page shows the key once. See [Using a workspace from a program](rest.md).
 
-For an AI: `invite` with `member`, `name` and `role` for someone new, `member` alone for one who is there, or `people` with up to 20 of these for one approval. `roles` in place of `role` gives several. `save_member` changes roles or stops someone (`disabled`), `revoke_key` stops one device or key, `members` lists all.
+For an AI: `invite` with `member`, `name` and `role` for someone new, `member` alone for one who is there, or `people` with up to 20 of these for one approval. `roles` in place of `role` gives several. `terms` says from when and until when a role holds. `save_member` changes roles or stops someone (`disabled`), `revoke_key` stops one device or key, `members` lists all.
