@@ -4,6 +4,14 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.44.4
+
+2026-12-26
+
+- **An `obanto export` that is refused or breaks off no longer leaves half a file, and no longer destroys the one that was there.** The new file takes its place only once it is complete. The same for `obanto export-csv --out`.
+- A preview says once that a change also reaches records the reader may not see. Before, it had one line for each, which told how many there are.
+- The guide says more clearly what `reads` counts: a list of nothing but names counts every record in it.
+
 ## 0.44.3
 
 2026-12-26
