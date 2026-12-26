@@ -4,6 +4,17 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.44.2
+
+2026-12-26
+
+- **While a change waits for a person, whoever asked no longer sees what comes out of fields they may not read.** `preview` showed them the values the change would bring out, in computed fields, in the answer of an action and in fields its steps fill in. So anyone who might ask could read them without anybody agreeing. This concerns workspaces where an action with `ask` shows something of a hidden field. Everything they could work out themselves is shown as before.
+- **`undo` no longer deletes a record that was closed as it was made** (`lock`), such as a bill that is dated from the start. Open it first, then delete it. An import that brought in closed records still goes back as a whole.
+- A reference with `match` that compares only with a fixed value, such as `"name == 'Quotes'"`, now finds its record for new records too.
+- `approver` and `tell` can choose between roles in an expression: `"=if(target.amount > 1000000, 'owner', 'sales_head')"`. A role named there was taken for nobody before, so only the owner could approve. A name that is nobody's is told in `plan` and `apply`.
+- A record whose fields were erased does not wait to be erased again because something else in it changes.
+- An export file that breaks off is refused with a clear message.
+
 ## 0.44.1
 
 2026-12-26
