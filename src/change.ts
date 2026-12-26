@@ -106,10 +106,10 @@ export interface Tx {
   answer?: Data | undefined;
   around?: { places: { collection: string; id: string }[]; after: Map<string, Data> };
 }
-/** Something a person has to approve. by is who alone may, besides the owner: a member or a role, null when there is nobody else. Without it, the roles say who. */
+/** Something a person has to approve. by is who alone may, besides the owner: a member, a role, or several of them, of whom one is enough. null when there is nobody else. Without it, the roles say who. */
 export interface Need {
   why: string;
-  by?: string | null;
+  by?: string | string[] | null;
 }
 export const reasons = (asks: Need[]) => [...new Set(asks.map((n) => n.why))];
 const sameNeed = (n: Need) => canonical([n.why, n.by]);

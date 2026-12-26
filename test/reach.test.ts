@@ -4,7 +4,7 @@ import { STATES } from "../src/changes.ts";
 import { csvStream } from "../src/imports.ts";
 import { available, call, callAndWait, type Op } from "../src/ops.ts";
 import type { Blobs } from "../src/store.ts";
-import type { Data } from "../src/types.ts";
+import type { Actor, Data } from "../src/types.ts";
 import { as, banto, inUse, open, owner } from "./helpers.ts";
 
 /**
@@ -12,10 +12,10 @@ import { as, banto, inUse, open, owner } from "./helpers.ts";
  * it knows a value for, and looks for that word in the answers and in the errors. A new argument without a value here fails the test,
  * so that whoever adds one says what to try. No list of places has to be kept for this.
  */
-const me = as("staff", "me");
 const colleague = as("staff", "colleague");
 
-async function world({ journal, own, approve = false }: { journal: boolean; own: boolean; approve?: boolean }) {
+async function world({ journal, own, approve = false, several = false }: { journal: boolean; own: boolean; approve?: boolean; several?: boolean }) {
+  const me: Actor = { ...as("staff", "me"), ...(several ? { roles: ["staff", "desk"] } : {}) };
   const mine = own ? { where: "mine == actor.id" } : {};
   const s = open({
     name: "x",
@@ -52,9 +52,12 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
         },
         run: { touch: true, ring: true, costly: true }, approve, journal, undo: true, upload: true,
       },
+      // Somebody who also has this one sees more records, but no more of what is in them, and may read the journal of that only.
+      desk: { can: { jobs: { read: { fields: ["person", "mine"] } }, people: { read: { fields: ["from"] } } }, journal: true, undo: true },
     },
   });
   for (const id of ["me", "colleague", "boss"]) s.member(id, "staff");
+  if (several) s.do(owner, "save_member", { id: "me", name: "me", roles: me.roles });
   const kept = new Map<string, Uint8Array>();
   s.workspace.shelf.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
   const file = (id: string, name: string, by = owner, content = "x") => {
@@ -62,7 +65,7 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
     s.workspace.shelf.add(by, { id, name, type: "text/csv", size: content.length }, "own");
     return id;
   };
-  const go = (actor: typeof me, op: string, input: Data = {}) => callAndWait(s.workspace, actor, op, input) as Promise<any>;
+  const go = (actor: Actor, op: string, input: Data = {}) => callAndWait(s.workspace, actor, op, input) as Promise<any>;
   const add = (collection: string, data: Data, by = owner, reason?: string): string => s.do(by, "create", { collection, data, ...(reason ? { reason } : {}) }).record.id;
   const hiddenPart = own ? "hushOther" : "plain";
 
@@ -87,7 +90,7 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
   s.do(colleague, "update", { collection: "people", id: person, data: { state: "in" } });
 
   s.do(banto, "note", { text: "hushNote to nobody" });
-  s.do(banto, "note", { text: own ? "hushNote on another" : "fine", collection: "jobs", id: theirs });
+  s.do(banto, "note", { text: own && !several ? "hushNote on another" : "fine", collection: "jobs", id: theirs });
   s.do(banto, "note", { text: "on mine", collection: "jobs", id: job });
   const prepared = [
     s.do(banto, "prepare", { name: "hushPrepared", steps: [{ op: "update", collection: "jobs", id: job, data: { secret: "hushPlan" } }] }).change,
@@ -125,7 +128,7 @@ async function world({ journal, own, approve = false }: { journal: boolean; own:
     guide: [false], title: ["n"],
     leaveChanged: [true], preview: [true], reason: ["r"], requestId: ["r1"], person: [person],
   };
-  return { ...s, go, values };
+  return { ...s, me, go, values };
 }
 
 /** The required arguments in every combination, each with none, one and two of the others. */
@@ -149,11 +152,11 @@ function* attempts(op: Op, values: Record<string, unknown[]>): Generator<Data> {
   }
 }
 
-for (const setup of [{ journal: true, own: true }, { journal: false, own: true }, { journal: true, own: false }, { journal: false, own: true, approve: true }])
+for (const setup of [{ journal: true, own: true }, { journal: false, own: true }, { journal: true, own: false }, { journal: false, own: true, approve: true }, { journal: false, own: true, several: true }, { journal: false, own: true, several: true, approve: true }])
   test(`no operation shows a role what it may not read (${JSON.stringify(setup)})`, async () => {
     const s = await world(setup);
     // The AI of someone who decides hears of requests, but reads no more than they do elsewhere.
-    const reader = "approve" in setup ? { ...me, kind: "agent" as const } : me;
+    const reader = "approve" in setup ? { ...s.me, kind: "agent" as const } : s.me;
     const found = new Set<string>();
     const [answered, refused] = [new Set<string>(), new Map<string, string>()];
     // An import goes on after the call, so it cannot be taken back. It comes last.

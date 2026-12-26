@@ -42,7 +42,7 @@ Use `description` for what the values cannot tell: what the sign of a number mea
 | `datetime` | ISO 8601, stored in UTC | |
 | `select` | One of the options | `options` `labels` (display names, like `{"draft": "Draft"}`) `multiple` |
 | `ref` | Id of another record | `to` `multiple`, and `match` `sort` `make` when it finds its record by itself |
-| `member` | Id of a member | |
+| `member` | Id of a member | `multiple` |
 | `file` | Id of a file | `accept` (a list: `["image/*", ".pdf"]`) `multiple` |
 | `list` | A few small rows, such as the lines of an order. Expressions cannot add them up or find the lowest; for that, make them a collection of their own and use `rollup` | `fields` |
 | `json` | Any JSON | |
@@ -133,7 +133,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 - `on`: the collection it works on. Calls then need an `id`, and `require` and `set` can use the record's fields by name.
 - `ask`: when to ask a person. `"ask": "input.refund > 50"` stops only then, `true` every time. It applies to every role, banto included. Write it here when someone says "check with me when…". Do not add it unasked. Where the condition comes out empty, because a value it needs is missing, a person is asked.
 - `faceId`: with `true`, this action is always confirmed on the person's device, never in the conversation. Goes with `ask`. Works on collections too. For "always check that it is me for this". When the person wants to be asked about something that weighs much and reaches outside, such as paying out a large sum, put it there with the `ask` and say so. Everything else passes with an answer while the check of the person still counts (see "Confirming in the conversation").
-- `approver`: who alone may approve, besides the owner: `"=target.staff.team.head"` for the head of whoever's claim it is, the id of a member, or a role (what is also the name of a role means the role). Goes with `ask`, on a collection too (there the fields go without `target.`). They need no right to approve in their role. Nobody approves their own request, and when the one named is the one who asks, has left or is not set, only the owner can. It is read from the record as it was before the change, so taking something over does not make one its approver. Who it is gets settled when the request is made: if the head changes while it waits, it stays with the former one and the owner, or ask again. Undoing what they approved goes to them too. Take the name from a record that those who ask cannot change. Without `approver`, the roles say who (see `approve`).
+- `approver`: who alone may approve, besides the owner: `"=target.staff.team.head"` for the head of whoever's claim it is, the id of a member, or a role. Where several people are meant, by a role or a `member` field with `multiple`, any one of them is enough (what is also the name of a role means the role). Goes with `ask`, on a collection too (there the fields go without `target.`). They need no right to approve in their role. Nobody approves their own request, and when the one named is the one who asks, has left or is not set, only the owner can. It is read from the record as it was before the change, so taking something over does not make one its approver. Who it is gets settled when the request is made: if the head changes while it waits, it stays with the former one and the owner, or ask again. Undoing what they approved goes to them too. Take the name from a record that those who ask cannot change. Without `approver`, the roles say who (see `approve`).
 - `input`: what it takes, in the same form as fields.
 - `require`: when it may run. a list of `{ "check": expression, "message": why not }`, which all have to hold.
 - `steps`: done in order. With `if`, only when that is true.
@@ -163,7 +163,7 @@ An action means something, like cancelling a booking. If any step is refused, no
 - Compare: `==` `!=` `<` `<=` `>` `>=` `in ['a', 'b']` `not in ['a', 'b']`. Combine: `and` `or` `not`. Compute: `+ - * / %`. Join text: `&`, where empty counts as no text
 - Text goes in `'…'`. Empty is `null`.
 - References can be followed: `session.title`, `order.customer.name`
-- Names: fields, `actor.id` `actor.name` `actor.role`, `input.…`, `target.…` (the record of an action), `item.…` (one line of a repeat)
+- Names: fields, `actor.id` `actor.name` `actor.role` `actor.roles` (all of them, see "Several roles, and groups"), `input.…`, `target.…` (the record of an action), `item.…` (one line of a repeat)
 - Functions: `now('-2d')` `today('+1d')` `date(x)` `time(x)` (such as 09:30) `month(x)` `year(x)` `weekday(x)` (1 is Monday, 7 is Sunday) `add(x, 3, 'days')` `days(a, b)` `if(c, a, b)` `coalesce(a, b)` `min` `max` `empty` `len` `lower` `upper` `trim` `abs` `round` `floor` `contains(a, b)` `startsWith(a, b)` `replace(x, '-', '')` `has(field with multiple values, value)`
 
 - Write a time like you would write it to a field: `startsAt < '2027-06-03 20:00'` goes by the clock of the workspace. A day beside a moment is its beginning, so `startsAt >= today()` is from midnight on. Text that is no time is refused.
@@ -211,6 +211,17 @@ A simple condition in `ask`, such as `input.refund > 50`, is shown to people in 
 - A role named `public` opens that much to anyone without a key, such as visitors of a website. Without it, they can do nothing. Writes are limited to 30 a minute unless `limit` says otherwise. To keep bots from a form, or to take it from one place only, see [Protecting a form](rest.md#protecting-a-form). A question that would keep everyone waiting, such as many `contains()` over a large collection, is turned away; `search` finds words at any size.
 - `owner` and `banto`, the AI that runs the workspace, always exist. banto can do everything. `ask` on a role applies to that role only, not to banto. banto stops only at an `ask` on an action or a collection, at the changes listed under "Changing it" below, at purge, and at anything about members and keys.
 
+### Several roles, and groups
+
+A member can have several roles: `save_member` with `"roles": ["sales", "safety"]`, the main one first. So write a role for each thing people do, not one for each combination. A group, such as a committee or a project team, is a role as well. If it only says who belongs to it, it needs no more than `"safety": { "label": "Safety committee" }`, and `approver` and `tell` can name it.
+
+- **Reading adds up, record by record.** Of each record they see the fields shown by those of their roles that let them read this record. If `sales` reads its own orders and `books` the amounts of all, somebody with both sees everything of their own and the amount of the others. What a record does not show is missing in it, and counts as empty in what they filter, sort and sum up.
+- **A change has to be allowed as a whole by one of the roles**: the record, every field, and running the action. It asks a person only if none of the roles that allow it does so without asking.
+- `approve` for a request, and `undo` or `journal` with what they are used on, come from one role as well. Two roles never add up to something neither allows.
+- Of several `limit`, the tightest holds. Of several `upload`, the largest.
+- `actor.role` is the main one. To ask for any, write `has(actor.roles, 'safety')`.
+- When who belongs to it differs from record to record, such as the team of a project, use a field instead of a role: `"team": { "type": "member", "multiple": true }`. Then `"where": "has(team, actor.id)"` lets those read it, and `"approver": "=team"` or `"tell": "=target.team"` reaches them.
+
 **Confirming in the conversation** works on a connection where the person has shown once, on their device, that it is them. It ends `"session": "8h"` after their last answer, and at most `"sessionMax": "24h"` after the device check. Both go at the top of the blueprint, and these are the defaults. `"session": "0m"` means the device every time. Making them longer needs the device. The same time counts on the page `/notify`: whoever showed there with their device that it is them decides requests with a press. Erasing for good, keys, invitations and what has `faceId` ask for the device every time.
 
 **Write limits** belong to roles, in `limit`, not to keys. Each member is counted alone. An AI or a program without a `limit`, banto included, may write 1000 times an hour, as a stop for loops (500 records created together count as one). To change that, write `"agentLimit": "3000/hour"` at the top of the blueprint. Only raising it asks a person. People have no such limit.
@@ -248,7 +259,7 @@ When someone says "let me know when …", a `tell` step sends a notice to the ph
 "when": { "too_hot": { "on": "ovens.update", "if": "temp > 200 and before.temp <= 200", "run": "too_hot" } }
 ```
 
-- `tell` is the id of a member, a role (everyone who has it), or an expression that gives an id, such as `=staff.account`. Telling anyone but the owner asks a person once, when the blueprint changes, because the notice may show them what they cannot read.
+- `tell` is the id of a member, a role (everyone who has it), or an expression that gives an id, such as `=staff.account`, or several, such as `=target.team`. Each person is told once. Telling anyone but the owner asks a person once, when the blueprint changes, because the notice may show them what they cannot read.
 - **`once`** tells the same person only once for the same value, however often the job runs. For something that comes back, put the period in: `"=target.id & month(today())"`. A condition that compares with `before` tells only when a line is crossed.
 - `list` puts one line for each record into the notice, up to 50, in the order of its own `sort` or that of the collection. With nothing on the list, no notice goes out.
 - `"hidden": true` keeps the words off the lock screen. The phone then only says that there is a notice, and shows it after checking that it is them. Use it for health, money and the like.
@@ -368,7 +379,7 @@ An app that someone builds outside Banto, such as a dashboard on a server or Wor
 
 - `returns` lists the full addresses people go back to after signing in. Nothing is sent anywhere else.
 - `roles` says who may sign in, besides the owner. Without it, every person who is a member.
-- `work: true` lets the app read and write records and run actions, with the rights of whoever signed in and nothing beyond. An `ask` holds there too, and the app cannot approve. The blueprint, members, keys and undo are closed to it, also when the owner signed in. Without `work`, the app only hears the name and the role.
+- `work: true` lets the app read and write records and run actions, with the rights of whoever signed in and nothing beyond. An `ask` holds there too, and the app cannot approve. The blueprint, members, keys and undo are closed to it, also when the owner signed in. Without `work`, the app only hears the name and the roles.
 - `stay` is how long one sign-in lasts, `1d` unless set, `90d` at most.
 - People show their device (Face ID, a fingerprint) at each sign-in. A key does not do, since an AI may hold it.
 - Removing the app, or a role from it, throws people out at once. So does stopping a member. `revoke_key` ends one sign-in.

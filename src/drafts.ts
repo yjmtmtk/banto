@@ -1,4 +1,4 @@
-import { PUBLIC } from "./actors.ts";
+import { PUBLIC, rolesOf } from "./actors.ts";
 import { changesOf, distinct, type Glimpse, type Need, reasons, type Tx, type WriteOptions } from "./change.ts";
 import { type Basis, type Change, type Changes, type Step } from "./changes.ts";
 import { BantoError, fail, failTo } from "./errors.ts";
@@ -7,7 +7,8 @@ import { mentions, type Shelf } from "./shelf.ts";
 import { inTheWay, type Since } from "./since.ts";
 import { NOTE_MAX } from "./team.ts";
 import { DAY, normalizeDateTime } from "./time.ts";
-import type { Actor, Blueprint, Data, Grant, Row, Verb } from "./types.ts";
+import type { Sight } from "./rights.ts";
+import type { Actor, Blueprint, Data, Row } from "./types.ts";
 
 const STEPS_MAX = 200;
 const LOOK_DAYS = 7;
@@ -28,7 +29,7 @@ export interface Stage {
   // What they may do.
   isOwner(actor: Actor): boolean;
   runsWorkspace(actor: Actor): boolean;
-  grant(actor: Actor, collection: string, verb: Verb): Grant | null;
+  sight(actor: Actor, collection: string): Sight | null;
   /** Whether their role lets them approve something about these. */
   approves(actor: Actor, subject: string[]): boolean;
 
@@ -99,7 +100,7 @@ export class Drafts {
           if (c.op === "delete") c.version = row.version;
           else for (const name of fresh) c.was![name] = row.data[name] ?? null;
         }
-        const clash = !row ? [] : c.op === "delete" ? (row.version === c.version ? [] : ["the record"]) : inTheWay(Object.keys(c.was!), c.was!, row.data, c.input.data as Data, this.home.since.may(actor, collection));
+        const clash = !row ? [] : c.op === "delete" ? (row.version === c.version ? [] : ["the record"]) : inTheWay(Object.keys(c.was!), c.was!, row.data, c.input.data as Data, this.home.since.may(actor, collection, row.id));
         if (clash.length) {
           const text = `${clash.join(", ")} of "${row!.id}" changed after this was prepared${this.home.lastBy(collection, row!.id)}`;
           if (!how.clashes) fail("conflict", text, "Look at both with changes, then prepare those fields again with the value you want, or drop the step.");
@@ -145,9 +146,12 @@ export class Drafts {
   shares(actor: Actor, c: Change): boolean {
     if (actor.kind === "public" || c.kind !== "set") return false;
     if (this.home.runsWorkspace(actor) || c.actor.id === actor.id) return true;
-    return c.actor.role === actor.role && c.steps.every((s) => {
+    // Whoever has all the roles of the one who began it can do whatever that one can.
+    return rolesOf(c.actor).every((role) => rolesOf(actor).includes(role)) && c.steps.every((s) => {
       const collection = s.op.startsWith("run.") ? this.home.blueprint.actions?.[s.op.slice(4)]?.on : String(s.input.collection);
-      return !collection || !this.home.grant(actor, collection, "read")?.where;
+      if (!collection) return true;
+      const sight = this.home.sight(actor, collection);
+      return !sight?.where && !sight?.shows.size;
     });
   }
 
@@ -232,8 +236,8 @@ export class Drafts {
     const fresh = new Map<Step, Set<string>>();
     /** What was read before it changed. */
     const read: { row: Row; version: unknown; input: Data }[] = [];
-    const { id: by, name: called, role, kind, app } = actor;
-    const who: Actor = { id: by, name: called, role, kind, ...(app ? { app } : {}) };
+    const { id: by, name: called, role, roles, kind, app } = actor;
+    const who: Actor = { id: by, name: called, role, ...(roles ? { roles } : {}), kind, ...(app ? { app } : {}) };
     const add = (c: Step, fields: string[] = []) => {
       list.push(c);
       fresh.set(c, new Set(fields));
@@ -346,8 +350,8 @@ export class Drafts {
     const rows = this.home.net(then);
     tx.shown.push(...rows);
     tx.plan = { now: at, rows };
-    const { id, name, role, kind, app, outside } = tx.actor;
-    if (!tx.asks.length) this.home.changes.move(c, "planned", { due: at, asker: { id, name, role, kind, ...(app ? { app } : {}), ...(outside ? { outside } : {}) }, reason: tx.reason, decidedBy: tx.approver, basis: seen ? { now: at, rows } : null, error: null, say: null, note: null, result: null, ended: null, ...(seen ? {} : { subject: [], why: [], named: null, shown: [] }) });
+    const { id, name, role, roles, kind, app, outside } = tx.actor;
+    if (!tx.asks.length) this.home.changes.move(c, "planned", { due: at, asker: { id, name, role, ...(roles ? { roles } : {}), kind, ...(app ? { app } : {}), ...(outside ? { outside } : {}) }, reason: tx.reason, decidedBy: tx.approver, basis: seen ? { now: at, rows } : null, error: null, say: null, note: null, result: null, ended: null, ...(seen ? {} : { subject: [], why: [], named: null, shown: [] }) });
     return { change: c.id, state: "planned", at };
   }
 
@@ -419,8 +423,8 @@ export class Drafts {
   /** Someone who does not run the workspace could see what is planned for later by choosing a time. Only for those who may read it anyway. */
   private seesAhead(actor: Actor): boolean {
     return this.home.runsWorkspace(actor) || Object.keys(this.home.blueprint.collections).every((c) => {
-      if (!this.home.grant(PUBLIC, c, "read")?.where) return true;
-      const own = this.home.grant(actor, c, "read");
+      if (!this.home.sight(PUBLIC, c)?.where) return true;
+      const own = this.home.sight(actor, c);
       return !!own && !own.where;
     });
   }

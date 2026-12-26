@@ -42,6 +42,7 @@ export interface Witness {
   runsWorkspace(actor: Actor): boolean;
   mayUndo(actor: Actor): boolean;
   readable(actor: Actor, collection: string): Set<string>;
+  sees(actor: Actor, collection: string, id: string): Set<string>;
   glimpse(actor: Actor, changes: Data[], brief?: boolean): (Glimpse | null)[];
   undoneBy(tx: string): string | null;
 }
@@ -75,8 +76,8 @@ export class Since {
     return last ? { alike: { change: last.tx, at: last.at }, aboutAlike: `You sent exactly this a moment ago too, and both are saved. If one was a mistake, ${this.home.mayUndo(tx.actor) ? "take it back with undo" : "tell whoever may undo"}.` } : {};
   }
 
-  /** The fields someone may read, or null for those who read all. */
-  may = (actor: Actor, collection: string) => (this.home.runsWorkspace(actor) ? null : this.home.readable(actor, collection));
+  /** The fields someone may read of a record, or null for those who read all. */
+  may = (actor: Actor, collection: string, id: string) => (this.home.runsWorkspace(actor) ? null : this.home.sees(actor, collection, id));
 
   /**
    * Somebody writes some fields of a record, going by an earlier version of it. What others changed in the same fields refuses that. What they changed
@@ -90,7 +91,7 @@ export class Since {
     const [was, is] = [apart(bp, collection, then).own, apart(bp, collection, row.data).own];
     const one = { collection, record: row.id, version: Number(version), was, is };
     const names = Object.keys(wanted);
-    const fields = inTheWay(names, was, is, wanted, this.may(tx.actor, collection));
+    const fields = inTheWay(names, was, is, wanted, this.may(tx.actor, collection, row.id));
     if (fields.length)
       fail("conflict", `${fields.join(", ")} of "${row.id}" changed after you read it (version is now ${row.version})`, "details says to what and by whom. Look at your change again, then send it with the new version.", this.told(tx.actor, [{ ...one, fields }]));
     const beside = [...new Set([...Object.keys(was), ...Object.keys(is)])].filter((n) => !names.includes(n) && !alike(was[n], is[n]));

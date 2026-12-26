@@ -1,4 +1,5 @@
 import type { Imports } from "./batches.ts";
+import { within } from "./actors.ts";
 import { ANY_ROLE, change, changesOf, differing, type Glimpse, LAST_IN_TX, type Tx, type WriteOptions } from "./change.ts";
 import type { Changes } from "./changes.ts";
 import type { Drafts } from "./drafts.ts";
@@ -13,7 +14,8 @@ import { apart, type Links } from "./links.ts";
 import { inTheWay, type Later, short, type Since } from "./since.ts";
 import type { Stacks } from "./stacks.ts";
 import { type Db, PAGE_MAX, type Params, type SqlRow, type SqlValue } from "./sql.ts";
-import { type Actor, type Blueprint, type Collection, type Data, type Grant, isComputed, isFound, type Role, type Row, type Verb } from "./types.ts";
+import type { Sight } from "./rights.ts";
+import { type Actor, type Blueprint, type Collection, type Data, type Grant, isComputed, isFound, isOpen, type Role, type Row, type Verb } from "./types.ts";
 
 /** How many records of one change a list shows. */
 const SHOWN = 20;
@@ -36,13 +38,16 @@ export interface Archive {
   // What they may do.
   isOwner(actor: Actor): boolean;
   runsWorkspace(actor: Actor): boolean;
-  role(actor: Actor): Role | null;
-  grant(actor: Actor, collection: string, verb: Verb): Grant | null;
-  need(actor: Actor, collection: string, verb: Verb): Grant;
-  readable(actor: Actor, collection: string): Set<string>;
-  writable(actor: Actor, collection: string, grant: Grant, data: Data): void;
+  roles(actor: Actor): Role[];
+  grants(actor: Actor, collection: string, verb: Verb): Grant[];
+  runGrants(actor: Actor, action: string): Grant[];
+  fitting(grants: Grant[], make: (params: Params) => Scope, record?: Subject): Grant[];
+  sight(actor: Actor, collection: string): Sight | null;
+  need(actor: Actor, collection: string, verb: Verb): Grant[];
+  sees(actor: Actor, collection: string, id: string): Set<string>;
+  writable(actor: Actor, collection: string, grants: Grant[], data: Data): Grant[];
   /** Who alone may approve, or null for the owner, when it would be the one who asks. */
-  unless(asker: Actor, by: SqlValue | undefined): string | null;
+  unless(asker: Actor, by: SqlValue | string[] | undefined): string | string[] | null;
 
   // Reading.
   collection(name: string): Collection;
@@ -59,9 +64,9 @@ export interface Archive {
   put(tx: Tx, collection: string, id: string, before: Row | null, after: Data | null): unknown;
   lookup(actor: Actor | null): Lookup;
   /** The record someone wants to change, or a refusal. */
-  target(tx: Tx, collection: string, id: string, version: unknown, grant: Grant): Row;
+  target(tx: Tx, collection: string, id: string, version: unknown, grants: Grant[]): { row: Row; grants: Grant[] };
   store(tx: Tx, collection: string, before: Row, changes: Data, look: Lookup): unknown;
-  enforce(tx: Tx, collection: string, id: string, verb: Verb, grant: Grant): void;
+  enforce(tx: Tx, collection: string, id: string, verb: Verb, grants: Grant[]): void;
   /** What they see of a record once it is written. */
   after(actor: Actor, collection: string, id: string): Data;
 }
@@ -89,9 +94,23 @@ export class Past {
     this.home = home;
   }
 
-  mayUndo = (actor: Actor) => this.home.runsWorkspace(actor) || !!this.home.role(actor)?.undo;
-  /** Whether they may read what others did. Everybody reads what they did themselves. */
-  mayRead = (actor: Actor) => this.home.runsWorkspace(actor) || !!this.home.role(actor)?.journal;
+  /** Somebody in those of their roles that may undo. */
+  private undoer = (actor: Actor) => (this.home.runsWorkspace(actor) ? actor : within(actor, (one) => !!this.home.roles(one)[0]?.undo));
+  mayUndo = (actor: Actor) => this.undoer(actor) !== null;
+  /**
+   * Somebody in those of their roles that may read what others did, or null when none may. Everybody reads what they did themselves. What others did is seen
+   * as these roles see it: another one may show more of the records, but not what was done with them.
+   */
+  reader = (actor: Actor) => (this.home.runsWorkspace(actor) ? actor : within(actor, (one) => !!this.home.roles(one)[0]?.journal));
+
+  /** What they see of these rows of the journal. */
+  private look(actor: Actor, rows: SqlRow[]): (Glimpse | null)[] {
+    const reader = this.reader(actor);
+    const all = this.home.glimpse(actor, rows.map(change), true);
+    if (reader === actor || !reader) return all;
+    const theirs = this.home.glimpse(reader, rows.map(change), true);
+    return rows.map((r, i) => (r.actor === actor.id ? all[i]! : theirs[i]!));
+  }
 
   /** The rows of the journal somebody may look at, as a condition. Reading it shows who did what, not more of the records than they may read anyway. */
   private open(actor: Actor, asked: { collection?: string | undefined; id?: string | undefined; by?: string | undefined }) {
@@ -103,17 +122,21 @@ export class Past {
       where.push(sql.replace("?", `?${values.length}`));
     };
     // SQLite does not know how many rows each of these finds. A + keeps it from an index: one person's part is smaller than a collection, and that than what somebody did there.
-    const own = !this.mayRead(actor);
+    const reader = this.reader(actor);
+    const own = reader !== actor;
     const less = own ? "+" : "";
     add(`${less}@.collection = ?`, asked.collection);
     add(`${less}@.record = ?`, asked.id);
     add(`${own || asked.collection !== undefined || asked.id !== undefined ? "+" : ""}@.actor = ?`, asked.by);
-    if (own) add("@.actor = ?", actor.id);
-    if (!this.home.runsWorkspace(actor)) add("+@.collection IN (SELECT value FROM json_each(?))", JSON.stringify(Object.keys(this.home.blueprint.collections).filter((c) => this.home.grant(actor, c, "read"))));
+    const seen = (who: Actor) => JSON.stringify(Object.keys(this.home.blueprint.collections).filter((c) => this.home.sight(who, c)));
+    if (!reader) add("@.actor = ?", actor.id);
+    // Some of their roles read what others did, in what these see.
+    else if (own) add(`(+@.actor = '${actor.id.replace(/'/g, "''")}' OR +@.collection IN (SELECT value FROM json_each(?)))`, seen(reader));
+    if (!this.home.runsWorkspace(actor)) add("+@.collection IN (SELECT value FROM json_each(?))", seen(actor));
     return {
-      of: (alias: string) => where.map((w) => ` AND ${w.replace("@", alias)}`).join(""),
+      of: (alias: string) => where.map((w) => ` AND ${w.replaceAll("@", alias)}`).join(""),
       /** The same for the rows of one change, which are found by it alone. */
-      among: (alias: string) => where.map((w) => ` AND +${w.replace(/^\+/, "").replace("@", alias)}`).join(""),
+      among: (alias: string) => where.map((w) => ` AND +${w.replace(/^\+/, "").replaceAll("@", alias)}`).join(""),
       values,
     };
   }
@@ -123,7 +146,7 @@ export class Past {
    * and stands where it wrote last. So this goes from one change to the one before it, past all rows of the first.
    */
   done(actor: Actor, asked: { collection?: string; id?: string; by?: string; before?: number; limit: number }): { items: Data[]; next: number | null } {
-    const by = asked.by ?? (this.mayRead(actor) ? undefined : actor.id);
+    const by = asked.by ?? (this.reader(actor) ? undefined : actor.id);
     return this.home.stacks.along({ collection: asked.collection, id: asked.id, by }, asked.before, (floor) => {
       const page = this.page(actor, asked);
       // What is older than the last one shown may be in the archive.
@@ -163,7 +186,7 @@ export class Past {
     const rows = this.home.db.all(
       `SELECT j.*, t.key AS place FROM json_each(?${values.length + 1}) t JOIN journal j ON j.seq IN (SELECT s.seq FROM journal s WHERE s.tx = t.value${among("s")} ORDER BY s.seq LIMIT ?${values.length + 2}) ORDER BY t.key, j.seq`,
       ...values, JSON.stringify(list), most);
-    const seen = this.home.glimpse(actor, rows.map(change), true);
+    const seen = this.look(actor, rows);
     const items = new Map<string, Data & { records: Data[] }>();
     const count = new Map<string, number>();
     for (const [i, r] of rows.entries()) {
@@ -201,7 +224,7 @@ export class Past {
   // ---- Undo ----
 
   undo(actor: Actor, input: Data, options: WriteOptions) {
-    if (!this.mayUndo(actor)) fail("forbidden", "You may not undo");
+    const undoer = this.undoer(actor) ?? fail("forbidden", "You may not undo");
     const id = this.home.changes.txOf(String(input.change));
     const { first, design } = this.home.stacks.whole(id, () => ({ first: this.home.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0], design: this.designIn(id) }));
     // Going back to the blueprint before is a change of the blueprint, with the same questions. With a requestId it may be the answer to the first try that is asked for.
@@ -209,16 +232,30 @@ export class Past {
     return this.home.write(actor, "undo", input, options, (tx) => {
       const own = first?.actor === actor.id;
       if (!first || (!own && !this.home.runsWorkspace(actor))) return fail("not_found", `Nothing was done as "${String(input.change)}"`, "changes lists what was done. What is still open ends with withdraw.");
+      if (undoer !== actor && !within(undoer, (one) => this.couldDo(one, id))) return fail("forbidden", "You may not undo this", "The role in which you may do it is not one that may undo.");
       // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
       if (!this.home.isOwner(actor) && first.approver) {
         // Whoever alone could approve it is the one to ask before it is taken back.
         const asked = this.home.changes.of(id).find((c) => c.round && c.decidedBy);
-        for (const by of asked?.named ?? [ANY_ROLE]) tx.asks.push({ why: "undoing what a person approved", ...(by === ANY_ROLE ? {} : { by: this.home.unless(actor, by) }) });
+        for (const by of asked?.named ?? [ANY_ROLE]) tx.asks.push({ why: "undoing what a person approved", ...(by === ANY_ROLE ? {} : { by: by && this.home.unless(actor, by) }) });
       }
       // What people have read does not come back with the records, and they may act on it.
       const told = this.home.runsWorkspace(actor) ? this.home.db.all("SELECT member, title, state FROM notices WHERE tx = ? AND title IS NOT NULL ORDER BY at LIMIT 20", id) : [];
       if (told.length) tx.more = { alreadyTold: told, aboutTold: "These notices went out with it, or are on their way (waiting), and are not taken back. Tell the person, so that nobody acts on them." };
       return { ...this.revert(tx, id, input.leaveChanged === true), ...tx.more };
+    });
+  }
+
+  /** Whether somebody may run what made this change or, where nothing was run, write in each record the fields it wrote. */
+  private couldDo(actor: Actor, id: string): boolean {
+    const rows = this.home.stacks.whole(id, () => this.home.db.all("SELECT op, collection, before, after FROM journal WHERE tx = ? AND collection IS NOT NULL", id));
+    return rows.every((r) => {
+      if (String(r.op).startsWith("run.")) return this.home.runGrants(actor, String(r.op).slice(4)).length > 0;
+      const { before, after } = change(r) as { before: Data | null; after: Data | null };
+      const fields = this.home.blueprint.collections[String(r.collection)]?.fields ?? {};
+      // What follows from it by itself, such as a link that is found, nobody wrote.
+      const wrote = !after ? [] : differing(before ?? {}, after).filter((n) => fields[n] && isOpen(fields[n]));
+      return this.home.grants(actor, String(r.collection), !before ? "create" : after ? "update" : "delete").some((g) => !g.fields || wrote.every((n) => g.fields!.includes(n)));
     });
   }
 
@@ -370,11 +407,11 @@ export class Past {
     const row = this.home.raw(collection, id);
     // Nobody sees more records or fields here than they may read now, whatever else their role allows.
     if (!row || (!all && !this.home.visible(actor, collection, id))) return fail("not_found", `There is no "${id}" in ${collection}`);
-    if (!all && !this.home.role(actor)?.journal && !this.mayChange(actor, collection, row))
-      return fail("forbidden", `You may read "${id}", but not its history`, "The history is for whoever may change the record, or read the journal.");
-    const readable = all ? null : this.home.readable(actor, collection);
+    const reader = all ? actor : within(actor, (one) => (!actor.roles || !!this.home.visible(one, collection, id)) && (!!this.home.roles(one)[0]?.journal || this.mayChange(one, collection, row)))
+      ?? fail("forbidden", `You may read "${id}", but not its history`, "The history is for whoever may change the record, or read the journal.");
+    const readable = all ? null : this.home.sees(reader, collection, id);
     const pick = (data: Data) => Object.fromEntries(Object.entries(data).filter(([name]) => (readable?.has(name) ?? true) && Object.hasOwn(this.home.collection(collection).fields, name)));
-    const who = (r: SqlRow, reason = this.home.glimpse(actor, [change(r)], true)[0]?.reason) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(reason ? { reason } : {}), change: r.tx });
+    const who = (r: SqlRow, reason = this.home.glimpse(reader, [change(r)], true)[0]?.reason) => ({ at: r.at, by: r.actor, ...(r.via ? { via: r.via } : {}), ...(r.approver ? { approvedBy: r.approver } : {}), op: r.op, ...(reason ? { reason } : {}), change: r.tx });
 
     if (version === undefined) {
       if (compare !== undefined) return fail("invalid", "compare goes with version");
@@ -384,7 +421,7 @@ export class Past {
         const all = rows.some((r) => r.version === 1);
         return { answer: { rows, more: rows.length > limit || (floor > 0 && !all) }, enough: rows.length > limit || all };
       });
-      const seen = this.home.glimpse(actor, rows.slice(0, limit).map(change), true);
+      const seen = this.home.glimpse(reader, rows.slice(0, limit).map(change), true);
       const versions = rows.slice(0, limit).map((r, i) => {
         // The number of a version goes on also when all that changed is hidden, or the versions would seem to have gaps.
         const [b, a] = [seen[i]?.before, seen[i]?.after].map((d) => (d ? pick(d) : null));
@@ -428,11 +465,11 @@ export class Past {
   }
 
   private mayChange(actor: Actor, collection: string, row: Row): boolean {
-    const grant = this.home.grant(actor, collection, "update");
-    if (!grant || !grant.where) return !!grant;
+    const grants = this.home.grants(actor, collection, "update");
+    if (!grants.length || grants.some((g) => !g.where)) return grants.length > 0;
     // Someone's own record stays theirs to look back on, also once it is approved or published.
     if (row.createdBy === actor.id && this.home.visible(actor, collection, row.id)) return true;
-    return !row.deletedAt && this.home.holds(grant.where, this.home.over(collection, this.home.time(), { actor: actorVar(actor) }), { collection, id: row.id });
+    return !row.deletedAt && this.home.fitting(grants, this.home.over(collection, this.home.time(), { actor: actorVar(actor) }), { collection, id: row.id }).length > 0;
   }
 
   /** Puts a record back to an earlier version, as a new version. Later changes stay in the history, and undo works on it. */
@@ -442,12 +479,14 @@ export class Past {
 
   bringBack(tx: Tx, input: Data): () => Data {
     const { collection, id, version } = input as { collection: string; id: string; version: number };
-    const grant = this.home.need(tx.actor, collection, "update");
+    const may = this.home.need(tx.actor, collection, "update");
     if (this.home.runsWorkspace(tx.actor) && this.home.raw(collection, id)?.deletedAt) {
       const last = this.home.stacks.along({ collection, id }, undefined, () => { const found = this.home.db.all("SELECT tx FROM journal WHERE collection = ? AND record = ? ORDER BY seq DESC LIMIT 1", collection, id)[0]; return { answer: found, enough: found ? true : null }; });
       fail("refused", "It is deleted", `Bring it back first, with undo of ${String(last?.tx)}.`);
     }
-    const row = this.home.target(tx, collection, id, undefined, grant);
+    const { row, grants: here } = this.home.target(tx, collection, id, undefined, may);
+    // One role has to allow all that goes back, so each field leaves fewer of them.
+    let grants = here;
     const { data } = this.versionOf(collection, id, version);
     const lost: Data[] = [];
     const kept: string[] = [];
@@ -463,7 +502,7 @@ export class Past {
       }
       try {
         // A state or an approval only changes through its action, also when going back.
-        this.home.writable(tx.actor, collection, grant, { [name]: value });
+        grants = this.home.writable(tx.actor, collection, grants, { [name]: value });
         changes[name] = value;
       } catch (e) {
         if (!(e instanceof BantoError)) throw e;
@@ -473,7 +512,7 @@ export class Past {
     if (Object.keys(changes).length) {
       // They point to records it pointed to before, which this person need not see.
       this.home.store(tx, collection, row, changes, { ...this.home.lookup(tx.actor), record: this.home.lookup(null).record! });
-      this.home.enforce(tx, collection, id, "update", grant);
+      this.home.enforce(tx, collection, id, "update", grants);
     }
     tx.more = {
       ...(kept.length ? { kept, note: "The fields in kept stay as they are now, because only an action or someone else may change them." } : {}),

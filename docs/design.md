@@ -94,6 +94,12 @@ A workspace grows by fields, and the AI that adds one thinks of the person askin
 - We did not put secrecy on the field itself ("only for managers"). Then two places would decide who sees what, and they could disagree. The role decides.
 - Blueprints written before 0.23 are read as if their list had been written out then. Nobody sees less or more than before, and only fields added from now on wait to be shown.
 
+### Several roles add up by record, and never within one step
+
+Somebody in sales may also sit on the safety committee. Without several roles, each combination of people's duties would need a role of its own. A group is no separate notion: it is a role, perhaps one that allows nothing and only says who belongs.
+
+What is dangerous is the adding up. If the rows of one role were joined with the fields of another, somebody who sees all of their own orders and the amounts of the others would see the cost of the others too, though no role shows it. So a field is seen in exactly those records in which some one role shows it. Elsewhere it is empty for them, also in what they filter, sort, search and sum up, since a list in the order of a hidden price tells the price. A change, an approval and an undo each take one role that allows all of it. A test makes up workspaces and compares what somebody with several roles gets with what their roles show one by one.
+
 ### Keys carry no permissions
 
 If every key had its own permissions and limits, reading the blueprint would no longer tell you who can do what. A key in Banto has a holder, an expiry and an off switch. What it may do, and how often, belongs to the role. For an AI with other permissions, add a role and a member.

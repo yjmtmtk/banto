@@ -32,6 +32,39 @@ export function grantOf(role: Role | null | undefined, collection: string, verb:
   return seen ? { ...grant, fields: seen } : grant;
 }
 
+const either = (wheres: string[]): string | Node => (wheres.length === 1 ? wheres[0]! : wheres.map(parse).reduce((left, right) => ({ t: "binary", op: "or", left, right })));
+
+/** What somebody sees of a collection. where is which records. A field in shows is seen only in those where the condition there holds, the others in all of them. */
+export interface Sight {
+  where?: string | Node;
+  fields?: string[];
+  shows: ReadonlyMap<string, string | Node | null>;
+}
+const ALWAYS: Sight["shows"] = new Map();
+
+/**
+ * What several roles let somebody read, added up record by record: of each, the fields of those roles that let them read this one. Adding up the records and
+ * the fields apart would show the price one role sees in some records in all those another role sees without it.
+ */
+export function sightOf(grants: Grant[]): Sight | null {
+  const [first] = grants;
+  if (!first) return null;
+  if (grants.length === 1) return { ...first, shows: ALWAYS };
+  const conditions = (some: Grant[]) => (some.every((g) => g.where) ? [...new Set(some.map((g) => g.where!))] : null);
+  const all = conditions(grants);
+  const fields = grants.every((g) => g.fields) ? [...new Set(grants.flatMap((g) => g.fields!))] : undefined;
+  const shows = new Map<string, string | Node | null>();
+  // One that names no fields stands for all there are, and those are not known here, so it says so under "*". null is always.
+  for (const name of new Set(grants.flatMap((g) => g.fields ?? ["*"]))) {
+    const own = conditions(grants.filter((g) => !g.fields || g.fields.includes(name)));
+    shows.set(name, own && own.length !== all?.length ? either(own) : null);
+  }
+  return { ...(all ? { where: either(all) } : {}), ...(fields ? { fields } : {}), shows: [...shows.values()].some(Boolean) ? shows : ALWAYS };
+}
+/** The condition under which a field is seen, or undefined when it is in every record they see. */
+export const showsWhen = ({ shows }: Sight, field: string): string | Node | null =>
+  (!shows.size || field === "id" || field === "version" ? null : (shows.has(field) ? shows.get(field) : shows.get("*")) ?? null);
+
 const everything = (p: Permission | undefined) => p === "*" || (typeof p === "object" && p.fields === "*");
 
 /** What a role that reads all fields of a collection reads, besides the id and the version, which everybody does. */
@@ -125,6 +158,14 @@ export function writes(bp: Blueprint, role: Role, collection: string, name: stri
 /** Whether and how a role runs an action. The one place that reads it from the blueprint. */
 export const runOf = (role: Role | null | undefined, action: string): Grant | null => normalizePermission(said(role?.run, action));
 
+/** What several roles ask before they allow something: nobody is asked where one of them does not. */
+export function askOf(grants: Grant[]): Grant["ask"] {
+  const asks = [...new Set(grants.map((g) => g.ask))];
+  if (asks.some((ask) => !ask)) return undefined;
+  const when = asks.filter((ask) => typeof ask === "string");
+  return when.length > 1 ? when.map((ask) => `(${ask})`).join(" and ") : when[0] ?? true;
+}
+
 /** "50mb" in bytes. */
 export function fileSize(text: unknown): number | null {
   const m = /^(\d{1,4}(?:\.\d+)?)\s*([kmgt])b$/i.exec(typeof text === "string" ? text.trim() : "");
@@ -141,6 +182,12 @@ export function parseLimit(text: string): { count: number; ms: number } | null {
   if (!m || !Number(m[1])) return null;
   return { count: Number(m[1]), ms: { second: 1000, minute: 60_000, hour: HOUR, day: DAY }[m[2]!]! };
 }
+
+/** Of several limits, the one that lets the fewest through over time. */
+export const tightest = (limits: string[]): string | undefined => {
+  const rate = (limit: string) => { const { count, ms } = parseLimit(limit)!; return count / ms; };
+  return limits.reduce<string | undefined>((a, b) => (a === undefined || rate(b) < rate(a) ? b : a), undefined);
+};
 
 /** Whether a limit gets looser: either the count or the rate goes up. */
 export function looser(before = AGENT_LIMIT, after = AGENT_LIMIT) {

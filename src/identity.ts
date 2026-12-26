@@ -26,7 +26,9 @@ export async function keysOf(workspace: Workspace): Promise<Data> {
 }
 
 /** All that an app hears of a person. */
-export const givenTo = (workspace: Workspace, { id, name, role }: Actor): Data => ({ sub: id, name, preferred_username: id, role, role_name: workspace.blueprint.roles?.[role]?.label ?? role });
+export const givenTo = (workspace: Workspace, { id, name, role, roles }: Actor): Data => ({
+  sub: id, name, preferred_username: id, role, role_name: workspace.blueprint.roles?.[role]?.label ?? role, roles: roles ?? [role],
+});
 
 export async function signedAs(workspace: Workspace, person: Actor, to: { iss: string; aud: string; at: number; nonce?: string | undefined }): Promise<string> {
   const jwk = await signKey(workspace);

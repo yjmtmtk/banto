@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { voiceOf, workOf } from "./actors.ts";
+import { leading, rolesOf, voiceOf, workOf } from "./actors.ts";
 import { type Books, Imports } from "./batches.ts";
 import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, wellNamed } from "./blueprint.ts";
-import { add, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Places, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
+import { add, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Need, type Places, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { Changes } from "./changes.ts";
 import { type Basis, Design } from "./design.ts";
 import { liftAsks } from "./diff.ts";
@@ -27,7 +27,7 @@ import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
 import { Post, type Sender } from "./post.ts";
 import { restsOnHidden, usesOf } from "./reach.ts";
-import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf, writtenOut } from "./rights.ts";
+import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf, type Sight, showsWhen, sightOf, tightest, writtenOut } from "./rights.ts";
 import { createCollections, createSystem, formerly, namesOf, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Counter, Requests, ROLE } from "./requests.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
@@ -80,6 +80,10 @@ const PAGE = 50;
 
 /** What a name in the blueprint stands for: a role where there is one of this name, else the id of a member. An expression gives an id. */
 const roleOrMember = (bp: Blueprint, name: string) => (Object.hasOwn(bp.roles ?? {}, name) || BUILTIN_ROLES.includes(name) ? `${ROLE}${name}` : name);
+
+/** The members an expression gives: one, or all of a field that holds several. */
+const idsIn = (value: SqlValue | string[] | undefined): string[] =>
+  (value == null ? [] : Array.isArray(value) ? value : typeof value === "string" && value.startsWith("[") ? (JSON.parse(value) as string[]) : [String(value)]);
 
 /** From this many records on that have the value looked for, a page is found sooner along the order of the list. */
 const FEW = 5000;
@@ -227,10 +231,14 @@ export class Workspace {
     member: (id) => on.people.member(id),
     speaks: (member) => on.people.speaks(member),
     asNow: (who) => on.asNow(who),
-    role: (actor) => on.role(actor),
+    roles: (actor) => on.roles(actor),
     isOwner: (actor) => on.isOwner(actor),
     runsWorkspace: (actor) => on.runsWorkspace(actor),
-    grant: (...given) => on.grant(...given),
+    grants: (...given) => on.grants(...given),
+    runGrants: (...given) => on.runGrants(...given),
+    sight: (...given) => on.sight(...given),
+    fitting: (...given) => on.fitting(...given),
+    sees: (...given) => on.sees(...given),
     need: (...given) => on.need(...given),
     readable: (...given) => on.readable(...given),
     writable: (...given) => on.writable(...given),
@@ -275,7 +283,7 @@ export class Workspace {
     after: (...given) => on.after(...given),
     judge: (tx, collection, id, data, written) => (on.judge(tx, collection, id, data), on.apartOf(tx, collection, id, data, written)),
     unless: (...given) => on.unless(...given),
-    peopleNamed: (bp, name) => on.peopleOf(roleOrMember(bp, name)),
+    peopleNamed: (bp, name) => on.peopleOf([roleOrMember(bp, name)]),
     settle: (tx) => on.settle(tx),
     commit: (tx) => on.commit(tx),
     previewOf: (tx) => on.previewOf(tx),
@@ -386,41 +394,69 @@ export class Workspace {
 
   // ---- Permissions ----
 
-  role(actor: Actor): Role | null {
+  /** The roles somebody has, as the blueprint has them now. Those it does not have, such as owner, are left out. */
+  roles(actor: Actor): Role[] {
     const roles = this.blueprint.roles ?? {};
-    return Object.hasOwn(roles, actor.role) ? roles[actor.role]! : null;
+    return rolesOf(actor).flatMap((name) => (Object.hasOwn(roles, name) ? roles[name]! : []));
   }
 
   private isOwner = (actor: Actor) => actor.role === "owner" || actor.role === "system";
   private runsWorkspace = (actor: Actor) => this.isOwner(actor) || actor.role === "banto";
 
-  grant(actor: Actor, collection: string, verb: Verb): Grant | null {
-    if (this.runsWorkspace(actor)) return {};
-    return grantOf(this.role(actor), collection, verb);
+  /** What each of their roles lets them do with a collection. Whatever writes needs one of these that allows it as a whole. */
+  grants(actor: Actor, collection: string, verb: Verb): Grant[] {
+    if (this.runsWorkspace(actor)) return [{}];
+    return this.roles(actor).flatMap((role) => grantOf(role, collection, verb) ?? []);
   }
 
-  runGrant(actor: Actor, action: string): Grant | null {
-    if (this.runsWorkspace(actor)) return {};
-    return runOf(this.role(actor), action);
+  runGrants(actor: Actor, action: string): Grant[] {
+    if (this.runsWorkspace(actor)) return [{}];
+    return this.roles(actor).flatMap((role) => runOf(role, action) ?? []);
   }
 
-  private need(actor: Actor, collection: string, verb: Verb): Grant {
+  /** What they see of a collection, all their roles together. null when it is not there for them. */
+  sight(actor: Actor, collection: string): Sight | null {
+    return sightOf(this.grants(actor, collection, "read"));
+  }
+
+  /** Those whose row conditions a record meets. */
+  private fitting(grants: Grant[], make: (params: Params) => Scope, record?: Subject): Grant[] {
+    const wheres = grants.flatMap((g) => g.where ?? []);
+    if (!wheres.length) return grants;
+    const met = this.evaluate(wheres, make, record);
+    let i = 0;
+    return grants.filter((g) => !g.where || met[i++] === 1);
+  }
+
+  private need(actor: Actor, collection: string, verb: Verb): Grant[] {
     this.collection(collection);
-    const grant = this.grant(actor, collection, verb);
-    if (grant) return grant;
+    const grants = this.grants(actor, collection, verb);
+    if (grants.length) return grants;
     // Someone who cannot read it is not told that it exists.
-    if (!this.grant(actor, collection, "read"))
+    if (!this.grants(actor, collection, "read").length)
       return fail("not_found", `There is no collection "${collection}"`, "Call describe to see the collections you can use.");
     const words = { read: "read", create: "create in", update: "update", delete: "delete from" };
     return fail("forbidden", `You may not ${words[verb]} "${collection}"`, "Call describe to see what you can do.");
   }
 
-  /** Names of the fields they can read. All of them unless fields is set. */
+  /**
+   * Names of the fields they can read, some of them perhaps only in some records. Whoever hands out what is in a record asks sees() or select(), which
+   * know it for each.
+   */
   readable(actor: Actor, collection: string): Set<string> {
-    const grant = this.grant(actor, collection, "read");
-    if (!grant) return new Set();
+    const sight = this.sight(actor, collection);
+    if (!sight) return new Set();
     const all = [...Object.keys(this.collection(collection).fields), ...Object.keys(SYSTEM_FIELDS)];
-    return new Set(grant.fields ? ["id", "version", ...grant.fields] : all);
+    return new Set(sight.fields ? ["id", "version", ...sight.fields] : all);
+  }
+  /** Those they read in every record they see. */
+  private everywhere(actor: Actor, collection: string): Set<string> {
+    const [all, sight] = [this.readable(actor, collection), this.sight(actor, collection)];
+    return sight?.shows.size ? new Set([...all].filter((f) => !showsWhen(sight, f))) : all;
+  }
+  /** Those they read in this record as it is now. */
+  sees(actor: Actor, collection: string, id: string): Set<string> {
+    return this.sight(actor, collection)?.shows.size ? new Set([...this.everywhere(actor, collection), ...Object.keys(this.visible(actor, collection, id) ?? {})]) : this.readable(actor, collection);
   }
 
   /**
@@ -431,7 +467,7 @@ export class Workspace {
     if (this.runsWorkspace(actor)) return true;
     const bp = this.blueprint;
     if (this.uses?.of !== bp) this.uses = { of: bp, uses: usesOf(bp) };
-    return (!about || !!this.grant(actor, about, "read")) && !restsOnHidden(this.uses.uses, bp, this.role(actor), place);
+    return (!about || !!this.sight(actor, about)) && !restsOnHidden(this.uses.uses, bp, this.roles(actor), place);
   }
   private uses: { of: Blueprint; uses: ReturnType<typeof usesOf> } | null = null;
 
@@ -450,7 +486,8 @@ export class Workspace {
         if (!this.readable(actor, c).has(field))
           fail("invalid", `${c}.${field} cannot be used`, "Call describe to see the fields you can read.");
       },
-      policy: (c, a) => this.policy(actor, c, "read", a, params, now, s.state),
+      policy: (c, a) => this.policy(actor, c, a, params, now, s.state),
+      ...(rolesOf(actor).length > 1 ? { shows: this.showsIn(actor, params, now) } : {}),
       lookups: actor.kind === "public" ? 15 : 60,
     });
     return s;
@@ -529,14 +566,36 @@ export class Workspace {
   private few = (collection: string, field: string, value: string | number) =>
     Number(this.db.all(`SELECT count(*) n FROM (SELECT 1 FROM ${valuesOf(this.blueprint, collection, field)} WHERE value = ? LIMIT ${FEW + 1})`, value)[0]!.n) <= FEW;
 
+  /** Which records they see. null is all of them. */
   private policy(
-    actor: Actor, collection: string, verb: Verb, alias: string, params: Params, now: Date, state?: Scope["state"], few?: Scope["few"], bare = false, bounds?: Scope["bounds"],
+    actor: Actor, collection: string, alias: string, params: Params, now: Date, state?: Scope["state"], few?: Scope["few"], bare = false, bounds?: Scope["bounds"],
   ): string | null {
-    const grant = this.grant(actor, collection, verb);
-    if (!grant) return "0";
-    if (!grant.where) return null;
+    const sight = this.sight(actor, collection);
+    if (!sight) return "0";
+    return sight.where ? this.met(sight.where, actor, collection, alias, params, now, state, few, bare, bounds) : null;
+  }
+
+  /** In which of the records they see a field shows, for one that does not in all of them. */
+  private showsIn(actor: Actor, params: Params, now: Date, bare = false): NonNullable<Scope["shows"]> {
+    const sights = new Map<string, Sight | null>();
+    const known = new Map<string, string>();
+    return (collection, alias, field) => {
+      if (!sights.has(collection)) sights.set(collection, this.sight(actor, collection));
+      const sight = sights.get(collection);
+      const when = sight && showsWhen(sight, field);
+      if (!when) return null;
+      const key = `${collection} ${alias} ${JSON.stringify(when)}`;
+      if (!known.has(key)) known.set(key, this.met(when, actor, collection, alias, params, now, undefined, undefined, bare));
+      return known.get(key)!;
+    };
+  }
+
+  /** A row condition of the blueprint, for the record of this alias. */
+  private met(
+    where: string | Node, actor: Actor, collection: string, alias: string, params: Params, now: Date, state?: Scope["state"], few?: Scope["few"], bare = false, bounds?: Scope["bounds"],
+  ): string {
     return condition(
-      grant.where,
+      where,
       scope({
         blueprint: this.blueprint,
         params,
@@ -597,7 +656,7 @@ export class Workspace {
   }
 
   /** Whether a condition is true. One that comes out empty is not. */
-  private holds = (condition: string, ...rest: [make: (params: Params) => Scope, record?: Subject]) => this.evaluate([condition], ...rest)[0] === 1;
+  private holds = (condition: string | Node, ...rest: [make: (params: Params) => Scope, record?: Subject]) => this.evaluate([condition], ...rest)[0] === 1;
 
   private raw(collection: string, id: unknown): Row | null {
     const read = () => this.db.all(`SELECT ${needsOf([])} FROM ${table(collection)} r WHERE id = ?`, String(id))[0];
@@ -622,18 +681,27 @@ export class Workspace {
     if (this.cold.has(collection)) s.bounds = (b) => void bounds.push(b);
     const system = Object.keys(SYSTEM_FIELDS).filter((f) => readable.has(f));
     const visible = Object.entries(fields).filter(([name]) => readable.has(name));
+    // Fields that show in some of the records only, by the condition under which they do.
+    const partly = new Map<string, string[]>();
+    if (s.shows)
+      for (const name of [...system, ...visible.map(([n]) => n)]) {
+        const when = s.shows(collection, "r", name);
+        if (when) partly.set(when, [...(partly.get(when) ?? []), name]);
+      }
+    const hides = [...partly.values()];
     // The limit is for what a caller writes. The computed fields are the workspace's own, and a record always has to be readable.
-    const { guard: _, ...own } = s;
+    const { guard: _, shows: __, ...own } = s;
     const computed = visible.filter(([, f]) => isComputed(f)).map(([name]) => name);
     const { values, needs, from } = computeAll(computed, own);
     Object.assign(s.state, { lookups: 0, size: 0, length: 0, steps: 0, walks: 0 });
-    const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few, false, s.bounds);
+    const policy = this.policy(actor, collection, "r", params, now, s.state, s.few, false, s.bounds);
     const { where, extra = "", order = "", ids, page } = clause(params, s);
+    const marks = [...partly.keys()].map((when, i) => `, (${when}) AS "$p${i}"`).join("");
     const yesNo = new Set(visible.filter(([, f]) => f.type === "formula" && isCondition(f.expr, this.blueprint, collection)).map(([name]) => name));
     // The rows are chosen and put in order first. Only for those that come out is anything computed.
-    const chosen = `(SELECT ${needs}${extra} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order || " LIMIT -1"})`;
+    const chosen = `(SELECT ${needs}${extra}${marks} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order || " LIMIT -1"})`;
     const sorts = [...extra.matchAll(/ AS ("\$s\d+")/g)].map((m) => m[1]!);
-    const columns = [...system.map((f) => `${column(this.blueprint, collection, "r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), 'r.data AS "$data"', ...sorts];
+    const columns = [...system.map((f) => `${column(this.blueprint, collection, "r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), 'r.data AS "$data"', ...sorts, ...hides.map((_, i) => `"$p${i}"`)];
     const sql = `SELECT ${columns.join(", ")} FROM ${from(chosen)} r`;
     const limits = () => [...this.cold.settle(bounds, params), ...(ids ? [{ field: "id", op: "==", values: ids }] : [])];
     // Most of them are here.
@@ -647,6 +715,7 @@ export class Workspace {
         const value = yesNo.has(name) ? row[`x_${name}`] === null ? null : row[`x_${name}`] === 1 : isComputed(field) ? fromSql(field, row[`x_${name}`]) : (data[name] ?? null);
         out[name] = options.html && field.type === "markdown" && typeof value === "string" ? toHtml(value) : value;
       }
+      hides.forEach((names, i) => { if (row[`$p${i}`] !== 1) for (const name of names) delete out[name]; });
       const keys = Object.keys(row).filter((k) => k.startsWith("$s"));
       if (keys.length) Object.defineProperty(out, "$sort", { value: keys.map((k) => row[k]!), enumerable: false });
       return out;
@@ -654,7 +723,7 @@ export class Workspace {
   }
 
   visible(actor: Actor, collection: string, id: string, options: { html?: boolean; only?: string[] | undefined } = {}): Record_ | null {
-    if (!this.grant(actor, collection, "read")) return null;
+    if (!this.sight(actor, collection)) return null;
     return this.select(actor, collection, (p) => ({ where: `r.id = ${p.add(id)}`, ids: [String(id)] }), options)[0] ?? null;
   }
 
@@ -668,12 +737,13 @@ export class Workspace {
       }
       const ids = [...new Set(records.flatMap((r) => (r[name] ?? []) as string | string[]))];
       const found = new Map(
-        ids.length && this.grant(actor, field.to, "read")
+        ids.length && this.sight(actor, field.to)
           ? this.select(actor, field.to, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(ids)})`, ids })).map((r) => [r.id, r])
           : [],
       );
       // What they cannot see is returned as if it were not there.
       for (const r of records) {
+        if (!Object.hasOwn(r, name)) continue;
         const value = r[name];
         r[name] = Array.isArray(value)
           ? value.map((id) => found.get(id)).filter(Boolean)
@@ -691,15 +761,16 @@ export class Workspace {
     const readable = this.readable(actor, collection);
     const sort = orderOf((input.sort as string | undefined) ?? def.sort ?? "-createdAt");
     if (sort.length > SORT_MAX) return fail("invalid", `sort takes at most ${SORT_MAX - 1} fields`);
-    // The usual order may go by a field this reader cannot see. Then the cursor, which holds its value, is sealed.
-    const sealed = sort.every((k) => readable.has(k.name)) ? null : `${collection}:${sort.map((k) => `${k.desc}${k.name}`).join()}`;
+    // The usual order may go by a field this reader cannot see, or not in every record. Then the cursor, which holds its value, is sealed.
+    const everywhere = this.everywhere(actor, collection);
+    const sealed = sort.every((k) => everywhere.has(k.name)) ? null : `${collection}:${sort.map((k) => `${k.desc}${k.name}`).join()}`;
     const after = input.cursor === undefined ? null : readCursor(String(input.cursor), sort.length, sealed === null ? null : { key: this.hookSecret, about: sealed });
 
     const rows = this.select(
       actor, collection,
       (p, s) => {
         // The default order comes from the blueprint. Only the caller's own order is limited to fields they can read.
-        const { guard: _, ...trusted } = s;
+        const { guard: _, shows: __, ...trusted } = s;
         const extra = sort.map((k, i) => `, ${compile(k.name, input.sort === undefined ? trusted : s)} AS "$s${i}"`).join("");
         const keys = sort.map((_, i) => `"$s${i}"`);
         const conditions = ["1"];
@@ -716,7 +787,7 @@ export class Workspace {
             s.weighs?.(s.state);
           }
           const needle = `lower(${p.add(search)})`;
-          conditions.push(`(${texts.map(([name]) => `instr(lower(${column(this.blueprint, collection, "r", name)}),${needle}) > 0`).join(" OR ") || "0"})`);
+          conditions.push(`(${texts.map(([name]) => { const when = s.shows?.(collection, "r", name); return `${when ? `(${when}) AND ` : ""}instr(lower(${column(this.blueprint, collection, "r", name)}),${needle}) > 0`; }).join(" OR ") || "0"})`);
         }
         if (after) {
           const clauses = keys.map((key, i) => {
@@ -731,9 +802,11 @@ export class Workspace {
           conditions.push(`(${clauses.join(" OR ")})`);
         }
         const order = keys.map((k, i) => `${k} ${sort[i]!.desc ? "DESC" : "ASC"}`).join(", ");
-        if (after && after[0] !== null && (isSystemField(sort[0]!.name) || columnsOf(this.blueprint, collection).has(sort[0]!.name))) s.bounds?.({ field: sort[0]!.name, op: sort[0]!.desc ? "<=" : ">=", sqls: [p.add(after[0])] });
+        // In an order by what shows only here and there, the values of the field do not say where a page begins.
+        const inOrder = input.sort === undefined || everywhere.has(sort[0]!.name);
+        if (inOrder && after && after[0] !== null && (isSystemField(sort[0]!.name) || columnsOf(this.blueprint, collection).has(sort[0]!.name))) s.bounds?.({ field: sort[0]!.name, op: sort[0]!.desc ? "<=" : ">=", sqls: [p.add(after[0])] });
         const last = (found: unknown) => { const rows = found as SqlRow[]; return rows.length > limit ? rows.at(-1)!.$s0 : undefined; };
-        return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}`, page: { field: sort[0]!.name, desc: sort[0]!.desc, last } };
+        return { where: conditions.join(" AND "), extra, order: ` ORDER BY ${order} LIMIT ${limit + 1}`, ...(inOrder ? { page: { field: sort[0]!.name, desc: sort[0]!.desc, last } } : {}) };
       },
       { html: html === true, list: true, limit: limit + 1, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined },
     );
@@ -746,7 +819,7 @@ export class Workspace {
 
   /** The record that had this value here before, if this reader may see it now, could see it then, and it has another one now. */
   former(actor: Actor, collection: string, field: string, value: string): string | null {
-    if (!namesOf(this.blueprint).some((n) => n.collection === collection && n.field === field) || !this.grant(actor, collection, "read") || !this.readable(actor, collection).has(field)) return null;
+    if (!namesOf(this.blueprint).some((n) => n.collection === collection && n.field === field) || !this.readable(actor, collection).has(field)) return null;
     const ids = new Set(formerly(collection, field).flatMap((sql) => this.db.all(sql, value)).map((r) => String(r.record)));
     for (const id of ids) {
       const now = this.visible(actor, collection, id, { only: [field] })?.[field];
@@ -757,7 +830,8 @@ export class Workspace {
 
   /** Whether this reader could see the record while it had this value. What a draft was called stays among those who wrote it. */
   private wasSeen(actor: Actor, collection: string, id: string, field: string, value: string): boolean {
-    const { where } = this.grant(actor, collection, "read")!;
+    const sight = this.sight(actor, collection)!;
+    const where = showsWhen(sight, field) ?? sight.where;
     // Each state it was in ended with an entry. Whatever was going to show by itself, at a time set before, had shown by then.
     return !where || stagesOf(field).flatMap((sql) => this.db.all(sql, collection, id, value)).some(({ at, before }) =>
       this.holds(where, this.over(collection, new Date(String(at)), { actor: actorVar(actor) }), { collection, id, was: JSON.parse(String(before)) }));
@@ -814,7 +888,7 @@ export class Workspace {
     };
     const own = seen(collection);
     collect(own);
-    for (const [name, field] of own) if (field.type === "ref" && expand.includes(name) && this.grant(actor, field.to, "read")) collect(seen(field.to), `${name}.`);
+    for (const [name, field] of own) if (field.type === "ref" && expand.includes(name) && this.sight(actor, field.to)) collect(seen(field.to), `${name}.`);
     return { html: own.filter(([, f]) => f.type === "markdown").map(([n]) => n), labels, zone: this.zone };
   }
 
@@ -868,13 +942,13 @@ export class Workspace {
         return `${/sum|avg/.test(call[1]!) ? summed(inner, collection, this.blueprint, sql) : sql} AS m${i}`;
       }),
     ];
-    const policy = this.policy(actor, collection, "read", "r", params, now, s.state, s.few, false, s.bounds);
+    const policy = this.policy(actor, collection, "r", params, now, s.state, s.few, false, s.bounds);
     const filter = where ? ` AND (${condition(where, s)})` : "";
     const sort = String(input.sort ?? "");
     const wanted = names.indexOf(sort.replace(/^-/, ""));
     if (sort && wanted < 0) fail("invalid", `You can sort by ${names.join(", ")}`);
     // How many have one tag: the table of values knows, and nobody who asks is kept from some of the records.
-    const quick = where && !policy && !groups.length && columns.every((c) => c.startsWith("count(*)")) ? listed(where, s) : null;
+    const quick = where && !policy && !this.sight(actor, collection)!.shows.size && !groups.length && columns.every((c) => c.startsWith("count(*)")) ? listed(where, s) : null;
     const chosen = ` WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}`;
     const source = (from: string) => (shared.length ? `(SELECT ${needsOf(columns)}, ${shared.map((sql, i) => `${sql} AS "$m${i}"`).join(", ")} FROM ${from} r${chosen} LIMIT -1) r` : `${from} r`);
     const sql = (from: string) =>
@@ -891,7 +965,7 @@ export class Workspace {
   /** Whether they may ask when something is free: whoever sees all its records, and roles that say so. */
   private mayAskFree(actor: Actor, collection: string): boolean {
     if (!this.blueprint.collections[collection]?.noOverlap?.length) return false;
-    return this.runsWorkspace(actor) || asksFree(this.blueprint, this.role(actor), collection);
+    return this.runsWorkspace(actor) || this.roles(actor).some((role) => asksFree(this.blueprint, role, collection));
   }
   /** Collections with times to ask for. */
   bookable = (actor: Actor): string[] => Object.keys(this.blueprint.collections).filter((c) => this.mayAskFree(actor, c));
@@ -946,7 +1020,7 @@ export class Workspace {
       const found = this.find(actor, { collection: left.to, limit: FREE_CHOICES, ...(input.where === undefined ? {} : { where: input.where }) });
       more = found.next !== null;
       choices = found.records.map((r) => r.id);
-      this.titlesOf(actor, found.records.map((data) => ({ collection: left.to, data }))).forEach((title, i) => names.set(found.records[i]!.id, title));
+      this.titlesOf(actor, found.records.map((data) => ({ collection: left.to, data, may: new Set(Object.keys(data)) }))).forEach((title, i) => names.set(found.records[i]!.id, title));
     } else if (left?.type === "select") choices = left.options;
     else if (left) return fail("invalid", `by needs ${open[0]}`);
     if (input.where !== undefined && left?.type !== "ref") fail("invalid", "where chooses among the records that by leaves open, and here is nothing to choose");
@@ -1101,7 +1175,7 @@ export class Workspace {
     for (const collection of new Set(some.map((p) => p.collection))) {
       const { fields } = this.collection(collection);
       const names = Object.keys(fields).filter((n) => isComputed(fields[n]!));
-      if (!names.length || !this.grant(actor, collection, "read")) continue;
+      if (!names.length || !this.sight(actor, collection)) continue;
       const ids = some.filter((p) => p.collection === collection).map((p) => p.id);
       for (const r of this.select(actor, collection, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(ids)})`, ids })))
         found.set(`${collection}/${r.id}`, Object.fromEntries(names.filter((n) => n in r).map((n) => [n, r[n]])));
@@ -1128,7 +1202,8 @@ export class Workspace {
   }
 
   private countWrite(actor: Actor, op = "", count = 1) {
-    const own = this.role(actor)?.limit;
+    // A limit is a brake, not a right, so of several the tightest holds, and a role without one loosens nothing.
+    const own = tightest(this.roles(actor).flatMap((r) => r.limit ?? []));
     const agent = actor.kind === "agent";
     const limit = own ?? (actor.kind === "public" ? PUBLIC_LIMIT : agent ? (this.blueprint.agentLimit ?? AGENT_LIMIT) : undefined);
     const rule = limit ? parseLimit(limit) : null;
@@ -1195,7 +1270,7 @@ export class Workspace {
       if (!change.collection) return [change];
       const part = seen[i];
       // A collection they have nothing to do with is not there for them, so it is not named either.
-      const known = this.blueprint.collections[String(change.collection)] && (["read", "create", "update", "delete"] as const).some((v) => this.grant(actor, String(change.collection), v));
+      const known = this.blueprint.collections[String(change.collection)] && (["read", "create", "update", "delete"] as const).some((v) => this.grants(actor, String(change.collection), v).length);
       if (!part) return [{ ...(known ? { collection: change.collection } : {}), kind: change.kind, before: null, after: null }];
       return [{ ...change, title: part.title, before: part.before, after: part.after }];
     });
@@ -1214,10 +1289,10 @@ export class Workspace {
     const parts = stored ? [] : changes.filter((c, i) => c.before && c.after && this.blueprint.collections[String(c.collection)] && (!seen || seen.has(i)));
     for (const collection of new Set(parts.map((c) => String(c.collection))))
       for (const { id, data } of this.rowsFor(null, collection, parts.filter((c) => c.collection === collection).map((c) => String(c.record)))) whole.set(id, data);
-    const titles = this.titlesOf(actor, changes.map((c, i) => ({ collection: seen && !seen.has(i) ? "" : String(c.collection), data: { ...whole.get(String(c.record)), ...((c.after ?? c.before) as Data | null) } })));
+    const titles = this.titlesOf(actor, changes.map((c, i) => ({ collection: seen && !seen.has(i) ? "" : String(c.collection), may: seen?.get(i), data: { ...whole.get(String(c.record)), ...((c.after ?? c.before) as Data | null) } })));
     return changes.map((c, i) => {
       if (seen && !seen.has(i)) return null;
-      const may = all ? null : this.readable(actor, String(c.collection));
+      const may = seen ? seen.get(i)! : null;
       const pick = (d: unknown) => (d ? (may ? Object.fromEntries(Object.entries(d as Data).filter(([n]) => may.has(n))) : (d as Data)) : null);
       const [before, after] = [pick(c.before), pick(c.after)];
       const changed = differing(before, after);
@@ -1228,31 +1303,39 @@ export class Workspace {
     });
   }
 
-  /** Which of the changes are about records this reader may see: as they are now, or for new ones, as they will be. */
-  private seenIn(actor: Actor, changes: Data[], stored = false): Set<number> {
-    const seen = new Set<number>();
+  /** Which of the changes are about records this reader may see, as they are now, or for new ones, as they will be, and which fields of each. */
+  private seenIn(actor: Actor, changes: Data[], stored = false): Map<number, Set<string>> {
+    const seen = new Map<number, Set<string>>();
     const wanted = new Map<string, number[]>();
     changes.forEach((c, i) => {
       if (!c.collection) return;
-      const grant = this.blueprint.collections[String(c.collection)] && this.grant(actor, String(c.collection), "read");
-      if (grant && !grant.where) seen.add(i);
-      else if (grant) wanted.set(String(c.collection), [...(wanted.get(String(c.collection)) ?? []), i]);
+      const sight = this.blueprint.collections[String(c.collection)] && this.sight(actor, String(c.collection));
+      if (sight && !sight.where) seen.set(i, this.everywhere(actor, String(c.collection)));
+      if (sight && (sight.where || sight.shows.size)) wanted.set(String(c.collection), [...(wanted.get(String(c.collection)) ?? []), i]);
     });
-    for (const [collection, list] of wanted)
+    for (const [collection, list] of wanted) {
+      const [always, some] = [this.everywhere(actor, collection), [...this.readable(actor, collection)]];
       for (const fresh of [false, true]) {
-        const some = list.filter((i) => (!stored && !changes[i]!.before) === fresh);
-        if (!some.length) continue;
+        const those = list.filter((i) => (!stored && !changes[i]!.before) === fresh);
+        if (!those.length) continue;
         const params = new Params();
         const now = this.clock();
         const [at, by] = [now.toISOString(), actor.id];
         const from = fresh
-          ? `(SELECT json_extract(j.value,'$.id') AS id, 1 AS version, ${params.add(at)} AS created_at, ${params.add(by)} AS created_by, ${params.add(at)} AS updated_at, ${params.add(by)} AS updated_by, NULL AS deleted_at, json_extract(j.value,'$.data') AS data FROM ${params.each(some.map((i) => ({ id: changes[i]!.record, data: changes[i]!.after ?? {} })))} j) r WHERE 1`
-          : `${table(collection)} r WHERE r.deleted_at IS NULL AND r.id IN (SELECT value FROM ${params.each(some.map((i) => changes[i]!.record))})`;
-        const policy = this.policy(actor, collection, "read", "r", params, now, undefined, undefined, fresh);
-        const ask = () => this.query(`SELECT r.id AS id FROM ${from}${policy ? ` AND (${policy})` : ""}`, params);
-        const found = new Set((fresh ? ask() : this.ofIds(collection, some.map((i) => String(changes[i]!.record)), ask)).map((r) => r.id));
-        for (const i of some) if (found.has(String(changes[i]!.record))) seen.add(i);
+          ? `(SELECT json_extract(j.value,'$.id') AS id, 1 AS version, ${params.add(at)} AS created_at, ${params.add(by)} AS created_by, ${params.add(at)} AS updated_at, ${params.add(by)} AS updated_by, NULL AS deleted_at, json_extract(j.value,'$.data') AS data FROM ${params.each(those.map((i) => ({ id: changes[i]!.record, data: changes[i]!.after ?? {} })))} j) r WHERE 1`
+          : `${table(collection)} r WHERE r.deleted_at IS NULL AND r.id IN (SELECT value FROM ${params.each(those.map((i) => changes[i]!.record))})`;
+        const policy = this.policy(actor, collection, "r", params, now, undefined, undefined, fresh);
+        const shows = this.showsIn(actor, params, now, fresh);
+        const whens = new Map(some.filter((f) => !always.has(f)).map((f) => [f, shows(collection, "r", f)!]));
+        const conditions = [...new Set(whens.values())];
+        const ask = () => this.query(`SELECT r.id AS id${conditions.map((when, i) => `, (${when}) AS p${i}`).join("")} FROM ${from}${policy ? ` AND (${policy})` : ""}`, params);
+        const found = new Map((fresh ? ask() : this.ofIds(collection, those.map((i) => String(changes[i]!.record)), ask)).map((r) => [r.id, r]));
+        for (const i of those) {
+          const row = found.get(String(changes[i]!.record));
+          if (row) seen.set(i, conditions.length ? new Set(some.filter((f) => always.has(f) || row[`p${conditions.indexOf(whens.get(f)!)}`] === 1)) : always);
+        }
       }
+    }
     return seen;
   }
 
@@ -1275,9 +1358,9 @@ export class Workspace {
         if (side && typeof c.collection === "string") look(this.blueprint.collections[c.collection]?.fields ?? {}, side as Data);
     for (const [to, ids] of wanted) {
       const limited = reader && !this.runsWorkspace(reader) ? reader : null;
-      if (limited && !this.grant(limited, to, "read")) continue;
+      if (limited && !this.sight(limited, to)) continue;
       const rows = this.rowsFor(limited, to, [...ids]);
-      const titles = this.titlesOf(limited, rows.map(({ data }) => ({ collection: to, data })));
+      const titles = this.titlesOf(limited, rows.map(({ data }) => ({ collection: to, data, ...(limited ? { may: new Set(Object.keys(data)) } : {}) })));
       rows.forEach((row, i) => { if (titles[i] || !limited) names[row.id] = titles[i] || row.id; });
     }
     return names;
@@ -1285,44 +1368,50 @@ export class Workspace {
 
   /**
    * What records are called, wherever they are named. One that goes by another, such as a meal by the stay and that by its guest, is followed there, all of
-   * a step in one question. For a reader, only from what they may read, there too. null is for the workspace itself.
+   * a step in one question. For a reader, only from what they may read, there too: in may, or else what they read in every record. null is for the workspace
+   * itself.
    */
-  private titlesOf(reader: Actor | null, list: { collection: string; data: Data }[]): string[] {
+  private titlesOf(reader: Actor | null, list: { collection: string; data: Data; may?: Set<string> | undefined }[]): string[] {
     const limited = reader && !this.runsWorkspace(reader) ? reader : null;
     const may = new Map<string, Set<string>>();
     const seen = (collection: string) => {
       if (!limited || !this.blueprint.collections[collection]) return undefined;
-      if (!may.has(collection)) may.set(collection, this.readable(limited, collection));
+      if (!may.has(collection)) may.set(collection, this.everywhere(limited, collection));
       return may.get(collection);
     };
     const titles = list.map(() => "");
-    let here = list.map(({ collection, data }, i) => ({ i, collection, data }));
+    let here = list.map(({ collection, data, may: own }, i) => ({ i, collection, data, own }));
     for (let far = 0; here.length; far++) {
       const wanted = new Map<string, Map<string, number[]>>();
-      for (const { i, collection, data } of here) {
-        const { text, to, id } = this.nameIn(collection, data, seen(collection));
+      for (const { i, collection, data, own } of here) {
+        const { text, to, id } = this.nameIn(collection, data, (limited && own) || seen(collection));
         // What was found on the way stays, in case there is nothing where it leads.
         if (text) titles[i] = text;
-        if (!to || far === TITLE_STEPS || (limited && !this.grant(limited, to, "read"))) continue;
+        if (!to || far === TITLE_STEPS || (limited && !this.sight(limited, to))) continue;
         const of = wanted.get(to) ?? new Map<string, number[]>();
         of.set(id!, [...(of.get(id!) ?? []), i]);
         wanted.set(to, of);
       }
-      here = [...wanted].flatMap(([to, of]) => this.rowsFor(limited, to, [...of.keys()]).flatMap((row) => of.get(row.id)!.map((i) => ({ i, collection: to, data: row.data }))));
+      here = [...wanted].flatMap(([to, of]) => this.rowsFor(limited, to, [...of.keys()]).flatMap((row) => of.get(row.id)!.map((i) => ({ i, collection: to, data: row.data, own: limited ? new Set(Object.keys(row.data)) : undefined }))));
     }
     return titles;
   }
 
-  /** Records by their ids, deleted ones too. For a reader, only those they may see. */
   /** Rows of these ids, to say more about something else. That is not worth a refusal, so whoever cannot wait for the archive goes without. */
   private ofIds = (collection: string, ids: string[], ask: () => SqlRow[]) => (this.stacks.waits ? this.cold.reach(collection, () => [{ field: "id", op: "==", values: ids }], ask) : ask());
 
+  /** Records by their ids, deleted ones too. For a reader, only those they may see, and of each what they may read. */
   private rowsFor(limited: Actor | null, collection: string, ids: string[]): { id: string; data: Data }[] {
     const params = new Params();
     const where = `r.id IN (SELECT value FROM ${params.each(ids)})`;
-    const policy = limited && this.policy(limited, collection, "read", "r", params, this.clock());
-    return this.ofIds(collection, ids, () => this.query(`SELECT r.id AS id, r.data AS data FROM ${table(collection)} r WHERE ${where}${limited ? ` AND r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}` : ""}`, params))
-      .map((row) => ({ id: String(row.id), data: JSON.parse(String(row.data)) as Data }));
+    const now = this.clock();
+    const policy = limited && this.policy(limited, collection, "r", params, now);
+    const shows = limited && this.showsIn(limited, params, now);
+    const may = limited && [...this.readable(limited, collection)].filter((f) => !isSystemField(f)).map((f) => [f, shows!(collection, "r", f)] as const);
+    const conditions = [...new Set((may ?? []).flatMap(([, when]) => when ?? []))];
+    const part = (row: SqlRow, data: Data): Data => (may ? Object.fromEntries(may.flatMap(([f, when]) => (Object.hasOwn(data, f) && (when === null || row[`p${conditions.indexOf(when)}`] === 1) ? [[f, data[f]]] : []))) : data);
+    return this.ofIds(collection, ids, () => this.query(`SELECT r.id AS id, r.data AS data${conditions.map((when, i) => `, (${when}) AS p${i}`).join("")} FROM ${table(collection)} r WHERE ${where}${limited ? ` AND r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}` : ""}`, params))
+      .map((row) => ({ id: String(row.id), data: part(row, JSON.parse(String(row.data)) as Data) }));
   }
 
   /**
@@ -1528,69 +1617,83 @@ export class Workspace {
     return out;
   }
 
-  /** Whether the caller may write these fields directly. */
-  private writable(actor: Actor, collection: string, grant: Grant, data: Data) {
+  /** Those that let the caller write all these fields directly. */
+  private writable(actor: Actor, collection: string, grants: Grant[], data: Data): Grant[] {
     const fields = this.collection(collection).fields;
-    for (const name of Object.keys(data)) {
+    const names = Object.keys(data);
+    const may = grants.filter((g) => !g.fields || names.every((n) => g.fields!.includes(n)));
+    for (const name of names) {
       const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
-      if (grant.fields && !grant.fields.includes(name))
-        fail("forbidden", `You may not write ${name}`, `You can write: ${grant.fields.filter((f) => Object.hasOwn(fields, f) && isOpen(fields[f]!)).join(", ")}`);
+      if (!may.length && !grants.some((g) => g.fields!.includes(name)))
+        fail("forbidden", `You may not write ${name}`, `You can write: ${[...new Set(grants.flatMap((g) => g.fields!))].filter((f) => Object.hasOwn(fields, f) && isOpen(fields[f]!)).join(", ")}`);
       if (field?.locked) {
         const actions = Object.entries(this.blueprint.actions ?? {})
-          .filter(([a, def]) => this.runGrant(actor, a) && def.steps.some((s) => s.set && name in s.set && (s.create === collection || (def.on === collection && !s.create && !s.update))))
+          .filter(([a, def]) => this.runGrants(actor, a).length && def.steps.some((s) => s.set && name in s.set && (s.create === collection || (def.on === collection && !s.create && !s.update))))
           .map(([a]) => a);
         fail("forbidden", `${name} cannot be changed directly, only by an action`, actions.length ? `Actions you can use: ${actions.join(", ")}` : undefined);
       }
     }
+    if (!may.length) fail("forbidden", `You may not write ${names.join(", ")} together`, "None of your roles allows all of them. Write what goes with each role by itself.");
+    return may;
   }
 
   /** Applies row conditions and confirmations to the record as it will be. */
-  private enforce(tx: Tx, collection: string, id: string, verb: Verb, grant: Grant) {
+  private enforce(tx: Tx, collection: string, id: string, verb: Verb, given: Grant[]) {
     const make = this.over(collection, tx.now, { actor: actorVar(tx.actor) });
-    if (grant.where) this.links.follow(tx);
-    if (grant.where && !this.holds(grant.where, make, { collection, id })) {
+    if (given.some((g) => g.where)) this.links.follow(tx);
+    const grants = this.fitting(given, make, { collection, id });
+    if (!grants.length) {
       if (verb === "create") fail("forbidden", `You may not create this in ${collection}`);
       fail("not_found", `There is no "${id}" in ${collection}`);
     }
     // Something the change sets off can still fill in what the condition looks at. Of what is deleted, nothing is left to look at then.
-    const judge = () => this.maybeAsk(tx, { ...grant, approver: this.collection(collection).approver }, `${verb} in ${collection}`, make, { collection, id, was: tx.entries.get(`${collection}/${id}`)?.before ?? null });
+    const judge = () => this.maybeAsk(tx, grants.map((g) => g.ask), this.collection(collection).approver, `${verb} in ${collection}`, make, { collection, id, was: tx.entries.get(`${collection}/${id}`)?.before ?? null });
     if (verb === "delete") judge();
-    else if (grant.ask)
+    else if (grants.every((g) => g.ask))
       tx.last.push(() => {
         const change = tx.entries.get(`${collection}/${id}`);
         if (change && isChange(change)) judge();
       });
   }
 
-  private maybeAsk(tx: Tx, grant: { ask?: Grant["ask"]; approver?: string | undefined }, what: string, make: (p: Params) => Scope, record?: { collection: string; id: string; was?: Data | null }) {
-    if (!grant.ask || tx.approver) return;
+  /** asks is what each of those who allow it says about asking. One that does not ask is enough. */
+  private maybeAsk(tx: Tx, asks: Grant["ask"][], approver: string | undefined, what: string, make: (p: Params) => Scope, record?: { collection: string; id: string; was?: Data | null }) {
+    const [ask] = asks;
+    if (!ask || asks.some((a) => !a) || tx.approver) return;
     const { was: _, ...asItIs } = record ?? { collection: "", id: "" };
     // When the condition cannot be computed, ask a person.
-    if (typeof grant.ask === "string" && this.evaluate([grant.ask], make, record && asItIs)[0] === 0) return;
-    tx.asks.push({ why: typeof grant.ask === "string" ? `${what} (${grant.ask})` : what, ...(grant.approver ? { by: this.approverOf(grant.approver, tx.actor, make, record) } : {}) });
+    if (this.evaluate(asks.filter((a) => typeof a === "string"), make, record && asItIs).includes(0)) return;
+    tx.asks.push({ why: typeof ask === "string" ? `${what} (${ask})` : what, ...(approver ? { by: this.approverOf(approver, tx.actor, make, record) } : {}) });
   }
 
-  /** Who alone may approve besides the owner, going by the record as it was: a change does not choose who decides about it. null when nobody is there, or only the one who asks: nobody approves their own. */
-  private approverOf(approver: string, asker: Actor, make: (p: Params) => Scope, record?: Subject): string | null {
+  /**
+   * Who alone may approve besides the owner, going by the record as it was: a change does not choose who decides about it. Of several, one is enough. null
+   * when nobody is there, or only the one who asks: nobody approves their own.
+   */
+  private approverOf(approver: string, asker: Actor, make: (p: Params) => Scope, record?: Subject): Need["by"] {
     return this.unless(asker, isExpression(approver) ? this.evaluate([approver.slice(1)], make, record)[0] : roleOrMember(this.blueprint, approver));
   }
 
-  private unless = (asker: Actor, by: SqlValue | undefined): string | null => (by != null && this.peopleOf(String(by)).some((p) => p.id !== asker.id) ? String(by) : null);
+  private unless = (asker: Actor, by: SqlValue | string[] | undefined): NonNullable<Need["by"]> | null => {
+    const them = idsIn(by).filter((who) => this.peopleOf([who]).some((p) => p.id !== asker.id));
+    return them.length > 1 ? them : (them[0] ?? null);
+  };
 
-  /** The people a member id, or what roleOrMember() gives, stands for. */
-  private peopleOf(who: string): { id: string; phone: boolean }[] {
-    const role = who.startsWith(ROLE);
-    return this.db.all(`SELECT id, EXISTS (SELECT 1 FROM devices WHERE member = m.id) AS phone FROM members m WHERE disabled = 0 AND kind = 'person' AND ${role ? "role" : "id"} = ? ORDER BY created_at LIMIT 100`, role ? who.slice(ROLE.length) : who)
-      .map((r) => ({ id: String(r.id), phone: r.phone === 1 }));
+  /** The people that ids of members, or what roleOrMember() gives, stand for, each once. */
+  private peopleOf(who: string[]): { id: string; phone: boolean }[] {
+    const [roles, ids] = [who.filter((w) => w.startsWith(ROLE)).map((w) => w.slice(ROLE.length)), who.filter((w) => !w.startsWith(ROLE))];
+    return this.db.all(
+      `SELECT id, EXISTS (SELECT 1 FROM devices WHERE member = m.id) AS phone FROM members m WHERE disabled = 0 AND kind = 'person'
+        AND (id IN (SELECT value FROM json_each(?1)) OR role IN (SELECT value FROM json_each(?2)) OR EXISTS (SELECT 1 FROM json_each(m.roles) j WHERE j.value IN (SELECT value FROM json_each(?2))))
+       ORDER BY created_at LIMIT 200`, JSON.stringify(ids), JSON.stringify(roles)).map((r) => ({ id: String(r.id), phone: r.phone === 1 }));
   }
 
   private createOne(tx: Tx, collection: string, data: Data, look = this.lookup(tx.actor), id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime())): string {
-    const grant = this.need(tx.actor, collection, "create");
-    this.writable(tx.actor, collection, grant, tx.fills?.length ? Object.fromEntries(Object.entries(data).filter(([n]) => !tx.fills!.includes(n))) : data);
+    const grants = this.writable(tx.actor, collection, this.need(tx.actor, collection, "create"), tx.fills?.length ? Object.fromEntries(Object.entries(data).filter(([n]) => !tx.fills!.includes(n))) : data);
     const fields = this.collection(collection).fields;
     const clean = this.filled(tx, fields, data, { collection }, look, "notCreated");
     this.put(tx, collection, id, null, clean);
-    this.enforce(tx, collection, id, "create", grant);
+    this.enforce(tx, collection, id, "create", grants);
     return id;
   }
 
@@ -1613,7 +1716,8 @@ export class Workspace {
     for (const [place, ids] of tx.op === "undo" ? [] : tx.stayed) {
       const [collection, field] = place.split(".") as [string, string];
       // Which records hang on something tells what is in them.
-      if (this.grant(tx.actor, collection, "read") && this.readable(tx.actor, collection).has(field)) add(seen, collection, ids);
+      if (this.everywhere(tx.actor, collection).has(field)) add(seen, collection, ids);
+      else if (this.readable(tx.actor, collection).has(field)) add(seen, collection, new Set([...ids].slice(0, PAGE_MAX).filter((id) => this.sees(tx.actor, collection, id).has(field))));
     }
     const stayed = [...seen].flatMap(([collection, all]) => {
       const some = [...all].slice(0, PAGE_MAX);
@@ -1651,20 +1755,21 @@ export class Workspace {
   }
 
   /** Whoever cannot see a record is not told that it exists. Whoever can hears why they may not change it. */
-  private outOfReach(actor: Actor, collection: string, id: string, where: string): never {
-    if (id && this.visible(actor, collection, id)) return fail("forbidden", `You may not do this with "${id}" as it is now`, `Your role can when: ${where}`);
+  private outOfReach(actor: Actor, collection: string, id: string, grants: Grant[]): never {
+    if (id && this.visible(actor, collection, id)) return fail("forbidden", `You may not do this with "${id}" as it is now`, `Your role can when: ${[...new Set(grants.map((g) => g.where))].join(", or when: ")}`);
     return fail("not_found", `There is no "${id}" in ${collection}`);
   }
 
-  /** Fetches the record to change or delete, with permissions. */
-  private target(tx: Tx, collection: string, id: string, version: unknown, grant: Grant): Row {
+  /** Fetches the record to change or delete, and which of the permissions hold for it. */
+  private target(tx: Tx, collection: string, id: string, version: unknown, given: Grant[]): { row: Row; grants: Grant[] } {
     const row = this.raw(collection, id);
     const make = this.over(collection, tx.now, { actor: actorVar(tx.actor) });
     if (!row || row.deletedAt) return fail("not_found", `There is no "${id}" in ${collection}`);
-    if (grant.where && !this.holds(grant.where, make, { collection, id })) return this.outOfReach(tx.actor, collection, id, grant.where);
+    const grants = this.fitting(given, make, { collection, id });
+    if (!grants.length) return this.outOfReach(tx.actor, collection, id, given);
     if (version !== undefined && version !== row.version)
       fail("conflict", `It changed after you read it (version is now ${row.version}${this.past.lastBy(collection, id)})`, "Read it again with get, look at your change, then send it.");
-    return row;
+    return { row, grants };
   }
 
   update(actor: Actor, input: Data, options: WriteOptions) {
@@ -1687,21 +1792,21 @@ export class Workspace {
   /** Updates or deletes one record or several. Also how an approved request is carried out. */
   private change(tx: Tx, op: "update" | "delete", input: Data): string[] {
     const collection = input.collection as string;
-    const grant = this.need(tx.actor, collection, op);
+    const may = this.need(tx.actor, collection, op);
     const items = ((input.records ?? (input.ids as string[] | undefined)?.map((id) => ({ id })) ?? [input]) as { id: string; version?: number; data?: Data }[]);
     if (!items.length || items.length > PAGE_MAX) fail("invalid", `One call takes 1 to ${PAGE_MAX} records`);
     const look = this.lookup(tx.actor);
     this.cold.back(collection, items.map((i) => String(i.id)));
     return this.each(items, ({ id, version, data, ...rest }) => {
       if (input.records && (typeof id !== "string" || !data || typeof data !== "object" || Array.isArray(data) || Object.keys(rest).length)) fail("invalid", "Each of records is { id, data } and may have version");
-      const row = this.target(tx, collection, id, op === "update" ? undefined : version, grant);
+      const { row, grants: here } = this.target(tx, collection, id, op === "update" ? undefined : version, may);
+      const grants = op === "update" ? this.writable(tx.actor, collection, here, data!) : here;
       if (op === "update") {
-        this.writable(tx.actor, collection, grant, data!);
         const clean = this.cleaned(collection, data!, look);
         this.since.write(tx, collection, row, version, clean);
         this.put(tx, collection, id, row, { ...row.data, ...clean });
       }
-      this.enforce(tx, collection, id, op, grant);
+      this.enforce(tx, collection, id, op, grants);
       if (op === "delete") this.put(tx, collection, id, row, null);
       return id;
     });
@@ -1712,9 +1817,9 @@ export class Workspace {
   run(actor: Actor, input: Data, options: WriteOptions) {
     const { action, id, version } = input as { action: string; id?: string; version?: number };
     return this.write(actor, `run.${action}`, input, options, (tx) => {
-      const grant = this.runGrant(actor, action);
-      if (!grant) return fail("not_found", `There is no action "${action}"`, "Call describe to see the actions you can use.");
-      return this.perform(tx, action, grant, id, version, (input.input as Data | undefined) ?? {});
+      const grants = this.runGrants(actor, action);
+      if (!grants.length) return fail("not_found", `There is no action "${action}"`, "Call describe to see the actions you can use.");
+      return this.perform(tx, action, grants, id, version, (input.input as Data | undefined) ?? {});
     });
   }
 
@@ -1750,7 +1855,7 @@ export class Workspace {
     return found == null ? [] : (JSON.parse(String(found)) as Data[]);
   }
 
-  private perform(tx: Tx, name: string, grant: Grant, id: string | undefined, version: unknown, given: Data): () => Data {
+  private perform(tx: Tx, name: string, rights: Grant[], id: string | undefined, version: unknown, given: Data): () => Data {
     const action = this.action(name);
     tx.subjects.add(name);
     this.links.follow(tx);
@@ -1765,7 +1870,7 @@ export class Workspace {
     if (on) {
       if (!id) return fail("invalid", `The action "${name}" needs the id of a record in ${on}`);
       // Row conditions here can also use input, so they apply here and not in target().
-      this.target(tx, on, id, undefined, {});
+      this.target(tx, on, id, undefined, [{}]);
       record = { collection: on, id };
       vars.target = { kind: "row", collection: on, id };
     } else if (id !== undefined) fail("invalid", `The action "${name}" does not take an id`);
@@ -1774,15 +1879,15 @@ export class Workspace {
         blueprint: this.blueprint, params, now: tx.now, vars: { ...vars, ...extra },
         ...(row ? { row: { collection: row, alias: "r" } } : {}),
       });
-    if (grant.where && !this.holds(grant.where, make(), record))
-      return this.outOfReach(tx.actor, on!, id!, grant.where);
-    if (record && version !== undefined) this.target(tx, record.collection, record.id, version, {});
+    const grants = this.fitting(rights, make(), record);
+    if (!grants.length) return this.outOfReach(tx.actor, on!, id!, rights);
+    if (record && version !== undefined) this.target(tx, record.collection, record.id, version, [{}]);
     for (const [i, rule] of (action.require ?? []).entries())
       if (!this.holds(rule.check, make(), record)) refuse(rule.message, this.quotes(tx.actor, `actions.${name}.require[${i}].check`) ? `Condition: ${rule.check}` : undefined);
-    this.maybeAsk(tx, { ...grant, approver: action.approver }, action.label ?? name, make(), record);
+    this.maybeAsk(tx, grants.map((g) => g.ask), action.approver, action.label ?? name, make(), record);
     // A confirmation on the action itself applies to banto too. Someone who may approve it is not asked again.
     if (action.ask && !this.requests.exempt(tx.actor, name, action.approver))
-      this.maybeAsk(tx, { ask: action.ask, approver: action.approver }, action.label ?? name, make(), record);
+      this.maybeAsk(tx, [action.ask], action.approver, action.label ?? name, make(), record);
 
     const made: Record<string, Data> = {};
     const steps = action.steps;
@@ -1880,7 +1985,7 @@ export class Workspace {
     }
     if (step.find) {
       const there = this.among(step.find, make(extra, step.find), (_, s, query) => query(`SELECT r.id FROM ${table(step.find!)} r WHERE r.deleted_at IS NULL AND (${condition(step.where!, s)}) ORDER BY ${this.orderBy(step.find!, s, step.sort)} LIMIT 1`))[0];
-      if (!there && step.message) refuse(step.message, this.quotes(tx.actor, `${place}.where`) && this.grant(tx.actor, step.find, "read") ? `No record in ${step.find} where ${step.where}` : undefined);
+      if (!there && step.message) refuse(step.message, this.quotes(tx.actor, `${place}.where`, step.find) ? `No record in ${step.find} where ${step.where}` : undefined);
       return name(step.as!, step.find, there ? String(there.id) : null);
     }
     const other = step.update ?? (typeof step.delete === "string" ? step.delete : undefined);
@@ -1913,7 +2018,7 @@ export class Workspace {
       records.push(...rows.map((r) => String(r.id)));
     }
     if (to === null) return;
-    const people = this.peopleOf(isExpression(step.tell) ? String(to) : roleOrMember(this.blueprint, String(to)));
+    const people = this.peopleOf(isExpression(step.tell) ? idsIn(to) : [roleOrMember(this.blueprint, String(to))]);
     const body = [text, lines.join("\n")].filter(Boolean).join("\n").slice(0, NOTICE_MAX);
     for (const { id } of people) {
       const state = this.phones.leave({ member: id, title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records, tx: tx.id });
@@ -1954,7 +2059,7 @@ export class Workspace {
           const { id, input } = this.handed(when, make, row);
           const on = this.action(when.run).on;
           // The blueprint decides what follows, so whoever made the change needs no right to it.
-          this.perform(tx, when.run, {}, !on ? undefined : when.id ? id : record, undefined, input);
+          this.perform(tx, when.run, [{}], !on ? undefined : when.id ? id : record, undefined, input);
         }
       }
     }
@@ -2180,7 +2285,7 @@ export class Workspace {
       const ask = def.ask[verb];
       if (!ask || (!def.approver && asked.has(`${collection}.${verb}`)) || this.requests.exempt(tx.actor, collection, def.approver)) continue;
       const count = tx.asks.length;
-      this.maybeAsk(tx, { ask, approver: def.approver }, `${verb} in ${collection}`, this.over(collection, tx.now, { actor: actorVar(tx.actor), before: beforeVar(def, before) }), { collection, id: record, was: before });
+      this.maybeAsk(tx, [ask], def.approver, `${verb} in ${collection}`, this.over(collection, tx.now, { actor: actorVar(tx.actor), before: beforeVar(def, before) }), { collection, id: record, was: before });
       if (tx.asks.length > count) asked.add(`${collection}.${verb}`);
     }
   }
@@ -2269,15 +2374,16 @@ export class Workspace {
   private asNow(who: Actor): Actor | null {
     const now = who.kind === "public" ? who : this.people.member(who.id, who.kind);
     // The owner's AI asks as banto, and it runs as banto too.
-    return now && { ...now, role: who.role === "banto" && now.role === "owner" ? "banto" : now.role, ...(who.app ? { app: who.app } : {}), ...(who.outside ? { outside: true as const } : {}), ...(who.connection ? { connection: who.connection } : {}), ...(who.work ? { work: who.work } : {}) };
+    return now && { ...(who.role === "banto" && now.role === "owner" ? leading(now, "banto") : now), ...(who.app ? { app: who.app } : {}), ...(who.outside ? { outside: true as const } : {}), ...(who.connection ? { connection: who.connection } : {}), ...(who.work ? { work: who.work } : {}) };
   }
 
   /** One write to records, the way its operation does it. */
   private redo(tx: Tx, op: string, input: Data, made?: string): Reply {
     if (op.startsWith("run.")) {
       const action = op.slice(4);
-      const grant = this.runGrant(tx.actor, action) ?? fail("refused", `${tx.actor.id} may not run ${action}`);
-      return this.perform(tx, action, grant, input.id as string | undefined, input.version, (input.input as Data | undefined) ?? {});
+      const grants = this.runGrants(tx.actor, action);
+      if (!grants.length) return fail("refused", `${tx.actor.id} may not run ${action}`);
+      return this.perform(tx, action, grants, input.id as string | undefined, input.version, (input.input as Data | undefined) ?? {});
     }
     const collection = input.collection as string;
     if (op === "create") {

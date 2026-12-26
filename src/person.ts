@@ -107,8 +107,8 @@ function signedIn(workspace: Workspace, request: Request, url: URL): { person: A
   const key = request.headers.get("Origin") === url.origin ? new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(request.headers.get("Cookie") ?? "")?.[1] : undefined;
   if (!key) return null;
   try {
-    const { actor: { id, name, role, kind, connection }, scope } = workspace.people.authenticate(key);
-    return scope === "dashboard" ? { person: { id, name, role, kind }, connection: connection!, key } : null;
+    const { actor: { id, name, role, roles, kind, connection }, scope } = workspace.people.authenticate(key);
+    return scope === "dashboard" ? { person: { id, name, role, ...(roles ? { roles } : {}), kind }, connection: connection!, key } : null;
   } catch (e) {
     if (e instanceof BantoError) return null;
     throw e;

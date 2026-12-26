@@ -1,6 +1,6 @@
-import { SYSTEM_ACTOR } from "./actors.ts";
+import { leading, playing, rolesOf, SYSTEM_ACTOR } from "./actors.ts";
 import type { Imports } from "./batches.ts";
-import { ANY_ROLE, changesOf, type Entry, type Need, netOf, type Proof, reasons, type Tx } from "./change.ts";
+import { ANY_ROLE, changesOf, distinct, type Entry, type Need, netOf, type Proof, reasons, type Tx } from "./change.ts";
 import { type Basis, type Change, type Changes, opOf, outcome, type Patch } from "./changes.ts";
 import type { Design } from "./design.ts";
 import { type Change as Difference, loosensProof } from "./diff.ts";
@@ -44,7 +44,7 @@ export interface Counter {
   asNow(who: Actor): Actor | null;
 
   // What they may do.
-  role(actor: Actor): Role | null;
+  roles(actor: Actor): Role[];
   isOwner(actor: Actor): boolean;
   runsWorkspace(actor: Actor): boolean;
 
@@ -91,12 +91,12 @@ export class Requests {
     if (!ask.named || this.home.isOwner(actor)) return this.approves(actor, ask.subject);
     // Each reason has its own approver, and one person answers them all.
     return actor.kind === "person" && ask.actor.id !== actor.id
-      && ask.named.every((by) => (by === ANY_ROLE ? this.approves(actor, ask.subject) : by !== null && [actor.id, `${ROLE}${actor.role}`].includes(by)));
+      && ask.named.every((by) => (by === ANY_ROLE ? this.approves(actor, ask.subject) : [by ?? []].flat().some((who) => who === actor.id || rolesOf(actor).some((role) => who === `${ROLE}${role}`))));
   }
 
   /** Whether this person, or the one an AI works for, may decide it. An AI has to know what waits for its person, or they never hear of it. */
   forPerson(actor: Actor, ask: Waiting): boolean {
-    return this.mayDecide(actor.kind === "agent" ? { ...actor, kind: "person", role: actor.role === "banto" ? "owner" : actor.role } : actor, ask);
+    return this.mayDecide(actor.kind === "agent" ? { ...(actor.role === "banto" ? leading(actor, "owner") : actor), kind: "person" } : actor, ask);
   }
 
   /** Whoever could approve it is not asked. Where one person decides, everyone else is, whatever their role may approve. */
@@ -107,17 +107,20 @@ export class Requests {
   approves(actor: Actor, subject: string[]): boolean {
     if (actor.kind !== "person") return false;
     if (actor.role === "owner") return true;
-    const approve = this.home.role(actor)?.approve;
-    return approve === true || (Array.isArray(approve) && subject.length > 0 && subject.every((s) => approve.includes(s)));
+    // One role has to cover all of it. Two that each cover a part decide on less than the whole they would see here.
+    return this.home.roles(actor).some(({ approve }) => approve === true || (Array.isArray(approve) && subject.length > 0 && subject.every((s) => approve.includes(s))));
   }
 
   /** Whom an AI can say it waits for. */
   namedIn(asks: Need[]): Data {
-    const by = [...new Set(asks.flatMap((n) => (n.by === undefined ? [] : [n.by?.replace(ROLE, "") ?? "owner"])))];
+    const by = asks.flatMap((n) => (n.by === undefined ? [] : [[n.by ?? "owner"].flat().map((who) => who.replace(ROLE, ""))]));
     if (!by.length) return {};
-    const approver = by.length === 1 ? by[0]! : "owner";
-    const name = this.home.blueprint.roles?.[approver]?.label ?? this.home.people.member(approver)?.name;
-    return { approver, ...(name && name !== approver ? { approverName: name } : {}) };
+    const called = (who: string) => this.home.blueprint.roles?.[who]?.label ?? this.home.people.member(who)?.name ?? who;
+    // Whoever is named for every reason can answer them all.
+    const all = by.reduce((a, b) => a.filter((who) => b.includes(who)));
+    const [approver = "owner", ...others] = all;
+    const name = called(approver);
+    return others.length ? { approvers: all, approverNames: all.map(called) } : { approver, ...(name !== approver ? { approverName: name } : {}) };
   }
 
   /** An AI whose person cannot decide has nobody to show a link to, and waits for nothing. */
@@ -143,7 +146,7 @@ export class Requests {
     const basis: Basis = { ...(tx.plan ?? { now: at, entries: changesOf(tx), still: [...tx.still.values()] }), rev: this.home.rev };
     const asked = {
       asker: who, askedAt: at, reason: tx.reason, subject: [...tx.subjects], why: reasons(tx.asks), shown, basis, due: tx.plan?.now ?? null,
-      named: tx.asks.some((n) => n.by !== undefined) ? [...new Set(tx.asks.map((n) => (n.by === undefined ? ANY_ROLE : n.by)))] : null,
+      named: tx.asks.some((n) => n.by !== undefined) ? distinct(tx.asks.map((n) => ({ why: "", by: n.by === undefined ? ANY_ROLE : n.by }))).map((n) => n.by!) : null,
       decidedBy: null, decidedAt: null, proof: null, note: null, ended: null, error: null, result: null, say: null,
     } satisfies Patch;
     const known = tx.of === undefined ? null : this.home.changes.one(tx.of);
@@ -211,7 +214,7 @@ export class Requests {
     const input = c.kind === "one" ? c.steps[0]!.input : {};
     const by = asker.kind === "public" ? asker : (this.home.people.member(asker.id, asker.kind) ?? asker);
     const preview = waiting ? c.shown.map((one) => this.withLost(one, full)) : c.shown;
-    const reader = { ...by, role: asker.role };
+    const reader = playing(by, rolesOf(asker));
     const seen = full || this.home.runsWorkspace(reader) ? preview : this.home.previewFor(by, preview);
     const bp = this.home.blueprint;
     const words = this.home.wordsFor(preview);
@@ -353,7 +356,7 @@ export class Requests {
     tx.input = input;
     // The person approved this role as it was then.
     if ((op === "invite" || op === "save_member") && basis.rev !== this.home.rev)
-      for (const { role } of (input.people as Data[] | undefined) ?? [input])
+      for (const role of ((input.people as Data[] | undefined) ?? [input]).flatMap((one) => [one.role ?? one.roles ?? []].flat()))
         if (typeof role === "string" && !alike((basis.rev ? this.home.design.revision(basis.rev).roles?.[role] : null) ?? null, this.home.blueprint.roles?.[role]))
           return fail("conflict", `What the role "${role}" may do changed after this was asked`);
     if (op.startsWith("run.") || ["create", "update", "delete"].includes(op)) return this.home.redo(tx, op, input);

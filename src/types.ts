@@ -15,7 +15,8 @@ export type Field = FieldBase &
   (
     | { type: "text" | "markdown"; maxLength?: number; pattern?: string }
     | { type: "number"; integer?: boolean; min?: number; max?: number }
-    | { type: "boolean" | "date" | "datetime" | "member" | "json" }
+    | { type: "boolean" | "date" | "datetime" | "json" }
+    | { type: "member"; multiple?: boolean }
     | { type: "select"; options: string[]; labels?: Record<string, string>; multiple?: boolean }
     | {
         type: "ref";
@@ -269,7 +270,10 @@ export interface Actor {
   visit?: { seconds: number };
   id: string;
   name: string;
+  /** The first of their roles. */
   role: string;
+  /** All of them, that one first, where there are several. Ask rolesOf(). */
+  roles?: string[];
   kind: Kind;
   /** What public writes are counted by, such as the IP address. */
   origin?: string;

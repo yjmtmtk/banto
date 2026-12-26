@@ -139,7 +139,7 @@ export class Design {
   private changesTo(next: Blueprint, rename: Record<string, string>): Change[] {
     return [
       ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: holdsBack(this.home.blueprint, from) })),
-      ...diff(this.before(next, rename), next, new Set(this.home.db.all("SELECT DISTINCT role FROM members").map((r) => String(r.role))), this.wasHidden),
+      ...diff(this.before(next, rename), next, new Set(this.home.db.all("SELECT role FROM members UNION SELECT value FROM members, json_each(members.roles)").map((r) => String(r.role))), this.wasHidden),
     ];
   }
 

@@ -89,7 +89,7 @@ const { records, next } = await banto("find", { collection: "news" });
 2. 本人が端末で確かめると、`code` と `state` を付けて `redirect_uri` に戻る。`state` を確かめる。断ったときは `error` が付く。
 3. サーバーから `/oauth/token` へ、`grant_type=authorization_code` `code` `client_id` `redirect_uri` `code_verifier` をフォームの形で POST する。`access_token`、`expires_in`、RS256 で署名した `id_token` が返る。
 
-その鍵で `GET /oauth/userinfo` を呼ぶと、`sub`（メンバーの id）`name` `role` `role_name` が返る。`work: true` なら、同じ鍵で上の `/api/…` を本人として使える。
+その鍵で `GET /oauth/userinfo` を呼ぶと、`sub`（メンバーの id）`name` `role` `role_name` `roles`（全部の役割。おもなものが先頭）が返る。`work: true` なら、同じ鍵で上の `/api/…` を本人として使える。
 
 - **鍵はサーバーに置く。** または、暗号にして `HttpOnly` の Cookie に入れる。ページのスクリプトに見せない。
 - **401 は、サインインが終わったしるし。** 時間が過ぎた、本人が止められた、アプリが外された、のどれか。もう一度サインインしてもらう。`work` のないアプリは、`/oauth/userinfo` に聞いたときに初めて気づく。

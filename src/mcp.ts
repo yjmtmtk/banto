@@ -1,4 +1,4 @@
-import { appName } from "./actors.ts";
+import { appName, leading } from "./actors.ts";
 import { issue, type Mode, question, redeem } from "./confirm.ts";
 import { BantoError } from "./errors.ts";
 import { newSecret } from "./ids.ts";
@@ -39,7 +39,7 @@ export interface Extras {
 }
 
 /** A connection through MCP is an AI, whoever's key it has. With the owner's key it is banto. */
-export const asAgent = (actor: Actor): Actor => ({ ...actor, kind: "agent", role: actor.role === "owner" ? "banto" : actor.role });
+export const asAgent = (actor: Actor): Actor => ({ ...(actor.role === "owner" ? leading(actor, "banto") : actor), kind: "agent" });
 
 /** Names the app and tells apart several AIs behind one key. The older versions name the app only once, so the session id carries it. */
 function worker(actor: Actor, info: Data | undefined, session: string | null | undefined): Actor {
@@ -98,11 +98,11 @@ function outcome({ change, state, last = state, result, note, message, decidedBy
 function instructions(workspace: Workspace, actor: Actor): string {
   const bp = workspace.blueprint;
   const names = Object.entries(bp.collections)
-    .filter(([name]) => (["read", "create", "update", "delete"] as const).some((v) => workspace.grant(actor, name, v)))
+    .filter(([name]) => (["read", "create", "update", "delete"] as const).some((v) => workspace.grants(actor, name, v).length))
     .map(([name, c]) => `${name}${c.label ? ` (${c.label})` : ""}`);
   return [
     `This is "${bp.name}". ${bp.description ?? ""}`,
-    `You are ${actor.name}, with the role ${actor.role}. You can work with: ${names.join(", ") || "nothing yet"}`,
+    `You are ${actor.name}, with the ${actor.roles ? `roles ${actor.roles.join(", ")}` : `role ${actor.role}`}. You can work with: ${names.join(", ") || "nothing yet"}`,
     "- Talk to people in their own language. Labels in the workspace stay as they are written.",
     "- Call describe first, to see the fields and what you can do.",
     "- Before larger work you have not done here yet, such as setting up a workspace, bringing records in, a website, or a program that uses this workspace, read its guide first (guide lists them).",

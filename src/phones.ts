@@ -17,7 +17,7 @@ const SUM = "+held:";
 const ASKS = "+asks:";
 
 /** What decides who may answer a request, and what it is called. */
-export type Waiting = { actor: Actor; op: string; subject: string[]; named: (string | null)[] | null };
+export type Waiting = { actor: Actor; op: string; subject: string[]; named: (string | string[] | null)[] | null };
 
 /** What this needs of the workspace. */
 export interface Home {

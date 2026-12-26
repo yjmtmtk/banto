@@ -1,3 +1,4 @@
+import { rolesOf } from "./actors.ts";
 import { fail } from "./errors.ts";
 import { height } from "./height.ts";
 import { Params } from "./sql.ts";
@@ -301,6 +302,8 @@ export interface Scope {
   strict?: boolean;
   /** When a caller's expression follows a reference, row permissions apply to where it leads too. */
   policy?: (collection: string, alias: string) => string | null;
+  /** The same for a field that the caller sees in some of the records they see: when this one is among those. Elsewhere it is as if it were empty. */
+  shows?: (collection: string, alias: string, field: string) => string | null;
   /**
    * Hears of every field an expression reads, those behind computed fields and references included. How says whether its value can be told from
    * what comes out: "own" in the record itself, "other" in another one, "used" when it only leads there. asked is set where it is only compared.
@@ -367,8 +370,8 @@ export function scope(
 export function actorVar(actor: Actor): Var {
   return {
     kind: "value",
-    value: { id: actor.id, name: actor.name, role: actor.role, kind: actor.kind },
-    fields: { id: { type: "text" }, name: { type: "text" }, role: { type: "text" }, kind: { type: "text" } },
+    value: { id: actor.id, name: actor.name, role: actor.role, roles: rolesOf(actor), kind: actor.kind },
+    fields: { id: { type: "text" }, name: { type: "text" }, role: { type: "text" }, roles: { type: "select", options: [], multiple: true }, kind: { type: "text" } },
   };
 }
 
@@ -404,7 +407,7 @@ export const closedUntil = (bp: Blueprint, { in: name, from, to }: NonNullable<N
   const at = (field: string) => column(bp, name, alias, field);
   return !to ? at(from) : `coalesce(${at(to)},${bp.collections[name]!.fields[from]!.type === "date" ? at(from) : "'9999'"})`;
 };
-export const holdsSeveral = (field: Field | undefined) => (field?.type === "ref" || field?.type === "select") && field.multiple === true;
+export const holdsSeveral = (field: Field | undefined) => (field?.type === "ref" || field?.type === "select" || field?.type === "member") && field.multiple === true;
 
 /** A Durable Object takes 100 columns in a table and in a row that comes out. The rest is for what is computed beside them. */
 const COLUMNS_MAX = 90;
@@ -496,7 +499,7 @@ const shift = (s: Scope, value: string, back = false) => {
 };
 
 /** An expression that chooses records: a yes/no field alone is written so that SQLite finds its index. */
-export const condition = (source: string, s: Scope) => compile(source, s, false, true);
+export const condition = (source: string | Node, s: Scope) => compile(source, s, false, true);
 
 export function compile(given: string | Node, s: Scope, within = false, chooses = false): string {
   const [node, source] = typeof given === "string" ? [parse(given), given] : [given, "a part of it"];
@@ -506,16 +509,25 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
   let { frame, asked = false } = s;
   /** The parts that all have to hold. */
   const demands = new Set<Node>();
-  if (chooses && s.bounds && !s.inside && s.row) {
+  if (chooses && (s.bounds || s.shows) && !s.inside && s.row) {
     const walk = (n: Node): unknown => (n.t === "binary" && n.op === "and" ? (walk(n.left), walk(n.right)) : demands.add(n));
     walk(node);
   }
   function bound(field: Node, op: string, sqls: string[]) {
     const { collection, alias } = s.row!;
-    if (field.t !== "path" || field.path.length !== 1 || sqls.some((sql) => new RegExp(`\\b${alias}\\.|"#`).test(sql))) return;
+    if (!s.bounds || field.t !== "path" || field.path.length !== 1 || sqls.some((sql) => new RegExp(`\\b${alias}\\.|"#`).test(sql))) return;
     const [name] = field.path as [string];
+    if (s.shows?.(collection, alias, name)) return;
     const def = s.blueprint.collections[collection]?.fields[name];
-    if (def ? !isComputed(def) && !holdsSeveral(def) && def.type !== "list" && def.type !== "json" : isSystemField(name)) s.bounds!({ field: name, op, sqls });
+    if (def ? !isComputed(def) && !holdsSeveral(def) && def.type !== "list" && def.type !== "json" : isSystemField(name)) s.bounds({ field: name, op, sqls });
+  }
+  /** For a field that shows in some of the records only: the same said of the bare field, which adds nothing but lets SQLite use its index. */
+  function indexed(side: Node, other: Node, value: string): string | null {
+    const known = other.t === "lit" ? other.v : other.t === "path" ? atHand(other.path) : null;
+    if (known == null || side.t !== "path" || side.path.length !== 1) return null;
+    const { collection, alias } = s.row!;
+    const def = s.blueprint.collections[collection]?.fields[side.path[0]!];
+    return def && !isComputed(def) && !holdsSeveral(def) && s.shows?.(collection, alias, side.path[0]!) ? `${column(s.blueprint, collection, alias, side.path[0]!)} IS ${value}` : null;
   }
   /** What is in a condition tells yes or no, not its value. */
   function asking<T>(write: () => T): T {
@@ -556,7 +568,7 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
     if (chain.length > COMPUTED_DEPTH) broken(source, `${chain[0]} is computed from more than ${COMPUTED_DEPTH} computed fields inside each other`, "Keep one of those between in a stored field that an action sets.");
     // What the blueprint wrote does not count as asked for by the caller, except that it is looked up.
     const before = s.state.lookups;
-    const { guard: _, policy: __, few: ___, frame: ____, ...trusted } = s;
+    const { guard: _, policy: __, few: ___, frame: ____, shows: _____, ...trusted } = s;
     const inner = (row: Scope["row"]): Scope => ({ ...trusted, asked, inside: chain, vars: {}, ...(row ? { row } : {}) });
     /** What a closed record keeps comes before what would come out now. */
     const kept = (now: string) => {
@@ -610,7 +622,9 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
     s.guard?.(collection, name);
     s.reads?.(collection, name, rest.length ? "used" : /^t\d/.test(alias) ? "other" : "own", asked);
     s.trail?.hear(wayTo(s.trail, alias), collection, name);
-    const value = field && isComputed(field) ? computed(collection, alias, name, field, within) : alias === s.bare && !isSystemField(name) ? inData(alias, name) : column(s.blueprint, collection, alias, name);
+    const stored = field && isComputed(field) ? computed(collection, alias, name, field, within) : alias === s.bare && !isSystemField(name) ? inData(alias, name) : column(s.blueprint, collection, alias, name);
+    const when = s.shows?.(collection, alias, name);
+    const value = when ? `(CASE WHEN ${when} THEN ${stored} END)` : stored;
     if (!rest.length) return value;
     if (field?.type !== "ref" || field.multiple)
       return broken(source, `${name} does not refer to one record, so ${rest.join(".")} cannot be followed`);
@@ -673,7 +687,7 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
     const rows = rowsOf(list);
     const name = list.t === "path" && list.path.length === 1 ? list.path[0]! : "";
     const known = item.t === "lit" ? item.v : item.t === "path" ? atHand(item.path) : undefined;
-    if (s.few && s.row && (typeof known === "string" || typeof known === "number") && holdsSeveral(s.blueprint.collections[s.row.collection]?.fields[name]) && s.few(s.row.collection, name, known))
+    if (s.few && s.row && !s.shows?.(s.row.collection, s.row.alias, name) && (typeof known === "string" || typeof known === "number") && holdsSeveral(s.blueprint.collections[s.row.collection]?.fields[name]) && s.few(s.row.collection, name, known))
       return `(${s.row.alias}.id IN (SELECT id FROM ${valuesOf(s.blueprint, s.row.collection, name)} WHERE value = ${value}))`;
     return `EXISTS(SELECT 1 FROM ${rows} j WHERE j.value IS ${value})`;
   }
@@ -977,6 +991,8 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
         const left = compares ? plain(a, b) : a;
         const right = compares ? plain(b, a) : b;
         if (demands.has(n) && FLIPPED[n.op]) bound(n.left, n.op, [b]), bound(n.right, FLIPPED[n.op]!, [a]);
+        const near = n.op === "==" && demands.has(n) ? (indexed(n.left, n.right, right) ?? indexed(n.right, n.left, left)) : null;
+        if (near) return `(${left} IS ${right} AND ${near})`;
         if (n.op === "==") return isField(left) && many(n.left, n.right) || isField(right) && many(n.right, n.left) ? `likely(${left} IS ${right})` : `(${left} IS ${right})`;
         if (n.op === "!=") return `(${left} IS NOT ${right})`;
         if (n.op === "&") return `(coalesce(${written(n.left, left)},'') || coalesce(${written(n.right, right)},''))`;

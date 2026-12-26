@@ -77,10 +77,11 @@ export interface Books {
   // What they may do.
   isOwner(actor: Actor): boolean;
   runsWorkspace(actor: Actor): boolean;
-  grant(actor: Actor, collection: string, verb: Verb): Grant | null;
-  need(actor: Actor, collection: string, verb: Verb): Grant;
+  grants(actor: Actor, collection: string, verb: Verb): Grant[];
+  fitting(grants: Grant[], make: (params: Params) => Scope, record?: { collection: string; id: string }): Grant[];
+  need(actor: Actor, collection: string, verb: Verb): Grant[];
   readable(actor: Actor, collection: string): Set<string>;
-  writable(actor: Actor, collection: string, grant: Grant, data: Data): void;
+  writable(actor: Actor, collection: string, grants: Grant[], data: Data): Grant[];
   exempt(actor: Actor, subject: string, approver: string | undefined): boolean;
   countWrite(actor: Actor, op?: string, count?: number): void;
 
@@ -103,7 +104,7 @@ export interface Books {
   cleaned(collection: string, changes: Data, look: Lookup): Data;
   createOne(tx: Tx, collection: string, data: Data, look: Lookup): string;
   put(tx: Tx, collection: string, id: string, before: Row | null, after: Data | null): number;
-  enforce(tx: Tx, collection: string, id: string, verb: Verb, grant: Grant): void;
+  enforce(tx: Tx, collection: string, id: string, verb: Verb, grants: Grant[]): void;
   /** Puts a record back to what it was before one change in the journal. */
   weigh(tx: Tx, changes: SqlRow[]): Back[];
   putBack(tx: Tx, back: Back, lost: Data[]): "done" | "way" | "stays" | "there";
@@ -297,7 +298,7 @@ export class Imports {
     const { key, create = true, clear = false } = input as { key?: string; create?: boolean; clear?: boolean };
     const constants = (input.data as Data | undefined) ?? {};
     const headings = new Map(targets.map((t) => [t.name, t.heading]));
-    const creates = this.home.grant(actor, collection, "create");
+    const creates = this.home.grants(actor, collection, "create").length > 0;
     this.findRefs(actor, targets, rows, memory.refs);
     const found = new Map<unknown, Row>();
     if (key) {
@@ -308,7 +309,7 @@ export class Imports {
         found.set(key === "id" ? row.id : row.data[key], row);
       }
     }
-    const grant = key ? this.home.need(actor, collection, "update") : {};
+    const may = key ? this.home.need(actor, collection, "update") : [];
     // A number the workspace gives itself, such as the next one of a series, starts again with every batch of a trial, since each is taken back.
     const given = new Set([...targets.map((t) => t.name), ...Object.keys(constants)]);
     const uniques = done === null ? [...Object.entries(def.fields).filter(([, f]) => f.unique).map(([n]) => [n]), ...(def.unique ?? []).flatMap((u) => (Array.isArray(u) ? [u] : u.where ? [] : [u.fields]))].filter((set) => set.some((n) => given.has(n))) : [];
@@ -322,16 +323,14 @@ export class Imports {
         this.home.createOne(tx, collection, { ...constants, ...row.data }, look);
         return "created";
       }
-      if (grant.where) {
-        const make = this.home.over(collection, tx.now, { actor: actorVar(actor) });
-        if (!this.home.holds(grant.where, make, { collection, id: old.id })) return fail("forbidden", `You may not change the record with this ${headings.get(key!)}`);
-      }
+      const grants = this.home.fitting(may, this.home.over(collection, tx.now, { actor: actorVar(actor) }), { collection, id: old.id });
+      if (!grants.length) return fail("forbidden", `You may not change the record with this ${headings.get(key!)}`);
       const clean = this.home.cleaned(collection, { ...constants, ...row.data, ...(clear ? Object.fromEntries(row.blank.map((n) => [n, null])) : {}) }, look);
       // A file shows less than the record holds, such as seconds and spaces. What reads the same in a file is no change.
       const changed = Object.entries(clean).filter(([n, v]) => !alike(v, old.data[n]) && plain(cellText(def.fields[n], v, this.home.zone)) !== plain(cellText(def.fields[n], old.data[n], this.home.zone)));
       if (!changed.length) return "same";
       this.home.put(tx, collection, old.id, old, { ...old.data, ...Object.fromEntries(changed) });
-      this.home.enforce(tx, collection, old.id, "update", grant);
+      this.home.enforce(tx, collection, old.id, "update", grants);
       return "updated";
     };
 

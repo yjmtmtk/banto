@@ -61,7 +61,7 @@ export class Listing {
       const { items, next } = this.home.past.done(actor, { limit, ...(collection === undefined ? {} : { collection }), ...(id === undefined ? {} : { id }), ...(by === undefined ? {} : { by }), ...(before === undefined ? {} : { before }) });
       // What others asked for and this person may decide is not in the part of the journal they read. The latest of it stands on the first page.
       const known = new Set(items.map((c) => c.change));
-      const decided = before === undefined && !this.home.past.mayRead(actor) ? entries(this.home.changes.inState(["done"], PAGE_MAX)).filter((c) => c.by !== actor.id && !known.has(c.change)).slice(0, limit) : [];
+      const decided = before === undefined && this.home.past.reader(actor) !== actor ? entries(this.home.changes.inState(["done"], PAGE_MAX)).filter((c) => c.by !== actor.id && !known.has(c.change)).slice(0, limit) : [];
       const all = decided.length ? [...items, ...decided].sort((a, b) => String(b.decidedAt ?? b.at).localeCompare(String(a.decidedAt ?? a.at))) : items;
       return answer([...open, ...all], next);
     }

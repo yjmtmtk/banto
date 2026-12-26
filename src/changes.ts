@@ -73,7 +73,7 @@ export interface Change {
   subject: string[];
   why: string[];
   /** Who alone may approve, besides the owner: one for each reason. ANY_ROLE where the roles say it. null in all when they always do. */
-  named: (string | null)[] | null;
+  named: (string | string[] | null)[] | null;
   /** What the person sees. */
   shown: Data[];
   basis: Basis | null;

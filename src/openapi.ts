@@ -1,3 +1,4 @@
+import { PUBLIC } from "./actors.ts";
 import { STATUS } from "./errors.ts";
 import { isCondition } from "./expr.ts";
 import { jsonSchema } from "./fields.ts";
@@ -40,7 +41,7 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
   const can = { read: [] as string[], create: [] as string[], update: [] as string[], delete: [] as string[] };
   for (const [name, c] of Object.entries(bp.collections)) {
     const readable = workspace.readable(actor, name);
-    for (const verb of ["read", "create", "update", "delete"] as const) if (workspace.grant(actor, name, verb)) can[verb].push(name);
+    for (const verb of ["read", "create", "update", "delete"] as const) if (workspace.grants(actor, name, verb).length) can[verb].push(name);
     const fields = Object.entries(c.fields);
     const about = [c.label, c.description].filter(Boolean).join(": ");
     if (readable.size) {
@@ -48,9 +49,9 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
       schemas[name] = { ...object({ id: string, version: { type: "integer" }, ...system, ...Object.fromEntries(fields.filter(([n]) => readable.has(n)).map(([n, f]) => [n, shown(f, bp, name)])) }, ["id", "version"]), ...(about ? { description: about } : {}) };
     }
     for (const verb of ["create", "update"] as const) {
-      const grant = workspace.grant(actor, name, verb);
-      if (!grant) continue;
-      const open = fields.filter(([n, f]) => isOpen(f) && (!grant.fields || grant.fields.includes(n)));
+      const grants = workspace.grants(actor, name, verb);
+      if (!grants.length) continue;
+      const open = fields.filter(([n, f]) => isOpen(f) && grants.some((g) => !g.fields || g.fields.includes(n)));
       const needed = verb === "create" ? open.filter(([, f]) => f.required && f.default === undefined).map(([n]) => n) : [];
       schemas[`${name}_${verb}`] = { ...object(Object.fromEntries(open.map(([n, f]) => [n, f.required ? jsonSchema(f) : empty(jsonSchema(f))])), needed), additionalProperties: false };
     }
@@ -139,12 +140,12 @@ export function openapi(workspace: Workspace, actor: Actor, ops: Op[], safe: Rea
     } };
   }
 
-  const open = !!workspace.role({ ...actor, role: "public" });
+  const open = !!workspace.roles(PUBLIC).length;
   return {
     openapi: "3.1.0",
     info: {
       title: bp.name, version: String(workspace.rev),
-      description: [bp.description, `For the role ${actor.role}. Times come back in UTC; one sent without an offset is read as ${bp.timezone ?? "UTC"}. The version is the revision of the blueprint, and this description follows it.`].filter(Boolean).join("\n\n"),
+      description: [bp.description, `For the ${actor.roles ? `roles ${actor.roles.join(", ")}` : `role ${actor.role}`}. Times come back in UTC; one sent without an offset is read as ${bp.timezone ?? "UTC"}. The version is the revision of the blueprint, and this description follows it.`].filter(Boolean).join("\n\n"),
     },
     servers: [{ url: "/" }],
     ...(actor.kind === "public" ? {} : { security: open ? [{ key: [] }, {}] : [{ key: [] }] }),

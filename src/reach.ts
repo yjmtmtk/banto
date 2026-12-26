@@ -240,7 +240,7 @@ export function spelledOut(bp: Blueprint): { bp: Blueprint; notes: string[] } {
     `${role} does not see ${fields.join(", ")} of ${collection}, because ${fields.length > 1 ? "they rest" : "it rests"} on ${[...on].join(", ")}, which this role may not read. To show ${fields.length > 1 ? "them" : "it"} all the same: show ${JSON.stringify(Object.fromEntries(fields.map((f) => [`${collection}.${f}`, [role]])))}`) };
 }
 
-/** Whether a condition of the blueprint goes by something this role may not read, so that quoting it would tell what there is. */
-export function restsOnHidden(uses: Uses, bp: Blueprint, role: Role | null, place: string): boolean {
-  return uses.fields.some((u) => u.at === place && bp.collections[u.collection]?.fields[u.field] && (!role || !readable(role, u.collection, u.field)));
+/** Whether a condition of the blueprint goes by something that none of these roles may read, so that quoting it would tell what there is. */
+export function restsOnHidden(uses: Uses, bp: Blueprint, roles: Role[], place: string): boolean {
+  return uses.fields.some((u) => u.at === place && bp.collections[u.collection]?.fields[u.field] && !roles.some((role) => readable(role, u.collection, u.field)));
 }

@@ -137,7 +137,7 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
       subject_types_supported: ["public"],
       id_token_signing_alg_values_supported: ["RS256"],
       scopes_supported: ["openid", "profile"],
-      claims_supported: ["sub", "name", "preferred_username", "role", "role_name"],
+      claims_supported: ["sub", "name", "preferred_username", "role", "role_name", "roles"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       authorization_response_iss_parameter_supported: true,

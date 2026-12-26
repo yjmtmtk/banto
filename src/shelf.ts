@@ -35,9 +35,8 @@ export interface Keeper {
   readonly blueprint: Blueprint;
   time(): Date;
   member(id: string): Actor | null;
-  role(actor: Actor): Role | null;
+  roles(actor: Actor): Role[];
   runsWorkspace(actor: Actor): boolean;
-  readable(actor: Actor, collection: string): Set<string>;
   visible(actor: Actor, collection: string, id: string): Data | null;
   /** Whether they may see these prepared changes. */
   sharesPrepared(actor: Actor, id: string): boolean;
@@ -142,9 +141,9 @@ export class Shelf {
   /** The largest file this actor may send. 0 is none, null has no limit. */
   uploadMax(actor: Actor): number | null {
     if (this.home.runsWorkspace(actor)) return null;
-    const may = this.home.role(actor)?.upload;
-    if (!may) return 0;
-    return may === true ? (actor.kind === "public" ? PUBLIC_FILE : null) : fileSize(may);
+    const may = this.home.roles(actor).flatMap((role) => role.upload || []);
+    if (may.includes(true)) return actor.kind === "public" ? PUBLIC_FILE : null;
+    return Math.max(0, ...may.map((size) => fileSize(size) ?? 0));
   }
 
   private mayNotUpload = (): never => fail("forbidden", "You may not upload files", "The role needs upload: true in the blueprint, or the largest file, such as \"50mb\".");
@@ -272,8 +271,7 @@ export class Shelf {
       if (!collection && l.record !== "blueprint") {
         return l.field === "changes" && this.home.sharesPrepared(actor, String(l.record));
       }
-      return this.home.blueprint.collections[collection] !== undefined &&
-        this.home.readable(actor, collection).has(String(l.field)) && this.home.visible(actor, collection, String(l.record)) !== null;
+      return this.home.blueprint.collections[collection] !== undefined && Object.hasOwn(this.home.visible(actor, collection, String(l.record)) ?? {}, String(l.field));
     });
   }
 
@@ -291,7 +289,7 @@ export class Shelf {
   /** The file a field holds now. The address stays when the file is replaced, and undo brings the old one back. */
   at(actor: Actor, collection: string, record: string, field: string) {
     const def = Object.hasOwn(this.home.blueprint.collections, collection) ? this.home.blueprint.collections[collection]!.fields[field] : undefined;
-    const row = def?.type === "file" && this.home.readable(actor, collection).has(field) ? this.home.visible(actor, collection, record) : null;
+    const row = def?.type === "file" ? this.home.visible(actor, collection, record) : null;
     const id = [row?.[field] ?? []].flat()[0];
     return id ? this.info(String(id)) : fail("not_found", "There is no file here");
   }

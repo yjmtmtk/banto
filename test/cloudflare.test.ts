@@ -54,6 +54,16 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     await post("create", { collection: "prices", records: [{ kind: "a", since: "2026-01-01", price: 1 }, { kind: "a", since: "2027-02-01", price: 2 }] }, keys.banto);
     assert.deepEqual((await post("find", { collection: "months", sort: "month" }, keys.banto)).body.records.map((r: any) => r.total), [30, 60]);
     assert.equal((await post("get", { collection: "sales", id: sale }, keys.banto)).body.record.version, 2);
+    // Somebody with several roles sees in each record what one of them shows, and hears what goes to a group they are in.
+    await post("apply", { patch: { roles: { early: { can: { sales: { read: { where: "day < '2027-02-01'", fields: ["kind", "day"] } } } }, kinds: { can: { sales: { read: { fields: ["kind"] } } } } }, collections: { crews: { fields: { who: { type: "member", multiple: true } } } }, actions: { call_crew: { on: "crews", steps: [{ tell: "early", title: "Hello" }] } } } }, keys.owner);
+    await post("save_member", { id: "ann", name: "Ann", roles: ["kinds", "early"] }, keys.owner);
+    const ann = (await post("issue_key", { member: "ann" }, keys.owner)).body.key;
+    const seen = (await post("find", { collection: "sales", limit: 100 }, ann)).body.records;
+    assert.deepEqual([seen.length, seen.filter((r: any) => "day" in r).length], [60, 30]);
+    assert.equal((await post("find", { collection: "sales", where: "day == '2027-02-10'" }, ann)).body.records.length, 0);
+    const crew = (await post("create", { collection: "crews", data: { who: ["ann", "owner"] } }, keys.owner)).body.record.id;
+    assert.equal((await post("find", { collection: "crews", where: "has(who, 'ann')" }, keys.owner)).body.records.length, 1);
+    assert.deepEqual((await post("call_crew", { id: crew }, keys.owner)).body.told.map((t: any) => t.member), ["ann"]);
     // What is closed keeps what it shows.
     const january = (await post("find", { collection: "months", sort: "month" }, keys.banto)).body.records[0].id;
     await post("update", { collection: "months", id: january, data: { sent: true } }, keys.banto);

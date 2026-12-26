@@ -119,6 +119,14 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     assert.ok(count <= most, `${what} took ${count} statements, more than ${most}`);
   }
   s.do(owner, "apply", { patch: { collections: { uses: { fields: { room: { type: "text" }, from: { type: "datetime" }, to: { type: "datetime" } }, noOverlap: [{ by: ["room"], from: "from", to: "to", message: "taken" }] } } } });
+  // Somebody with two roles, one of which shows everything of some records and the other a little of all.
+  s.do(owner, "apply", { patch: { roles: { mine: { can: { bookings: { read: { where: "name == actor.name" }, update: { where: "name == actor.name" } } } }, desk: { can: { bookings: { read: { fields: ["name", "seats"] } } } } } } });
+  const both: Actor = { id: "both", name: "山田", role: "mine", roles: ["mine", "desk"], kind: "person" };
+  const theirs = s.do(owner, "find", { collection: "bookings", where: "name == '山田'", limit: 1 }).records[0].id;
+  // The place where the next page begins says when that record was made, which they do not see, so it is sealed with a key.
+  assert.ok(await s.watch("find with two roles", () => s.do(both, "find", { collection: "bookings" })) <= 3);
+  assert.ok(await s.watch("find by what only one of two roles shows", () => s.do(both, "find", { collection: "bookings", where: `session == '${sessions[1]}'` })) <= 2);
+  assert.ok(await s.watch("update with two roles", () => s.do(both, "update", { collection: "bookings", id: theirs, data: { note: "x" } })) <= 13);
   const hour = (n: number) => new Date(1.8e12 + n * 3_600_000).toISOString();
   s.do(owner, "create", { collection: "uses", records: Array.from({ length: 300 }, (_, i) => ({ room: `r${i % 3}`, from: hour(i), to: hour(i + 3) })) });
   assert.ok(await s.watch("taking a room", () => s.do(ai, "create", { collection: "uses", data: { room: "r1", from: hour(400), to: hour(401) } })) <= 12);

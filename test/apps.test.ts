@@ -80,7 +80,7 @@ test("an app made elsewhere hears who signed in, in a form that anyone can check
   const { iss, aud, sub, nonce, name, role, role_name, exp, iat } = read(claims);
   assert.deepEqual([iss, aud, sub, nonce, name, role, role_name, exp - iat], [web.url, "sales", "aya", "n1", "AYA", "sales", "Sales team", 600]);
   const me = (await (await fetch(meta.userinfo_endpoint, { headers: { Authorization: `Bearer ${body.access_token}` } })).json()) as any;
-  assert.deepEqual(me, { sub: "aya", name: "AYA", preferred_username: "aya", role: "sales", role_name: "Sales team" });
+  assert.deepEqual(me, { sub: "aya", name: "AYA", preferred_username: "aya", role: "sales", role_name: "Sales team", roles: ["sales"] });
   assert.equal((await swap(to!.searchParams.get("code")!)).status, 400, "a code works once");
 });
 

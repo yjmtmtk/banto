@@ -170,7 +170,7 @@ function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sectio
   if (member?.id)
     return [{
       title: t("member"),
-      rows: [only("memberName", `${String(member.name)} (${String(member.id)})`), only("role", member.role), only("kind", t(member.kind === "agent" ? "agent" : "person")), ...(member.disabled ? [only("state", t("disabled"))] : [])],
+      rows: [only("memberName", `${String(member.name)} (${String(member.id)})`), only("role", ((member.roles as string[] | undefined) ?? [member.role]).join(", ")), only("kind", t(member.kind === "agent" ? "agent" : "person")), ...(member.disabled ? [only("state", t("disabled"))] : [])],
     }];
   // Of an earlier version. Its title is all there is left to say.
   if (c.shortcut) return [{ title: "", rows: [only("memberName", (c.shortcut as Data).title)] }];

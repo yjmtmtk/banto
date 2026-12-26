@@ -169,7 +169,7 @@ export function indexesFor(bp: Blueprint): { collection: string; keys: string[] 
     const { fields } = bp.collections[def.to]!;
     const there = (at: string, name: string) => {
       const f = bp.collections[at]!.fields[name]!;
-      return !!f.unique || ((f.type === "ref" || f.type === "select") && !f.multiple) || f.type === "member";
+      return !!f.unique || ((f.type === "ref" || f.type === "select" || f.type === "member") && !f.multiple);
     };
     const compared = [...new Set(same.map((s) => s.field))].filter((f) => plain(bp, def.to, f));
     const order: string[] = [];

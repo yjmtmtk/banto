@@ -187,7 +187,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (known && !app && !["all", "cli"].includes(known.scope)) fail("forbidden", "This key only works for MCP");
   const actor: Actor = known ? (app ? { ...asAgent(known.actor), outside: true } : known.scope === "cli" ? asAgent(known.actor) : known.actor) : visitor;
   const signed = (path.startsWith("/files/") && url.searchParams.has("sign")) || path.startsWith("/files/csv/");
-  if (!known && !signed && !workspace.role(actor)) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
+  if (!known && !signed && !workspace.roles(actor).length) fail("unauthorized", "A key is needed", "Add Authorization: Bearer <key>.");
   if (/^\/(api\/)?(files|uploads)(\/|$)/.test(path) && !(path === "/api/files" && request.method === "GET")) {
     const answer = await files(actor, !known);
     if (answer) {

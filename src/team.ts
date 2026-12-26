@@ -1,4 +1,4 @@
-import { workOf } from "./actors.ts";
+import { rolesOf, workOf } from "./actors.ts";
 import type { Importing } from "./batches.ts";
 import { change, type Glimpse, type Tx, type WriteOptions } from "./change.ts";
 import { IMPORTED } from "./changes.ts";
@@ -7,6 +7,8 @@ import { newId } from "./ids.ts";
 import { type Db, PAGE_MAX, type SqlRow } from "./sql.ts";
 import { DAY, duration, HOUR } from "./time.ts";
 import { writtenIn } from "./links.ts";
+import type { Past } from "./past.ts";
+import type { Sight } from "./rights.ts";
 import type { Actor, Blueprint, Data, Grant, Role, Row, Verb } from "./types.ts";
 
 /** How far back the first look of a connection goes. */
@@ -30,11 +32,13 @@ const HOLD_MAX_MS = 8 * HOUR;
 export interface Room {
   readonly db: Db;
   readonly blueprint: Blueprint;
+  readonly past: Past;
   time(): Date;
   runsWorkspace(actor: Actor): boolean;
-  role(actor: Actor): Role | null;
-  grant(actor: Actor, collection: string, verb: Verb): Grant | null;
-  need(actor: Actor, collection: string, verb: Verb): Grant;
+  roles(actor: Actor): Role[];
+  grants(actor: Actor, collection: string, verb: Verb): Grant[];
+  sight(actor: Actor, collection: string): Sight | null;
+  need(actor: Actor, collection: string, verb: Verb): Grant[];
   raw(collection: string, id: unknown): Row | null;
   visible(actor: Actor, collection: string, id: string): Data | null;
   titlesOf(reader: Actor | null, list: { collection: string; data: Data }[]): string[];
@@ -76,6 +80,9 @@ export class Team {
     const lines = new Map<string, Data & { records?: Data[]; seen?: Map<unknown, Data> }>();
     let setup = false;
     const told = this.home.glimpse(actor, rows.map(change), true);
+    // The reason is for whoever reads the journal, of what the same role sees.
+    const reader = this.home.past.reader(actor);
+    const said = reader === actor ? told : reader && this.home.glimpse(reader, rows.map(change), true);
     // What came and went meanwhile is no news. The rows come newest first.
     const lives = new Map<unknown, { gone: boolean; born: boolean }>();
     for (const [i, r] of rows.entries()) {
@@ -96,7 +103,7 @@ export class Team {
       const life = lives.get(r.record)!;
       if (life.gone && life.born) continue;
       const { before: b, after: a, changed: fields, title: name } = part;
-      const reason = keeper || this.home.role(actor)?.journal ? part.reason : null;
+      const reason = said?.[i]?.reason ?? null;
       const key = JSON.stringify([by, via, op, collection, reason]);
       const line = lines.get(key) ?? { at: r.at, by, ...(via ? { via } : {}), op, ...(reason ? { reason: String(reason).slice(0, 200) } : {}), collection, records: [], seen: new Map<unknown, Data>() };
       const known = line.seen!.get(r.record);
@@ -116,8 +123,8 @@ export class Team {
     }
     // An import may have written a hundred thousand records. It is one line.
     for (const job of this.home.importsSince(from, work)) {
-      const grant = this.home.blueprint.collections[job.collection] ? this.home.grant(actor, job.collection, "read") : null;
-      if (!grant || grant.where) continue;
+      const sight = this.home.blueprint.collections[job.collection] ? this.home.sight(actor, job.collection) : null;
+      if (!sight || sight.where) continue;
       lines.set(job.id, { at: job.finishedAt, by: job.actor.id, ...(job.actor.app ? { via: job.actor.app } : {}), op: job.kind === "undo" ? "undo" : "import_csv", ...(job.reason && keeper ? { reason: job.reason } : {}), collection: job.collection, records: [], count: job.counts.created + job.counts.updated });
     }
     const all = [...lines.values()].map(({ seen, ...line }) => ({ ...line, ...(seen && seen.size > line.records!.length ? { count: seen.size } : {}) }));
@@ -161,7 +168,7 @@ export class Team {
 
   private seesNote(actor: Actor, row: SqlRow): boolean {
     if (this.home.runsWorkspace(actor)) return true;
-    if (!row.collection) return row.role === actor.role;
+    if (!row.collection) return rolesOf(actor).includes(String(row.role));
     return !!this.home.blueprint.collections[String(row.collection)] && this.home.visible(actor, String(row.collection), String(row.record)) !== null;
   }
 

@@ -6,6 +6,7 @@ import { BantoError, fail } from "./errors.ts";
 import { jsonSchema } from "./fields.ts";
 import { finished, readCsv, runImports, STILL } from "./imports.ts";
 import { openapi } from "./openapi.ts";
+import { askOf } from "./rights.ts";
 import type { Actor, Data } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -71,9 +72,9 @@ const TRY_AS = { as: text("For the owner and banto, to check a role: only tries 
 
 const owner = (_: Workspace, actor: Actor) => actor.role === "owner" && actor.kind === "person";
 const verb = (...verbs: ("read" | "create" | "update" | "delete")[]) => (workspace: Workspace, actor: Actor) =>
-  Object.keys(workspace.blueprint.collections).some((c) => verbs.some((v) => workspace.grant(actor, c, v)));
+  Object.keys(workspace.blueprint.collections).some((c) => verbs.some((v) => workspace.grants(actor, c, v).length));
 const has = (flagName: "journal" | "undo") => (workspace: Workspace, actor: Actor) =>
-  keeper(workspace, actor) || workspace.role(actor)?.[flagName] === true;
+  keeper(workspace, actor) || workspace.roles(actor).some((role) => role[flagName] === true);
 
 function op(
   name: string, title: string, description: string, effect: Op["effect"],
@@ -99,7 +100,7 @@ const FORMAT = {
 };
 
 /** Whether they write at all, directly or through actions. */
-const writes = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && (verb("create", "update", "delete")(workspace, actor) || Object.keys(workspace.blueprint.actions ?? {}).some((a) => workspace.runGrant(actor, a)));
+const writes = (workspace: Workspace, actor: Actor) => actor.kind !== "public" && (verb("create", "update", "delete")(workspace, actor) || Object.keys(workspace.blueprint.actions ?? {}).some((a) => workspace.runGrants(actor, a).length));
 
 /** Reads one step of prepare the way the operation itself would. */
 function planned(workspace: Workspace, actor: Actor, change: Data, i: number): Data {
@@ -119,7 +120,7 @@ function planned(workspace: Workspace, actor: Actor, change: Data, i: number): D
 function previewLink(workspace: Workspace, actor: Actor, input: Data): Data {
   const { look, until } = workspace.drafts.link(actor, input);
   // What visitors may read of a collection, but not of this record.
-  const hidden = workspace.drafts.inside(look, (records) => records.filter(({ collection, id }) => workspace.grant(PUBLIC, collection, "read") && !workspace.visible(PUBLIC, collection, id)));
+  const hidden = workspace.drafts.inside(look, (records) => records.filter(({ collection, id }) => workspace.sight(PUBLIC, collection) && !workspace.visible(PUBLIC, collection, id)));
   const path = `/preview/${look.token}`;
   return {
     path, at: look.at.toISOString(), until,
@@ -191,7 +192,7 @@ export const STANDARD: Op[] = [
 
   op("decide", "Decide a request", "Approves or declines what waits. Only a person can.", "read",
     { change: text("id of the change"), approve: flag("true approves, false declines"), note: text("A note"), round: number("From changes, when it was asked more than once: which of them was looked at", 1) }, ["change", "approve"],
-    (workspace, actor) => actor.kind === "person" && (actor.role === "owner" || !!workspace.role(actor)?.approve || [...Object.values(workspace.blueprint.actions ?? {}), ...Object.values(workspace.blueprint.collections)].some((d) => d.approver)),
+    (workspace, actor) => actor.kind === "person" && (actor.role === "owner" || workspace.roles(actor).some((role) => role.approve) || [...Object.values(workspace.blueprint.actions ?? {}), ...Object.values(workspace.blueprint.collections)].some((d) => d.approver)),
     (workspace, actor, input) => workspace.requests.decide(actor, input), { mcp: false, args: ["change"] }),
 
   op("end_session", "Stop confirming in the conversation", "Ends the time in which confirmations can be answered in the conversation. The next one needs the person's device. Use it when they ask to lock or close it.", "write",
@@ -300,13 +301,13 @@ export const STANDARD: Op[] = [
   op("purge", "Purge", "Removes a deleted record for good, its content in the journal included. Cannot be undone. For erasing personal data.", "danger",
     { collection, id, records: { type: "array", items: { type: "object" }, description: 'Up to 100 at once, of any collections, with one approval. Each is { "collection": "…", "id": "…" }' } }, [], keeper, (workspace, actor, input, options) => workspace.eraser.records(actor, input, options), { args: ["collection", "id"] }),
 
-  op("save_member", "Save a member", "Adds a person or an AI, or changes their role. disabled stops them.", "write", {
-    id: text("Lowercase letters, digits, - and _"), name: text("Display name"), role: text("Name of the role"),
+  op("save_member", "Save a member", "Adds a person or an AI, or changes their role or roles. disabled stops them.", "write", {
+    id: text("Lowercase letters, digits, - and _"), name: text("Display name"), role: text("Name of the role, in place of every one they have"), roles: strings("Several roles for someone who does several things or belongs to groups, the main one first. In place of every one they have"),
     kind: { type: "string", enum: ["person", "agent"], description: "A person, or an AI or a program" }, disabled: flag("true stops all their keys"),
   }, ["id"], keeper, (workspace, actor, input, options) => workspace.saveMember(actor, input, options)),
 
-  op("invite", "Invite a person", "Makes a link with which a person registers their device: once, within 3 days. For someone new, give name and role too, and one approval adds and invites them. Only the owner who approves sees the link, and passes it on.", "write",
-    { member: text("id of the member. For someone new, make one from their name: lowercase letters, digits, - and _"), name: text("Someone new: display name"), role: text("Someone new: name of the role"), people: { type: "array", items: { type: "object" }, description: 'Up to 20 at once, with one approval. Each is { "member": "…", "name": "…", "role": "…" } and gets their own link' } }, [], keeper, (workspace, actor, input, options) => workspace.invite(actor, input, options), { args: ["member"] }),
+  op("invite", "Invite a person", "Makes a link with which a person registers their device: once, within 3 days. For someone new, give name and role, or roles, too, and one approval adds and invites them. Only the owner who approves sees the link, and passes it on.", "write",
+    { member: text("id of the member. For someone new, make one from their name: lowercase letters, digits, - and _"), name: text("Someone new: display name"), role: text("Someone new: name of the role"), roles: strings("Someone new: several roles, the main one first"), people: { type: "array", items: { type: "object" }, description: 'Up to 20 at once, with one approval. Each is { "member": "…", "name": "…", "role": "…" }, or with roles, and gets their own link' } }, [], keeper, (workspace, actor, input, options) => workspace.invite(actor, input, options), { args: ["member"] }),
 
   op("issue_key", "Make a key", "Makes a key for a program. Only the owner who approves sees it, once. For people, use invite.", "write",
     { member: text("id of the member"), label: text("What it is for"), days: number("Days until it expires", 1) }, ["member"], keeper,
@@ -325,10 +326,11 @@ export const STANDARD: Op[] = [
 /** Gives actions in the blueprint the same shape as standard operations. Writing one is enough for it to appear at every entrance. */
 function custom(workspace: Workspace, actor: Actor): Op[] {
   return Object.entries(workspace.blueprint.actions ?? {}).flatMap(([name, action]) => {
-    const grant = workspace.runGrant(actor, name);
-    if (!grant) return [];
+    const grants = workspace.runGrants(actor, name);
+    if (!grants.length) return [];
+    const own = askOf(grants);
     const fields = action.input ?? {};
-    const asks = [grant.ask, action.ask].includes(true) ? "A person must approve it." : grant.ask || action.ask ? `A person must approve it when ${[grant.ask, action.ask].filter(Boolean).join(" or ")}.` : "";
+    const asks = [own, action.ask].includes(true) ? "A person must approve it." : own || action.ask ? `A person must approve it when ${[own, action.ask].filter(Boolean).join(" or ")}.` : "";
     return [{
       name,
       title: action.label ?? name,
@@ -443,7 +445,7 @@ function named(workspace: Workspace, actor: Actor, found: Op, input: Data): Data
   if (input.id !== undefined || byValue(found, input) || input.ids !== undefined || input.records !== undefined || !(ONE.has(found.name) || found.on)) return input;
   const collection = found.on ?? (typeof input.collection === "string" ? input.collection : "");
   // Whoever has nothing to do with a collection does not hear whether it is there.
-  if (!found.on && !(["read", "create", "update", "delete"] as const).some((v) => workspace.grant(actor, collection, v))) return input;
+  if (!found.on && !(["read", "create", "update", "delete"] as const).some((v) => workspace.grants(actor, collection, v).length)) return input;
   const id = workspace.only(collection);
   if (id === null) return fail("not_found", `There is no record in ${collection} yet`, "Make the one there will be with create.");
   return id === undefined ? input : { ...input, id };
@@ -516,7 +518,7 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, sent: unknow
     if (!keeper(workspace, actor)) return fail("forbidden", "Only the owner and banto can look as someone else");
     const other = as === "public" ? PUBLIC : workspace.people.member(String(as)) ?? fail("not_found", `There is no member "${String(as)}"`, "members lists them; one that is disabled can see nothing. For visitors, use public.");
     if (!available(workspace, other).some((o) => o.name === name)) return fail("forbidden", `${as === "public" ? "Visitors" : String(as)} cannot use ${name}`, "What they may use is in describe with the same as.");
-    const seenAs = { id: other.id, role: other.role };
+    const seenAs = { id: other.id, role: other.role, ...(other.roles ? { roles: other.roles } : {}) };
     if (found.effect === "read") return { ...(call(workspace, other, name, own) as Data), seenAs };
     return { ...(call(workspace, other, name, { ...own, preview: true }, viaMcp, actor) as Data), seenAs, message: "Only tried. Nothing was saved." };
   }

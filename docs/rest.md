@@ -89,7 +89,7 @@ It is OpenID Connect, so a library for that does the work. Give it the address o
 2. The person confirms with their device and comes back to `redirect_uri` with `code` and `state`. Check `state`. A refusal comes back as `error`.
 3. Your server POSTs `grant_type=authorization_code` `code` `client_id` `redirect_uri` `code_verifier` to `/oauth/token`, as a form. The answer has `access_token`, `expires_in` and an `id_token` signed with RS256.
 
-`GET /oauth/userinfo` with the token gives `sub` (the id of the member) `name` `role` `role_name`. With `work: true` the same token works at `/api/…` above, as the person.
+`GET /oauth/userinfo` with the token gives `sub` (the id of the member) `name` `role` `role_name` `roles` (all of them, the main one first). With `work: true` the same token works at `/api/…` above, as the person.
 
 - **Keep the token on your server**, or encrypted in an `HttpOnly` cookie. No script of a page should see it.
 - **A 401 means the sign-in is over**, because time ran out, the person was stopped or the app was taken out. Send them to sign in again. An app without `work` only notices when it asks `/oauth/userinfo`.
