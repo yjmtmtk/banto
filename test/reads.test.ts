@@ -260,9 +260,9 @@ test("whatever shows what is in a record has it written down", () => {
     data: [{ n: 6 }, { tel: "wordless" }, { what: "z" }, { tel: "wordP2w" }], records: [[{ id: people[0], data: { n: 7 } }, { id: people[1], data: { n: 8 } }], [{ tel: "q" }]],
     state: ["done", "waiting", "prepared"], from: ["2026-01-01"], to: ["2026-01-20"], day: ["2026-12-23"], field: ["tel"], value: ["wordP2w"], length: ["1d"], rule: [1], approve: [false], requestId: ["r"], preview: [true], reason: ["r"],
     leaveChanged: [true], steps: [[{ op: "update", collection: "people", id: people[0], data: { tel: "k" } }], [{ op: "touch", id: people[1] }]], drop: [[1]], note: ["x"], at: ["2027-01-01T00:00"], text: ["t"], take: ["1h"], done: [true], over: [true], name: ["n"], round: [1],
-    amount: [1], hours: [{ open: "09:00", close: "10:00" }], columns: [{ t: "tel" }], encoding: ["utf-8"], cursor: ["x"], wait: [0], unused: [true], largest: [true], topic: ["start"],
+    amount: [1], hours: [{ open: "09:00", close: "10:00" }], columns: [{ t: "tel" }], encoding: ["utf-8"], cursor: ["x"], wait: [0], unused: [true], largest: [true], topic: ["start"], fromTrial: [true], days: [1], blank: [["people.tel"]], op: ["find"], input: [{ collection: "people" }],
   };
-  const skip = new Set(["import_csv", "read_csv", "apply", "plan", "load", "save_member", "invite", "issue_key", "revoke_key", "members", "blueprint", "purge", "retry", "delete_file", "hook_secret", "dump", "preview_link", "openapi", "end_session"]);
+  const skip = new Set(["import_csv", "read_csv", "apply", "plan", "load", "save_member", "invite", "issue_key", "revoke_key", "members", "blueprint", "purge", "retry", "delete_file", "hook_secret", "dump", "preview_link", "openapi", "end_session", "start_trial"]);
   const missed = new Map<string, string>();
   const used = new Set<string>();
   for (const reader of [banto, { ...s.member("mika", "staff"), kind: "agent" as const }, s.member("rin", "desk")] as Actor[])

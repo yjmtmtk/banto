@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
 import { coerce, content, parseArgs, type Parsed, parseJson, said, split } from "./args.ts";
-import { api, OBANTO, connect, type Connection, far, NAMED, type Request_, SELF, theirs } from "./connect.ts";
+import { api, OBANTO, connect, type Connection, far, inTrial, NAMED, type Request_, SELF, theirs } from "./connect.ts";
 import { deploy, rewind } from "./deploy.ts";
 import { ObantoError, fail } from "./errors.ts";
 import { login, logout, WAIT, workspacesKnown, workspaceUrl } from "./login.ts";
@@ -52,11 +52,17 @@ Change the workspace
   obanto plan blueprint.json      see what would change
   obanto apply blueprint.json     change it (--patch '{…}' sends only what changes)
 
+Try changed rules first
+  obanto start-trial [--days 30] [--blank customers.name,customers.tel]   makes a copy to work in, while the real one goes on
+  obanto <any command> --trial    does it in the copy
+  obanto apply --from-trial       takes over the rules tried there, and no records
+  obanto end-trial                throws the copy away
+
 History
   obanto changes [id]             what is open and what was done (--collection, --id, --by, --state)
   obanto undo <id>                take one back
 
-Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|changes|decide|blueprint|plan|apply|undo|load|dump)$/.test(n)).join(", ")}
+Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|changes|decide|blueprint|plan|apply|undo|load|dump|start_trial|in_trial|end_trial)$/.test(n)).join(", ")}
 Move: obanto export workspace.json --owner / obanto import workspace.json --owner
 CSV:  obanto read-csv customers.csv customers        headings, first rows, which column could go where
       obanto import-csv customers.csv customers --key code --columns '{"No.":"code","Name":"name"}' --preview
@@ -300,7 +306,7 @@ async function inputOf(command: string, { rest, flags, pairs }: Call, workspace:
   if (name === "update" && !Object.hasOwn(flags, "version") && pairs.some(([k]) => k === "version")) fail("invalid", "version is not a field", "Write --version 3 to change only what you read as version 3.");
   if (rest.length > places.length) fail("invalid", `"${rest.at(-1)}" is left over`, "Write fields as name=value.");
   for (const [key, value] of Object.entries(flags)) {
-    if (["owner", "dir", "workspace", "here"].includes(key)) continue;
+    if (["owner", "dir", "workspace", "here", "trial"].includes(key)) continue;
     const camel = key.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
     const type = op?.input[camel]?.type ?? (["preview"].includes(camel) ? "boolean" : camel === "version" ? "integer" : "string");
     input[camel] =
@@ -362,7 +368,7 @@ async function operate(call: Call, workspace: Connection) {
       await api(workspace.request, "withdraw", { change: result.change });
       return print({ url, member: "owner", message: "No device is registered yet. This link registers the first one. It works once, within 3 days." });
     }
-    result.url = url.replace("/join#", `/join?next=/ask/${String(result.change)}#`);
+    result.url = url.replace("/join#", `/join?next=/${workspace.trial ? "trial/" : ""}ask/${String(result.change)}#`);
   }
   print(typeof result.guide === "string" ? result.guide : result);
   if (unknown) console.error("No device is registered yet. The link in url registers this computer and goes on to the request.");
@@ -370,7 +376,7 @@ async function operate(call: Call, workspace: Connection) {
     // Nothing happened yet, so whoever chains commands must not go on.
     process.exitCode = 2;
     if (result.yourPersonCanDecide === false) return void console.error("Someone else decides this. Tell the person for whom it waits. There is nothing to wait for here.");
-    console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${OBANTO} wait ${String(result.change)}${workspace.local ? ` --dir ${folder}` : ` --workspace ${workspace.url}`}${workspace.local && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(String(result.url)) ? "\nThe link opens on this computer, while that command runs." : ""}`);
+    console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${OBANTO} wait ${String(result.change)}${workspace.local ? ` --dir ${folder}` : ` --workspace ${workspace.url}`}${workspace.trial ? " --trial" : ""}${workspace.local && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(String(result.url)) ? "\nThe link opens on this computer, while that command runs." : ""}`);
   }
 }
 
@@ -387,7 +393,8 @@ async function main(argv: string[]) {
   const at = said(flags, "workspace");
   const call: Call = { ...parsed, command, rest, folder: resolve(said(flags, "dir") ?? "."), ...(at ? { at } : {}), here: flags.here === true };
   if (!asked && Object.hasOwn(WORKSPACE, command)) return await WORKSPACE[command]!(call);
-  const workspace = connect(call.folder, flags.owner === true, at, call.here);
+  const real = connect(call.folder, flags.owner === true, at, call.here);
+  const workspace = flags.trial === true ? inTrial(real) : real;
   try {
     if (asked) return await explain(topic!, workspace);
     return await (Object.hasOwn(USE, command) ? USE[command]! : operate)(call, workspace);

@@ -4,6 +4,7 @@ import { type Books, Imports } from "./batches.ts";
 import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, wellNamed } from "./blueprint.ts";
 import { add, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Need, type Places, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { Changes } from "./changes.ts";
+import { Copy, type Hull } from "./copy.ts";
 import { type Basis, Design } from "./design.ts";
 import { liftAsks } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
@@ -42,6 +43,7 @@ import { lengthOf, openHours, timeOf } from "./spans.ts";
 import { type Db, packed, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
 import { type Counter as Desk, Reads, shownBy, THROUGH } from "./reads.ts";
 import { type Room, Team } from "./team.ts";
+import { type Stead, Trial } from "./trial.ts";
 import { DAY, clockChanges, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
   type Action,
@@ -162,8 +164,9 @@ export class Workspace {
         try {
           return db.tx(fn);
         } catch (e) {
-          // What was kept for a zone went back with everything else.
+          // What was kept for a zone went back with everything else, and so did what was read of the blueprint.
           this.zones.clear();
+          this.known = null;
           throw e;
         } finally {
           if (!--depth) this.mark = null;
@@ -232,6 +235,8 @@ export class Workspace {
     wake: () => on.wake?.(),
     more: () => { on.busy = true; },
     forget: () => on.forget(),
+    get trying() { return void on.rev, on.trying; },
+    readAgain: () => void (on.known = null),
     used: () => on.design.used(),
 
     member: (id) => on.people.member(id),
@@ -327,7 +332,9 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene & Desk & Ledger)(this);
+    get copy() { return on.copy; },
+    get trial() { return on.trial; },
+  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene & Desk & Ledger & Hull & Stead)(this);
 
   readonly changes = new Changes(this.own);
   readonly requests = new Requests(this.own);
@@ -351,6 +358,9 @@ export class Workspace {
   readonly cold = new Cold(this.own);
   readonly since = new Since(this.own);
   readonly design = new Design(this.own);
+  /** The copies made of this workspace, and what this one does if it is one. */
+  readonly trial = new Trial(this.own);
+  readonly copy = new Copy(this.own);
   private readonly overlaps = new Overlaps(this.own);
 
   // ---- Blueprint ----
@@ -361,9 +371,10 @@ export class Workspace {
    */
   get rev(): number {
     if (this.known === null) {
-      // Which collections have records in the archive is needed as often, so it comes along.
-      const row = this.db.all("SELECT coalesce(max(rev),0) n, (SELECT group_concat(DISTINCT collection) FROM cold WHERE back IS NULL) away FROM blueprints")[0]!;
+      // Which collections have records in the archive is needed as often, and whether there is a trial, so they come along.
+      const row = this.db.all("SELECT coalesce(max(rev),0) n, (SELECT value FROM meta WHERE key = 'trial') trial, (SELECT group_concat(DISTINCT collection) FROM cold WHERE back IS NULL) away FROM blueprints")[0]!;
       this.known = Number(row.n);
+      this.trying = row.trial as string | null;
       this.away = new Set(row.away === null ? [] : String(row.away).split(","));
       queueMicrotask(() => (this.known = null));
     }
@@ -371,6 +382,7 @@ export class Workspace {
   }
   private known: number | null = null;
   private away = new Set<string>();
+  private trying: string | null = null;
   /** The collections with records in the archive. */
   get archived(): ReadonlySet<string> {
     return void this.rev, this.away;
@@ -2598,7 +2610,9 @@ export class Workspace {
       "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL UNION ALL SELECT min(turns_at) FROM members WHERE turns_at IS NOT NULL)",
     )[0];
     const change = this.changes.nextDue();
-    const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake(), ...[this.stacks.nextWake() ?? []].flat(), ...[this.cold.nextWake() ?? []].flat(), ...[this.expiry.nextWake() ?? []].flat()];
+    const over = this.copy.over;
+    if (over !== null) return Math.min(over, ...[...(change ? [change] : []), ...this.db.all("SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL UNION ALL SELECT min(turns_at) FROM members WHERE turns_at IS NOT NULL").flatMap((r) => (r.at ? [String(r.at)] : []))].map(Date.parse), ...[this.expiry.nextWake() ?? []].flat());
+    const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake(), ...[this.stacks.nextWake() ?? []].flat(), ...[this.cold.nextWake() ?? []].flat(), ...[this.expiry.nextWake() ?? []].flat(), ...[this.trial.nextWake() ?? []].flat()];
     return times.length ? Math.min(...times) : null;
   }
 
@@ -2683,7 +2697,7 @@ export class Workspace {
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
       takeOver(this.db, { asks: tables.asks ?? [], prepared: tables.prepared ?? [], imports: [] });
       this.db.all("UPDATE files SET store = ''");
-      this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store') OR key LIKE 'search:%'");
+      this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store', 'trial', 'trials_over') OR key LIKE 'search:%'");
       this.forget();
       if (!(tables.meta ?? []).some((r) => r.key === "format")) this.db.all("DELETE FROM meta WHERE key = 'format'");
       createCollections(this.db, this.blueprint);

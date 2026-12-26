@@ -26,6 +26,8 @@ export interface Op {
   open: (workspace: Workspace, actor: Actor) => boolean;
   /** Whether AIs get it as a tool. Not what only a person decides, nor what returns a key. */
   mcp: boolean;
+  /** It only passes something on, which has a reason and so on of its own. */
+  bare?: boolean;
   run: (workspace: Workspace, actor: Actor, input: Data, options: WriteOptions) => unknown;
 }
 
@@ -58,6 +60,8 @@ const WRITE: Record<string, Schema> = {
 export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "changes", "blueprint", "members", "messages", "file_link", "files", "history", "reads", "erasures"]);
 /** What an app made elsewhere may use of these. Actions of the workspace come beside them. How the workspace works, its people and its keys are not for it, whoever signed in. */
 const OUTSIDE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "create", "update", "delete", "history", "changes", "file_link", "files"]);
+/** What a copy for a trial does not do: keys and ways in are those of the real workspace, and so are files and what leaves it. */
+const REAL_ONLY = new Set(["invite", "issue_key", "revoke_key", "end_session", "hook_secret", "dump", "load", "export_csv", "import_csv", "read_csv", "file_link", "upload_link", "delete_file", "preview_link", "retry", "start_trial", "in_trial", "end_trial"]);
 const collection = text("Name of the collection");
 const id = text("id of the record");
 const itsId = text("id of the record. Leave it out where describe says single, since there is only one");
@@ -82,7 +86,7 @@ function op(
 ): Op {
   return {
     name, title, description, effect, required, open, run,
-    input: { ...input, ...(effect !== "read" ? WRITE : {}), ...(!AS_OTHERS.has(name) ? {} : effect !== "read" ? TRY_AS : LOOK_AS) },
+    input: { ...input, ...(effect !== "read" && !more.bare ? WRITE : {}), ...(!AS_OTHERS.has(name) ? {} : effect !== "read" ? TRY_AS : LOOK_AS) },
     args: required, mcp: true, ...more,
   };
 }
@@ -128,6 +132,10 @@ function previewLink(workspace: Workspace, actor: Actor, input: Data): Data {
     ...(hidden.length ? { hidden, note: "Visitors will not see the records in hidden, even after the release. If they should, prepare what is missing too, such as the action that publishes them." } : {}),
   };
 }
+
+/** A blueprint as it was sent, or the one a trial leads to. */
+const given = (workspace: Workspace, input: Data, run: (rules: Data) => Data): Data | Promise<Data> =>
+  input.fromTrial === true ? workspace.trial.taking(input).then((rules) => workspace.stacks.reaching(() => run(rules))).then((result) => ({ ...result, fromTrial: "Only the blueprint comes over. Records, and roles given to members in the trial, stay in the copy until end_trial." })) : run(input);
 
 /** The standard operations. HTTP, MCP and the CLI all work from this table alone. */
 export const STANDARD: Op[] = [
@@ -284,13 +292,34 @@ export const STANDARD: Op[] = [
   op("plan", "Try a change to the blueprint", "Returns what would change, what it does to existing records, and whether a person must approve. Changes nothing.", "read", {
     blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
     rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), show: object('Fields that roles are to see, such as {"orders.note": ["staff"]}. A new field shows only to roles named here or in their list'), revision: number("The revision to go back to"),
-  }, [], keeper, (workspace, actor, input) => workspace.design.plan(actor, input)),
+    fromTrial: flag("true takes over what was changed in the copy of the trial, and goes alone. Records stay as they are"),
+  }, [], keeper, (workspace, actor, input) => given(workspace, input, (rules) => workspace.design.plan(actor, rules))),
 
   op("apply", "Change the blueprint", "Changes the blueprint. Usually send only what changes, in patch. Values of a removed field are kept and come back with it.", "write", {
     blueprint: object("The whole blueprint"), patch: object("What to change in the current blueprint. null removes"),
     rename: texts('Fields to rename, such as {"customers.tel": "phone"}'), show: object('Fields that roles are to see, such as {"orders.note": ["staff"]}. A new field shows only to roles named here or in their list'), revision: number("The revision to go back to"),
     baseRevision: number("The revision you read. If it has changed since, you get conflict"),
-  }, [], keeper, (workspace, actor, input, options) => workspace.design.apply(actor, input, options)),
+    fromTrial: flag("true takes over what was changed in the copy of the trial, and goes alone. Records stay as they are"),
+  }, [], keeper, (workspace, actor, input, options) => given(workspace, input, (rules) => workspace.design.apply(actor, rules, options))),
+
+  op("start_trial", "Start a trial", "Makes a copy of the whole workspace, in which changed rules are tried for some days while the real one goes on as it is. Records in the copy are real ones, copied: whoever reads there reads real data. Nothing leaves the copy: no message to other services, no notice to a phone. The real records never change by it. At the end apply with fromTrial: true takes the rules over, or end_trial throws all of it away. While there is a trial, days alone moves its end.", "write", {
+    days: number("How many days it goes on. 30 unless set, 90 at most. Then the copy goes by itself", 1),
+    blank: strings('Fields whose contents stay out of the copy, such as ["customers.name", "customers.tel"]. A text becomes the name of the field and a number, anything else is empty'),
+  }, [], keeper, async (workspace, actor, input, options) => {
+    const done = workspace.trial.start(actor, input, options);
+    if (options.preview) return done;
+    return { ...done, ...(await workspace.trial.status()) };
+  }),
+
+  op("in_trial", "Work in the trial", "Runs an operation or an action in the copy of the trial instead of in this workspace: op is its name, input what it takes, just as here. Start with op: describe, since the rules there may differ. Everybody has the role there that they have here, unless it was changed there. Without op, tells how the trial stands and what it changed. Say to people that it happened in the trial.", "write", {
+    op: text("The operation or action, such as describe, find, apply or an action of the copy"), input: object("What it takes, with its reason, preview and so on"),
+  }, [], (workspace, actor) => actor.kind !== "public" && workspace.trial.on, async (workspace, actor, input) => {
+    if (input.op === undefined) return workspace.trial.status();
+    return { inTrial: true, answer: await workspace.trial.call(actor, String(input.op), (input.input as Data | undefined) ?? {}, true) };
+  }, { args: ["op"], bare: true }),
+
+  op("end_trial", "End the trial", "Throws the copy away, with every record made in it. The answer lists the changes of the blueprint that were not taken over: they are gone afterwards. Try it with preview: true first.", "danger", {}, [],
+    (workspace, actor) => keeper(workspace, actor) && workspace.trial.on, (workspace, actor, input, options) => workspace.trial.end(actor, input, options)),
 
   op("members", "See the members", "Returns the people and AIs, their roles, and when their keys expire. Never the keys themselves.", "read", {}, [], keeper,
     (workspace, actor) => workspace.people.list(actor)),
@@ -364,7 +393,7 @@ function custom(workspace: Workspace, actor: Actor): Op[] {
 }
 
 export const available = (workspace: Workspace, actor: Actor): Op[] => [
-  ...STANDARD.filter((o) => o.open(workspace, actor) && (!actor.outside || OUTSIDE.has(o.name))),
+  ...STANDARD.filter((o) => o.open(workspace, actor) && (!actor.outside || OUTSIDE.has(o.name)) && !(workspace.copy.about && REAL_ONLY.has(o.name))),
   ...custom(workspace, actor),
 ];
 
@@ -414,6 +443,11 @@ export const waits = (name: unknown, input: unknown) => name === "changes" && ty
 export async function callAndWait(workspace: Workspace, actor: Actor, name: string, input: unknown, viaMcp = false): Promise<unknown> {
   const until = Date.now() + Math.min(Number((input as Data | null)?.wait) || 0, WAIT_MAX) * 1000;
   let result = await workspace.stacks.reaching(() => call(workspace, actor, name, input, viaMcp));
+  // Whoever begins to work hears that there is a trial beside this.
+  if (name === "describe" && (input as Data | null)?.collection === undefined && (input as Data | null)?.as === undefined && workspace.trial.on) {
+    const trial = await workspace.trial.glance(actor);
+    if (trial) result = { ...(result as Data), trial };
+  }
   if (!waits(name, input)) return result;
   const state = () => (result as Data).state;
   const open = () => state() === "waiting" || state() === "running";
@@ -511,9 +545,11 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, sent: unknow
   const found = all.find((o) => o.name === name);
   if (!found) {
     if (actor.kind === "public") return fail("unauthorized", "This operation needs a key", "Add Authorization: Bearer <key>.");
+    if (workspace.copy.about && REAL_ONLY.has(name)) return fail("refused", `${name} does not work in the copy of a trial`, "Keys, files, and what goes to others belong to the real workspace.");
     // The operations of Obanto are no secret. What the workspace adds is.
     if (STANDARD.some((o) => o.name === name) && keeper(workspace, actor) && !Object.keys(workspace.blueprint.collections).length)
       return fail("refused", `${name} needs a collection, and there is none yet`, "Make one with apply first. The guide start shows how.");
+    if ((name === "in_trial" || name === "end_trial") && !workspace.trial.on) return fail("not_found", "There is no trial", "start_trial makes a copy to work in.");
     if (STANDARD.some((o) => o.name === name)) return fail("forbidden", `Your role cannot use ${name} here`, `You can use: ${all.map((o) => o.name).join(", ")}`);
     if (Object.hasOwn(GONE, name)) return fail("not_found", `${name} is now changes`, GONE[name]);
     return fail("not_found", `There is no operation "${name}"`, `You can use: ${all.map((o) => o.name).join(", ")}`);

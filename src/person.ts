@@ -6,6 +6,7 @@ import { opOf } from "./changes.ts";
 import { heard, lasting, type Messages, spoken, type Voice, voice } from "./messages.ts";
 import { linked } from "./ops.ts";
 import type { Pages } from "./pages.ts";
+import type { Proof } from "./change.ts";
 import { type Device, pushKey, servesPush } from "./push.ts";
 import { escape, json } from "./reply.ts";
 import type { Actor, Data } from "./types.ts";
@@ -119,7 +120,7 @@ export const script = (body: string) =>
   new Response(body, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } });
 
 /** What a page needs to show one request. docs/pages.md describes it; keep the two in step. */
-function shown(workspace: Workspace, url: URL, id: string, person: Actor | null, speak: Voice) {
+export function shown(workspace: Workspace, id: string, person: Actor | null, speak: Voice): Data {
   const slip = workspace.requests.slip(id, person);
   const waiting = slip.state === "waiting";
   return {
@@ -134,7 +135,7 @@ function shown(workspace: Workspace, url: URL, id: string, person: Actor | null,
     ...view(slip, speak),
     hidden: slip.hidden,
     session: slip.session ? lasting(slip.session, speak) : null,
-    registered: workspace.people.hasPasskeys(url.hostname),
+    ...(workspace.copy.about ? { trial: speak.t("trialNote") } : {}),
     ...(waiting ? { changes: slip.changes } : {}),
     ...(slip.problem ? { problem: heard(slip.problem, speak) } : {}),
   };
@@ -158,7 +159,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     const speak = voice(request.headers.get("Accept-Language"), pages.languages);
     return page(speak.t("uploadTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "upload", speak, pages });
   }
-  const id = /^\/ask\/([\w-]+)$/.exec(path)?.[1];
+  const [, trial, id] = /^\/(trial\/)?ask\/([\w-]+)$/.exec(path) ?? [];
   if (!id && path !== "/join" && path !== "/notify") return null;
   const accept = request.headers.get("Accept-Language");
   const speak = voice(accept, pages.languages);
@@ -166,7 +167,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   const origins = [url.origin, ...(pages.origins ?? [])];
   const cors: Record<string, string> = id && pages.origins?.includes(from) ? { "Access-Control-Allow-Origin": from, Vary: "Origin" } : {};
   if (get) {
-    if (id && pages.ask) return pages.ask(request, id);
+    if (id && !trial && pages.ask) return pages.ask(request, id);
     if (path === "/notify") return page(speak.t("waitsTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: "notify", speak, pages, app: workspace.blueprint.name });
     return page(speak.t(id ? "confirmTitle" : "joinTitle"), `<p>${escape(speak.t("loading"))}</p>`, { name: id ? "ask" : "join", speak, pages });
   }
@@ -194,8 +195,12 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     const input = (await read()) as Data;
     const here = signedIn(workspace, request, url);
     /** Each opens the page of that one request. Until somebody shows who they are, how they can. */
-    const waiting = (person: Actor | undefined) => (person
-      ? { waits: workspace.requests.forThem(person).slice(0, WAITS_MAX).map((c) => ({ url: `/ask/${c.id}?next=/notify`, what: speak.all[`op_${opOf(c)}` as keyof Messages] ?? workspace.opName(opOf(c)), from: c.asker!.name })) }
+    const called = (op: string, name = workspace.opName(op)) => speak.all[`op_${op}` as keyof Messages] ?? name;
+    const waiting = async (person: Actor | undefined) => (person
+      ? { waits: [
+          ...workspace.requests.forThem(person).map((c) => ({ url: `/ask/${c.id}?next=/notify`, what: called(opOf(c)), from: c.asker!.name })),
+          ...(await workspace.trial.waits(person)).map((c) => ({ url: `/trial/ask/${c.id}?next=/notify`, what: speak.t("trialWaits", { what: called(c.op, c.name) }), from: c.from })),
+        ].slice(0, WAITS_MAX) }
       : { enter: challenge(workspace, "waits"), days: SIGNED_IN_DAYS });
     const site = { workspace: workspace.blueprint.name, registered: workspace.people.hasPasskeys(url.hostname) };
     if (input.enter === true || input.leave === true) {
@@ -204,11 +209,11 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
       if (input.enter === true) {
         const person = proven(workspace, url, "waits", input.passkey);
         workspace.people.speaks(person.id, accept);
-        return { ...site, ...waiting(signIn(person)) };
+        return { ...site, ...await waiting(signIn(person)) };
       }
       if (here) workspace.people.endKey(here.key);
       signed = cookie(url, "", 0);
-      return { ...site, ...waiting(undefined) };
+      return { ...site, ...await waiting(undefined) };
     }
     const device = typeof input.device === "string" ? workspace.phones.device(input.device) : null;
     const to = (): Omit<Device, "id"> => {
@@ -230,7 +235,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
       return { ...site, on: false };
     }
     if (device && input.subscription) workspace.phones.moveDevice(device.id, to());
-    if (device) return { ...site, on: true, ...waiting(here?.person) };
+    if (device) return { ...site, on: true, ...await waiting(here?.person) };
     if (input.subscription && input.passkey) {
       const place = to();
       const person = proven(workspace, url, "notify", input.passkey);
@@ -240,7 +245,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
       workspace.phones.greet(person.id, speak.t("noticeFirst"));
       return { ...site, on: true, device: secret };
     }
-    return { ...site, on: false, key: (await pushKey(workspace)).publicKey, challenge: challenge(workspace, "notify"), ...waiting(here?.person) };
+    return { ...site, on: false, key: (await pushKey(workspace)).publicKey, challenge: challenge(workspace, "notify"), ...await waiting(here?.person) };
   }
 
   async function join() {
@@ -268,23 +273,32 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     const answer = input.answer;
     const round = Number(input.round ?? 1);
     const here = signedIn(workspace, request, url);
+    const { requests, stacks } = workspace;
+    // A request in a trial stands in the copy. Who somebody is, is known here, and a signature for one is none for the other.
+    const at = trial
+      ? { purpose: `trial:${id}`, pressable: workspace.trial.pressable, shown: (person: Actor | null) => workspace.trial.shown(id, person, accept), decide: workspace.trial.decide }
+      : {
+          purpose: id, pressable: requests.pressable.bind(requests), shown: (person: Actor | null) => stacks.reaching(() => shown(workspace, id, person, speak)),
+          decide: (person: Actor, input: Data, proof: Proof) => stacks.reaching(() => requests.decide(person, input, proof)),
+        };
+    const look = async (person: Actor | null) => ({ ...(await at.shown(person)), registered: workspace.people.hasPasskeys(url.hostname), ...(trial ? { session: null } : {}) });
     // The device showed them here lately, so a press is enough, as an answer in the conversation is.
-    const open = here && workspace.requests.pressable(id, here.person, here.connection) ? here : null;
-    if (answer === undefined && open) return { ...(await workspace.stacks.reaching(() => shown(workspace, url, id, open.person, speak))), session: null, open: true, full: true };
+    const open = here && (await at.pressable(id, { ...here.person, connection: here.connection }, here.connection)) ? here : null;
+    if (answer === undefined && open) return { ...(await look(open.person)), session: null, open: true, full: true };
     if (answer === undefined) {
-      const view = await workspace.stacks.reaching(() => shown(workspace, url, id, null, speak));
-      return { ...view, site: url.hostname, challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(workspace, `${id}:${view.round}:${a}`)])) };
+      const view = await look(null);
+      return { ...view, site: url.hostname, challenges: Object.fromEntries(["view", "approve", "decline"].map((a) => [a, challenge(workspace, `${at.purpose}:${(view as Data).round}:${a}`)])) };
     }
     if (answer !== "view" && answer !== "approve" && answer !== "decline") return fail("invalid", "answer must be view, approve or decline");
     const pressed = input.open === true ? (answer !== "view" && open) || failTo("expired", "unauthorized", "The device has to show the person again") : null;
-    const person = pressed ? pressed.person : proven(workspace, url, `${id}:${round}:${answer}`, input.passkey, origins);
+    const person = pressed ? pressed.person : proven(workspace, url, `${at.purpose}:${round}:${answer}`, input.passkey, origins);
     if (!pressed && here?.person.id === person.id) workspace.people.startSession(person, here.connection, person.id);
     workspace.people.speaks(person.id, accept);
-    if (answer === "view") return { ...(await workspace.stacks.reaching(() => shown(workspace, url, id, person, speak))), full: true };
+    if (answer === "view") return { ...(await look(person)), full: true };
     const note = typeof input.note === "string" && input.note ? { note: input.note.slice(0, 500) } : {};
-    const done = await workspace.stacks.reaching(() => workspace.requests.decide(person, { change: id, round, approve: answer === "approve", ...note }, pressed ? "page" : "faceId"));
+    const done = await at.decide(person, { change: id, round, approve: answer === "approve", ...note }, pressed ? "page" : "faceId");
     if (pressed) workspace.people.answered(pressed.connection);
-    else if (answer === "approve") workspace.requests.startAfter(id, person);
+    else if (answer === "approve" && !trial) requests.startAfter(id, person);
     return { state: done.state, ...(done.result ? { result: linked(done.result as Data, url.origin) } : {}) };
   }
 }
@@ -314,7 +328,7 @@ label{display:block;font-size:var(--small)}input:not([type=hidden]){display:bloc
 .row{display:flex;flex-wrap:wrap;gap:calc(var(--t)*.625);margin-top:var(--t)}button,.button{flex:1 1 0;min-width:fit-content;display:grid;place-items:center;font:inherit;line-height:1.4;font-weight:600;min-height:max(48px,calc(var(--t)*3.25));padding:calc(var(--t)*.5) var(--t);border:0;background:var(--press);color:inherit;border-radius:var(--inner);cursor:pointer;text-align:center;text-decoration:none}.go{background:var(--main);color:var(--on-main)}button:disabled{opacity:.5;cursor:default}
 [hidden]{display:none!important}nav{margin-top:var(--t)}nav a{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:var(--t);padding:calc(var(--t)*.75) 0;border-top:1px solid var(--line);text-decoration:none;line-height:1.5}nav b,nav small{grid-column:1}nav small{color:var(--dim);font-size:var(--small)}nav a::after{content:"";grid-area:1/2/span 2;width:.55em;height:.55em;margin-right:3px;border:solid var(--main);border-width:2px 2px 0 0;rotate:45deg}
 @media(hover:hover){button:hover:enabled,.button:hover{filter:brightness(.94)}}.after{margin-top:calc(var(--t)*.75)}.after+.after{margin-top:calc(var(--t)*.25)}
-:focus-visible{outline:3px solid var(--main);outline-offset:2px}.bad{padding:calc(var(--t)*.625) calc(var(--t)*.875);margin:calc(var(--t)*.75) 0 0;border-radius:var(--inner);color:var(--alert);background:color-mix(in srgb,var(--alert) 9%,var(--paper))}.bad:empty{display:none}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}.bad{padding:calc(var(--t)*.625) calc(var(--t)*.875);margin:calc(var(--t)*.75) 0 0;border-radius:var(--inner);color:var(--alert);background:color-mix(in srgb,var(--alert) 9%,var(--paper))}.bad:empty{display:none}.trial{margin:calc(var(--t)*.5) 0;padding:calc(var(--t)*.5) calc(var(--t)*.875);border:2px dashed var(--main);border-radius:var(--inner);font-size:var(--small)}
 .mark{flex:none;width:calc(var(--t)*3.5);height:calc(var(--t)*3.5);margin:calc(var(--t)*2) 0 calc(var(--t)*.5);border-radius:50%;display:grid;place-items:center;background:var(--fill);color:var(--dim)}.mark::before{content:"";width:32%;border-top:3px solid}.mark.yes{background:var(--main);color:var(--on-main)}.mark.yes::before{width:22%;height:42%;border:solid;border-width:0 3px 3px 0;rotate:45deg;translate:0 -12%}
 code{display:block;font:var(--small)/1.6 ui-monospace,Menlo,monospace;background:var(--fill);border-radius:var(--inner);padding:calc(var(--t)*.75) var(--t)}.big{font-size:calc(var(--t)*1.6);letter-spacing:.08em;text-align:center;margin:var(--t) 0 calc(var(--t)*.5)}details{margin-top:calc(var(--t)*.75)}summary{cursor:pointer;color:var(--dim);font-size:var(--small);padding:calc(var(--t)*.6) 0}
 @media(min-width:600px){body{display:grid;place-items:center;min-height:100vh;background:var(--back)}main{width:min(calc(var(--t)*29),calc(100vw - 32px));min-height:0;margin:24px 0;background:var(--paper);padding:calc(var(--t)*2);border-radius:calc(var(--radius)*1.3)}}`;

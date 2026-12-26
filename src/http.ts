@@ -196,6 +196,13 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
     }
   }
 
+  // The same operations in the copy of a trial, so that a program or the command line can work there with nothing but another address.
+  const there = /^\/trial\/api\/([a-z][a-z0-9_]*)$/.exec(path)?.[1];
+  if (there) {
+    if (request.method !== "POST") return json({ error: { code: "invalid", message: "Use POST in a trial" } }, 405, { Allow: "POST" });
+    const answer = await workspace.trial.call(actor, there, (await readJson(request, JSON_MAX)) as Data, false);
+    return json({ ...answer, inTrial: true }, isAsked(there, answer) ? 202 : 200);
+  }
   const op = /^\/api\/([a-z][a-z0-9_]*)$/.exec(path)?.[1];
   if (!op) return fail("not_found", "There is nothing here", "Operations are at /api/<name>. GET /api/describe lists them.");
   if (request.method === "GET" && !SAFE.has(op)) return json({ error: { code: "invalid", message: "Use POST for this operation" } }, 405, { Allow: "POST" });

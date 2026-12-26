@@ -11,6 +11,8 @@ export async function work(backend: Backend, secrets: Record<string, string | un
   const { workspace } = backend;
   await workspace.stacks.reaching(() => workspace.tick());
   const twins = new Map<string, number>();
+  // Nothing leaves a copy, and its files are those of the real one.
+  if (workspace.copy.about) return void (await runImports(workspace));
   await Promise.all(workspace.post.due().map((message) => {
     if (message.url.startsWith("push:")) return ring(workspace, message, send);
     // The same words twice at once get different times, and so different signatures. Otherwise the second would look like a copy.
@@ -22,7 +24,8 @@ export async function work(backend: Backend, secrets: Record<string, string | un
   await runImports(workspace);
   workspace.busy ||= workspace.imports.next() !== null;
   await tidy(backend);
-  await shelve(workspace, backend.blobs);
+  await workspace.trial.go();
+  if (!workspace.trial.copying) await shelve(workspace, backend.blobs);
 }
 
 /** Why a message was not sent, in words of our own. */

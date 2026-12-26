@@ -204,6 +204,9 @@ export class Requests {
     return this.home.changes.waiting().filter((c) => this.mayDecide(actor, about(c)));
   }
 
+  /** Those waiting that whoever this is may decide, or the person they work for. */
+  forPersonOf = (actor: Actor): Change[] => (actor.kind === "agent" ? this.home.changes.waiting().filter((c) => this.forPerson(actor, about(c))) : this.forThem(actor));
+
   /** What was decided about the requests of a connection, but for what the person answered in its conversation. */
   decidedSince(from: string, connection: string): Data[] {
     return this.home.changes.decided(from, connection, 5).map((c) => ({ change: c.id, request: this.home.opName(opOf(c)), state: outcome(c), ...(c.note ? { note: c.note } : {}) }));

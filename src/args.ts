@@ -11,7 +11,7 @@ export interface Parsed {
 }
 
 /** Flags without a value, besides those of an operation that are only true or false. Any other --name takes the next word. */
-const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "back", "here", "skip", "clear", "hooks", "leave-changed", "leaveChanged", "unused", "largest"]);
+const SWITCHES = new Set(["owner", "preview", "help", "guide", "html", "disabled", "approve", "trust-proxy", "force", "temporary", "look", "yes", "back", "here", "skip", "clear", "hooks", "leave-changed", "leaveChanged", "unused", "largest", "trial"]);
 
 function isSwitch(name: string, command: string): boolean {
   const type = STANDARD.find((o) => o.name === command.replace(/-/g, "_"))?.input[name.replace(/-(\w)/g, (_, c: string) => c.toUpperCase())]?.type;

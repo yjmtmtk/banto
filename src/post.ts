@@ -1,5 +1,6 @@
 import { SYSTEM_ACTOR } from "./actors.ts";
 import { ASK, isExpression } from "./blueprint.ts";
+import type { Copy } from "./copy.ts";
 import type { Tx, WriteOptions } from "./change.ts";
 import { Events, kindOfWhen } from "./events.ts";
 import { ObantoError, fail } from "./errors.ts";
@@ -25,6 +26,7 @@ export interface Sender {
   readonly base: string;
   readonly phones: Phones;
   readonly events: Events;
+  readonly copy: Copy;
   time(): Date;
   runsWorkspace(actor: Actor): boolean;
   sign(text: string): string;
@@ -88,8 +90,8 @@ export class Post {
           ? { event, at, by: tx.actor.id, ...(target ? { collection, id: record } : {}), ...(ask ? { ask } : {}) }
           : fill(hook.body);
         this.db.all(
-          "INSERT INTO outbox(id,at,hook,url,body,next_at,state,record) VALUES(?,?,?,?,?,?,'waiting',?)",
-          newId("msg", tx.now.getTime()), at, name, hook.url, JSON.stringify(body), at, record ?? null,
+          "INSERT INTO outbox(id,at,hook,url,body,next_at,state,record) VALUES(?,?,?,?,?,?,?,?)",
+          newId("msg", tx.now.getTime()), at, name, hook.url, JSON.stringify(body), at, this.home.copy.about ? "held" : "waiting", record ?? null,
         );
       }
   }
@@ -131,7 +133,8 @@ export class Post {
     const { jobs = {}, inbox = {}, when = {} } = this.home.blueprint;
     const bare = (row: Data) => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null));
     return {
-      messages: this.named(this.db.all("SELECT id, at, hook, record, state, attempts, next_at AS nextAt, error FROM outbox WHERE hook != '' ORDER BY id DESC LIMIT 100")),
+      messages: this.named(this.db.all("SELECT id, at, hook, record, state, attempts, next_at AS nextAt, error FROM outbox WHERE hook != '' AND state != 'held' ORDER BY id DESC LIMIT 100")),
+      ...(this.home.copy.about ? { held: this.named(this.db.all("SELECT id, at, hook, record, body FROM outbox WHERE state = 'held' ORDER BY id DESC LIMIT 100")), aboutHeld: "Nothing leaves the copy of a trial. held is what would have been sent." } : {}),
       notices: this.db.all("SELECT id, at, member, title, text, state FROM notices WHERE title IS NOT NULL ORDER BY at DESC LIMIT 50"),
       phones: { turnOn: `${this.home.base}/notify`, on: this.db.all("SELECT member, label, at FROM devices ORDER BY at LIMIT 100") },
       ...(Object.keys(jobs).length ? { jobs: this.db.all("SELECT name, coalesce(own_at, next_at) AS nextAt, last_at AS lastAt, error FROM jobs ORDER BY name").map(bare) } : {}),

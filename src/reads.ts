@@ -4,7 +4,7 @@ import type { Events } from "./events.ts";
 import { pathsOf, table } from "./expr.ts";
 import type { Past } from "./past.ts";
 import type { Sight } from "./rights.ts";
-import { type Db, PAGE_MAX } from "./sql.ts";
+import { type Db, PAGE_MAX, type SqlRow } from "./sql.ts";
 import { DAY, duration, isDate, localDate } from "./time.ts";
 import type { Actor, Blueprint, Data } from "./types.ts";
 
@@ -213,8 +213,13 @@ export class Reads {
     if (!fresh.length) return null;
     const over = this.tooMuch(fresh);
     if (over) return this.stop(actor, over);
+    this.write(actor, fresh);
+    return null;
+  }
+
+  private write(actor: Actor, fresh: Fresh[]) {
     const now = this.home.time();
-    const day = this.today;
+    const day = this.day;
     const [agent, via] = [actor.kind === "agent" ? 1 : 0, actor.app ?? null];
     this.db.tx(() => {
       for (const { collection, ids, used, limit } of fresh) {
@@ -224,10 +229,44 @@ export class Reads {
         if (tell !== undefined && used < tell && used + ids.length >= tell) this.tell(actor, collection, used + ids.length, limit, false);
       }
     });
-    return null;
   }
 
-  private get today() {
+  // ---- Together with a copy for a trial: whatever somebody reads in one of the two counts in both ----
+
+  /** What somebody read today, of the collections where it matters how much. */
+  today(member: string): SqlRow[] {
+    const some = [...this.counted].filter((c) => { const { limit, tell } = settingsOf(this.home.blueprint, c)!; return limit !== undefined || tell !== undefined; });
+    return some.length ? this.db.all("SELECT r.collection, r.record, r.agent FROM json_each(?) c CROSS JOIN reads r INDEXED BY reads_day WHERE r.collection = c.value AND r.day = ? AND r.member = ?", JSON.stringify(some), this.day, member) : [];
+  }
+  /** In the copy: what they read in the real one before. */
+  alsoRead(member: string, rows: SqlRow[]) {
+    const some = rows.filter((r) => this.counted.has(String(r.collection)));
+    if (some.length) this.db.tx(() => {
+      const made = this.db.all("INSERT OR IGNORE INTO reads(collection,record,member,day,at,agent) SELECT value->>'collection', value->>'record', ?1, ?2, '', value->>'agent' FROM json_each(?3) RETURNING collection, agent", member, this.day, JSON.stringify(some));
+      const count = new Map<string, number>();
+      for (const { collection, agent } of made) count.set(`${collection}/${agent}`, (count.get(`${collection}/${agent}`) ?? 0) + 1);
+      for (const [key, n] of count) this.db.all("INSERT INTO read_days(collection,day,member,agent,records) VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET records = records + excluded.records", key.split("/")[0]!, this.day, member, Number(key.split("/")[1]), n);
+    });
+  }
+  /** In the copy: what they read there from a moment on. */
+  from(member: string, at: string): { collection: string; ids: string[] }[] {
+    return [...this.counted].flatMap((collection) => {
+      const ids = this.db.all("SELECT record FROM reads INDEXED BY reads_day WHERE collection = ? AND day = ? AND member = ? AND at >= ?", collection, this.day, member, at).map((r) => String(r.record));
+      return ids.length ? [{ collection, ids }] : [];
+    });
+  }
+  /** In the copy: how often they were stopped today, by collection. */
+  stops = (member: string): Record<string, number> => (this.counted.size ? Object.fromEntries(this.db.all("SELECT collection, sum(stopped) n FROM json_each(?) c CROSS JOIN read_days WHERE collection = c.value AND day = ? AND member = ? GROUP BY collection", JSON.stringify([...this.counted]), this.day, member).map((r) => [String(r.collection), Number(r.n)])) : {});
+  /** In the real one: what they read in the copy. It is known already, so this refuses nothing. */
+  learn(actor: Actor, list: { collection: string; ids: string[] }[], stopped: string[]) {
+    // What was made in the copy is nobody's here.
+    const known = list.filter((one) => this.counted.has(one.collection)).map(({ collection, ids }) => [collection, new Set(this.db.all(`SELECT id FROM ${table(collection)} WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids)).map((r) => String(r.id)))] as const);
+    const fresh = this.fresh(actor, new Map(known.filter(([, ids]) => ids.size)));
+    if (fresh.length) this.write(actor, fresh);
+    for (const collection of stopped) if (this.counted.has(collection)) this.stop(actor, { collection, more: 1, used: this.used(actor, collection), limit: limitOf(this.home.blueprint, collection, actor) });
+  }
+
+  private get day() {
     return localDate(this.home.time(), this.home.zone);
   }
 
@@ -235,7 +274,7 @@ export class Reads {
   private fresh(actor: Actor, gave: Gave): Fresh[] {
     const bp = this.home.blueprint;
     return [...gave].flatMap(([collection, all]) => {
-      const found = this.db.all("SELECT value AS id FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM reads WHERE collection = ? AND record = value AND member = ? AND day = ?)", JSON.stringify([...all]), collection, actor.id, this.today);
+      const found = this.db.all("SELECT value AS id FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM reads WHERE collection = ? AND record = value AND member = ? AND day = ?)", JSON.stringify([...all]), collection, actor.id, this.day);
       if (!found.length) return [];
       const limit = limitOf(bp, collection, actor);
       return [{ collection, ids: found.map((r) => String(r.id)), limit, used: limit === null && settingsOf(bp, collection)?.tell === undefined ? 0 : this.used(actor, collection) }];
@@ -243,7 +282,7 @@ export class Reads {
   }
   /** What the owner reads in person is not taken from what their AI may read. */
   private used = (actor: Actor, collection: string) =>
-    Number(this.db.all(`SELECT sum(records) n FROM read_days WHERE collection = ? AND day = ? AND member = ?${actor.role === "banto" ? " AND agent = 1" : ""}`, collection, this.today, actor.id)[0]?.n ?? 0);
+    Number(this.db.all(`SELECT sum(records) n FROM read_days WHERE collection = ? AND day = ? AND member = ?${actor.role === "banto" ? " AND agent = 1" : ""}`, collection, this.day, actor.id)[0]?.n ?? 0);
   private tooMuch(fresh: Fresh[]): Over | null {
     const found = fresh.find(({ limit, used, ids }) => limit !== null && used + ids.length > limit);
     return found ? { ...found, more: found.ids.length } : null;
@@ -251,10 +290,10 @@ export class Reads {
 
   private stop(actor: Actor, { collection, more, used, limit }: Over): ObantoError {
     this.db.tx(() => {
-      this.db.all("INSERT INTO read_days(collection,day,member,agent,stopped) VALUES(?,?,?,?,1) ON CONFLICT DO UPDATE SET stopped = stopped + 1", collection, this.today, actor.id, actor.kind === "agent" ? 1 : 0);
+      this.db.all("INSERT INTO read_days(collection,day,member,agent,stopped) VALUES(?,?,?,?,1) ON CONFLICT DO UPDATE SET stopped = stopped + 1", collection, this.day, actor.id, actor.kind === "agent" ? 1 : 0);
       this.tell(actor, collection, used, limit, true);
     });
-    return this.refusal(actor, collection, limit!, more, used);
+    return this.refusal(actor, collection, limit ?? 0, more, used);
   }
   private refusal(actor: Actor, collection: string, limit: number, more: number, used: number) {
     // Something of it can show in a collection they read, while they do not know of this one.
@@ -277,8 +316,8 @@ export class Reads {
   }
 
   private tell(actor: Actor, collection: string, records: number, limit: number | null, stopped: boolean) {
-    this.home.events.happened(`${collection}.read_much`, `${collection}:${actor.id}:${this.today}:${stopped ? "stopped" : "much"}`, {
-      member: actor.id, name: actor.name, ai: actor.kind === "agent", app: actor.app ?? null, from: collection, records, limit, stopped, day: this.today,
+    this.home.events.happened(`${collection}.read_much`, `${collection}:${actor.id}:${this.day}:${stopped ? "stopped" : "much"}`, {
+      member: actor.id, name: actor.name, ai: actor.kind === "agent", app: actor.app ?? null, from: collection, records, limit, stopped, day: this.day,
     });
   }
 

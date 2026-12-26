@@ -7,6 +7,8 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { pipeline as pipe, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeStream } from "node:stream/web";
+import { hear } from "./hear.ts";
+import { fail } from "./errors.ts";
 import { handle } from "./http.ts";
 import { underWay } from "./imports.ts";
 import { useMarkdown } from "./markdown.ts";
@@ -14,6 +16,7 @@ import type { Pages } from "./pages.ts";
 import type { Db, SqlRow, SqlValue } from "./sql.ts";
 import { type Blobs, type Content, counted, OWN, places } from "./store.ts";
 import { work } from "./work.ts";
+import type { Room } from "./trial.ts";
 import { Workspace } from "./workspace.ts";
 
 // The types of Workers, where a module cannot be made from bytes, hide this constructor.
@@ -154,6 +157,7 @@ export interface LocalWorkspace {
   workspace: Workspace;
   blobs: Blobs;
   others: Blobs[];
+  copies: Rooms;
   close(): void;
 }
 
@@ -172,6 +176,54 @@ export function copyLocal(folder: string, to: string) {
   }
   chmodSync(path, 0o600);
   copyFileSync(join(folder, ".obanto", "keys.json"), join(home, "keys.json"));
+}
+
+interface Rooms {
+  place: (token: string) => Room;
+  close(): void;
+  /** Words of pages that the installer added. */
+  languages?: Pages["languages"];
+}
+/** The copies for trials are databases beside the one of the workspace. */
+function rooms(folder: string): Rooms {
+  const open = new Map<string, { workspace: Workspace; close(): void }>();
+  const shut = (token: string) => {
+    open.get(token)?.close();
+    open.delete(token);
+  };
+  const at = (token: string) => (/^\w+$/.test(token) ? join(folder, ".obanto", "trials", `${token}.db`) : fail("invalid", "This is no name of a trial"));
+  const get = (token: string, create: boolean): Workspace | null => {
+    if (!existsSync(at(token))) {
+      shut(token);
+      if (!create) return null;
+      mkdirSync(join(folder, ".obanto", "trials"), { recursive: true, mode: 0o700 });
+    }
+    const known = open.get(token);
+    if (known) return known.workspace;
+    const db = openDb(at(token));
+    chmodSync(at(token), 0o600);
+    const workspace = new Workspace(db);
+    open.set(token, { workspace, close: db.close });
+    return workspace;
+  };
+  const all: Rooms = {
+    place: (token) => ({
+      hear: async (message) => {
+        const workspace = get(token, message.startsWith('{"do":"begin"'));
+        return workspace ? await hear(workspace, message, all.languages) : '{"gone":true}';
+      },
+      end: async () => {
+        shut(token);
+        for (const more of ["", "-wal", "-shm"]) rmSync(at(token) + more, { force: true });
+      },
+      work: async () => {
+        const workspace = get(token, false);
+        if (workspace) await work({ workspace, blobs: null }, {});
+      },
+    }),
+    close: () => { for (const token of [...open.keys()]) shut(token); },
+  };
+  return all;
 }
 
 export const hasLocal = (folder: string) => existsSync(database(folder));
@@ -193,7 +245,9 @@ export function openLocal(folder: string, create = false): LocalWorkspace & { cr
   workspace.shelf.useStores(found);
   // The settings may just have been corrected, so do not wait to try them again.
   if (workspace.shelf.unproven) workspace.shelf.rest(null);
-  return { folder, workspace, ...found, blobs: found.blobs!, created, close: () => db.close() };
+  const copies = rooms(folder);
+  workspace.trial.place = copies.place;
+  return { folder, workspace, ...found, blobs: found.blobs!, copies, created, close: () => (copies.close(), db.close()) };
 }
 
 export function localKeys(folder: string): { owner: string; banto: string; invite: string } {
@@ -202,7 +256,7 @@ export function localKeys(folder: string): { owner: string; banto: string; invit
 
 
 export async function serve(
-  local: Pick<LocalWorkspace, "workspace" | "blobs"> & { others?: Blobs[] },
+  local: Pick<LocalWorkspace, "workspace" | "blobs"> & { others?: Blobs[]; copies?: Rooms },
   options: { port?: number; host?: string; publicUrl?: string; trustProxy?: boolean; every?: number; pages?: Pages } = {},
 ): Promise<{ url: string; server: Server; stop: () => Promise<void> }> {
   const host = options.host ?? "127.0.0.1";
@@ -229,6 +283,7 @@ export async function serve(
     server.once("error", reject);
     server.listen(options.port ?? 0, host, resolve);
   });
+  if (local.copies && options.pages?.languages) local.copies.languages = options.pages.languages;
   local.workspace.post.hasSecret = (name) => !!process.env[name];
   let working: Promise<void> | null = null;
   let stopped = false;

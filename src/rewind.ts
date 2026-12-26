@@ -1,5 +1,6 @@
 import { notAgain } from "./changes.ts";
 import { fail } from "./errors.ts";
+import type { Rename } from "./merge.ts";
 import { stacksAfter } from "./stacks.ts";
 import { type Db, namedBefore, type SqlRow } from "./sql.ts";
 import { DAY } from "./time.ts";
@@ -48,9 +49,10 @@ export const GOES_BACK: Record<string, string> = {
   files: "goes back, but for what the store has or no longer has", uploads: "goes back; the store refuses what is no longer there", upload_parts: "the same", links: "goes back", file_uses: "goes back",
   changes: "goes back; what waited is withdrawn, what was planned for since is prepared again, and an import goes on", outbox: "goes back; what waited is not sent", notices: "the same", inbox: "goes back; what waited is not dealt with again",
   jobs: "planned anew", sessions: "emptied, so everyone shows their device again",
-  requests: "goes back with what it is about", notes: "goes back", seen: "goes back", rates: "goes back", reads: "goes back", read_days: "the same", erasures: "goes back, and what was erased since is erased again", offsets: "the same at any time",
+  requests: "goes back with what it is about", notes: "goes back", seen: "goes back", rates: "goes back", reads: "goes back", read_days: "the same", erasures: "goes back, and what was erased since is erased again", offsets: "the same at any time", touched: "emptied, and a copy for a trial that was being made begins anew",
 };
-const SETTINGS = ["recovered", "push_key", "sign_key", "hook_secret", "base", "files_store"];
+/** trial and trials_over: a trial goes on, and one that ended has to be cleared away. */
+const SETTINGS = ["recovered", "push_key", "sign_key", "hook_secret", "base", "files_store", "trial", "trials_over"];
 
 /** The last number in the journal at a moment. at grows with seq, so this reads no more than what came after. */
 export const after = (db: Db, to: string) => Number(db.all("SELECT seq FROM journal WHERE at <= ? ORDER BY seq DESC LIMIT 1", to)[0]?.seq ?? 0);
@@ -96,15 +98,19 @@ export function since(db: Db, from: number) {
   };
 }
 
+/** The fields that got another name after a number of the journal, in the order it happened. */
+export const renamesSince = (db: Db, from: number): (Rename & { seq: number })[] =>
+  db.all("SELECT j.seq, c.value->>'path' AS path FROM journal j, json_each(j.after, '$.changes') c WHERE j.seq > ? AND j.collection IS NULL AND json_extract(j.after,'$.blueprint') IS NOT NULL AND instr(c.value->>'path', ' → ') > 0 ORDER BY j.seq", from)
+    .flatMap(({ seq, path }) => { const [, collection, was, is] = /^collections\.(\w+)\.fields\.(\w+) → (\w+)$/.exec(String(path)) ?? []; return is ? [{ seq: Number(seq), collection: collection!, from: was!, to: is }] : []; });
+
 /** What records lost of their fields since. Each field had another name then if it was renamed between that moment and the erasing. */
 function emptiedSince(db: Db, from: number, to: number): NonNullable<Kept["emptied"]> {
   const rows = db.all("SELECT seq, after FROM journal WHERE seq > ? AND collection IS NULL AND json_extract(after,'$.purged') IS NOT NULL AND json_extract(after,'$.fields') IS NOT NULL ORDER BY seq", from);
   if (!rows.length) return [];
-  const renames = db.all("SELECT j.seq, c.value->>'path' AS path FROM journal j, json_each(j.after, '$.changes') c WHERE j.seq > ? AND j.collection IS NULL AND json_extract(j.after,'$.blueprint') IS NOT NULL AND instr(c.value->>'path', ' → ') > 0 ORDER BY j.seq", to)
-    .flatMap(({ seq, path }) => { const [, collection, was, is] = /^collections\.(\w+)\.fields\.(\w+) → (\w+)$/.exec(String(path)) ?? []; return is ? [{ seq: Number(seq), collection, pair: [was, is] as [string, string] }] : []; });
+  const renames = renamesSince(db, to);
   return rows.map(({ seq, after }) => {
     const { purged, fields } = JSON.parse(String(after)) as { purged: string; fields: Data };
-    return { what: purged, fields: namedBefore(fields, renames.filter((r) => r.seq < Number(seq) && r.collection === purged.split("/")[0]).map((r) => r.pair)) };
+    return { what: purged, fields: namedBefore(fields, renames.filter((r) => r.seq < Number(seq) && r.collection === purged.split("/")[0]).map((r) => [r.from, r.to])) };
   });
 }
 

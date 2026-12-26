@@ -13,6 +13,7 @@ import { indexAgain, searched } from "./search.ts";
 import { mentions, type Shelf } from "./shelf.ts";
 import type { Cold } from "./cold.ts";
 import type { Stacks } from "./stacks.ts";
+import type { Trial } from "./trial.ts";
 import { commonStart, type Db, hasOne, namesOne, remember, stripped } from "./sql.ts";
 import type { Actor, Blueprint, Collection, Data, Row } from "./types.ts";
 
@@ -33,6 +34,7 @@ export interface Ground {
   readonly locks: Locks;
   readonly stacks: Stacks;
   readonly cold: Cold;
+  readonly trial: Trial;
   time(): Date;
   /** Reads the blueprint again. */
   forget(): void;
@@ -90,6 +92,7 @@ export class Eraser {
     }
     // Texts and pages may still name it. They show nothing in its place.
     const named = this.home.db.all("SELECT 1 FROM links WHERE file = ?", id).length;
+    this.home.trial.erases();
     this.home.db.all("UPDATE files SET gone = 1, name = '' WHERE id = ?", id);
     tx.subjects.add("files");
     this.home.db.scrub?.();
@@ -133,10 +136,12 @@ export class Eraser {
     this.home.db.tx(() => {
       const last = this.home.db.all("SELECT at FROM journal ORDER BY seq DESC LIMIT 1")[0]?.at ?? null;
       putBack(this.home.db, kept);
+      this.home.db.all("DELETE FROM touched");
       // As a change of its own, so that no number of a revision stands for two blueprints.
       const at = this.home.time().toISOString();
       if (this.home.rev && kept.rev > this.home.rev) this.home.db.all("INSERT INTO blueprints(rev,at,by,reason,body) SELECT ?,?,'system',?,body FROM blueprints WHERE rev = ?", kept.rev + 1, at, `As it was at ${kept.to}`, this.home.rev);
       this.home.forget();
+      this.home.trial.again();
       for (const file of kept.files) this.home.shelf.weigh(String(file.id), at);
       if (this.home.rev) this.home.jobs.plan(this.home.blueprint, this.home.time());
       const tx = this.home.begin(SYSTEM_ACTOR, "rewind", `The workspace went back to ${kept.to}`);
@@ -170,6 +175,7 @@ export class Eraser {
    */
   erase(tx: Tx, collection: string, ids: string[], sources: Set<string>, { fields, again = false }: { fields?: Data | undefined; again?: boolean } = {}) {
     if (!ids.length) return;
+    this.home.trial.erases();
     const { db, blueprint: bp } = this.home;
     const at = tx.now.toISOString();
     // When it is erased again nobody waits for the archive, and what is there need not come back only to go.

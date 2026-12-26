@@ -1,5 +1,6 @@
 import { validate, isExpression } from "./blueprint.ts";
 import type { Tx, WriteOptions } from "./change.ts";
+import type { Copy } from "./copy.ts";
 import type { Expiry } from "./expiry.ts";
 import { type Change, diff, loosensProof } from "./diff.ts";
 import { ObantoError, fail } from "./errors.ts";
@@ -39,6 +40,7 @@ export interface Basis {
   readonly expiry: Expiry;
   readonly post: Post;
   readonly phones: Phones;
+  readonly copy: Copy;
   member(id: string): Actor | null;
   /** Every role that somebody has or will have. */
   rolesGiven(): Set<string>;
@@ -119,7 +121,7 @@ export class Design {
   }
 
   /** Renames fields in the current blueprint first, so that patch can use the new names. */
-  private renamed(bp: Blueprint, rename: Record<string, string>): Blueprint {
+  renamed(bp: Blueprint, rename: Record<string, string>): Blueprint {
     const out = structuredClone(bp);
     for (const [from, to] of Object.entries(rename)) {
       const [collection, field] = from.split(".") as [string, string];
@@ -140,7 +142,8 @@ export class Design {
     return !!then && !(then.roles?.[role] && readable(then.roles[role], collection, field));
   };
 
-  private changesTo(next: Blueprint, rename: Record<string, string>): Change[] {
+  /** What this would change, one line for each. */
+  changesTo(next: Blueprint, rename: Record<string, string>): Change[] {
     return [
       ...Object.entries(rename).map(([from, to]): Change => ({ path: `collections.${from.replace(".", ".fields.")} → ${to}`, kind: "change", careful: holdsBack(this.home.blueprint, from) })),
       ...diff(this.before(next, rename), next, this.home.rolesGiven(), this.wasHidden),
@@ -245,8 +248,8 @@ export class Design {
     return this.used() || loosensProof(changes);
   }
 
-  /** Whether anything was ever written, or a device registered. */
-  used = () => this.home.db.all("SELECT 1 FROM journal WHERE collection IS NOT NULL LIMIT 1").length > 0 || this.home.stacks.any() || this.home.db.all("SELECT 1 FROM passkeys LIMIT 1").length > 0;
+  /** Whether anything was ever written, or a device registered. A copy has what others wrote. */
+  used = () => this.home.copy.about !== null || this.home.db.all("SELECT 1 FROM journal WHERE collection IS NOT NULL LIMIT 1").length > 0 || this.home.stacks.any() || this.home.db.all("SELECT 1 FROM passkeys LIMIT 1").length > 0;
 
   apply(actor: Actor, input: Data, options: WriteOptions) {
     if (!this.home.runsWorkspace(actor)) fail("forbidden", "You may not change the blueprint");

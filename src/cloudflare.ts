@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { ObantoError, fail } from "./errors.ts";
+import { hear } from "./hear.ts";
 import { handle } from "./http.ts";
 import { sha256 } from "./ids.ts";
 import { useMarkdown } from "./markdown.ts";
@@ -118,6 +119,10 @@ export class ObantoWorkspace extends DurableObject<Env> {
     workspace.shelf.useStores(this.places);
     workspace.post.hasSecret = (name) => !!(env as unknown as Record<string, unknown>)[name];
     workspace.wake = () => void this.ctx.waitUntil(this.wake(workspace));
+    if (!workspace.copy.about) workspace.trial.place = (token) => {
+      const room = env.WORKSPACE.get(env.WORKSPACE.idFromName(`trial ${token}`));
+      return { hear: (message) => room.hear(message), end: () => room.vanish() };
+    };
     // The settings may just have been corrected, so do not wait to try them again.
     if (workspace.shelf.unproven) workspace.shelf.rest(null);
     await this.remember(workspace);
@@ -149,6 +154,7 @@ export class ObantoWorkspace extends DurableObject<Env> {
   /** Sends messages and runs jobs. Wakes only when needed, so an idle workspace costs nothing. */
   override async alarm() {
     const workspace = await this.open();
+    if ((workspace.copy.over ?? Infinity) <= Date.now()) return this.vanish();
     await work({ workspace, ...this.places }, this.env as unknown as Record<string, string>);
     await this.wake(workspace);
     await this.remember(workspace);
@@ -228,6 +234,22 @@ export class ObantoWorkspace extends DurableObject<Env> {
     // It stopped before the database went, or all was put in order already.
     await beside.forget();
     return null;
+  }
+
+  // ---- As a copy for a trial. Only the object of the real workspace calls these: nothing from outside leads here. ----
+
+  async hear(message: string): Promise<string> {
+    // Asking for one that is gone must not make it anew.
+    if (!message.startsWith('{"do":"begin"') && !this.db.all("SELECT 1 FROM sqlite_master WHERE name = 'meta'").length) return '{"gone":true}';
+    const workspace = await this.open();
+    const answer = await hear(workspace, message, this.pages.languages);
+    await this.wake(workspace);
+    return answer;
+  }
+  async vanish(): Promise<void> {
+    this.workspace = null;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
   }
 
   /** The whole database goes back, so what has to outlive that lies in another object. */

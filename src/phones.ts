@@ -1,3 +1,4 @@
+import type { Copy } from "./copy.ts";
 import { type Changes, opOf } from "./changes.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
 import { type Messages, voice } from "./messages.ts";
@@ -21,6 +22,7 @@ export type Waiting = { actor: Actor; op: string; subject: string[]; named: (str
 
 /** What this needs of the workspace. */
 export interface Home {
+  readonly copy: Copy;
   readonly db: Db;
   readonly name: string;
   readonly changes: Changes;
@@ -112,9 +114,9 @@ export class Phones {
     const devices = this.home.db.all("SELECT id FROM devices WHERE member = ?", member);
     for (const d of devices)
       this.home.db.all("INSERT INTO outbox(id,at,hook,url,body,next_at,state) VALUES(?,?,'',?,?,?,'waiting')", newId("msg", this.home.time().getTime()), at, `push:${String(d.id)}`, JSON.stringify({ notice: id }), when.toISOString());
-    const state = devices.length ? "waiting" : "nobody";
+    const state = this.home.copy.about ? "held" : devices.length ? "waiting" : "nobody";
     this.home.db.all("UPDATE notices SET state = ? WHERE id = ?", state, id);
-    if (!devices.length) this.home.tell(`phone_${member}`, this.noPhone(member));
+    if (state === "nobody") this.home.tell(`phone_${member}`, this.noPhone(member));
     return state;
   }
 

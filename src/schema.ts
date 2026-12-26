@@ -139,6 +139,7 @@ CREATE TABLE IF NOT EXISTS notes (
 );
 CREATE INDEX IF NOT EXISTS notes_open ON notes(held_until) WHERE done_at IS NULL;
 CREATE INDEX IF NOT EXISTS notes_record ON notes(collection, record);
+CREATE TABLE IF NOT EXISTS touched (n INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT NOT NULL, id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS seen (work TEXT PRIMARY KEY, connection TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, expires_at TEXT NOT NULL);
 `;
@@ -150,7 +151,7 @@ export const NO_COPIES: Record<string, string> = {
   stacks: "ids and times. The files it lists hold words, and are cleared together with former",
   cold: "ids, times and the smallest and largest values. A record that is erased was brought back before, and its file is written anew", carried: "ids and numbers",
   marks: "places in the history that Cloudflare keeps", meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", reads: "ids and times. Who read a record that is gone stays known", read_days: "counts", erasures: "ids and times", proofs: "signatures and ids",
-  uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read",
+  uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read", touched: "ids, while a copy for a trial is made",
 };
 
 /** Until 0.35.0 there were also shortcuts and shortcut_versions. Where they are, they stay as they were, so that going back finds them. Nothing reads them now. */

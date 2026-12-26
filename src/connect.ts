@@ -36,7 +36,12 @@ export interface Connection {
   close: () => void;
   local?: LocalWorkspace;
   owner?: Request_;
+  /** Operations go to the copy of the trial. */
+  trial?: boolean;
 }
+
+/** The same workspace, but what is asked happens in the copy of its trial. Files are those of the workspace itself. */
+export const inTrial = (workspace: Connection): Connection => ({ ...workspace, trial: true, request: (path, init) => workspace.request(path.replace(/^\/api\/(?!files\b)/, "/trial/api/"), init) });
 
 /** A workspace here and a workspace far away are both used through HTTP, so both go through the same checks. */
 export function connect(folder: string, owner: boolean, workspace?: string, here = false): Connection {

@@ -30,7 +30,7 @@ async function ask() {
 
   function draw(problem) {
     const v = request.view;
-    const workspace = h("p.workspace", {}, v.workspace);
+    const workspace = [h("p.workspace", {}, v.workspace), v.trial && h("p.trial", {}, v.trial)];
     // What became of it is the news now.
     if (v.state !== "waiting") return show(workspace, h(["done", "running", "planned"].includes(v.state) ? "div.mark.yes" : "div.mark"), h("h1", {}, t(`done_${v.state}`)), h("p", {}, v.title), v.problem && h("p.bad", {}, v.problem), secret(v.result),
       h("div.foot", {}, back() || h("p.sub", {}, t("close"))));
@@ -83,7 +83,7 @@ function secret(result) {
 /* ---- Registering a device ---- */
 async function join() {
   const next = new URLSearchParams(location.search).get("next");
-  const goesOn = /^\/(ask\/[\w-]+|notify)$/.test(next || "");
+  const goesOn = /^\/((trial\/)?ask\/[\w-]+|notify)$/.test(next || "");
   let key = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search);
   const field = h("input", { type: "password", autocomplete: "off", placeholder: "obnt_…" });
