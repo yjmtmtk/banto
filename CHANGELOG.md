@@ -4,6 +4,13 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.44.1
+
+2026-12-26
+
+- **A large workspace can move again.** `obanto import` stopped at 64 MB, about 70,000 records with their journal, and `obanto deploy` with it. It now goes over in parts, and nothing of it counts until the last one is there: 120,000 records take 15 seconds. When it breaks off, run it again. Files exported by earlier versions work too.
+- What `obanto export` writes from now on can be read by this version and later ones only.
+
 ## 0.44.0
 
 2026-12-26
