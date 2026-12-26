@@ -108,6 +108,14 @@ function emptiedSince(db: Db, from: number, to: number): NonNullable<Kept["empti
   });
 }
 
+/** An alarm rings within seconds. One this far behind is only what the database says, such as after it went back. */
+const LOST_MS = 60_000;
+/** When to set the alarm for what is due at next, or null when the one that is set does. What is overdue comes in a second, and one request after another does not put it off. */
+export function alarmFor(next: number, set: number | null, now: number): number | null {
+  const at = Math.max(next, now + 1000);
+  return set === null || at < set || set < now - LOST_MS ? at : null;
+}
+
 /** What has to outlive the way back. */
 export function keep(db: Db, how: Pick<Kept, "token" | "at" | "to" | "undo">): Kept {
   const list = JSON.stringify(SETTINGS);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
-import { ACCESS, aim, GOES_BACK, keep, type Kept, moment, pieces, since } from "../src/rewind.ts";
+import { ACCESS, aim, alarmFor, GOES_BACK, keep, type Kept, moment, pieces, since } from "../src/rewind.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Data } from "../src/types.ts";
 import { banto, open, owner, refuses } from "./helpers.ts";
@@ -153,4 +153,13 @@ test("the workspace notes its place in the history before each change, so it can
   s.advance(600_000);
   add("z", null);
   assert.equal(aim(s.db, new Date(s.clock.now.getTime() - 10_000).toISOString()).mark, null);
+});
+
+test("an alarm that nobody goes by does not keep the workspace asleep", () => {
+  const now = 1_000_000_000;
+  assert.equal(alarmFor(now - 5000, null, now), now + 1000, "what is overdue comes in a second");
+  assert.equal(alarmFor(now - 5000, now + 400, now), null, "and one request after another does not put it off");
+  assert.equal(alarmFor(now - 5000, now - 3000, now), null, "it is about to ring");
+  assert.equal(alarmFor(now + 9000, now + 500_000, now), now + 9000, "sooner than what is set");
+  assert.equal(alarmFor(now + 9000, now - 600_000, now), now + 9000, "what is set is long over: it came back with the database");
 });

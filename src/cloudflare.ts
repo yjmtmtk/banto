@@ -5,7 +5,7 @@ import { sha256 } from "./ids.ts";
 import { useMarkdown } from "./markdown.ts";
 import md2html from "./md2html.wasm";
 import { PAGES, type Pages } from "./pages.ts";
-import { after, aim, type Kept, keep, moment, pieces, since } from "./rewind.ts";
+import { after, aim, alarmFor, type Kept, keep, moment, pieces, since } from "./rewind.ts";
 import { type Db, recall, remember, type SqlRow } from "./sql.ts";
 import { type Blobs, type Content, OWN, type Places, places, type Sized } from "./store.ts";
 import { work } from "./work.ts";
@@ -111,6 +111,8 @@ export class ObantoWorkspace extends DurableObject<Env> {
     if (kept) {
       await this.remember(workspace);
       workspace.eraser.afterReturn(kept);
+      // The alarm came back with the database, but nobody goes by it any more. It would keep a new one from being set.
+      await this.ctx.storage.deleteAlarm();
       await this.beside().forget();
     }
     workspace.shelf.useStores(this.places);
@@ -163,10 +165,8 @@ export class ObantoWorkspace extends DurableObject<Env> {
   private async wake(workspace: Workspace) {
     const next = workspace.nextWake();
     if (next === null) return;
-    const set = await this.ctx.storage.getAlarm();
-    // What is overdue comes in a second. Compared as that, so that one request after another does not put it off for ever.
-    const at = Math.max(next, Date.now() + 1000);
-    if (set === null || at < set) await this.ctx.storage.setAlarm(at);
+    const at = alarmFor(next, await this.ctx.storage.getAlarm(), Date.now());
+    if (at !== null) await this.ctx.storage.setAlarm(at);
   }
 
   // ---- Back to an earlier moment. For whoever holds the Cloudflare account: no key of the workspace opens it. ----
@@ -181,7 +181,7 @@ export class ObantoWorkspace extends DurableObject<Env> {
       if (!this.db.all("SELECT 1 FROM sqlite_master WHERE name = 'meta'").length) fail("refused", "There is no workspace here yet");
       const last = () => JSON.parse(recall(this.db, "rewound") ?? "null") as (Pick<Kept, "token" | "at" | "to" | "undo"> & { last: string | null }) | null;
       if (!input.back && input.to === undefined) {
-        await this.open();
+        await this.wake(await this.open());
         return Response.json({ last: last() });
       }
       const now = new Date();
