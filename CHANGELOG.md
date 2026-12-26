@@ -4,6 +4,16 @@
 
 `banto upgrade` shows what is new here and brings Banto up to date.
 
+## 0.36.0
+
+2026-12-26
+
+- There is no dashboard any more, and no shortcuts. For daily work without an AI, have an AI build an app that signs in with Banto. See [Sign-in for your own app](docs/rest.md#sign-in-for-your-own-app).
+- **Before you upgrade:** if you use shortcuts, ask your AI to save the HTML of each (`shortcuts` with its id). Afterwards no operation reads them. They stay in the database, and are there again when you go back.
+- The page for notices also shows what waits for you. The old address and icon lead to it.
+- AIs are told to make designs apart from the data, so that the same look can be used with other data.
+- Repaired: when an import was refused, it could name the label of a field to somebody who may not read it.
+
 ## 0.35.0
 
 2026-12-26
