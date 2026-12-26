@@ -4,6 +4,14 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.45.1
+
+2026-12-26
+
+- **A request of somebody who is away for a while is no longer lost when it is approved meanwhile.** It goes on waiting, and whoever approves reads from which day it can be done. Declining works at any time.
+- `save_member` takes `terms` as `members` shows them, also when all of them are over.
+- The guide says that whoever approves sees all of a change, that `notices` with `as` is for the owner and banto, and that what was checked is guarded with `lock` or `rules`, since an undo sets off no `when`.
+
 ## 0.45.0
 
 2026-12-26
