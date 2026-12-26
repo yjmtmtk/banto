@@ -231,3 +231,20 @@ test("a change does not choose who decides about it", () => {
   assert.equal(t.do(ben, "decide", { change: t.do(ann, "take_over", { id: van }).change, approve: true }).state, "done");
   assert.equal(t.do(owner, "get", { collection: "vans", id: van }).record.driver, "ann");
 });
+
+test("a change of the blueprint that waits says at once what is odd about it", () => {
+  const t = company();
+  const patch = { actions: { close: { approver: "takase" } } };
+  const { notes } = t.do(banto, "plan", { patch });
+  assert.match(notes.join(), /takase/);
+  const asked = t.do(banto, "apply", { patch });
+  assert.deepEqual([asked.state, asked.notes], ["waiting", notes]);
+});
+
+test("whoever tries something as another member hears who would be told, and that member does not", () => {
+  const t = open({ name: "x", collections: { shifts: { fields: { who: { type: "member" }, day: { type: "date" } } } }, actions: { move: { on: "shifts", steps: [{ set: { day: "2027-01-02" } }, { tell: "=target.who", title: "Your shift moved" }] } }, roles: { staff: { can: { shifts: "read" }, run: { move: true } } } });
+  const [ann] = [t.member("ann", "staff"), t.member("ben", "staff")];
+  const id = t.do(owner, "create", { collection: "shifts", data: { who: "ben", day: "2027-01-01" } }).record.id;
+  for (const who of [owner, banto]) assert.deepEqual(t.do(who, "move", { id, as: "ann" }).notices.map((n: Data) => [n.member, n.title]), [["ben", "Your shift moved"]]);
+  assert.equal(t.do(ann, "move", { id, preview: true }).notices, undefined);
+});

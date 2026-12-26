@@ -260,7 +260,10 @@ export class Design {
       const base = input.baseRevision;
       if (base !== undefined && base !== this.home.rev)
         fail("conflict", `The blueprint is already at revision ${this.home.rev}`, "Read it again with blueprint.");
-      return this.install(tx, input);
+      const done = this.install(tx, input);
+      // Said now, while it can still be put right, and not only once a person has agreed.
+      if (done.notes) tx.more = { notes: done.notes };
+      return done;
     });
   }
 

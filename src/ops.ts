@@ -341,7 +341,7 @@ export const STANDARD: Op[] = [
 
   op("save_member", "Save a member", "Adds a person or an AI, or changes their role or roles, also for a time only (terms). disabled stops them.", "write", {
     id: text("Lowercase letters, digits, - and _"), name: text("Display name"), role: text("Name of the role, in place of every one they have"), roles: strings("Several roles for someone who does several things or belongs to groups, the main one first. In place of every one they have"),
-    terms: object('For roles that begin or end by themselves, such as {"support": {"from": "2027-01-10", "until": "2027-03-31"}}. Both days count as a whole; a time such as "2027-03-31 18:00" works too. What is left out stays, and null removes. Give the end when the role is given, if somebody only helps out for a while'),
+    terms: object('For roles that begin or end by themselves, such as {"support": {"from": "2027-01-10", "until": "2027-03-31"}}. Both days count as a whole; a time such as "2027-03-31 18:00" works too. What is left out stays, and null removes. For somebody who is away and comes back, a list: {"support": [{"until": "2027-05-31"}, {"from": "2027-09-01"}]}. Give the end when the role is given, if somebody only helps out for a while'),
     kind: { type: "string", enum: ["person", "agent"], description: "A person, or an AI or a program" }, disabled: flag("true stops all their keys"),
   }, ["id"], keeper, (workspace, actor, input, options) => workspace.saveMember(actor, input, options)),
 

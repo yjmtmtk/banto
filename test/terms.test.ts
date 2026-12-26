@@ -94,6 +94,37 @@ test("of several roles only the one ends, and one can begin later", () => {
   assert.equal(s.save({ id: "ann", role: "support" }).terms, undefined);
 });
 
+test("somebody who is away and comes back has the role twice, with a gap", () => {
+  const s = start();
+  const away = { support: [{ until: "2027-05-31" }, { from: "2027-09-01" }] };
+  assert.deepEqual(s.save({ id: "ann", name: "Ann", roles: ["support", "sales"], terms: { ...away, sales: { until: "2027-05-31" } } }).terms, { ...away, sales: { until: "2027-05-31" } });
+  const key = s.key("ann");
+  s.to("2027-05-31T15:00:00.000Z");
+  assert.equal(s.member("ann"), null);
+  assert.deepEqual(s.workspace.people.among([], ["support"]), []);
+  s.workspace.tick();
+  // While they are away their own link can still be sent back as it is shown, and what is not sent stays.
+  assert.deepEqual(s.save({ id: "ann", name: "Anna", roles: ["support"] }).terms, away);
+  assert.deepEqual(s.save({ id: "ann", terms: away }).terms, { support: { from: "2027-09-01" } });
+  s.to("2027-08-31T15:00:00.000Z");
+  s.workspace.tick();
+  assert.equal(s.workspace.people.authenticate(key).actor.role, "support");
+  assert.deepEqual(s.heard().map((l) => l.split(" ")[0]), ["join", "leave", "join"]);
+  const two = [{ until: "2027-10-31" }, { from: "2027-12-01", until: "2027-12-31" }];
+  s.save({ id: "ann", terms: { support: two } });
+  for (const bad of [{ until: "2028-01-31" }, [], [{}], [{ until: "2027-10-31" }, { from: "2027-10-31" }], [{ from: "2027-10-01" }, { from: "2027-12-01" }], [{ until: "2027-02-01" }], Array.from({ length: 21 }, () => ({ until: "2028-01-01" }))])
+    refuses("invalid", () => s.save({ id: "ann", terms: { support: bad } }));
+  assert.deepEqual(s.listed("ann").terms, { support: two });
+  assert.equal(s.save({ id: "ann", terms: { support: null } }).terms, undefined);
+  // Whoever approves reads all of it, and so does whoever approves an invitation.
+  inUse(s.workspace);
+  for (const [op, input] of [["save_member", { id: "ben" }], ["invite", { member: "ben", name: "Ben" }]] as const) {
+    const { change } = s.do(banto, op, { ...input, role: "support", terms: { support: two } });
+    const rows = view(s.workspace.requests.slip(change, owner), voice("en")).sections[0]!.rows;
+    assert.match(String(rows.find((r) => r.label === voice("en").t("role"))!.after), /through Sun, Oct 31, 2027\), [Ss]upport \(from Wed, Dec 1, 2027 through/);
+  }
+});
+
 test("the workspace keeps an owner without an end, beside whom one can stand in for a while", () => {
   const s = start();
   refuses("refused", () => s.save({ id: "owner", terms: { owner: { until: "2027-12-31" } } }));
@@ -244,11 +275,12 @@ test("whoever asks who somebody is gets the same answer at any moment", () => {
     const plan = new Map<string, { role: string; from: number; until: number }[]>();
     for (let i = 0; i < 6; i++) {
       const id = `m${i}`;
-      const spans = names.filter(() => chance(0.7)).map((role) => { const from = chance(0.5) ? 1 + upTo(20) : -1; return { role, from, until: chance(0.6) ? Math.max(from, 0) + 1 + upTo(20) : Infinity }; });
+      const spans = names.filter(() => chance(0.7)).flatMap((role) => { const from = chance(0.5) ? 1 + upTo(20) : -1; const until = chance(0.6) ? Math.max(from, 0) + 1 + upTo(20) : Infinity; const again = until + upTo(8); return [{ role, from, until }, ...(until < Infinity && chance(0.5) ? [{ role, from: again, until: again + 1 + upTo(9) }] : [])]; });
       if (!spans.length) continue;
       if (chance(0.5)) spans.reverse();
       const at = (h: number) => new Date(zero + h * HOUR).toISOString();
-      const terms = Object.fromEntries(spans.flatMap(({ role, from, until }) => (from < 0 && until === Infinity ? [] : [[role, { ...(from < 0 ? {} : { from: at(from) }), ...(until === Infinity ? {} : { until: at(until) }) }]])));
+      const term = ({ from, until }: { from: number; until: number }) => ({ ...(from < 0 ? {} : { from: at(from) }), ...(until === Infinity ? {} : { until: at(until) }) });
+      const terms = Object.fromEntries(names.flatMap((role): [string, unknown][] => { const own = spans.filter((x) => x.role === role); return own.length > 1 ? [[role, own.map(term)]] : own.length && Object.keys(term(own[0]!)).length ? [[role, term(own[0]!)]] : []; }));
       s.save({ id, roles: spans.map((x) => x.role), terms });
       plan.set(id, spans);
     }

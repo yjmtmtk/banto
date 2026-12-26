@@ -193,7 +193,7 @@ export class People {
     const label = (role: string) => this.home.blueprint.roles?.[role]?.label ?? role;
     const { terms } = said(spansOf(this.db.all("SELECT * FROM members WHERE id = ?", id)[0]!), this.home.zone);
     const key = this.newKey(member.id, "invitation", "join", 3);
-    tx.notes.push({ invited: key.id, member: member.id, name: member.name, role: all.map(label).join(", "), ...(terms ? { terms: all.map((role) => ({ role: label(role), ...terms[role] })) } : {}), ...(there ? {} : { added: true }) });
+    tx.notes.push({ invited: key.id, member: member.id, name: member.name, role: [...new Set(all)].map(label).join(", "), ...(terms ? { terms: [...new Set(all)].flatMap((role) => [terms[role] ?? {}].flat().map((term) => ({ role: label(role), ...term }))) } : {}), ...(there ? {} : { added: true }) });
     return { ...key, member: member.id, name: member.name, invite: true, ...about() };
   }
 

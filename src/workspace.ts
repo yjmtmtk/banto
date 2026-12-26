@@ -1160,7 +1160,7 @@ export class Workspace {
           ...this.since.beside(tx),
           ...this.stillFor(tx),
           ...similar,
-          ...(tx.told.length && this.runsWorkspace(actor) ? { notices: tx.told.map(({ sent: _, ...n }) => n) } : {}),
+          ...(tx.told.length && this.runsWorkspace(options.triedBy ?? actor) ? { notices: tx.told.map(({ sent: _, ...n }) => n) } : {}),
         };
       return this.db.tx(() => {
         const response = {
@@ -1168,6 +1168,7 @@ export class Workspace {
           ...this.since.beside(tx),
           ...this.stillFor(tx),
           ...similar,
+          ...tx.more,
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
         };
         remember(response);
