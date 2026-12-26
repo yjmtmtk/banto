@@ -4,6 +4,14 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.44.3
+
+2026-12-26
+
+- **The page behind a preview link no longer shows a hidden value as the name of a record.** Where an action that waits for approval writes the field a record is called by from a field the asker may not read, the page showed the new name. It shows the present one. A record that is only planned is now shown by its name instead of its id.
+- `ask.wait` and `ask.decline` say which record a request is about: `happened.collection`, `happened.record` and `happened.title`. A notice can name the customer, not only the action.
+- `obanto export` and `obanto deploy` pass on a reason with `-m`, for a workspace whose `when` on `export` asks for one. Before, such a workspace could not be exported at all.
+
 ## 0.44.2
 
 2026-12-26
