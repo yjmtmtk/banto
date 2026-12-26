@@ -10,6 +10,7 @@ import type { Workspace } from "./workspace.ts";
 export async function work(backend: Backend, secrets: Record<string, string | undefined>, send: typeof fetch = fetch) {
   const { workspace } = backend;
   await workspace.stacks.reaching(() => workspace.tick());
+  if (workspace.arrival.on) return;
   const twins = new Map<string, number>();
   // Nothing leaves a copy, and its files are those of the real one.
   if (workspace.copy.about) return void (await runImports(workspace));

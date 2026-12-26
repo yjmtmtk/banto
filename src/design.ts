@@ -1,5 +1,6 @@
 import { validate, isExpression } from "./blueprint.ts";
 import type { Tx, WriteOptions } from "./change.ts";
+import type { Arrival } from "./arrival.ts";
 import type { Copy } from "./copy.ts";
 import type { Expiry } from "./expiry.ts";
 import { type Change, diff, loosensProof } from "./diff.ts";
@@ -42,6 +43,7 @@ export interface Basis {
   readonly post: Post;
   readonly phones: Phones;
   readonly copy: Copy;
+  readonly arrival: Arrival;
   member(id: string): Actor | null;
   /** Every role that somebody has or will have. */
   rolesGiven(): Set<string>;
@@ -291,6 +293,8 @@ export class Design {
     const rev = this.home.rev + 1;
     const body = JSON.stringify(next);
     if (Buffer.byteLength(body) > 1_500_000) fail("too_large", "The blueprint can be at most 1.5 MB, pages included", "Upload pictures and large parts as files and use them as /files/<id>.");
+    // Whoever begins here themselves does not wait for a move that broke off.
+    this.home.arrival.drop();
     this.home.db.all("INSERT INTO blueprints(rev,at,by,reason,body) VALUES(?,?,?,?,?)", rev, tx.now.toISOString(), tx.actor.id, tx.reason, body);
     this.home.cold.fits(old, next);
     createCollections(this.home.db, next);

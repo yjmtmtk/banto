@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appendFileSync, createReadStream, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, extname } from "node:path";
@@ -58,18 +59,18 @@ export async function sendFile(request: Request_, path: string, name = basename(
 /** Everything in a workspace, in one file. */
 export async function exportTo(request: Request_, path: string, contents = true): Promise<{ files: number; lost: string[] }> {
   const { tables } = (await api(request, "dump", {})) as { tables: string[] };
-  const out: Record<string, unknown[]> = {};
-  for (const table of tables) {
-    out[table] = [];
+  const files: { id: string; name: string; size: number; gone: number }[] = [];
+  const write = (line: Data) => appendFileSync(path, `${JSON.stringify(line)}\n`);
+  writeFileSync(path, "", { mode: 0o600 });
+  // A page of a table is a line, and so is a file. However much there is, it is never in memory all at once.
+  for (const table of tables)
     for (let offset: number | null = 0; offset !== null; ) {
       const page = (await api(request, "dump", { table, offset })) as { rows: unknown[]; next: number | null };
-      out[table].push(...page.rows);
+      write({ obanto: 2, rows: { [table]: page.rows } });
+      if (contents && table === "files") files.push(...(page.rows as typeof files).filter((f) => !f.gone));
       offset = page.next;
     }
-  }
-  // The first line holds the tables, then one file per line. Even many pictures are never in memory all at once.
-  writeFileSync(path, `${JSON.stringify({ obanto: 1, tables: out })}\n`, { mode: 0o600 });
-  const files = (out.files as { id: string; name: string; size: number; gone: number }[]).filter((f) => contents && !f.gone);
+  write({ obanto: 2, end: true });
   const lost: string[] = [];
   for (const file of files) {
     // A large file takes several lines, one for each part.
@@ -80,23 +81,57 @@ export async function exportTo(request: Request_, path: string, contents = true)
         lost.push(file.name);
         break;
       }
-      appendFileSync(path, `${JSON.stringify({ file: file.id, ...(file.size > step ? { part: n } : {}), base64: Buffer.from(await response.arrayBuffer()).toString("base64") })}\n`);
+      write({ file: file.id, ...(file.size > step ? { part: n } : {}), base64: Buffer.from(await response.arrayBuffer()).toString("base64") });
     }
   }
   return { files: files.length - lost.length, lost };
+}
+
+type Rows = Record<string, unknown[]>;
+/** How much of the tables goes over at once, in characters. */
+const LOAD = 4_000_000;
+
+/** Sends tables to an empty workspace as they are read, a part at a time. What fits in one goes as one. */
+function loading(request: Request_) {
+  const run = randomUUID();
+  let [rows, size, part]: [Rows, number, number] = [{}, 0, 0];
+  const send = async (more: Data) => {
+    const tables = rows;
+    [rows, size] = [{}, 0];
+    return await api(request, "load", { tables, ...more });
+  };
+  return {
+    async add(tables: Rows) {
+      for (const [name, all] of Object.entries(tables))
+        for (const row of all) {
+          const length = JSON.stringify(row).length;
+          if (size && size + length > LOAD) await send({ run, part: ++part });
+          (rows[name] ??= []).push(row);
+          size += length;
+        }
+    },
+    end: () => send(part ? { run, part: part + 1, last: true } : {}),
+  };
 }
 
 /** With again, goes on after an import that broke off: what is there already is no mistake. */
 export async function importFrom(request: Request_, path: string, again = false): Promise<Data> {
   let loaded: Data | null = null;
   let files = 0;
+  const load = loading(request);
+  const there = (e: unknown) => {
+    if (!again || !(e instanceof ObantoError) || e.code !== "refused") throw e;
+    loaded = { loaded: 0 };
+  };
   for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
     if (!line.trim()) continue;
-    const part = JSON.parse(line) as { tables?: unknown; file?: string; part?: number; base64?: string };
-    if (part.tables) loaded = await api(request, "load", { tables: part.tables }).catch((e: unknown) => {
-      if (again && e instanceof ObantoError && e.code === "refused") return { loaded: 0 };
-      throw e;
-    });
+    // Until 0.44.0 the first line held all tables.
+    const part = JSON.parse(line) as { tables?: Rows; rows?: Rows; end?: boolean; file?: string; part?: number; base64?: string };
+    const tables = part.tables ?? part.rows;
+    if (tables && !loaded) await load.add(tables).catch(there);
+    if (tables || part.end) {
+      if ((part.tables || part.end) && !loaded) await load.end().then((done) => { loaded = done; }, there);
+    } else if (!loaded) fail("invalid", "This is not an Obanto export, or it was cut off");
     else if (part.file && part.part) {
       const { upload, parts, have } = (await api(request, "uploads", { restore: part.file })) as { upload?: string; parts: number; have: number[] };
       if (!upload || have.includes(part.part)) continue;
@@ -114,5 +149,5 @@ export async function importFrom(request: Request_, path: string, again = false)
       files++;
     }
   }
-  return { ...(loaded ?? fail("invalid", "This is not an Obanto export")), files };
+  return { ...((loaded as Data | null) ?? fail("invalid", "This is not an Obanto export, or it was cut off")), files };
 }

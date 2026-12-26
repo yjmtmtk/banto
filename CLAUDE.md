@@ -38,6 +38,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - How long a question may take: `limitWork()` in src/workspace.ts. What one of a visitor took: `asked()` there.
   - What waits until a change is complete, such as notices and the confirmations of a role: `tx.last`. Answers are functions, called at the very end.
   - What a trial is and what passes between a workspace and its copy: src/trial.ts for the real one, src/copy.ts for the copy, src/hear.ts for what the copy does when spoken to. Whatever can leave a workspace asks `copy.about` or stands in `REAL_ONLY` in src/ops.ts. Whatever erases for good calls `trial.erases()`. How two changes of a blueprint come together: src/merge.ts.
+  - How a workspace moves into an empty one, and that nothing of it counts before its last part: src/arrival.ts. A system table that would make a workspace of it by itself goes into `WAITING` there.
   - What comes along when the whole database goes back to an earlier moment: src/rewind.ts. A new table must be put in `ACCESS` or `GOES_BACK`.
   - Where copies of a record's words are: `COPIES` in src/schema.ts. `purge` goes through it, and a new table must be put there or in `NO_COPIES`.
   - What kind of value an expression gives (a day, a moment, yes or no): `kindOf()` in src/expr.ts. How a number comes out: `tidy()` there.

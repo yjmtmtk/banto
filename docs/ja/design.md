@@ -310,6 +310,7 @@ HTTP    MCP    CLI
           │     expiry.ts   何が、いつ自動で消えるか
           │     similar.ts  すでにある記録と似ているもの
           │     trial.ts    お試し用の複製       copy.ts      複製が自分ですること
+          │     arrival.ts  空のワークスペースへの引っ越し（小分け）
           │     stacks.ts   帳簿の古い行をファイルに
           │     cold.ts     用の済んだ記録をファイルに
    blueprint.ts → 書いてよいこと ・ rights.ts → 誰がしてよいか ・ reach.ts → 誰に何が出ていくか

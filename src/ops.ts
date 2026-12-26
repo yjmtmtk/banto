@@ -358,7 +358,9 @@ export const STANDARD: Op[] = [
   op("dump", "Export", "Returns the tables, 500 rows at a time, for moving.", "read", { table: text("Name of the table"), offset: number("next from the last answer") }, [], owner,
     (workspace, actor, input) => workspace.dump(actor, input), { mcp: false, args: ["table"] }),
 
-  op("load", "Import", "Puts what dump returned into an empty workspace.", "read", { tables: object("Names of tables and their rows") }, ["tables"], owner,
+  op("load", "Import", "Puts what dump returned into an empty workspace. A large one goes in parts, in the order of the tables: nothing of it counts until the one with last is there.", "read", {
+    tables: object("Names of tables and their rows"), run: text("A name made up for this move, the same with every part"), part: number("Which part this is, from 1. The first one takes away what is left of a move that broke off", 1), last: flag("true with the last part"),
+  }, ["tables"], owner,
     (workspace, actor, input) => workspace.load(actor, input), { mcp: false }),
 ];
 

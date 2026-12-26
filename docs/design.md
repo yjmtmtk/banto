@@ -310,6 +310,7 @@ HTTP    MCP    CLI
           │     expiry.ts   what is erased by itself, and when
           │     similar.ts  what looks like something that is there
           │     trial.ts    copies for a trial               copy.ts      what such a copy does itself
+          │     arrival.ts  moving into an empty workspace, part by part
           │     stacks.ts   old journal entries in files
           │     cold.ts     records that are done with in files
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom

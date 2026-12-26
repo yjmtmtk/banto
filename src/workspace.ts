@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { leading, rolesOf, voiceOf, workOf } from "./actors.ts";
+import { Arrival, type Ledge } from "./arrival.ts";
 import { type Books, Imports } from "./batches.ts";
-import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted, wellNamed } from "./blueprint.ts";
+import { beforeVar, DAY_FIELDS, EMPTY, isExpression, listOf, sorted } from "./blueprint.ts";
 import { add, type Entry, changesOf, differing, type Glimpse, isChange, KEEP_REQUESTS_MS, type Need, type Places, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { Changes } from "./changes.ts";
 import { Copy, type Hull } from "./copy.ts";
@@ -24,7 +25,6 @@ import { closes, Locks, type Vault } from "./locks.ts";
 import { toHtml } from "./markdown.ts";
 import { type Messages, voice } from "./messages.ts";
 import { Overlaps, type Reader, type Subject } from "./overlap.ts";
-import { takeOver } from "./moved.ts";
 import { type Archive, Past } from "./past.ts";
 import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
@@ -34,7 +34,7 @@ import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf, type 
 import { createCollections, createSystem, formerly, namesOf, KEYED, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Counter, Requests, ROLE } from "./requests.ts";
 import { type Lookout, Similar } from "./similar.ts";
-import { buildSearch, indexRecord, rereadSearch, searching, searchWaits, spell, spelled } from "./search.ts";
+import { buildSearch, indexRecord, searching, searchWaits, spell, spelled } from "./search.ts";
 import { type Keeper, Shelf } from "./shelf.ts";
 import { type Cellar, Stacks } from "./stacks.ts";
 import { type Bound, Cold, type Page, type Store } from "./cold.ts";
@@ -336,7 +336,8 @@ export class Workspace {
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
     get copy() { return on.copy; },
     get trial() { return on.trial; },
-  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene & Desk & Ledger & Lookout & Hull & Stead)(this);
+    get arrival() { return on.arrival; },
+  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene & Desk & Ledger & Lookout & Hull & Stead & Ledge)(this);
 
   readonly changes = new Changes(this.own);
   readonly requests = new Requests(this.own);
@@ -364,6 +365,8 @@ export class Workspace {
   /** The copies made of this workspace, and what this one does if it is one. */
   readonly trial = new Trial(this.own);
   readonly copy = new Copy(this.own);
+  /** What is under way into this workspace while it is still empty. */
+  readonly arrival = new Arrival(this.own);
   private readonly overlaps = new Overlaps(this.own);
 
   // ---- Blueprint ----
@@ -2566,6 +2569,8 @@ export class Workspace {
   tick() {
     const now = this.clock();
     this.busy = false;
+    // Of half a workspace nothing is due.
+    if (this.arrival.on) return this.arrival.sweep();
     this.people.turn();
     for (let done = 0; ; ) {
       const next = this.firstDue(now);
@@ -2611,6 +2616,7 @@ export class Workspace {
 
   /** When a tick or a delivery is next needed. On Cloudflare the workspace wakes itself then. */
   nextWake(): number | null {
+    if (this.arrival.on) return this.arrival.nextWake();
     const row = this.db.all(
       "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL UNION ALL SELECT min(turns_at) FROM members WHERE turns_at IS NOT NULL)",
     )[0];
@@ -2681,41 +2687,11 @@ export class Workspace {
     return { table: input.table, rows, next: rows.length === PAGE_MAX ? offset + PAGE_MAX : null };
   }
 
-  /** Only loads into an empty workspace. The hashes of the keys move too, so the keys people have keep working. */
+  /** Only loads into an empty workspace, see arrival.ts. The hashes of the keys move too, so the keys people have keep working. */
   load(actor: Actor, input: Data) {
     this.onlyOwner(actor);
-    const tables = input.tables as Record<string, SqlRow[]>;
-    const done = this.db.tx(() => {
-      const busy = this.rev > 0;
-      if (busy) return fail("refused", "Cannot load into a workspace that already has a blueprint", "Start with a new workspace.");
-      const insert = (name: string, rows: SqlRow[]) => {
-        const known = new Set(this.db.all(`SELECT name FROM pragma_table_info(?)`, name).map((r) => String(r.name)));
-        for (const row of rows) {
-          const columns = Object.keys(row);
-          if (columns.some((c) => !known.has(c))) fail("invalid", `${name} has an unknown column`);
-          this.db.all(`INSERT OR REPLACE INTO "${name}"(${columns.map((c) => `"${c}"`).join(",")}) VALUES(${columns.map(() => "?").join(",")})`, ...columns.map((c) => row[c]!));
-        }
-      };
-      if (Number((tables.meta ?? []).find((r) => r.key === "format")?.value ?? 1) > MOVED) fail("refused", "This export comes from a newer version of Obanto", "Bring this copy up to date first: obanto upgrade");
-      // It was accepted where it comes from, perhaps before Obanto grew stricter. As in an upgrade, only a change is judged again.
-      for (const row of tables.blueprints ?? []) wellNamed(JSON.parse(String(row.body)));
-      for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
-      takeOver(this.db, { asks: tables.asks ?? [], prepared: tables.prepared ?? [], imports: [] });
-      this.db.all("UPDATE files SET store = ''");
-      this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store', 'trial', 'trials_over') OR key LIKE 'search:%' OR key LIKE 'words:%'");
-      this.forget();
-      if (!(tables.meta ?? []).some((r) => r.key === "format")) this.db.all("DELETE FROM meta WHERE key = 'format'");
-      createCollections(this.db, this.blueprint);
-      let records = 0;
-      for (const c of Object.keys(this.blueprint.collections)) {
-        const rows = tables[`c_${c}`] ?? [];
-        insert(`c_${c}`, rows);
-        records += rows.length;
-      }
-      rereadSearch(this.db);
-      this.jobs.plan(this.blueprint, this.clock());
-      return { loaded: records };
-    });
+    const done = this.arrival.load(input as Parameters<Arrival["load"]>[0]);
+    if (!this.rev) return done;
     this.upgrade();
     return { ...done, revision: this.rev };
   }
