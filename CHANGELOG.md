@@ -4,6 +4,14 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.45.2
+
+2026-12-26
+
+- **Giving a role only its own records asks nobody.** A new collection with `"where": "driver.account == actor.id"` used to ask a person when the role could not read `account`.
+- The note about a new field with a default says when a confirmation goes by that field, because the records that exist are empty there and would ask every time.
+- When a planned change could not be released because the planner lacks a role for a while, the note says from which day they have it again.
+
 ## 0.45.1
 
 2026-12-26
