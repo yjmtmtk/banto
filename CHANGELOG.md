@@ -4,6 +4,15 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.44.0
+
+2026-12-26
+
+- Changed rules can be tried first: `start_trial` makes a copy of the whole workspace, in which people and AIs work for some days with `in_trial` (`--trial` on the command line, `/trial/api/<operation>` over HTTP). `apply` with `fromTrial: true` takes over only the changed blueprint, `end_trial` throws the copy away. Real records never change by it, and nothing leaves the copy: no message, no notice. See [Trying it first](docs/blueprint.md#trying-it-first-a-trial).
+- `blank` leaves the contents of fields out of the copy, such as names and phone numbers. What is erased for good goes from the copy too, and what is read there counts toward the limit of `reads`.
+- The names `start_trial`, `in_trial` and `end_trial` are operations now, so an action cannot have them.
+- **Before you go back to 0.43.0:** end the trial with `end_trial`. The earlier version does not know the copy and would leave it lying there.
+
 ## 0.43.0
 
 2026-12-26
