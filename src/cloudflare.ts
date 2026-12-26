@@ -164,7 +164,9 @@ export class BantoShop extends DurableObject<Env> {
     const next = workspace.nextWake();
     if (next === null) return;
     const set = await this.ctx.storage.getAlarm();
-    if (set === null || next < set) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000));
+    // What is overdue comes in a second. Compared as that, so that one request after another does not put it off for ever.
+    const at = Math.max(next, Date.now() + 1000);
+    if (set === null || at < set) await this.ctx.storage.setAlarm(at);
   }
 
   // ---- Back to an earlier moment. For whoever holds the Cloudflare account: no key of the workspace opens it. ----
