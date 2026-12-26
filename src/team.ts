@@ -76,7 +76,7 @@ export class Team {
     const seq = last ? Number(last.seq) : Number(this.db.all(BEFORE, from)[0]?.n ?? 0);
     const end = Number(this.db.all("SELECT max(seq) n FROM journal")[0]?.n ?? 0);
     const rows = this.db.all(
-      `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session')
+      `SELECT * FROM journal WHERE seq > ? AND seq <= ? AND work IS NOT ? AND op NOT IN ('start_session','end_session','erase')
         AND tx NOT IN ${IMPORTED} ORDER BY seq DESC LIMIT ${PAGE_MAX}`, seq, end, work);
     const keeper = this.home.runsWorkspace(actor);
     const lines = new Map<string, Data & { records?: Data[]; seen?: Map<unknown, Data> }>();

@@ -1,5 +1,6 @@
 import { validate, isExpression } from "./blueprint.ts";
 import type { Tx, WriteOptions } from "./change.ts";
+import type { Expiry } from "./expiry.ts";
 import { type Change, diff, loosensProof } from "./diff.ts";
 import { ObantoError, fail } from "./errors.ts";
 import { table } from "./expr.ts";
@@ -35,6 +36,7 @@ export interface Basis {
   readonly locks: Locks;
   readonly stacks: Stacks;
   readonly cold: Cold;
+  readonly expiry: Expiry;
   readonly post: Post;
   readonly phones: Phones;
   member(id: string): Actor | null;
@@ -297,9 +299,13 @@ export class Design {
     this.home.shelf.useBlueprint(tx.now.toISOString());
     if (changes.some((c) => c.path.endsWith("keepFiles"))) this.home.shelf.weighFree(tx.now.toISOString());
     if (changes.some((c) => c.path === "archive")) this.home.stacks.replan(), this.home.cold.replan();
+    this.home.expiry.replan(old);
+    // Nobody is asked again when it happens, so whoever agrees has to see now what the rules would take.
+    const erases = this.home.expiry.survey(Object.keys(next.collections).filter((c) => changes.some(({ path, careful }) => path.startsWith(`collections.${c}.erase`) || path === `collections.${c}` || (careful && path.startsWith("collections.")))));
+    for (const name of Object.keys(old.collections)) if (old.collections[name]!.erase && !next.collections[name]) notes.push(`The records of ${name} stay in the database without being seen, and nothing erases them any more. If they should go for good, bring the collection back and purge them first.`);
     const misfits = this.misfits(tx, old);
-    tx.notes.push({ blueprint: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), ...(misfits.length ? { misfits } : {}) });
-    return { revision: rev, changes, ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), misfits, ...shown, ...(notes.length ? { notes } : {}) };
+    tx.notes.push({ blueprint: rev, changes, ...(erases.length ? { erases } : {}), ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), ...(misfits.length ? { misfits } : {}) });
+    return { revision: rev, changes, ...(erases.length ? { erases } : {}), ...(links.length ? { links } : {}), ...(closed.length ? { closed } : {}), misfits, ...shown, ...(notes.length ? { notes } : {}) };
   }
 
   read(actor: Actor, input: Data) {
@@ -349,6 +355,7 @@ function plainIn(bp: Blueprint, name: (collection: string, field: string) => str
   const collections = Object.fromEntries(Object.entries(bp.collections).map(([c, def]) => [c, {
     ...sorted(c, some(c, def, ["title"])),
     fields: Object.fromEntries(Object.entries(def.fields).map(([f, field]) => [f, field.type === "rollup" ? some(field.from, field, ["via", "field"]) : field.type === "ref" ? sorted(field.to, field) : field])),
+    ...(def.erase?.fields ? { erase: { ...def.erase, fields: all(c, def.erase.fields), ...(def.erase.instead ? { instead: Object.fromEntries(Object.entries(def.erase.instead).map(([f, v]) => [name(c, f), v])) } : {}) } } : {}),
     ...(def.index ? { index: def.index.map((one) => all(c, one)) } : {}),
     ...(def.unique ? { unique: def.unique.map((u) => (Array.isArray(u) ? all(c, u) : { ...u, fields: all(c, u.fields) })) } : {}),
     ...(def.noOverlap ? { noOverlap: def.noOverlap.map((o) => ({ ...some(c, o, ["from", "to", "amount"]), ...(o.by ? { by: all(c, o.by) } : {}), ...(o.closed ? { closed: some(o.closed.in, o.closed, ["from", "to"]) } : {}) })) } : {}),

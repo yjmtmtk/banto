@@ -217,7 +217,7 @@ export class Eraser {
     for (const name of COPIES) clear[name]();
     // Last, because what is closed together with it was found through it.
     const c = bp.collections[collection];
-    const rows = searched(c).length || !fields ? db.all(`SELECT id, data, deleted_at FROM ${table(collection)} WHERE ${mine("id")}`, list) : [];
+    const rows = searched(c).length ? db.all(`SELECT id, data, deleted_at FROM ${table(collection)} WHERE ${mine("id")}`, list) : [];
     if (fields) db.all(`UPDATE ${table(collection)} SET data = ${stripped("data", fields, "?2")} WHERE ${mine("id")} AND ${hasOne("data", "?2")}`, list, JSON.stringify(fields));
     else db.all(`DELETE FROM ${table(collection)} WHERE ${mine("id")}`, list);
     for (const { id, data, deleted_at } of rows) {
@@ -234,10 +234,13 @@ export class Eraser {
   /** The files that records use or once used. From here on they do not. */
   private outOfUse(collection: string, list: string): string[] {
     const { db } = this.home;
+    const files = [...new Set(db.all("DELETE FROM file_uses WHERE collection = ?2 AND record IN (SELECT value FROM json_each(?1)) RETURNING file", list, collection).map((r) => String(r.file)))];
+    // Whatever stands in links or behind ~ stood there too.
+    if (!files.length) return files;
     db.all("DELETE FROM links WHERE collection = ?2 AND record IN (SELECT value FROM json_each(?1))", list, collection);
     // Behind the record stands the field there.
     db.all("DELETE FROM file_uses WHERE rowid IN (SELECT f.rowid FROM json_each(?1) j CROSS JOIN file_uses f ON f.collection = ?2 AND f.record >= j.value || '/' AND f.record < j.value || '0')", list, `~${collection}`);
-    return [...new Set(db.all("DELETE FROM file_uses WHERE collection = ?2 AND record IN (SELECT value FROM json_each(?1)) RETURNING file", list, collection).map((r) => String(r.file)))];
+    return files;
   }
 
   /** Of these fields only. What another field of the record names, now or in an earlier version, goes on being used. */

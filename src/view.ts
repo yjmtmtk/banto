@@ -1,7 +1,9 @@
 import { STAMPS } from "./rights.ts";
 import { alike } from "./json.ts";
 import type { Messages, Voice } from "./messages.ts";
-import type { Data } from "./types.ts";
+import { lossOf, WAIT } from "./expiry.ts";
+import { DAY, duration } from "./time.ts";
+import type { Blueprint, Data, Erase } from "./types.ts";
 import { inWords, type Named, namesAt } from "./words.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -126,6 +128,19 @@ function blueprint(changes: { path: string; kind: string; careful: boolean; befo
     const code = [a, b].filter((v) => typeof v === "string").map(safe).join(" → ");
     return { label, before: x ?? plain.before, after: y ?? plain.after, code };
   };
+  /** What a collection erases by itself, with all that is so where nothing is said, and the fields by their names. */
+  const told = ([collection = "", key, ...more]: string[], v: unknown, bp: Blueprint | undefined): unknown => {
+    if (!map(v) || more.length || (key ?? "erase") !== "erase") return v;
+    if (key === undefined) return map(v.erase) ? { ...v, erase: told([collection, "erase"], v.erase, bp) } : v;
+    const { when, wait, deleted } = v as Erase;
+    const fields = lossOf(v as Erase);
+    const days = (text: string) => t("dayCount", { n: (duration(text)! / DAY).toLocaleString(speak.locale, { maximumFractionDigits: 1 }) });
+    const label = (f: string) => show.label({ label: bp?.collections[collection]?.fields[f]?.label ?? f });
+    return {
+      ...(when === undefined ? {} : { when, wait: days(wait ?? WAIT), goes: fields ? Object.entries(fields).map(([f, to]) => (to === null ? label(f) : t("eraseField", { field: label(f), v: tidy(to) }))).join(t("comma")) : t("eraseWhole") }),
+      ...(deleted === undefined ? {} : { deleted: days(deleted) }),
+    };
+  };
   const rest = changes.filter((c) => !c.careful).length;
   const list = changes.filter((c) => c.careful).map((c) => {
     const at = c.path.split(".");
@@ -134,7 +149,7 @@ function blueprint(changes: { path: string; kind: string; careful: boolean; befo
     const label = (c.before as Def | null)?.label ?? (c.after as Def | null)?.label;
     const what = name.length ? t("part", { kind, label: label ? quote(label, speak) : "", name: safe(name.join(".")) }).replace(/ {2,}/g, " ") : kind;
     // Something new or removed is listed item by item too, not as one block of JSON.
-    const [before, after] = [c.before ?? (map(c.after) ? {} : null), c.after ?? (map(c.before) ? {} : null)];
+    const [before, after] = [c.before ?? (map(c.after) ? {} : null), c.after ?? (map(c.before) ? {} : null)].map((v, i) => (part === "collections" ? told(name, v, i ? next : old) : v));
     return { title: t(c.kind as Verb, { what }), rows: leaves(before, after).map(([path, a, b]) => {
       const row = line(at, path, a, b);
       return map(c.after) && c.before == null ? { ...row, before: null } : map(c.before) && c.after == null ? { ...row, after: null } : row;
@@ -143,10 +158,27 @@ function blueprint(changes: { path: string; kind: string; careful: boolean; befo
   return rest ? [...list, { title: t("others", { n: rest }), rows: [] }] : list;
 }
 
+/** What new rules would erase as things are now, by the names of a few records. */
+function due(erases: Data[], slip: Slip, speak: Voice): View["sections"] {
+  const { t } = speak;
+  if (!erases.length) return [];
+  const rows = erases.map((one): Row => {
+    const collection = String(one.collection);
+    const such = (one.titles as string[] | undefined)?.filter(Boolean).slice(0, 3).map((title) => quote(title, speak)).join(t("comma"));
+    const count = (n: unknown) => ({ n: Number(n).toLocaleString(speak.locale), such: such ? t("erasesSuch", { v: such }) : "" });
+    const said = [
+      ...(one.due ? [t("erasesNow", { ...count(one.due), day: new Intl.DateTimeFormat(speak.locale, { timeZone: slip.workspace.timezone, year: "numeric", month: "short", day: "numeric" }).format(new Date(String(one.from))) })] : []),
+      ...(one.deleted ? [t("erasesOld", one.due ? { ...count(one.deleted), such: "" } : count(one.deleted))] : []),
+    ];
+    return { label: safe((slip.designs?.[1] ?? slip.designs?.[0])?.collections[collection]?.label ?? collection), before: null, after: said.join(" / ") || t("erasesNone") };
+  });
+  return [{ title: t("erases"), rows, note: t("erasesNote") }];
+}
+
 function section(c: Data, slip: Slip, stamps: Row[], speak: Voice): View["sections"] {
   const { t } = speak;
   const only = (label: keyof Messages, after: unknown): Row => ({ label: t(label), before: null, after: safe(after) });
-  if (c.changes) return blueprint(c.changes as Parameters<typeof blueprint>[0], slip, speak);
+  if (c.changes) return [...blueprint(c.changes as Parameters<typeof blueprint>[0], slip, speak), ...due((c.erases ?? []) as Data[], slip, speak)];
   if (c.purged) {
     if (!c.collection) return [{ title: t("purged"), rows: [only("content", c.purged)], note: t("purgedNote") }];
     const { purged: _, ...gone } = c;

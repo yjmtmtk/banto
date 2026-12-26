@@ -227,7 +227,7 @@ export class Requests {
     const waiting = c.state === "waiting";
     const input = c.kind === "one" ? c.steps[0]!.input : {};
     const by = asker.kind === "public" ? asker : (this.home.people.member(asker.id, asker.kind) ?? asker);
-    const preview = waiting ? c.shown.map((one) => this.withLost(one, full)) : c.shown;
+    const preview = waiting ? c.shown.map((one) => (full ? this.withDue(this.withLost(one, full)) : this.withLost(one, full))) : c.shown;
     const reader = playing(by, rolesOf(asker));
     const seen = full || this.home.runsWorkspace(reader) ? preview : this.home.previewFor(by, preview);
     const bp = this.home.blueprint;
@@ -260,6 +260,16 @@ export class Requests {
     const [collection = "", record = ""] = typeof change.purged === "string" ? change.purged.split("/") : [];
     const row = this.home.blueprint.collections[collection] ? this.home.raw(collection, record) : null;
     return row ? { ...change, collection, record, title: this.home.titlesOf(null, [{ collection, data: row.data }])[0], ...(full ? { before: row.data, after: null } : {}) } : change;
+  }
+
+  /** The same for a few of the records that a new rule of a blueprint would erase: their names say sooner than their number whether it is right. */
+  private withDue(change: Data): Data {
+    if (!change.erases) return change;
+    return { ...change, erases: (change.erases as Data[]).map((one) => {
+      const collection = String(one.collection);
+      const rows = this.home.blueprint.collections[collection] ? ((one.sample ?? []) as string[]).flatMap((id) => this.home.raw(collection, id) ?? []) : [];
+      return { ...one, titles: this.home.titlesOf(null, rows.map(({ data }) => ({ collection, data }))) };
+    }) };
   }
 
   /** The blueprint now and after the change, so that conditions can be put into words with the labels of their fields. */

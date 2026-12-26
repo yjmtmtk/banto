@@ -8,6 +8,7 @@ import { type Basis, Design } from "./design.ts";
 import { liftAsks } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
 import { Eraser, type Ground } from "./eraser.ts";
+import { Expiry, type Ledger } from "./expiry.ts";
 import { ObantoError, fail, failTo, refuse } from "./errors.ts";
 import { actorVar, column, columnsOf, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, type Node, pathsOf, rowsIn, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
@@ -310,6 +311,7 @@ export class Workspace {
     aside: (...given) => on.aside(...given),
     get events() { return on.events; },
     get reads() { return on.reads; },
+    get expiry() { return on.expiry; },
     toldOf: (...given) => on.requests.toldOf(...given),
     count: (actor, collection, where) => on.summarize(actor, { collection, ...(where ? { where } : {}) }).rows[0]?.count as number,
 
@@ -324,7 +326,7 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene & Desk)(this);
+  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene & Desk & Ledger)(this);
 
   readonly changes = new Changes(this.own);
   readonly requests = new Requests(this.own);
@@ -342,6 +344,7 @@ export class Workspace {
   readonly reads = new Reads(this.own);
   readonly drafts = new Drafts(this.own);
   readonly eraser = new Eraser(this.own);
+  readonly expiry = new Expiry(this.own);
   readonly past = new Past(this.own);
   readonly stacks = new Stacks(this.own);
   readonly cold = new Cold(this.own);
@@ -2556,6 +2559,7 @@ export class Workspace {
       done += next();
     }
     this.busy = buildSearch(this.db, 200) || this.busy;
+    this.busy = this.expiry.round() || this.busy;
     // Nothing here is urgent, so it does not run every few seconds.
     if (now.getTime() < this.tidied + TIDY_MS && now.getTime() >= this.tidied) return;
     this.tidied = now.getTime();
@@ -2595,7 +2599,7 @@ export class Workspace {
       "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL)",
     )[0];
     const change = this.changes.nextDue();
-    const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake(), ...[this.stacks.nextWake() ?? []].flat(), ...[this.cold.nextWake() ?? []].flat()];
+    const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake(), ...[this.stacks.nextWake() ?? []].flat(), ...[this.cold.nextWake() ?? []].flat(), ...[this.expiry.nextWake() ?? []].flat()];
     return times.length ? Math.min(...times) : null;
   }
 

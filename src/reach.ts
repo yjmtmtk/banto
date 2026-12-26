@@ -151,10 +151,10 @@ export function guarded(bp: Blueprint, uses: Uses) {
   const written = (action: Action) =>
     action.steps.flatMap((s) => Object.keys(s.set ?? {}).map((f) => `${s.create ?? s.update ?? action.on}.${f}`));
   for (const [name, a] of Object.entries(bp.actions ?? {})) if (a.faceId) actions.add(name);
-  // What a confirmation or a condition of a role is computed from decides as much as the condition itself.
+  // What a confirmation, a condition of a role or of what is erased by itself is computed from decides as much as the condition itself.
   const asks = new Set<string>();
   const shows = new Set<string>();
-  const [asked, shown] = [/^(collections|actions)\.\w+\.(ask|approver)\b|^roles\..*\.ask$/, /^roles\..*\.where$/];
+  const [asked, shown] = [/^(collections|actions)\.\w+\.(ask|approver)\b|^roles\..*\.ask$/, /^roles\..*\.where$|^collections\.\w+\.erase\.when$/];
   for (const { at, collection, field } of uses.fields)
     if (asked.test(at)) asks.add(`${collection}.${field}`);
     else if (shown.test(at)) shows.add(`${collection}.${field}`);

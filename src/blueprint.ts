@@ -23,7 +23,7 @@ const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const RESERVED = new Set([
   "describe", "openapi", "check", "guide", "hook_secret", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
   // Those from before 0.21.0 stay taken: whoever still calls them hears what they are called now.
-  "changes", "import_status", "asks", "decide", "plan", "apply", "blueprint", "members", "reads", "save_member", "issue_key", "revoke_key",
+  "changes", "import_status", "asks", "decide", "plan", "apply", "blueprint", "members", "reads", "erasures", "save_member", "issue_key", "revoke_key",
   "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "retry", "help", "invite", "join", "ask", "open",
 ]);
 
@@ -182,10 +182,43 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
     if (!isExpression(approver) && !/^[a-z0-9][a-z0-9_-]*$/.test(approver)) bad(`${at}.approver`, `is the id of a member, a role, or an expression that gives an id, such as "=${/^[\w.]+$/.test(approver) ? approver : "target.team.head"}"`);
     if (!asked) bad(`${at}.approver`, "goes with ask. Without one, nobody is asked");
   };
+  function eraseShape(at: string, c: Collection) {
+    const rule = c.erase!;
+    if (!shape(at, c.erase, { when: "string", wait: "string", fields: "array", instead: "object", deleted: "string" })) return;
+    if (rule.when === undefined && rule.deleted === undefined) bad(at, `needs when, a condition such as "leftOn < add(today(), -60, 'months')", or deleted, such as "30d", for records that were deleted`);
+    for (const key of ["wait", "deleted"] as const) if (rule[key] !== undefined && !((duration(rule[key]) ?? 0) >= DAY)) bad(`${at}.${key}`, "is written like 30d, at least 1d");
+    for (const key of ["wait", "fields"] as const) if (rule[key] !== undefined && rule.when === undefined) bad(`${at}.${key}`, "goes with when");
+    if (rule.when !== undefined && c.single && !rule.fields) bad(at, "would erase the only record. Name the fields to empty in fields");
+    if (rule.instead !== undefined && !rule.fields) bad(`${at}.instead`, "goes with fields");
+    if (!Array.isArray(rule.fields)) return;
+    if (!rule.fields.length) bad(`${at}.fields`, "names no field. Leave it out to erase whole records");
+    const alone = (f: string) => c.fields[f]!.unique || (Array.isArray(c.unique) && c.unique.some((u) => ((Array.isArray(u) ? u : u?.fields) ?? []).includes(f)));
+    const instead = (kindOf(rule.instead) === "object" ? rule.instead : {}) as Data;
+    for (const f of rule.fields) {
+      const field = Object.hasOwn(c.fields, f) ? c.fields[f] : undefined;
+      if (!field) bad(`${at}.fields`, `there is no field ${f}`);
+      else if (isComputed(field) || isFound(field)) bad(`${at}.fields`, `${f} is written by nobody. Name the fields it comes from`);
+      else if (field.required && !Object.hasOwn(instead, f)) bad(`${at}.fields`, `${f} is required, so it cannot be empty. Say what stands there afterwards: "instead": { "${f}": "(erased)" }`);
+    }
+    for (const [f, value] of Object.entries(instead)) {
+      const path = `${at}.instead.${f}`;
+      const field = Object.hasOwn(c.fields, f) ? c.fields[f] : undefined;
+      if (!rule.fields.includes(f) || !field) bad(path, "goes with a field named in fields");
+      else if (isExpression(value)) bad(path, "is a fixed value. An expression could bring back what is to go");
+      else if (["ref", "member", "file"].includes(field.type)) bad(path, `a ${field.type} can only be emptied`);
+      else if (alone(f)) bad(path, "is unique, so several records cannot have the same value there. Let it be emptied");
+      else {
+        const found: Problem[] = [];
+        const kept = record({ v: field }, { v: value }, { zone: bp.timezone ?? "UTC" }, found);
+        if (found[0]) bad(path, found[0].message);
+        else instead[f] = kept.v;
+      }
+    }
+  }
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", title: "string", index: "array", single: "boolean", lock: "object", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean", reads: "any",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", title: "string", index: "array", single: "boolean", lock: "object", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean", reads: "any", erase: "object",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
@@ -202,6 +235,7 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
       if (tell !== undefined && !count(tell)) bad(`${at}.reads.tell`, "is a whole number, 1 or more");
       if (keep !== undefined && !((duration(keep) ?? 0) >= DAY)) bad(`${at}.reads.keep`, "is written like 365d, at least 1d");
     }
+    if (c.erase !== undefined) eraseShape(`${at}.erase`, c);
     checksShape(`${at}.rules`, c.rules);
     if (c.lock && shape(`${at}.lock`, c.lock, { when: "string", with: "array", except: "array", message: "string" }, ["when"])) {
       // What belongs to it may in turn have what belongs to that: the orders of a bill, and the lines of those orders.
@@ -557,6 +591,7 @@ export function expressions(bp: Blueprint, bad: (field: string, message: string)
     if (!hears && computed.length) trying(`${at}.fields`, () => computeAll(computed, scope({ blueprint: bp, params: new Params(), now, strict: true, ...row(name) })));
     c.rules?.forEach((r, i) => attempt(`${at}.rules[${i}].check`, r.check, row(name)));
     if (c.lock) attempt(`${at}.lock.when`, c.lock.when, row(name));
+    if (c.erase?.when !== undefined) attempt(`${at}.erase.when`, c.erase.when, row(name));
     c.unique?.forEach((u, i) => { if (!Array.isArray(u) && u.where) attempt(`${at}.unique[${i}].where`, u.where, row(name)); });
     c.noOverlap?.forEach((rule, i) => { 
       if (rule.where) attempt(`${at}.noOverlap[${i}].where`, rule.where, row(name));

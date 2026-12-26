@@ -55,7 +55,7 @@ const WRITE: Record<string, Schema> = {
   preview: flag("true returns what would change without changing it"),
 };
 /** What may also be asked with GET, because it changes nothing and shows no secret. */
-export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "changes", "blueprint", "members", "messages", "file_link", "files", "history", "reads"]);
+export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "changes", "blueprint", "members", "messages", "file_link", "files", "history", "reads", "erasures"]);
 /** What an app made elsewhere may use of these. Actions of the workspace come beside them. How the workspace works, its people and its keys are not for it, whoever signed in. */
 const OUTSIDE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "create", "update", "delete", "history", "changes", "file_link", "files"]);
 const collection = text("Name of the collection");
@@ -242,6 +242,10 @@ export const STANDARD: Op[] = [
   op("reads", "See who read what", "For collections with reads: who read how many different records on which day, newest first. With collection and id, who read that record. With collection and day, which records were read.", "read", {
     collection, id, by: text("id of the member"), day: text("A date. Returns the records read on it"), from: text("From this date on. The last 30 days unless set"), limit: number("How many. 100 unless set, 500 at most", 1), cursor: text("With day: next from the last answer"),
   }, [], (workspace, actor) => workspace.reads.mayLook(actor), (workspace, actor, input) => workspace.reads.list(actor, input), { args: ["collection", "id"] }),
+
+  op("erasures", "See what will be erased", "For collections with erase: which records are due and when they go, and which stay though their time is up, because others refer to them. Only ids. Correcting a record or the rule before that day keeps it.", "read", {
+    collection: text("Only this collection"), limit: number("How many records of each. 50 unless set, 500 at most", 1),
+  }, [], (workspace, actor) => keeper(workspace, actor) && workspace.expiry.any(), (workspace, _, input) => workspace.expiry.list(input), { args: ["collection"] }),
 
   op("restore", "Go back to an earlier version", "Puts one record back to an earlier version, even when it changed several times since. It becomes a new version, so nothing is lost and undo works. States and other locked fields stay as they are now.", "write",
     { collection, id: itsId, version: number("The version to go back to, from history") }, ["collection", "version"], verb("update"), (workspace, actor, input, options) => workspace.past.restore(actor, input, options), { args: ["collection", "id", "version"] }),

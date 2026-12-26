@@ -324,6 +324,15 @@ export class Cold {
       this.db.all(`INSERT OR IGNORE INTO ${into}(${COLUMNS.join()}) SELECT ${COLUMNS.map((_, i) => `value->>${i}`).join()} FROM json_each(?) ORDER BY key`, JSON.stringify(part.map((l) => COLUMNS.map((c) => l[c] ?? null))));
   }
 
+  /** The next file after this one that can have a record all these let through, and what run finds while its records are in the table. before says after which file it stands. */
+  sift<T>(collection: string, after: string, limits: () => Limit[], run: (ids: string[]) => T): { file: string; before: string; found: T } | null {
+    const demands = limits();
+    const file = this.files(collection, demands).find((f) => f.id > after);
+    if (!file) return null;
+    const lines = this.lines(collection, [file], demands);
+    return { file: file.id, before: after, found: this.laid(collection, lines, () => run(lines.map((l) => String(l.id)))) };
+  }
+
   // ---- Back for good ----
 
   /** Whoever is going to write to these records gets them back into the database. If the change is not made, neither is this. */

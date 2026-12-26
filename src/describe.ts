@@ -29,6 +29,7 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
       ...(c.description ? { description: c.description } : {}),
       ...(c.single ? { single: true } : {}),
       ...(writes && c.lock ? { lock: workspace.quotes(actor, `collections.${name}.lock.when`) ? c.lock : { ...c.lock, when: undefined } } : {}),
+      ...(writes && c.erase ? { erase: workspace.quotes(actor, `collections.${name}.erase.when`) ? c.erase : { ...c.erase, when: undefined } } : {}),
       ...(workspace.reads.about(actor, name) ? { reads: workspace.reads.about(actor, name) } : {}),
       fields,
       can: { ...Object.fromEntries(verbs.map(([v, given]) => [v, allowances(given, v === "read" ? [...Object.keys(fields), ...STAMPS] : v === "delete" ? [] : Object.keys(fields).filter((f) => isOpen(c.fields[f]!)))])), ...(free ? { free: true } : {}) },

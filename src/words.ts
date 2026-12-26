@@ -109,7 +109,7 @@ export function namesAt(path: string[], bp: Blueprint): Names | null {
     const action = at(bp.actions, name) as Action | undefined;
     return names(action?.on, action);
   }
-  if (part === "collections" && rest[0] === "ask" && rest.length <= 2) return names(name);
+  if (part === "collections" && ((rest[0] === "ask" && rest.length <= 2) || rest.join() === "erase,when")) return names(name);
   if (part === "roles" && (last === "ask" || last === "where")) {
     if (rest[0] === "can") return names(rest[1]);
     if (rest[0] === "run") {

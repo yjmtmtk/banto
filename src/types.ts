@@ -84,8 +84,10 @@ export interface Erase {
   when?: string;
   /** How long it has to hold before anything goes, such as "7d". Until then, whoever makes it untrue again keeps the record. */
   wait?: string;
-  /** Only these fields go, and the record stays. A value other than null takes the place of what was there. */
-  fields?: Record<string, unknown>;
+  /** Only these fields go, and the record stays. */
+  fields?: string[];
+  /** What takes the place of what was there, for some of them. The others are empty afterwards. */
+  instead?: Record<string, unknown>;
   /** Records that were deleted go this long after. */
   deleted?: string;
 }
