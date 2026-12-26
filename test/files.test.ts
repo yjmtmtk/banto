@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { type Backend, handle } from "../src/http.ts";
 import { fileBlobs, localKeys, openLocal } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import { type Blobs, places, s3 } from "../src/store.ts";
+import { exportTo } from "../src/transfer.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { cli, as, banto, inUse, open, owner, refuses } from "./helpers.ts";
 import { DAY } from "../src/time.ts";
@@ -362,6 +363,27 @@ test("a link for sending files opens nothing else", async () => {
   s.advance(25 * 3_600_000);
   assert.equal((await s.http("GET", "/api/uploads", key)).status, 401);
   assert.equal((await s.http("GET", "/upload", "")).status, 200);
+});
+
+test("a file for a person is there whole or not at all, and what was there before stays until then", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "obanto-whole-"));
+  const path = join(dir, "x.json");
+  const answers = (last: () => Response) => {
+    let n = 0;
+    return async () => (n++ ? (n === 2 ? Response.json({ rows: [{ id: "a" }], next: null }) : last()) : Response.json({ tables: ["c_a", "c_b"] }));
+  };
+  const refused = () => answers(() => Response.json({ error: { code: "refused", message: "Say why" } }, { status: 422 }));
+  const cut = () => answers(() => { throw new TypeError("fetch failed"); });
+  const fine = answers(() => Response.json({ rows: [], next: null }));
+  for (const request of [refused, cut]) await assert.rejects(exportTo(request(), path));
+  assert.deepEqual(readdirSync(dir), []);
+  writeFileSync(path, "last week");
+  await assert.rejects(exportTo(refused(), path));
+  assert.deepEqual([readdirSync(dir), readFileSync(path, "utf8")], [["x.json"], "last week"]);
+  await exportTo(fine, path);
+  assert.deepEqual(readdirSync(dir), ["x.json"]);
+  assert.match(readFileSync(path, "utf8"), /"end":true\}\n$/);
+  rmSync(dir, { recursive: true });
 });
 
 test("CLI: a large file goes in and out, through an export too", () => {

@@ -13,7 +13,7 @@ import { login, logout, WAIT, workspacesKnown, workspaceUrl } from "./login.ts";
 import { hasLocal, localKeys, openLocal, serve } from "./node.ts";
 import { isAsked, STANDARD, WAIT_MAX } from "./ops.ts";
 import { speak } from "./stdio.ts";
-import { exportTo, importFrom, sendFile } from "./transfer.ts";
+import { complete, exportTo, importFrom, sendFile } from "./transfer.ts";
 import type { Data, Field } from "./types.ts";
 import { follow, upgrade } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
@@ -355,7 +355,7 @@ async function operate(call: Call, workspace: Connection) {
     const { pathname } = new URL(result.url);
     const response = await workspace.request(pathname);
     if (!response.ok) throw Object.assign(new Error(), { body: await response.json() });
-    await pipeline(Readable.fromWeb(response.body as unknown as NodeStream), createWriteStream(out));
+    await complete(out, (part) => pipeline(Readable.fromWeb(response.body as unknown as NodeStream), createWriteStream(part)));
     return print({ saved: out, ...(result.rows === undefined ? {} : { rows: result.rows }), headings: result.headings });
   }
   const asked = isAsked(name, result);

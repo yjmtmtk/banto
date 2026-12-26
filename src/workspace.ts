@@ -1367,6 +1367,7 @@ export class Workspace {
       return { ...change, before: told(change.before), after: told(change.after) };
     });
     const seen = this.glimpse(actor, changes);
+    const unseen = new Set<string>();
     return changes.flatMap((change, i): Data[] => {
       if (change.stillBroken) {
         const list = this.stillSeen(actor, change.stillBroken as { collection: string; id: string }[]);
@@ -1376,7 +1377,12 @@ export class Workspace {
       const part = seen[i];
       // A collection they have nothing to do with is not there for them, so it is not named either.
       const known = this.blueprint.collections[String(change.collection)] && (["read", "create", "update", "delete"] as const).some((v) => this.grants(actor, String(change.collection), v).length);
-      if (!part) return [{ ...(known ? { collection: change.collection } : {}), kind: change.kind, before: null, after: null }];
+      if (!part) {
+        // That there is more is said once. How many they are would tell of records nobody showed them.
+        const more = { ...(known ? { collection: change.collection } : {}), kind: change.kind, before: null, after: null };
+        const said = JSON.stringify(more);
+        return unseen.has(said) ? [] : (unseen.add(said), [more]);
+      }
       return [{ ...change, title: part.title, before: part.before, after: part.after }];
     });
   }

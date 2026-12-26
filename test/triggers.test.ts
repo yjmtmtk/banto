@@ -236,6 +236,16 @@ const stock = (when: Data, more: Data = {}) => ({
 });
 const low = { on: "products.update", if: "before.stock >= 5 and stock < 5", run: "order", input: { qty: "=20 - stock" } };
 
+test("that a change reaches what somebody may not read is said once, not how many there are", () => {
+  const t = open({ name: "x", collections: { a: { fields: { n: { type: "text" } } }, h: { fields: { of: { type: "ref", to: "a" }, z: { type: "number" } } } },
+    actions: { go: { on: "a", steps: [{ update: "h", where: "of == target.id", set: { z: "=z + 1" } }, { set: { n: "done" } }] } }, roles: { staff: { can: { a: "read" }, run: { go: true } } } });
+  const id = t.do(owner, "create", { collection: "a", data: { n: "x" } }).record.id;
+  for (let i = 0; i < 4; i++) t.do(owner, "create", { collection: "h", data: { of: id, z: i } });
+  const { changes } = t.do(as("staff"), "go", { id, preview: true });
+  assert.deepEqual(changes.map((c: Data) => [c.collection, c.kind]), [[undefined, "update"], ["a", "update"]]);
+  assert.equal(t.do(owner, "go", { id, preview: true }).changes.length, 5);
+});
+
 test("when: runs with the change, is taken back with it, and stops it when it cannot run", () => {
   const t = open(stock({ low }));
   const seller = as("seller");

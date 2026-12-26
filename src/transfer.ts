@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, createReadStream, writeFileSync } from "node:fs";
+import { appendFileSync, createReadStream, existsSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { createInterface } from "node:readline";
@@ -56,35 +56,64 @@ export async function sendFile(request: Request_, path: string, name = basename(
   }
 }
 
+/**
+ * Writes a file for a person next to its place, and puts it there once it is complete. Whatever stops it on the way, a refusal or a broken connection,
+ * leaves no half of it, and what had that name before stays as it was.
+ */
+export async function complete<T>(path: string, write: (part: string) => Promise<T>): Promise<T> {
+  // Such as /dev/stdout, which is not to be replaced. A link goes on pointing to the file.
+  const known = existsSync(path);
+  if (known && !statSync(path).isFile()) return write(path);
+  const place = known ? realpathSync(path) : path;
+  const part = `${place}.${process.pid}.part`;
+  const stopped = () => {
+    rmSync(part, { force: true });
+    process.exit(130);
+  };
+  process.once("SIGINT", stopped).once("SIGTERM", stopped);
+  try {
+    writeFileSync(part, "", { mode: 0o600 });
+    const result = await write(part);
+    renameSync(part, place);
+    return result;
+  } catch (e) {
+    rmSync(part, { force: true });
+    throw e;
+  } finally {
+    process.off("SIGINT", stopped).off("SIGTERM", stopped);
+  }
+}
+
 /** Everything in a workspace, in one file. reason is for a workspace that takes down exports, or lets none go without one. */
 export async function exportTo(request: Request_, path: string, { contents = true, reason }: { contents?: boolean; reason?: string | undefined } = {}): Promise<{ files: number; lost: string[] }> {
-  const { tables } = (await api(request, "dump", {})) as { tables: string[] };
-  const files: { id: string; name: string; size: number; gone: number }[] = [];
-  const write = (line: Data) => appendFileSync(path, `${JSON.stringify(line)}\n`);
-  writeFileSync(path, "", { mode: 0o600 });
-  // A page of a table is a line, and so is a file. However much there is, it is never in memory all at once.
-  for (const table of tables)
-    for (let offset: number | null = 0; offset !== null; ) {
-      const page = (await api(request, "dump", { table, offset, ...(reason ? { reason } : {}) })) as { rows: unknown[]; next: number | null };
-      write({ obanto: 2, rows: { [table]: page.rows } });
-      if (contents && table === "files") files.push(...(page.rows as typeof files).filter((f) => !f.gone));
-      offset = page.next;
-    }
-  write({ obanto: 2, end: true });
-  const lost: string[] = [];
-  for (const file of files) {
-    // A large file takes several lines, one for each part.
-    const step = partSize(file.size);
-    for (let from = 0, n = 1; from < Math.max(file.size, 1); from += step, n++) {
-      const response = await request(`/files/${file.id}`, file.size > step ? { headers: { Range: `bytes=${from}-${from + step - 1}` } } : {});
-      if (!response.ok) {
-        lost.push(file.name);
-        break;
+  return complete(path, async (part) => {
+    const { tables } = (await api(request, "dump", {})) as { tables: string[] };
+    const files: { id: string; name: string; size: number; gone: number }[] = [];
+    const write = (line: Data) => appendFileSync(part, `${JSON.stringify(line)}\n`);
+    // A page of a table is a line, and so is a file. However much there is, it is never in memory all at once.
+    for (const table of tables)
+      for (let offset: number | null = 0; offset !== null; ) {
+        const page = (await api(request, "dump", { table, offset, ...(reason ? { reason } : {}) })) as { rows: unknown[]; next: number | null };
+        write({ obanto: 2, rows: { [table]: page.rows } });
+        if (contents && table === "files") files.push(...(page.rows as typeof files).filter((f) => !f.gone));
+        offset = page.next;
       }
-      write({ file: file.id, ...(file.size > step ? { part: n } : {}), base64: Buffer.from(await response.arrayBuffer()).toString("base64") });
+    write({ obanto: 2, end: true });
+    const lost: string[] = [];
+    for (const file of files) {
+      // A large file takes several lines, one for each part.
+      const step = partSize(file.size);
+      for (let from = 0, n = 1; from < Math.max(file.size, 1); from += step, n++) {
+        const response = await request(`/files/${file.id}`, file.size > step ? { headers: { Range: `bytes=${from}-${from + step - 1}` } } : {});
+        if (!response.ok) {
+          lost.push(file.name);
+          break;
+        }
+        write({ file: file.id, ...(file.size > step ? { part: n } : {}), base64: Buffer.from(await response.arrayBuffer()).toString("base64") });
+      }
     }
-  }
-  return { files: files.length - lost.length, lost };
+    return { files: files.length - lost.length, lost };
+  });
 }
 
 type Rows = Record<string, unknown[]>;
