@@ -277,7 +277,7 @@ export class Past {
   revert(tx: Tx, id: string, leave = false): Data {
     tx.undoes = id;
     const of = this.home.changes.of(id);
-    const imported = of.find((c) => c.kind === "import");
+    const imported = of.find((c) => c.kind === "import") ?? (of.length ? undefined : this.home.imports.unknown(id));
     if (imported && this.home.stacks.holds(id)) return fail("refused", "This import is in the archive, and cannot be taken back as a whole", "Find its records and change or delete those. What they were before is in their history.");
     if (imported) return this.home.imports.giveBack(tx, imported, leave);
     const changes = this.home.stacks.whole(id, () => this.changesIn(id));

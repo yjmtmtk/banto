@@ -181,6 +181,10 @@ export class Changes {
     const open = states.every((s) => (OPEN as readonly State[]).includes(s));
     return this.rows(`${open ? "finished_at IS NULL AND " : "+"}state IN (${list(states)}) AND n < ? ORDER BY ${open ? "+" : ""}n DESC LIMIT ?`, before, limit);
   }
+  /** What was going on in imports when the workspace moved. */
+  under(kind: Change["kind"]): Change[] {
+    return this.rows("finished_at IS NULL AND state = 'running' AND kind = ? ORDER BY n", kind);
+  }
   /** What waits for a person, the one asked last first. since: only what was asked from then on. */
   waiting(since = "", limit = 200): Change[] {
     return this.rows("finished_at IS NULL AND state = 'waiting' AND asked_at >= ? ORDER BY asked_at DESC, n DESC LIMIT ?", since, limit);

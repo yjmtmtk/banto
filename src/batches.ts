@@ -529,6 +529,33 @@ export class Imports {
     else this.close(id, "failed", "failed", { error });
   }
 
+  /**
+   * An import that only the journal knows, because it came from a workspace that an earlier version moved without it. It may be just as large, so it goes
+   * back the same way. The same for the undo of one.
+   */
+  unknown(tx: string): Change | undefined {
+    const row = this.db.all(`SELECT op, at, actor, collection FROM journal j WHERE tx = ? AND collection IS NOT NULL
+      AND (op = 'import_csv' OR (op = 'undo' AND EXISTS (SELECT 1 FROM journal i WHERE i.tx = j.undoes AND i.op = 'import_csv'))) LIMIT 1`, tx)[0];
+    if (!row) return undefined;
+    const actor = { id: String(row.actor) } as Actor;
+    return {
+      id: tx, tx, kind: "import", state: "done", at: String(row.at), actor, steps: [{ op: String(row.op), input: {}, who: actor }],
+      work: { phase: "done", collection: row.collection, total: null, done: 0, counts: { created: 0, updated: 0, same: 0, misfits: 0 }, problems: [], cursor: null, tries: 0 },
+    } as unknown as Change;
+  }
+
+  /** The workspace moved here while these were going on. Where it came from they go on. Here they would write what was written there, so they end. */
+  moved() {
+    for (const c of this.home.changes.under("import")) {
+      const { phase } = this.read(c);
+      // Taking back needs nothing but the journal, and goes on.
+      if (phase === "returning") continue;
+      const error = "The workspace moved while this was going on. Import the file again";
+      if (phase === "writing") this.breakOff(c.id, error);
+      else this.close(c.id, "failed", "failed", { error });
+    }
+  }
+
   /** Undoing an import takes as long as the import, so it goes the same way, a batch at a time. */
   giveBack(tx: Tx, c: Change, leave: boolean): Data {
     const job = this.read(c);

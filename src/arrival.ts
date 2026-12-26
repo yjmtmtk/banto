@@ -1,5 +1,6 @@
 import { wellNamed } from "./blueprint.ts";
 import { fail } from "./errors.ts";
+import type { Imports } from "./batches.ts";
 import type { Jobs } from "./jobs.ts";
 import { takeOver } from "./moved.ts";
 import { writtenOut } from "./rights.ts";
@@ -33,6 +34,7 @@ export interface Ledge {
   readonly blueprint: Blueprint;
   readonly rev: number;
   readonly jobs: Jobs;
+  readonly imports: Imports;
   time(): Date;
   /** Reads the blueprint again. */
   forget(): void;
@@ -153,6 +155,7 @@ export class Arrival {
     this.home.forget();
     createCollections(db, this.home.blueprint);
     rereadSearch(db);
+    this.home.imports.moved();
     this.home.jobs.plan(this.home.blueprint, this.home.time());
     return Object.keys(this.home.blueprint.collections).reduce((sum, c) => sum + Number(db.all(`SELECT count(*) n FROM "c_${c}"`)[0]!.n), 0);
   }

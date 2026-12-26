@@ -90,7 +90,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["get", 2, () => s.do(ai, "get", { collection: "bookings", id })],
     ["book", 12, () => s.do(visitor, "book", { session: sessions[1], name: "山田", seats: 2 })],
     ["update", 12, () => (tx = s.do(ai, "update", { collection: "bookings", id, data: { note: "窓側" } }).change)],
-    ["undo", 17, () => s.do(ai, "undo", { change: tx })],
+    ["undo", 18, () => s.do(ai, "undo", { change: tx })],
     ["changes", 8, () => s.do(ai, "changes")],
     ["journal", 6, () => s.do(ai, "changes", { state: "done" })],
     ["one's own part of the journal", 8, () => s.do(clerk, "changes", { state: "done" })],

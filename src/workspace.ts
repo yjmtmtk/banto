@@ -2741,7 +2741,7 @@ export class Workspace {
     if (offset < PAGE_MAX && String(input.table).startsWith("c_")) this.events.exporting(actor, { collection: String(input.table).slice(2) }, { how: "dump", reason: (input.reason as string | undefined) ?? null });
     // The columns of fields are made from data, there as here.
     const columns = String(input.table).startsWith("c_") ? [...SYSTEM_COLUMNS, ...(closes(this.blueprint, String(input.table).slice(2)) ? ["kept"] : [])].join(", ") : "*";
-    const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}"${input.table === "changes" ? " WHERE kind != 'import'" : ""} ORDER BY ${KEYED[String(input.table)] ?? "rowid"} LIMIT ${PAGE_MAX} OFFSET ${offset}`);
+    const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}" ORDER BY ${KEYED[String(input.table)] ?? "rowid"} LIMIT ${PAGE_MAX} OFFSET ${offset}`);
     if (String(input.table).startsWith("c_")) this.reads.gave(String(input.table).slice(2), rows.map((r) => r.id));
     return { table: input.table, rows, next: rows.length === PAGE_MAX ? offset + PAGE_MAX : null };
   }

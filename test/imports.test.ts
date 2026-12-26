@@ -459,3 +459,57 @@ test("taking back an import asks what taking back each of its records would ask"
   assert.equal((await s.go(owner, "undo", { change: long })).state, "done");
   assert.equal(s.count("a"), 0);
 });
+
+/** Everything of a workspace, put into an empty one. */
+function moved(from: ReturnType<typeof setup>, without: (change: Data) => boolean = () => false) {
+  const tables = Object.fromEntries((from.do(owner, "dump").tables as string[]).map((table) => {
+    const rows: Data[] = [];
+    for (let offset: number | null = 0; offset !== null; ) {
+      const page = from.do(owner, "dump", { table, offset }) as { rows: Data[]; next: number | null };
+      rows.push(...page.rows);
+      offset = page.next;
+    }
+    return [table, table === "changes" ? rows.filter((r) => !without(r)) : rows];
+  }));
+  const to = open();
+  to.workspace.shelf.places = from.workspace.shelf.places;
+  to.advance(from.clock.now.getTime() - to.clock.now.getTime());
+  to.do(owner, "load", { tables });
+  return { ...to, go: (actor: Actor, op: string, input: Data = {}) => callAndWait(to.workspace, actor, op, input) as Promise<any> };
+}
+
+test("an import that moved to another workspace is taken back there as an import", async () => {
+  const s = setup();
+  const file = s.file(`code,name\n${Array.from({ length: 700 }, (_, n) => `c${n},n${n}`).join("\n")}\n`);
+  const { change } = await s.go(banto, "import_csv", { file, collection: "customers" });
+  const customer = s.do(owner, "find", { collection: "customers", where: "code == 'c3'" }).records[0].id;
+  s.do(owner, "create", { collection: "sales", data: { customer, amount: 5 } });
+  // With what is known of it, and as versions before 0.44.5 wrote it.
+  for (const lost of [false, true]) {
+    const to = moved(s, (c) => lost && c.kind === "import");
+    if (!lost) assert.deepEqual(to.do(owner, "changes", { change }), s.do(owner, "changes", { change }));
+    const trial = (await to.go(banto, "undo", { change, preview: true })).changes;
+    assert.deepEqual([trial.length, trial[0].imported.returned, trial[0].imported.left], [1, 699, 1]);
+    const back = await to.go(banto, "undo", { change });
+    assert.deepEqual([back.state, back.returned, back.left], ["done", 699, 1]);
+    const again = moved({ ...s, ...to } as never, (c) => lost && c.kind === "import");
+    assert.equal((await again.go(banto, "undo", { change: back.change })).returned, 699);
+    assert.equal(again.do(owner, "summarize", { collection: "customers" }).rows[0].count, 700);
+  }
+});
+
+test("an import that was going on when the workspace moved ends there whole or not at all", async () => {
+  const s = setup();
+  const file = s.file(`code,name\n${Array.from({ length: 1000 }, (_, n) => `c${n},n${n}`).join("\n")}\n`);
+  s.workspace.imports.start(banto, { file, collection: "customers", key: "code" }, {});
+  const some = () => s.count("customers");
+  for (let i = 0; i < 500 && !some(); i++) await runImports(s.workspace, 0);
+  assert.ok(some() > 0 && some() < 1000, String(some()));
+  const to = moved(s);
+  for (let i = 0; i < 20; i++) await runImports(to.workspace);
+  assert.equal(to.do(owner, "summarize", { collection: "customers" }).rows[0]?.count ?? 0, 0);
+  const [{ state, because }] = to.do(owner, "changes", { state: "failed" }).changes;
+  assert.deepEqual([state, because], ["failed", "The workspace moved while this was going on. Import the file again"]);
+  for (let i = 0; i < 20; i++) await runImports(s.workspace);
+  assert.equal(some(), 1000, "where it came from it goes on");
+});
