@@ -260,6 +260,8 @@ AI は、1 件も 1 万件も同じように読む。しかも読むだけなら
 - **変更は、どれか 1 つの役割が、その全体を許していなければならない。** 記録も、項目の全部も、操作の実行も。許す役割のうち 1 つでも確認なしで許していれば、人に確かめない。
 - 依頼を認める `approve`、対象と組になる `undo` と `journal` も、1 つの役割で足りていること。2 つの役割を合わせて、どちらも許していないことができるようにはならない。
 - `limit` は、いちばん厳しいものが効く。`upload` は、いちばん大きいもの。
+- **役割には、期間を付けられる。** `save_member` と `invite` に `terms` と書く: `"roles": ["sales", "support"], "terms": { "support": { "from": "2027-01-10", "until": "2027-03-31" } }`。どちらの日も、ワークスペースの時計で丸 1 日を含む。`"2027-03-31 18:00"` のような時刻でもよい。応援の人、代わりに入る人、来月から始める人には、役割を付けるときに期間も書く。そうすれば、外すのを誰も覚えていなくてよい。終わりの時刻になると、何も動いていなくても、その役割は効かなくなる。ほかに役割のない人は、入れなくなる。鍵も、端末も、AI も、サインインも、次に役割が効くまで何もできない。その人が準備しておいた変更は実行されず、確認の依頼はほかの人に届く。
+- あとから `save_member` を使うとき、書かなかった期間はそのまま残る。`from` と `until` の片方だけを書けば、もう片方もそのまま残る。外すには `null` と書く: `"terms": { "support": null }` で、期限のない役割になる。終わった役割をもう一度付けるときは、期間も書き直す。`members` の `role` と `roles` は今効いている役割、`terms` は期間のある役割。
 - `actor.role` は、おもな役割。どれかに入っているかは `has(actor.roles, 'safety')` で聞く。
 - プロジェクトの班のように、誰が入るかが記録ごとに違うなら、役割ではなく項目にする: `"team": { "type": "member", "multiple": true }`。`"where": "has(team, actor.id)"` で班の人だけが読め、`"approver": "=team"` や `"tell": "=target.team"` で班の人に届く。
 
@@ -358,7 +360,7 @@ AI は、1 件も 1 万件も同じように読む。しかも読むだけなら
 | `ask.decline` | 人が伺いを断ったとき | `change` `what` `reason` `by` `byName`（頼んだ人） `approver`（返事を待っていた相手。役割で決まるときは空） `since` `url` `decidedBy` `note` |
 | `ask.wait` | 伺いが `after` の長さだけ待っても、まだ返事がないとき | 同じ。ただし `decidedBy` と `note` はない |
 | `work.fail` | 定期の仕事、`hooks` の送信、`inbox` の知らせ、`when` の操作がうまくいかなかったとき | `kind`（`job` `hook` `inbox` `when`） `name` `error` `id`（`retry` に使う） |
-| `member.join` `member.leave` `member.change` | メンバーが加わった（戻った）、止められた、役割が変わったとき | `member` `name` `kind`（`person` `agent`） `role` `roles` `before`（それまでの役割） `by` |
+| `member.join` `member.leave` `member.change` | メンバーが加わった（戻った）、止められた、役割が変わったとき。`terms` の期間で役割が始まったときと終わったときも | `member` `name` `kind`（`person` `agent`） `role` `roles`（`leave` では、それまでの役割） `before`（それまでの役割） `by`（期間によるときは `system`） |
 
 ```json
 "late":     { "on": "ask.wait", "after": "3d", "run": "tell_owner", "input": { "text": "=happened.byName & ' さんの「' & happened.what & '」が返事を待っています'" } },

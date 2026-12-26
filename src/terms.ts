@@ -1,0 +1,89 @@
+import { fail } from "./errors.ts";
+import type { Data } from "./types.ts";
+import { DAY, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
+
+/**
+ * Roles somebody has only for a time. A role is there from its first moment to its last because whoever asks who a member is works it out by the clock,
+ * not because something takes it away in time: after a stop, or with a job that failed, nobody has more than they were given.
+ *
+ * The columns role and roles hold what has neither beginning nor end, and terms holds all of them. So an engine from before 0.42.0, which does not know
+ * terms, gives somebody less than they have, and never a role for ever that was to end.
+ */
+export interface Span { role: string; from: string | null; until: string | null }
+
+/** What a row of members says of the roles somebody has, had, or will have. The main one is first. */
+export function spansOf(row: Data): Span[] {
+  if (row.terms) return (JSON.parse(String(row.terms)) as [string, string | null, string | null][]).map(([role, from, until]) => ({ role, from, until }));
+  return (row.roles ? (JSON.parse(String(row.roles)) as string[]) : [String(row.role)]).map((role) => ({ role, from: null, until: null }));
+}
+const limited = ({ from, until }: Span) => from !== null || until !== null;
+export const ended = ({ until }: Span, at: string) => until !== null && until <= at;
+/** The roles that hold at a moment. */
+export const inEffect = (spans: Span[], at: string): string[] => spans.filter((s) => !ended(s, at) && (s.from === null || s.from <= at)).map((s) => s.role);
+/** Whether there is still one that holds, or will. */
+export const lasting = (spans: Span[], at: string) => spans.some((s) => !ended(s, at));
+/** When it is next different. */
+export const nextTurn = (spans: Span[], at: string): string | null => spans.flatMap(({ from, until }) => [from, until]).filter((t): t is string => t !== null && t > at).sort()[0] ?? null;
+
+/** The columns of a row. */
+export function stored(spans: Span[], at: string) {
+  const always = spans.filter((s) => !limited(s)).map((s) => s.role);
+  return {
+    role: always[0] ?? "", roles: always.length > 1 ? JSON.stringify(always) : null,
+    ...(spans.some(limited) ? { terms: JSON.stringify(spans.map(({ role, from, until }) => [role, from, until])), turnsAt: nextTurn(spans, at) } : { terms: null, turnsAt: null }),
+  };
+}
+
+/** SQL about a row m of members: whether a role with a term holds at the moment that is the parameter at, and is among what more says. */
+export const holdsNow = (at: string, more = "") =>
+  `EXISTS (SELECT 1 FROM json_each(m.terms) t WHERE (t.value->>1 IS NULL OR t.value->>1 <= ${at}) AND (t.value->>2 IS NULL OR t.value->>2 > ${at})${more && ` AND t.value->>0 ${more}`})`;
+/** Rows an earlier version changed since. It writes role and roles only, and these no longer say what terms does. */
+export const FORGOTTEN = `terms IS NOT NULL AND CASE role WHEN '' THEN '[]' ELSE coalesce(roles, json_array(role)) END
+  IS NOT (SELECT json_group_array(t.value->>0) FROM json_each(terms) t WHERE t.value->>1 IS NULL AND t.value->>2 IS NULL)`;
+
+const nextDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
+const dayBefore = (at: string, zone: string) => localDate(new Date(Date.parse(at) - 1), zone);
+
+/** The terms of a member as they are said, and can be sent back: a day stands for all of it, so until is the last one. */
+export function said(spans: Span[], zone: string): { terms?: Record<string, { from?: string; until?: string }> } {
+  const text = (at: string, last: boolean) => {
+    const day = last ? dayBefore(at, zone) : localDate(new Date(at), zone);
+    return moment(day, last, zone) === at ? day : localTime(new Date(at), zone);
+  };
+  const some = spans.filter(limited);
+  return some.length ? { terms: Object.fromEntries(some.map(({ role, from, until }) => [role, { ...(from ? { from: text(from, false) } : {}), ...(until ? { until: text(until, true) } : {}) }])) } : {};
+}
+/** To the minute, as it is shown. */
+const moment = (value: string, last: boolean, zone: string) => normalizeDateTime(last && isDate(value) ? nextDay(value) : value, zone)?.replace(/:\d\d\.\d+Z$/, ":00.000Z") ?? null;
+
+/** The spans of roles, with what was sent as terms. What it leaves out stays as it was, and null takes it away. */
+export function spansFor(roles: string[], named: boolean, old: Span[], terms: unknown, zone: string, now: Date): Span[] {
+  const at = now.toISOString();
+  const map = (v: unknown): v is Data => !!v && typeof v === "object" && !Array.isArray(v);
+  if (terms !== undefined && !map(terms)) return fail("invalid", "terms says from when and until when, by role", 'Such as {"support": {"until": "2027-03-31"}}. A day counts as a whole.');
+  const given = (terms ?? {}) as Data;
+  const stray = Object.keys(given).find((role) => !roles.includes(role));
+  if (stray !== undefined) return fail("invalid", `terms names "${stray}", which is not one of the roles`, `The roles are ${roles.join(", ")}. To add one, send all of them in roles.`);
+  return roles.map((role) => {
+    const was = old.find((s) => s.role === role) ?? { role, from: null, until: null };
+    if (!Object.hasOwn(given, role)) {
+      // Nobody would see that a role given now does nothing.
+      if (named && ended(was, at)) return fail("invalid", `The role "${role}" ended for them on ${localTime(new Date(was.until!), zone)}`, `Say in terms until when it holds now, or null for no end: {"${role}": null}. Or leave it out of roles.`);
+      return was;
+    }
+    const sent = given[role];
+    if (sent === null) return { role, from: null, until: null };
+    const unknown = map(sent) ? Object.keys(sent).find((k) => k !== "from" && k !== "until") : "";
+    if (unknown !== undefined || !Object.keys(sent as Data).length) return fail("invalid", `terms of "${role}" takes from and until`, 'Such as {"until": "2027-03-31"}. null takes the limit away.');
+    const read = (key: "from" | "until") => {
+      const value = (sent as Data)[key];
+      if (value === undefined) return was[key];
+      if (value === null) return null;
+      return (typeof value === "string" ? moment(value, key === "until", zone) : null) ?? fail("invalid", `${key} of "${role}" is a day such as 2027-03-31, or a time such as 2027-03-31 18:00`);
+    };
+    const span = { role, from: read("from"), until: read("until") };
+    if (ended(span, at)) return fail("invalid", `until of "${role}" has already passed`, "To end a role now, leave it out of roles. To stop somebody altogether, use disabled.");
+    if (span.from && span.until && span.from >= span.until) return fail("invalid", `The role "${role}" would end before it begins`);
+    return span;
+  });
+}

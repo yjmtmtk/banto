@@ -66,6 +66,7 @@ export function proven(workspace: Workspace, url: URL, purpose: string, passkey:
   if (!passkey || typeof passkey !== "object") return failTo("unproven", "unauthorized", "A passkey is required");
   const p = passkey as Data;
   const known = workspace.people.passkey(String(p.id), url.hostname);
+  if (!known && workspace.people.shutOut(String(p.id), url.hostname)) return failTo("notIn", "unauthorized", "This device belongs to somebody who may not come in now");
   if (!known) return failTo("unregistered", "unauthorized", "This device is not registered");
   const { clientData, authData } = inspect(workspace, url, origins, purpose, "webauthn.get", p);
   const key = createPublicKey({ key: Buffer.from(known.publicKey, "base64url"), format: "der", type: "spki" });
@@ -257,7 +258,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     if (input.passkey) {
       const done = register(workspace, url, secret, actor, input.passkey as Data, request.headers.get("User-Agent") ?? "");
       if (lost) workspace.people.recovered(secret);
-      return { ...done, ...(workspace.people.passkeysOf(actor.id, url.hostname) === 1 ? { another: challenge(workspace, "another") } : {}) };
+      return { ...done, ...(workspace.people.member(actor.id) && workspace.people.passkeysOf(actor.id, url.hostname) === 1 ? { another: challenge(workspace, "another") } : {}) };
     }
     return { name: actor.name, workspace: workspace.blueprint.name, user: digest(`${url.hostname}:${actor.id}`).toString("base64url"), challenge: challenge(workspace, `join:${actor.id}`) };
   }

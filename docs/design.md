@@ -103,6 +103,12 @@ Somebody in sales may also sit on the safety committee. Without several roles, e
 
 What is dangerous is the adding up. If the rows of one role were joined with the fields of another, somebody who sees all of their own orders and the amounts of the others would see the cost of the others too, though no role shows it. So a field is seen in exactly those records in which some one role shows it. Elsewhere it is empty for them, also in what they filter, sort, search and sum up, since a list in the order of a hidden price tells the price. A change, an approval and an undo each take one role that allows all of it. A test makes up workspaces and compares what somebody with several roles gets with what their roles show one by one.
 
+### A role that ends is worked out, not taken away
+
+Somebody who helps out until March keeps the role in April if a person has to remember to take it away, and also if a job has to do it and does not run. So the end belongs to the role of a member, and whoever asks who somebody is compares it with the clock (`src/terms.ts`). Nothing has to happen at that moment for the right to be gone. The journal and `when` hear of it soon after, but nothing depends on that.
+
+An end belongs to one role and not to the person, because somebody from sales who helps in support until March stays in sales. Without a role that holds, a person is out like somebody who was stopped. An earlier version of Obanto, which knows no ends, finds only the roles without one, so going back gives nobody more.
+
 ### Keys carry no permissions
 
 If every key had its own permissions and limits, reading the blueprint would no longer tell you who can do what. A key in Obanto has a holder, an expiry and an off switch. What it may do, and how often, belongs to the role. For an AI with other permissions, add a role and a member.

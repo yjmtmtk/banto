@@ -289,6 +289,7 @@ export class Workspace {
     after: (...given) => on.after(...given),
     judge: (tx, collection, id, data, written) => (on.judge(tx, collection, id, data), on.apartOf(tx, collection, id, data, written)),
     unless: (...given) => on.unless(...given),
+    rolesGiven: () => on.people.rolesGiven(),
     peopleNamed: (bp, name) => on.peopleOf([roleOrMember(bp, name)]),
     settle: (tx) => on.settle(tx),
     commit: (tx) => on.commit(tx),
@@ -1726,10 +1727,7 @@ export class Workspace {
   /** The people that ids of members, or what roleOrMember() gives, stand for, each once. */
   private peopleOf(who: string[]): { id: string; phone: boolean }[] {
     const [roles, ids] = [who.filter((w) => w.startsWith(ROLE)).map((w) => w.slice(ROLE.length)), who.filter((w) => !w.startsWith(ROLE))];
-    return this.db.all(
-      `SELECT id, EXISTS (SELECT 1 FROM devices WHERE member = m.id) AS phone FROM members m WHERE disabled = 0 AND kind = 'person'
-        AND (id IN (SELECT value FROM json_each(?1)) OR role IN (SELECT value FROM json_each(?2)) OR EXISTS (SELECT 1 FROM json_each(m.roles) j WHERE j.value IN (SELECT value FROM json_each(?2))))
-       ORDER BY created_at LIMIT 200`, JSON.stringify(ids), JSON.stringify(roles)).map((r) => ({ id: String(r.id), phone: r.phone === 1 }));
+    return this.people.among(ids, roles);
   }
 
   private createOne(tx: Tx, collection: string, data: Data, look = this.lookup(tx.actor), id = newId(collection.slice(0, 4).replace(/_/g, ""), tx.now.getTime())): string {
@@ -2551,6 +2549,7 @@ export class Workspace {
   tick() {
     const now = this.clock();
     this.busy = false;
+    this.people.turn();
     for (let done = 0; ; ) {
       const next = this.firstDue(now);
       if (!next) break;
@@ -2596,7 +2595,7 @@ export class Workspace {
   /** When a tick or a delivery is next needed. On Cloudflare the workspace wakes itself then. */
   nextWake(): number | null {
     const row = this.db.all(
-      "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL)",
+      "SELECT min(at) at FROM (SELECT min(coalesce(own_at, next_at)) at FROM jobs UNION ALL SELECT min(next_at) FROM outbox WHERE state = 'waiting' UNION ALL SELECT min(next_at) FROM inbox WHERE next_at IS NOT NULL UNION ALL SELECT min(turns_at) FROM members WHERE turns_at IS NOT NULL)",
     )[0];
     const change = this.changes.nextDue();
     const times = [...(change ? [Date.parse(change)] : []), ...(searchWaits(this.db) ? [this.clock().getTime()] : []), ...(row?.at ? [Date.parse(String(row.at))] : []), ...this.shelf.nextWake(), ...[this.stacks.nextWake() ?? []].flat(), ...[this.cold.nextWake() ?? []].flat(), ...[this.expiry.nextWake() ?? []].flat()];
