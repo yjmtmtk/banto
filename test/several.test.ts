@@ -98,7 +98,7 @@ test("a record can be counted by each of the records it refers to, and what is u
   s.do(owner, "delete", { collection: "tags", id: s.y });
 });
 
-test("changing the blueprint or the version of Banto keeps the values right", () => {
+test("changing the blueprint or the version of Obanto keeps the values right", () => {
   const s = setup();
   s.do(owner, "apply", { patch: { collections: { posts: { fields: { sorts: { type: "select", options: ["a", "b"], multiple: true } } } }, roles: { reader: null } }, rename: { "posts.kinds": "sorts" } });
   assert.equal(s.db.all(`SELECT name FROM sqlite_master WHERE name LIKE 'm:posts:kinds%'`).length, 0);

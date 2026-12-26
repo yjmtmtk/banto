@@ -80,7 +80,7 @@ function permission(workspace: Workspace, o: { app: string; about: string; actio
      <ul><li>${t("connectRole")}</li><li>${t("connectNoApprove")}</li>${o.device && o.chats && workspace.people.sessionMs ? `<li>${t("connectSession", { time: lasting(workspace.people.sessionText, o.speak) })}</li>` : ""}<li>${t("connectDays", { days: lasting(`${KEY_DAYS}d`, o.speak) })}</li></ul>
      <form class="foot" method="post" action="${o.action}">${o.keep}<input type="hidden" name="passkey"><input type="hidden" name="decision" value="yes"><p class="bad" role="alert">${o.notice}</p>
      ${o.device ? `<div class="row"><button name="decision" value="no">${t("decline")}</button>${proving(workspace, o.purpose, t("connectProve"))}</div><details><summary>${t("connectKey")}</summary>` : ""}
-     <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="bnt_…"></label>
+     <label>${t("connectKeyLabel")}<input name="key" type="password" autocomplete="off" placeholder="obnt_…"></label>
      <div class="row">${o.device ? "" : `<button name="decision" value="no">${t("decline")}</button>`}<button${o.device ? "" : ' class="go"'}>${t("connectKey")}</button></div>${o.device ? "</details>" : ""}</form>`,
     { name: "connect", ...(o.target ? { target: o.target } : {}), speak: o.speak, pages: o.pages },
   );
@@ -227,7 +227,7 @@ export async function handleOauth(workspace: Workspace, request: Request, url: U
     const secret = newSecret("device");
     const code = newCode();
     put(workspace, "device", secret, { code }, DEVICE_MS);
-    put(workspace, "ask", code, { name: (form.get("client_name") || "Banto CLI").slice(0, 80) }, DEVICE_MS);
+    put(workspace, "ask", code, { name: (form.get("client_name") || "Obanto CLI").slice(0, 80) }, DEVICE_MS);
     const at = `${issuer}/oauth/device`;
     return json({ device_code: secret, user_code: code, verification_uri: at, verification_uri_complete: `${at}?code=${code}`, expires_in: DEVICE_MS / 1000, interval: 2 });
   }

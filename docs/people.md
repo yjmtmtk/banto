@@ -15,7 +15,7 @@ There is no screen for this. Say it to your AI, and approve on your device.
 
 ## The first person
 
-The owner exists as soon as the workspace is made. `banto init` and `banto deploy` print a link. Open it on your device and register. It works once, within 3 days. After that, `banto invite owner --owner` in the folder of a workspace on this computer makes another, or open `/join` and enter the owner's key.
+The owner exists as soon as the workspace is made. `obanto init` and `obanto deploy` print a link. Open it on your device and register. It works once, within 3 days. After that, `obanto invite owner --owner` in the folder of a workspace on this computer makes another, or open `/join` and enter the owner's key.
 
 ## Everyone after that
 

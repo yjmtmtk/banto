@@ -8,7 +8,7 @@ import { type Basis, Design } from "./design.ts";
 import { liftAsks } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
 import { Eraser, type Ground } from "./eraser.ts";
-import { BantoError, fail, failTo, refuse } from "./errors.ts";
+import { ObantoError, fail, failTo, refuse } from "./errors.ts";
 import { actorVar, column, columnsOf, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, type Node, pathsOf, rowsIn, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
@@ -183,7 +183,7 @@ export class Workspace {
   /** Brings a workspace from an earlier version up to date, once. A confirmation the owner decided on must not silently stop working. */
   private upgrade() {
     const { format } = this;
-    if (format > MOVED) fail("refused", "This workspace was last used with a newer version of Banto", "Bring this copy up to date: banto upgrade");
+    if (format > MOVED) fail("refused", "This workspace was last used with a newer version of Obanto", "Bring this copy up to date: obanto upgrade");
     if (format >= FORMAT) return;
     this.db.tx(() => {
       const at = this.clock().toISOString();
@@ -1757,7 +1757,7 @@ export class Workspace {
       try {
         return run(item);
       } catch (e) {
-        if (e instanceof BantoError && items.length > 1) return fail(e.code, `Item ${i + 1}: ${e.message}`, `${e.hint ? `${e.hint} ` : ""}Nothing was saved.`, e.details, e.say);
+        if (e instanceof ObantoError && items.length > 1) return fail(e.code, `Item ${i + 1}: ${e.message}`, `${e.hint ? `${e.hint} ` : ""}Nothing was saved.`, e.details, e.say);
         throw e;
       }
     });
@@ -2163,7 +2163,7 @@ export class Workspace {
           if (!fine.has(collection)) this.judge(tx, collection, id, data);
           this.apartOf(tx, collection, id, data, written);
         } catch (e) {
-          if (!(e instanceof BantoError) || !tx.broken.length) throw e;
+          if (!(e instanceof ObantoError) || !tx.broken.length) throw e;
           // What came first may be bearable or not. Only if it is, this is what the change is refused for.
           tx.broken.push({ collection, id, rule: "", ask: () => [], after: [], bearable: () => false, message: e.message, error: e });
           throw new Broken(tx);
@@ -2241,7 +2241,7 @@ export class Workspace {
     answers.forEach((answer, n) => {
       if (answer === 1) return;
       const { check, message } = rules[n]!;
-      const error = new BantoError("refused", message, this.quotes(tx.actor, `collections.${collection}.rules[${n}].check`, collection) ? `Rule of ${collection}: ${check}. Nothing was saved.` : "Nothing was saved.", undefined, { words: message });
+      const error = new ObantoError("refused", message, this.quotes(tx.actor, `collections.${collection}.rules[${n}].check`, collection) ? `Rule of ${collection}: ${check}. Nothing was saved.` : "Nothing was saved.", undefined, { words: message });
       error.tables = compile(check, { ...this.over(collection, tx.now)(new Params()), totals: () => null });
       const { ask, bearable } = measure(check);
       this.breaks(tx, { collection, id, rule: String(n), ask: () => this.evaluate(ask, this.over(collection, tx.now), { collection, id }), bearable, message, error });
@@ -2253,8 +2253,8 @@ export class Workspace {
       const what = def.label ?? collection;
       const values = { what, fields: set.map((name) => def.fields[name]!.label ?? name).join(speak.t("comma")) };
       const error = !set.length
-        ? new BantoError("refused", speak.t("single", { what }), `${collection} is single: change the one there is with update, without id.`, undefined, { entry: "single", values: { what } })
-        : new BantoError("refused", message ?? speak.t("taken", values), `In ${collection}, ${set.join(" + ")} must be unique${only && this.quotes(tx.actor, `collections.${collection}.unique[${def.unique!.findIndex((u) => u === unique)}].where`) ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`, undefined, message ? { words: message } : { entry: "taken", values });
+        ? new ObantoError("refused", speak.t("single", { what }), `${collection} is single: change the one there is with update, without id.`, undefined, { entry: "single", values: { what } })
+        : new ObantoError("refused", message ?? speak.t("taken", values), `In ${collection}, ${set.join(" + ")} must be unique${only && this.quotes(tx.actor, `collections.${collection}.unique[${def.unique!.findIndex((u) => u === unique)}].where`) ? ` where ${only}` : ""}. Nothing was saved. The one that exists: find with where on ${set.length > 1 ? "these fields" : "this field"}.`, undefined, message ? { words: message } : { entry: "taken", values });
       // Two that were the same before may both be changed in everything else.
       const reads = [...set.map((name) => [name]), ...(only ? pathsOf(only) : [])].map((path): Node => ({ t: "path", path }));
       const ask = () => [Number(this.taken(tx.now, collection, id, this.raw(collection, id)?.data ?? {}, unique)), ...this.evaluate(reads, this.over(collection, tx.now), { collection, id })];
@@ -2636,8 +2636,8 @@ export class Workspace {
           this.db.all(`INSERT OR REPLACE INTO "${name}"(${columns.map((c) => `"${c}"`).join(",")}) VALUES(${columns.map(() => "?").join(",")})`, ...columns.map((c) => row[c]!));
         }
       };
-      if (Number((tables.meta ?? []).find((r) => r.key === "format")?.value ?? 1) > MOVED) fail("refused", "This export comes from a newer version of Banto", "Bring this copy up to date first: banto upgrade");
-      // It was accepted where it comes from, perhaps before Banto grew stricter. As in an upgrade, only a change is judged again.
+      if (Number((tables.meta ?? []).find((r) => r.key === "format")?.value ?? 1) > MOVED) fail("refused", "This export comes from a newer version of Obanto", "Bring this copy up to date first: obanto upgrade");
+      // It was accepted where it comes from, perhaps before Obanto grew stricter. As in an upgrade, only a change is judged again.
       for (const row of tables.blueprints ?? []) wellNamed(JSON.parse(String(row.body)));
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
       takeOver(this.db, { asks: tables.asks ?? [], prepared: tables.prepared ?? [], imports: [] });

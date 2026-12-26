@@ -8,7 +8,7 @@ curl -X POST "$WORKSPACE/api/find" -H "Authorization: Bearer $KEY" -H "Content-T
 ```
 
 ```js
-const banto = async (name, input = {}) => {
+const obanto = async (name, input = {}) => {
   const response = await fetch(`${WORKSPACE}/api/${name}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(KEY ? { Authorization: `Bearer ${KEY}` } : {}) },
@@ -18,7 +18,7 @@ const banto = async (name, input = {}) => {
   if (body.error) throw Object.assign(new Error(body.error.message), body.error);
   return body;
 };
-const { records, next } = await banto("find", { collection: "news" });
+const { records, next } = await obanto("find", { collection: "news" });
 ```
 
 - **何があるか。** `GET /api/openapi` が、送った鍵から見えるこのワークスペースを OpenAPI 3.1 で返す。その鍵が使えるコレクション、項目、操作だけが載る。ここからクライアントや型を作れる。設計図が変われば、これも変わる。短い説明は `GET /api/describe`。
@@ -99,4 +99,4 @@ const { records, next } = await banto("find", { collection: "news" });
 
 ## 変化を知らせてもらう
 
-設計図の hook は、何かが起きた後に POST を送る（[設計図の書き方](blueprint.md)の hooks）。ワークスペースから来たものかは `Banto-Signature: t=<時刻>,v1=<署名>` で確かめる。署名は、`<時刻>.<本文>` を HMAC-SHA256 にした 16 進の値。秘密は `banto hook_secret <hook の名前> --owner` で表示される。時刻（秒）が 5 分より古いものは断る。同じ知らせが 2 度届くことがあるので、`Banto-Message` を覚えておく。
+設計図の hook は、何かが起きた後に POST を送る（[設計図の書き方](blueprint.md)の hooks）。ワークスペースから来たものかは `Obanto-Signature: t=<時刻>,v1=<署名>` で確かめる。署名は、`<時刻>.<本文>` を HMAC-SHA256 にした 16 進の値。秘密は `obanto hook_secret <hook の名前> --owner` で表示される。時刻（秒）が 5 分より古いものは断る。同じ知らせが 2 度届くことがあるので、`Obanto-Message` を覚えておく。

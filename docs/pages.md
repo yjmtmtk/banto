@@ -2,7 +2,7 @@
 
 [日本語](ja/pages.md)
 
-Banto has pages for four things only: one confirmation (`/ask/<id>`), registering a device (`/join`), what waits for a person and the notices on their phone (`/notify`), and connecting an AI or an app (`/oauth/authorize`, or `/oauth/device` for the command line). Whoever runs Banto can change them **in code**. They never come from the blueprint, so an AI cannot restyle, by conversation, the page a person trusts.
+Obanto has pages for four things only: one confirmation (`/ask/<id>`), registering a device (`/join`), what waits for a person and the notices on their phone (`/notify`), and connecting an AI or an app (`/oauth/authorize`, or `/oauth/device` for the command line). Whoever runs Obanto can change them **in code**. They never come from the blueprint, so an AI cannot restyle, by conversation, the page a person trusts.
 
 With nothing set, you get the standard pages, in light and dark, in English or Japanese.
 
@@ -17,7 +17,7 @@ export const PAGES: Pages = {
 };
 ```
 
-If you start Banto from your own code, pass the same object: `serve(local, { pages })` on Node, or extend `BantoShop` and set `pages` on Cloudflare.
+If you start Obanto from your own code, pass the same object: `serve(local, { pages })` on Node, or extend `ObantoWorkspace` and set `pages` on Cloudflare.
 
 | Variable | What it colours |
 |---|---|
@@ -111,7 +111,7 @@ A passkey belongs to the workspace's host name. That decides what works:
 | In an iframe | No. Another page could be laid over the button. Open the link instead |
 | In a native app | Open the link in the system browser. Native passkey APIs have not been tried |
 
-Another site also needs the workspace on `https` and the standard port, because browsers read `https://<workspace>/.well-known/webauthn` (Banto serves it). Chrome uses at most five different site names from that list. Registering a device always happens on the workspace's own page.
+Another site also needs the workspace on `https` and the standard port, because browsers read `https://<workspace>/.well-known/webauthn` (Obanto serves it). Chrome uses at most five different site names from that list. Registering a device always happens on the workspace's own page.
 
 ## Which devices work
 
@@ -124,7 +124,7 @@ Where it cannot work, such as a page opened inside another app, the page says so
 A second registered device is the easy way back. The page after the first one can make the link, under "Add a second device". Later, ask the AI "I want to register another device", approve, and open the link there.
 
 1. **You have another registered device.** Ask the AI to stop the lost one, and approve. `members` lists devices by name and date. The answer names the AI connections made since that device was registered. They go on working, so stop those that were on it too.
-2. **It was the only one.** Open `/join` on a new device and enter the owner's key. It is in `.banto/keys.json` on the computer where you made the workspace, or in `.banto/cloudflare/place.json` if you used `banto deploy`. Then stop the lost device.
-3. **The key is gone too.** Whoever runs the server can let the owner back in. Set a secret `BANTO_RECOVER` of 16 or more characters (on Cloudflare: the Worker, Settings, Variables and Secrets), open `/join`, and enter it as the key. It registers one device and then never works again. Remove it afterwards.
+2. **It was the only one.** Open `/join` on a new device and enter the owner's key. It is in `.obanto/keys.json` on the computer where you made the workspace, or in `.obanto/cloudflare/place.json` if you used `obanto deploy`. Then stop the lost device.
+3. **The key is gone too.** Whoever runs the server can let the owner back in. Set a secret `OBANTO_RECOVER` of 16 or more characters (on Cloudflare: the Worker, Settings, Variables and Secrets), open `/join`, and enter it as the key. It registers one device and then never works again. Remove it afterwards.
 
 Passkeys kept by Apple, Google or a password manager come back by themselves on a new device with the same account.

@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { hasLocal, localKeys, openLocal, serve } from "../src/node.ts";
+import { localKeys, openLocal, serve } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import { cli, device, owner, preset } from "./helpers.ts";
 
-const folder = mkdtempSync(join(tmpdir(), "banto-login-"));
-const away = mkdtempSync(join(tmpdir(), "banto-away-"));
+const folder = mkdtempSync(join(tmpdir(), "obanto-login-"));
+const away = mkdtempSync(join(tmpdir(), "obanto-away-"));
 let local: ReturnType<typeof openLocal>;
 let web: Awaited<ReturnType<typeof serve>>;
 let phone: ReturnType<typeof device>;
@@ -26,9 +26,9 @@ const form = async (path: string, values: Record<string, string>) => {
 /** The command line on another computer: its own home, no workspace in the folder. */
 const run = (...args: string[]) =>
   new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
-    const env = { ...process.env, BANTO_HOME: join(away, "home"), BROWSER: "none" };
-    delete (env as any).BANTO_URL;
-    delete (env as any).BANTO_KEY;
+    const env = { ...process.env, OBANTO_HOME: join(away, "home"), BROWSER: "none" };
+    delete (env as any).OBANTO_URL;
+    delete (env as any).OBANTO_KEY;
     const child = spawn(process.execPath, [cli, ...args], { cwd: away, env, stdio: ["ignore", "pipe", "pipe"] });
     let [out, err] = ["", ""];
     child.stdout.on("data", (d) => (out += d));
@@ -71,7 +71,7 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   assert.match((await run("find", "sessions", "--workspace", web.url)).err, /Not logged in/);
 
   const { html, done } = await approve(code);
-  assert.ok(html.includes(code) && html.includes("Banto CLI"));
+  assert.ok(html.includes(code) && html.includes("Obanto CLI"));
   assert.equal(html.includes("<li>If you connect with Face ID"), false, "does not promise answers in the conversation");
   assert.equal(done.status, 200);
   assert.equal((await fetch(`${web.url}/oauth/device?code=${code}`)).status, 404, "a link works once");
@@ -79,7 +79,7 @@ test("login: a link, a face, and the command line works as an AI", async () => {
   const last = await waiting;
   assert.match(last.out, /Logged in/);
   const { key } = saved()[web.url];
-  for (const { out, err } of [first, again, last]) assert.equal((out + err).includes(key) || /bnt_|device_/.test(out + err), false, "no secret is printed");
+  for (const { out, err } of [first, again, last]) assert.equal((out + err).includes(key) || /obnt_|device_/.test(out + err), false, "no secret is printed");
   assert.equal(statSync(join(away, "home", "workspaces.json")).mode & 0o777, 0o600);
 
   assert.equal(last.code, 0);
@@ -165,7 +165,7 @@ test("login: what must not work", async () => {
 });
 
 test("devices: a second one from the first, names to tell them apart, and a way back when all are lost", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "banto-devices-"));
+  const dir = mkdtempSync(join(tmpdir(), "obanto-devices-"));
   const mine = openLocal(dir, true);
   const site = await serve(mine, { every: 1e8 });
   const secret = "recover-me-0123456789";
@@ -187,36 +187,16 @@ test("devices: a second one from the first, names to tell them apart, and a way 
 
     // Everything is lost. Without the setting, a guess does nothing.
     assert.equal((await go({ key: secret })).status, 401);
-    process.env.BANTO_RECOVER = secret;
+    process.env.OBANTO_RECOVER = secret;
     assert.equal((await go({ key: `${secret}x` })).status, 401);
     assert.equal((await add(secret, undefined, "Mozilla/5.0 (Windows NT 10.0)")).status, 200);
     assert.deepEqual(labels()[2], "Windows");
     assert.match((await go({ key: secret })).body.error.message, /already used/);
     assert.equal((await fetch(`${site.url}/api/describe`, { method: "POST", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" }, body: "{}" })).status, 401, "it opens nothing else");
   } finally {
-    delete process.env.BANTO_RECOVER;
+    delete process.env.OBANTO_RECOVER;
     await site.stop();
     mine.close();
     rmSync(dir, { recursive: true });
   }
-});
-
-test("folders and logins from before the name workspace go on working", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "banto-before-"));
-  const [path, other] = [join(dir, "place"), join(dir, "other")];
-  mkdirSync(other);
-  openLocal(path, true).close();
-  renameSync(join(path, ".banto", "workspace.db"), join(path, ".banto", "shop.db"));
-  assert.ok(hasLocal(path));
-  const again = openLocal(path, true);
-  assert.equal(again.created, false);
-  again.close();
-  assert.equal(existsSync(join(path, ".banto", "workspace.db")), false);
-
-  const key = localKeys(folder).banto;
-  mkdirSync(join(away, "home"), { recursive: true });
-  rmSync(join(away, "home", "workspaces.json"), { force: true });
-  writeFileSync(join(away, "home", "shops.json"), JSON.stringify({ [web.url]: { key, until: "2099-01-01T00:00:00.000Z" } }));
-  assert.equal(JSON.parse((await run("describe")).out).you.role, "banto");
-  rmSync(dir, { recursive: true });
 });

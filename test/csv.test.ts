@@ -6,7 +6,7 @@ import Papa from "papaparse";
 import { cellText, cellValue, CsvReader, csvLine, delimiterOf, encode, encodingOf, headingsOf, number, pieces, rowsOf, Unread } from "../src/csv.ts";
 import type { Field } from "../src/types.ts";
 
-// Two well-known libraries say what is right. They are only here, never in Banto itself.
+// Two well-known libraries say what is right. They are only here, never in Obanto itself.
 const read = (text: string, delimiter = ",", cut = text.length) => {
   const reader = new CsvReader(delimiter);
   const rows = [];

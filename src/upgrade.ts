@@ -57,7 +57,7 @@ export function changes(log: string, after: string, until: string): string {
 
 /** Runs something with another version, from a copy of its files that is gone afterwards. */
 async function withEngine<T>(ref: string, use: (cli: string) => Promise<T>): Promise<T> {
-  const aside = join(mkdtempSync(join(tmpdir(), "banto-engine-")), "engine");
+  const aside = join(mkdtempSync(join(tmpdir(), "obanto-engine-")), "engine");
   await must("worktree", "add", "--quiet", "--detach", aside, ref);
   try {
     return await use(join(aside, "src", "cli.ts"));
@@ -69,11 +69,11 @@ async function withEngine<T>(ref: string, use: (cli: string) => Promise<T>): Pro
 
 /** Opens a copy of the workspace with the engine at cli. What is wrong with it, or null. */
 async function tryLocal(cli: string, folder: string, keep: string | null): Promise<string | null> {
-  const trial = mkdtempSync(join(folder, ".banto", "trial-"));
+  const trial = mkdtempSync(join(folder, ".obanto", "trial-"));
   try {
     copyLocal(folder, trial);
     if (keep) copyLocal(folder, keep);
-    const { code, err } = await run(process.execPath, [cli, "describe", "--dir", trial], { BANTO_URL: "", BANTO_FILES: "", BANTO_FILES_FROM: "" });
+    const { code, err } = await run(process.execPath, [cli, "describe", "--dir", trial], { OBANTO_URL: "", OBANTO_FILES: "", OBANTO_FILES_FROM: "" });
     return code ? err.trim().slice(-600) || "It did not open the workspace" : null;
   } finally {
     rmSync(trial, { recursive: true, force: true });
@@ -83,7 +83,7 @@ async function tryLocal(cli: string, folder: string, keep: string | null): Promi
 /** The answers of wrangler, and its questions, go to the person as they are. */
 const deployWith = (cli: string, folder: string, older = false) =>
   new Promise<boolean>((resolve) =>
-    spawn(process.execPath, [cli, "deploy", "--dir", folder], { stdio: ["inherit", process.stderr, process.stderr], env: { ...process.env, ...(older ? { BANTO_OLDER: "1" } : {}) } })
+    spawn(process.execPath, [cli, "deploy", "--dir", folder], { stdio: ["inherit", process.stderr, process.stderr], env: { ...process.env, ...(older ? { OBANTO_OLDER: "1" } : {}) } })
       .on("error", () => resolve(false)).on("close", (code) => resolve(code === 0)));
 
 const fromGit = async () => {
@@ -103,7 +103,7 @@ const AGAIN_MS = DAY;
  */
 export async function follow(theirs: string | null, self: string) {
   if (!theirs || !/^\d+\.\d+\.\d+$/.test(theirs) || compareVersions(theirs, VERSION) <= 0 || !(await fromGit())) return;
-  const note = resolve(ROOT, (await git("rev-parse", "--git-path", "banto-follow")).out.trim());
+  const note = resolve(ROOT, (await git("rev-parse", "--git-path", "obanto-follow")).out.trim());
   try {
     const last = JSON.parse(readFileSync(note, "utf8")) as { version: string; at: number };
     // Another command is at it, or it did not work a moment ago. Another number does not make it try at every answer.
@@ -111,7 +111,7 @@ export async function follow(theirs: string | null, self: string) {
   } catch {
     // Not tried yet.
   }
-  const stay = (why: string) => say(`The workspace runs Banto ${theirs}, and this copy stays at ${VERSION}, because ${why}. To do it by hand: ${self} upgrade`);
+  const stay = (why: string) => say(`The workspace runs Obanto ${theirs}, and this copy stays at ${VERSION}, because ${why}. To do it by hand: ${self} upgrade`);
   try {
     writeFileSync(note, JSON.stringify({ version: theirs, at: Date.now() }));
     if ((await must("status", "--porcelain", "--untracked-files=no")) || (await must("log", "--oneline", "HEAD", "--not", "--remotes"))) return stay("it has changes of its own");
@@ -124,7 +124,7 @@ export async function follow(theirs: string | null, self: string) {
     if (Number(/FORMAT = (\d+)/.exec((await git("show", `${target}:src/version.ts`)).out)?.[1]) !== FORMAT) return stay("it keeps data in another way");
     await must("reset", "--quiet", "--keep", target);
     rmSync(note, { force: true });
-    say(`This copy of Banto went from ${VERSION} to ${theirs}, the version of the workspace`);
+    say(`This copy of Obanto went from ${VERSION} to ${theirs}, the version of the workspace`);
   } catch {
     stay("it could not be fetched");
   }
@@ -159,8 +159,8 @@ export async function upgrade(folder: string, options: { self: string; look: boo
   const log = move && !back ? changes((await git("show", `${target}:${options.ja ? "docs/ja/changelog.md" : "CHANGELOG.md"}`)).out, VERSION, wanted) : "";
   const oneWay = format > FORMAT || (!!place && theirs!.format !== null && format > theirs!.format);
   if (look) {
-    if (!move && !outdated) return `Banto ${VERSION} is the newest.${await others(self, VERSION)}`;
-    return `${move ? `Banto ${wanted} is out. This is ${VERSION}.\n\n${log}` : `${place!.url} runs ${theirs!.version ?? "a version before 0.2.0"}. This copy is ${VERSION}.`}${oneWay ? "\n\nAfter this one, going back is not possible." : ""}
+    if (!move && !outdated) return `Obanto ${VERSION} is the newest.${await others(self, VERSION)}`;
+    return `${move ? `Obanto ${wanted} is out. This is ${VERSION}.\n\n${log}` : `${place!.url} runs ${theirs!.version ?? "a version before 0.2.0"}. This copy is ${VERSION}.`}${oneWay ? "\n\nAfter this one, going back is not possible." : ""}
 
 Nothing has changed. To upgrade: ${self} upgrade${place || local ? ` --dir ${folder}` : ""}`;
   }
@@ -169,16 +169,16 @@ Nothing has changed. To upgrade: ${self} upgrade${place || local ? ` --dir ${fol
     const changed = await must("status", "--porcelain", "--untracked-files=no");
     if (changed) fail("refused", `Files in ${ROOT} were changed by hand`, "Nothing has changed. Commit them, or put them aside with git stash, then run it again.", changed.split("\n"));
     const own = await must("log", "--oneline", "HEAD", "--not", "--remotes");
-    if (own) fail("refused", `This copy of Banto has changes of its own, so version ${wanted} cannot simply take its place`, `Nothing has changed. In ${ROOT}: git merge ${target.slice(0, 12)}, then npm test. After that, run it again to bring the workspace up to date.`, own.split("\n"));
+    if (own) fail("refused", `This copy of Obanto has changes of its own, so version ${wanted} cannot simply take its place`, `Nothing has changed. In ${ROOT}: git merge ${target.slice(0, 12)}, then npm test. After that, run it again to bring the workspace up to date.`, own.split("\n"));
   }
   if (oneWay && place && !options.yes) fail("refused", `After ${next}, ${place.url} cannot go back to the version before`, `Nothing has changed. Make a copy first: ${self} export before-${next}.json --owner --dir ${folder}. Then run the upgrade again with --yes.`);
 
   let kept = "";
   if (move && local) {
     say(`Trying ${wanted} on a copy of the workspace`);
-    const keep = oneWay ? join(folder, `.banto/before-${wanted}`) : null;
+    const keep = oneWay ? join(folder, `.obanto/before-${wanted}`) : null;
     const wrong = await withEngine(target, (cli) => tryLocal(cli, folder, keep));
-    if (wrong) fail("internal", `Version ${wanted} does not work with this workspace, so nothing has changed. It goes on with ${VERSION}`, "Tell the makers of Banto: https://github.com/yjmtmtk/banto/issues", wrong);
+    if (wrong) fail("internal", `Version ${wanted} does not work with this workspace, so nothing has changed. It goes on with ${VERSION}`, "Tell the makers of Obanto: https://github.com/yjmtmtk/banto/issues", wrong);
     if (keep) kept = `\nThe data as it was before is in ${keep}.`;
   }
   if (move) {
@@ -194,13 +194,13 @@ Nothing has changed. To upgrade: ${self} upgrade${place || local ? ` --dir ${fol
     if (oneWay || !before) return fail("internal", `Version ${next} does not work at ${place!.url}, and it could not go back by itself`, "What went wrong is above. In the Cloudflare dashboard, the Worker has its earlier versions under Deployments.");
     say("It does not work, so going back to the version before");
     if (!(await withEngine(before, (cli) => deployWith(cli, folder, true)))) fail("internal", `Version ${next} does not work at ${place!.url}, and going back did not work either`, "What went wrong is above. In the Cloudflare dashboard, the Worker has its earlier versions under Deployments.");
-    fail("internal", `Version ${next} did not work at ${place!.url}, so it runs the version before again. No data was lost`, "Tell the makers of Banto: https://github.com/yjmtmtk/banto/issues");
+    fail("internal", `Version ${next} did not work at ${place!.url}, so it runs the version before again. No data was lost`, "Tell the makers of Obanto: https://github.com/yjmtmtk/banto/issues");
   }
 
-  if (!move && !outdated) return `Banto ${VERSION} is the newest${place ? `, and ${place.url} runs it` : ""}. Nothing to do.${await others(self, VERSION)}`;
-  return `${place ? `${place.url} now runs Banto ${next}` : `Banto is now ${next}`}${move ? `. It was ${VERSION}` : ""}. Data, keys and registered devices are as they were.${kept}${log ? `\n\n${log}\n\nTell the person in a sentence or two what is new for them, in their language.` : ""}${move ? `
+  if (!move && !outdated) return `Obanto ${VERSION} is the newest${place ? `, and ${place.url} runs it` : ""}. Nothing to do.${await others(self, VERSION)}`;
+  return `${place ? `${place.url} now runs Obanto ${next}` : `Obanto is now ${next}`}${move ? `. It was ${VERSION}` : ""}. Data, keys and registered devices are as they were.${kept}${log ? `\n\n${log}\n\nTell the person in a sentence or two what is new for them, in their language.` : ""}${move ? `
 
-An AI app or a banto serve that is running keeps ${VERSION} until it is started again.` : ""}${await others(self, next)}`;
+An AI app or an obanto serve that is running keeps ${VERSION} until it is started again.` : ""}${await others(self, next)}`;
 }
 
 /** Workspaces used from here through a login. Whoever has the folder has to upgrade them. */

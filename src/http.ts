@@ -1,5 +1,5 @@
 import { PUBLIC } from "./actors.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { handleFiles, keep } from "./files.ts";
 import { sha256 } from "./ids.ts";
 import { contentOf, genuine, wayOf } from "./inbox.ts";
@@ -46,7 +46,7 @@ const CORS = {
   "Access-Control-Max-Age": "86400",
 };
 
-const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => plain(body, status, { "Banto-Version": VERSION, ...CORS, ...headers });
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => plain(body, status, { "Obanto-Version": VERSION, ...CORS, ...headers });
 
 /** Counts while reading instead of trusting the declared length. */
 export async function readBody(request: Request, max: number): Promise<Uint8Array> {
@@ -112,11 +112,11 @@ export async function handle(request: Request, backend: Backend): Promise<Respon
   try {
     return await route(request, url, backend);
   } catch (e) {
-    if (!(e instanceof BantoError)) console.error(e);
-    return refusal(e instanceof BantoError ? e : new BantoError("internal", "Something went wrong inside Banto"));
+    if (!(e instanceof ObantoError)) console.error(e);
+    return refusal(e instanceof ObantoError ? e : new ObantoError("internal", "Something went wrong inside Obanto"));
   }
 
-  function refusal(e: BantoError) {
+  function refusal(e: ObantoError) {
     // Browsers say which language somebody reads. For them there is a text to show beside what programs read.
     const lang = request.headers.get("Accept-Language");
     const wait = e.code === "too_many" ? /\d+/.exec(e.hint ?? "")?.[0] : undefined;
@@ -144,7 +144,7 @@ async function route(request: Request, url: URL, given: Backend): Promise<Respon
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (request.method === "POST" && path.startsWith("/inbox/")) return receive(request, path.slice(7), backend);
   if (path === "/" && request.method === "GET")
-    return new Response(`${workspace.blueprint.name}\n\nThis is a Banto workspace. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
+    return new Response(`${workspace.blueprint.name}\n\nThis is an Obanto workspace. It has no admin screen. Connect an AI and talk to it.\nMCP: ${url.origin}/mcp\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   // Whoever sets the workspace up can see here whether their file store works. Nothing about it that is secret.
   if (path === "/health") return json({ ok: true, version: VERSION, format: workspace.format, ...(workspace.shelf.unproven || workspace.shelf.problem ? { files: workspace.shelf.problem ?? "checking the store" } : {}) });
   const preview = await handlePreview(request, url, backend, visitor, () => readJson(request, JSON_MAX), json);

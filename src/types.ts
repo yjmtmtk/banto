@@ -185,7 +185,7 @@ export interface Job extends Trigger {
   at?: string | string[];
   days?: string | string[];
   where?: string;
-  /** Times that passed while Banto was not running: once for all of them, each of them, or not when later than this, such as 2h. */
+  /** Times that passed while Obanto was not running: once for all of them, each of them, or not when later than this, such as 2h. */
   missed?: string;
 }
 /** When something happens in the workspace: a record changes, which is part of the same change, or an event of events.ts. */

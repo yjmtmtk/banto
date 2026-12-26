@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BantoError } from "../src/errors.ts";
+import { ObantoError } from "../src/errors.ts";
 import { openDb } from "../src/node.ts";
 import { call, callAndWait } from "../src/ops.ts";
 import type { Blobs } from "../src/store.ts";
@@ -100,7 +100,7 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
     } as Record<string, () => Data>)[c]!();
     let now = books();
     for (const c of ["products", "products", "products", "customers", "customers", "bills", "bills", "bills", ...Array<string>(12).fill("orders"), ...Array<string>(6).fill("lines")]) {
-      try { go("create", { collection: c, data: { ...make(now, c), ...(c === "bills" ? { sentOn: null } : {}) } }); } catch (e) { if (!(e instanceof BantoError)) throw e; }
+      try { go("create", { collection: c, data: { ...make(now, c), ...(c === "bills" ? { sentOn: null } : {}) } }); } catch (e) { if (!(e instanceof ObantoError)) throw e; }
       now = books();
     }
     const txs: string[] = [];
@@ -132,7 +132,7 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
       const what = `seed ${seed}, ${i} ${op} ${JSON.stringify(input).slice(0, 300)}`;
       const overWas = op === "apply" ? () => false : over(was);
       if (op !== "apply" && op !== "prepare") {
-        try { go(op, { ...input, preview: true }); } catch (e) { if (!(e instanceof BantoError) || e.code === "internal") throw e; }
+        try { go(op, { ...input, preview: true }); } catch (e) { if (!(e instanceof ObantoError) || e.code === "internal") throw e; }
         assert.deepEqual(books(), was, `${what}: the preview left something`);
       }
       let done = "";
@@ -140,7 +140,7 @@ test("random workspaces: what is closed shows the same whatever is tried, and ev
         const { change: tx } = op === "prepare" ? go("release", { change: go(op, input).change }) : go(op, input);
         if (typeof tx === "string" && op !== "apply") txs.push(done = tx);
       } catch (e) {
-        if (!(e instanceof BantoError) || e.code === "internal") throw e;
+        if (!(e instanceof ObantoError) || e.code === "internal") throw e;
         if (/ is closed/.test(e.hint ?? "")) held++;
         if (op === "apply") lock = (workspace.blueprint.collections.bills!.lock as unknown as Data | undefined) ?? null;
       }
@@ -457,7 +457,7 @@ test("an import of thousands is one change: it brings in what is closed with wha
   const bills = await bring("file_1", `code,month,sentOn\n${Array.from({ length: 1200 }, (_, i) => `b${i},${month},${i % 2 ? "2026-12-01" : ""}`).join("\n")}\n`, "bills");
   assert.equal(bills.created, 1200);
   // Again, with another month for all of them. Those that were sent are closed since, so none of it is done.
-  const again = await bring("file_2", `code,month\n${Array.from({ length: 1200 }, (_, i) => `b${i},2027-09`).join("\n")}\n`, "bills", { key: "code" }).catch((e: BantoError) => e);
+  const again = await bring("file_2", `code,month\n${Array.from({ length: 1200 }, (_, i) => `b${i},2027-09`).join("\n")}\n`, "bills", { key: "code" }).catch((e: ObantoError) => e);
   assert.match(JSON.stringify(again), /closed/);
   assert.equal(s.go("summarize", { collection: "bills", where: "month == '2027-09'" }).rows[0]?.count ?? 0, 0);
   // What is closed is there to look at, and goes with the import that brought it.

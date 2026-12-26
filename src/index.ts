@@ -1,7 +1,7 @@
 export { validate } from "./blueprint.ts";
 export { diff } from "./diff.ts";
 export { mergePatch } from "./json.ts";
-export { BantoError, type ErrorCode } from "./errors.ts";
+export { ObantoError, type ErrorCode } from "./errors.ts";
 export { type Backend, handle } from "./http.ts";
 export { handleMcp } from "./mcp.ts";
 export { fileBlobs, openDb, openLocal, serve } from "./node.ts";

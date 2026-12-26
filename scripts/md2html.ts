@@ -1,7 +1,7 @@
 /**
  * Builds src/md2html.wasm, the Markdown renderer, from the Rust crate in md2html/.
  *
- * Only after changing that crate: the .wasm is in the repository, so using, testing and deploying Banto never need Rust.
+ * Only after changing that crate: the .wasm is in the repository, so using, testing and deploying Obanto never need Rust.
  * It needs rustup and the toolchain pinned in md2html/rust-toolchain.toml. With --check it writes nothing and fails when
  * the file in the repository is not what the source builds.
  *

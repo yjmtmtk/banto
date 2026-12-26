@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { BantoError } from "../src/errors.ts";
+import { ObantoError } from "../src/errors.ts";
 import { compile, keptOf, type Scope, scope, table } from "../src/expr.ts";
 import { height } from "../src/height.ts";
 import { openDb } from "../src/node.ts";
@@ -92,14 +92,14 @@ export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.
   };
 }
 
-export function refuses(code: string, fn: () => unknown, message?: RegExp): BantoError {
+export function refuses(code: string, fn: () => unknown, message?: RegExp): ObantoError {
   let caught: unknown;
   try {
     fn();
   } catch (e) {
     caught = e;
   }
-  assert.ok(caught instanceof BantoError, `expected ${code}, got ${caught ? String(caught) : "no error"}`);
+  assert.ok(caught instanceof ObantoError, `expected ${code}, got ${caught ? String(caught) : "no error"}`);
   assert.equal(caught.code, code, `${caught.message} ${JSON.stringify(caught.details ?? "")}`);
   if (message) assert.match(caught.message, message);
   return caught;

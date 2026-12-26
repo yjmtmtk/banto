@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseArgs } from "../src/args.ts";
 import { validate } from "../src/blueprint.ts";
-import { BantoError } from "../src/errors.ts";
+import { ObantoError } from "../src/errors.ts";
 import { PUBLIC } from "../src/actors.ts";
 import { DAY, normalizeDateTime } from "../src/time.ts";
 import type { Data } from "../src/types.ts";
@@ -597,7 +597,7 @@ test("times: read as local time, also with daylight saving", () => {
   assert.equal(normalizeDateTime("2026-12-01T09:00", "America/New_York"), "2026-12-01T14:00:00.000Z");
   assert.equal(normalizeDateTime("2026-12-01T09:00+0900", "UTC"), "2026-12-01T00:00:00.000Z");
   assert.equal(normalizeDateTime("2026-13-01", "UTC"), null);
-  assert.ok(new BantoError("invalid", "x") instanceof Error);
+  assert.ok(new ObantoError("invalid", "x") instanceof Error);
 });
 
 test("speed: rollups and searches use indexes and never scan the child table", () => {

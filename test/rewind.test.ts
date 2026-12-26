@@ -25,7 +25,7 @@ const blueprint = {
 /** Cloudflare gives back the database as it was. Here a copy of the file does. */
 function travel() {
   const s = open(blueprint);
-  const folder = mkdtempSync(join(tmpdir(), "banto-rewind-"));
+  const folder = mkdtempSync(join(tmpdir(), "obanto-rewind-"));
   const path = join(folder, "then.db");
   let to = "";
   return {

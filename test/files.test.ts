@@ -15,7 +15,7 @@ import type { Actor, Data } from "../src/types.ts";
 import { cli, as, banto, inUse, open, owner, refuses } from "./helpers.ts";
 import { DAY } from "../src/time.ts";
 
-const folder = mkdtempSync(join(tmpdir(), "banto-files-"));
+const folder = mkdtempSync(join(tmpdir(), "obanto-files-"));
 
 /** Stands in for an S3-compatible store with versions, such as Backblaze B2. */
 const bucket = new Map<string, { version: string; body: Buffer; gone?: boolean }[]>();
@@ -289,7 +289,7 @@ test("purging a record also deletes files that only its earlier versions had, bu
 test("what was only half sent is cleared, and nothing else in the bucket is touched", async () => {
   const place = s3(settings);
   const s = studio(place);
-  bucket.set("/workspace files/mine.txt", [{ version: "1", body: Buffer.from("not Banto's") }]);
+  bucket.set("/workspace files/mine.txt", [{ version: "1", body: Buffer.from("not Obanto's") }]);
   const begun = (await s.start("film.mp4", film.length)).json;
   await s.http("PUT", `/api/uploads/${begun.upload}/1`, "boss", cut(1, PART));
   // The content arrived, but the process ended before it was on record.
@@ -312,7 +312,7 @@ test("moving to another store: files are served all along, and an outage only de
   const begun = (await s.start("film.mp4", film.length)).json;
   for (const n of [1, 2, 3]) await s.http("PUT", `/api/uploads/${begun.upload}/${n}`, "boss", cut(n, PART));
   await s.http("POST", `/api/uploads/${begun.upload}`, "boss");
-  const { blobs, others } = places(disk, { BANTO_FILES: JSON.stringify(settings) });
+  const { blobs, others } = places(disk, { OBANTO_FILES: JSON.stringify(settings) });
   Object.assign(s.backend, { blobs, others });
   const log = console.error;
   console.error = () => {};
@@ -333,18 +333,18 @@ test("moving to another store: files are served all along, and an outage only de
   assert.ok((await s.http("GET", `/files/${begun.upload}`, "boss")).bytes.equals(film));
   assert.ok(readdirSync(join(folder, "move")).every((f) => !f.includes("file_")));
   // And back again.
-  Object.assign(s.backend, places(disk, { BANTO_FILES_FROM: JSON.stringify(settings) }));
+  Object.assign(s.backend, places(disk, { OBANTO_FILES_FROM: JSON.stringify(settings) }));
   await s.tidy();
   assert.ok((await s.http("GET", `/files/${begun.upload}`, "boss")).bytes.equals(film));
   assert.equal([...bucket.keys()].some((k) => k.includes(small)), false, "no version is left behind");
   // A mistake in the settings never closes the workspace, and never shows a value.
-  const wrong = places(disk, { BANTO_FILES: '{"endpoint":"https://x","bucket":"b","key":"hush"}' });
+  const wrong = places(disk, { OBANTO_FILES: '{"endpoint":"https://x","bucket":"b","key":"hush"}' });
   assert.equal(wrong.blobs, disk);
-  assert.equal(wrong.problem, "BANTO_FILES needs keyId");
-  assert.match(places(disk, { BANTO_FILES: "endpoint: hush" }).problem!, /must be JSON/);
-  assert.doesNotMatch(places(disk, { BANTO_FILES: '{ "key": hush }' }).problem!, /hush/);
+  assert.equal(wrong.problem, "OBANTO_FILES needs keyId");
+  assert.match(places(disk, { OBANTO_FILES: "endpoint: hush" }).problem!, /must be JSON/);
+  assert.doesNotMatch(places(disk, { OBANTO_FILES: '{ "key": hush }' }).problem!, /hush/);
   // As a phone types it, and with the names the store shows.
-  const typed = places(disk, { BANTO_FILES: "{ “endpoint”: “s3.eu-central-003.backblazeb2.com”, “bucketName”: “b”, “keyID”: “x”, “applicationKey”: “y”, }" });
+  const typed = places(disk, { OBANTO_FILES: "{ “endpoint”: “s3.eu-central-003.backblazeb2.com”, “bucketName”: “b”, “keyID”: “x”, “applicationKey”: “y”, }" });
   assert.equal(typed.problem, undefined);
   assert.equal(typed.blobs!.name, "s3.eu-central-003.backblazeb2.com/b");
 });
@@ -389,5 +389,5 @@ test("CLI: a large file goes in and out, through an export too", () => {
   } finally {
     next.close();
   }
-  assert.equal(readdirSync(join(to, ".banto", "files")).length, 1);
+  assert.equal(readdirSync(join(to, ".obanto", "files")).length, 1);
 });

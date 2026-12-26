@@ -46,7 +46,7 @@ function shelfOf() {
 
 /** Opens a copy of the database as it is, with a store of its own. */
 function twin(from: { db: { all(sql: string, ...p: any[]): unknown } }, now: () => Date, rows = 40) {
-  const folder = mkdtempSync(join(tmpdir(), "banto-archive-"));
+  const folder = mkdtempSync(join(tmpdir(), "obanto-archive-"));
   from.db.all("VACUUM INTO ?", join(folder, "x.db"));
   const db = openDb(join(folder, "x.db"));
   const workspace = new Workspace(db, now);

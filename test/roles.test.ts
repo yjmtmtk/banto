@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BantoError } from "../src/errors.ts";
+import { ObantoError } from "../src/errors.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { Workspace } from "../src/workspace.ts";
 import { dice } from "./dice.ts";
@@ -71,7 +71,7 @@ test("somebody with several roles sees what one of them shows, record by record,
         const answer = s.do(who, op, input);
         return { code: answer.state === "waiting" ? "waiting" : "ok", answer };
       } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
+        if (!(e instanceof ObantoError)) throw e;
         return { code: e.code, answer: null };
       }
     };

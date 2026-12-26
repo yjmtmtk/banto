@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BantoError } from "../src/errors.ts";
+import { ObantoError } from "../src/errors.ts";
 import { openDb } from "../src/node.ts";
 import { call } from "../src/ops.ts";
 import type { Blueprint, Data } from "../src/types.ts";
@@ -137,7 +137,7 @@ test("random workspaces: every link is where a count without the engine puts it,
         if (input.collection === "sheets") again = true;
         if (op === "undo") again ||= undos.has(input.change), undos.add(tx);
       } catch (e) {
-        if (!(e instanceof BantoError) || e.code === "internal") throw e;
+        if (!(e instanceof ObantoError) || e.code === "internal") throw e;
       }
       moved += Number(db.all("SELECT count(*) n FROM journal WHERE collection = 'trips'")[0]!.n) - Number(was);
       check(`${i} ${op} ${JSON.stringify(input).slice(0, 300)}`);

@@ -339,7 +339,7 @@ test("fewer rooms than before leave what is booked alone, as long as it takes no
   assert.equal(misfits[0].count, 3, "whoever changes the rule hears of those over it");
 });
 
-test("what a stricter Banto would refuse today can still be moved", () => {
+test("what a stricter Obanto would refuse today can still be moved", () => {
   const from = open({ name: "x", collections: { p: { fields: { from: { type: "date" }, to: { type: "date" } } } } });
   from.do(owner, "create", { collection: "p", data: { from: "2027-01-01" } });
   const tables = Object.fromEntries((from.do(owner, "dump").tables as string[]).map((table) => [table, from.do(owner, "dump", { table }).rows]));

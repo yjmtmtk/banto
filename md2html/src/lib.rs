@@ -1,4 +1,4 @@
-//! md2html: Banto's Markdown renderer. It reads CommonMark 0.31.2 with GitHub's tables, check lists and `~~struck~~`,
+//! md2html: Obanto's Markdown renderer. It reads CommonMark 0.31.2 with GitHub's tables, check lists and `~~struck~~`,
 //! and the amendment that lets emphasis stand beside Chinese, Japanese and Korean text
 //! (https://github.com/tats-u/markdown-cjk-friendly). Written from those specifications, without any library.
 //!

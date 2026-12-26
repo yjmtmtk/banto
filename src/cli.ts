@@ -6,9 +6,9 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
 import { coerce, content, parseArgs, type Parsed, parseJson, said, split } from "./args.ts";
-import { api, BANTO, connect, type Connection, far, NAMED, type Request_, SELF, theirs } from "./connect.ts";
+import { api, OBANTO, connect, type Connection, far, NAMED, type Request_, SELF, theirs } from "./connect.ts";
 import { deploy, rewind } from "./deploy.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { login, logout, WAIT, workspacesKnown, workspaceUrl } from "./login.ts";
 import { hasLocal, localKeys, openLocal, serve } from "./node.ts";
 import { isAsked, STANDARD, WAIT_MAX } from "./ops.ts";
@@ -21,57 +21,57 @@ import { VERSION } from "./version.ts";
 /** The states of an import that has not ended. */
 const PRESETS = fileURLToPath(new URL("../blueprints/", import.meta.url));
 
-const HELP = `banto: a business backend that AI runs and people decide
+const HELP = `obanto: a business backend that AI runs and people decide
 
 Start
-  banto init [folder] [--preset booking|stock|approval|news] [--lang ja]   make a workspace
-  banto serve [--port 8787]                                                run it
-  banto mcp                                                                run it as tools for an AI (stdio)
-  banto deploy [--name my-workspace] [--temporary]                         put it on Cloudflare
-  banto upgrade [--look] [--to 0.2.1]                                      bring Banto and this workspace to the newest version
-  banto rewind --to "2027-01-31 09:30"                                     take the whole workspace on Cloudflare back, up to 30 days (--back undoes it)
+  obanto init [folder] [--preset booking|stock|approval|news] [--lang ja]   make a workspace
+  obanto serve [--port 8787]                                                run it
+  obanto mcp                                                                run it as tools for an AI (stdio)
+  obanto deploy [--name my-workspace] [--temporary]                         put it on Cloudflare
+  obanto upgrade [--look] [--to 0.2.1]                                      bring Obanto and this workspace to the newest version
+  obanto rewind --to "2027-01-31 09:30"                                     take the whole workspace on Cloudflare back, up to 30 days (--back undoes it)
 
 Use
-  banto describe [collection]
-  banto find bookings --where "state == 'confirmed'" --sort -createdAt
-  banto create bookings name=Smith seats=2 -m "by phone"
-  banto update bookings <id> note=window --preview
-  banto <action in the blueprint> <id> refund=30
-  banto summarize bookings --group "month(createdAt)" --measures '{"guests":"sum(seats)"}'
+  obanto describe [collection]
+  obanto find bookings --where "state == 'confirmed'" --sort -createdAt
+  obanto create bookings name=Smith seats=2 -m "by phone"
+  obanto update bookings <id> note=window --preview
+  obanto <action in the blueprint> <id> refund=30
+  obanto summarize bookings --group "month(createdAt)" --measures '{"guests":"sum(seats)"}'
 
 When something waits for a person
-  banto wait <id>                shows the page if the workspace is here, and returns as soon as they decide
-  banto changes --state waiting   what is waiting
+  obanto wait <id>                shows the page if the workspace is here, and returns as soon as they decide
+  obanto changes --state waiting   what is waiting
 
 Decide as a person (with the owner's key)
-  banto approve <id> --owner     approve
-  banto decline <id> --owner     decline
+  obanto approve <id> --owner     approve
+  obanto decline <id> --owner     decline
 
 Change the workspace
-  banto blueprint --guide        how to write a blueprint
-  banto plan blueprint.json      see what would change
-  banto apply blueprint.json     change it (--patch '{…}' sends only what changes)
+  obanto blueprint --guide        how to write a blueprint
+  obanto plan blueprint.json      see what would change
+  obanto apply blueprint.json     change it (--patch '{…}' sends only what changes)
 
 History
-  banto changes [id]             what is open and what was done (--collection, --id, --by, --state)
-  banto undo <id>                take one back
+  obanto changes [id]             what is open and what was done (--collection, --id, --by, --state)
+  obanto undo <id>                take one back
 
 Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|changes|decide|blueprint|plan|apply|undo|load|dump)$/.test(n)).join(", ")}
-Move: banto export workspace.json --owner / banto import workspace.json --owner
-CSV:  banto read-csv customers.csv customers        headings, first rows, which column could go where
-      banto import-csv customers.csv customers --key code --columns '{"No.":"code","Name":"name"}' --preview
-      banto export-csv customers --out customers.csv
-Files: banto upload film.mp4     any size; after a stop, run it again to go on (--link sends with a link from upload_link)
+Move: obanto export workspace.json --owner / obanto import workspace.json --owner
+CSV:  obanto read-csv customers.csv customers        headings, first rows, which column could go where
+      obanto import-csv customers.csv customers --key code --columns '{"No.":"code","Name":"name"}' --preview
+      obanto export-csv customers --out customers.csv
+Files: obanto upload film.mp4     any size; after a stop, run it again to go on (--link sends with a link from upload_link)
 
 Which workspace
   In the folder of a workspace, that workspace, with the key of banto, the AI. --owner uses the owner's key.
   After deploy, that is the one online. --here uses the one that stayed on this computer.
   Elsewhere, a workspace you logged in to:
-    banto login workspace.example.com     gives a link a person says yes on; no key is copied
-    banto login workspace.example.com --wait   returns as soon as they have
-    banto logout [workspace.example.com]  ends it
+    obanto login workspace.example.com     gives a link a person says yes on; no key is copied
+    obanto login workspace.example.com --wait   returns as soon as they have
+    obanto logout [workspace.example.com]  ends it
   --workspace <url> chooses one, also inside a folder.
-  For programs without a person: BANTO_URL and BANTO_KEY.
+  For programs without a person: OBANTO_URL and OBANTO_KEY.
 Values
   field=value, field:=JSON, @file reads a file`;
 
@@ -100,7 +100,7 @@ function tellAi(folder: string, server: Data): boolean {
   } catch {
     return false;
   }
-  all.mcpServers = { ...all.mcpServers, banto: server };
+  all.mcpServers = { ...all.mcpServers, obanto: server };
   writeFileSync(path, `${JSON.stringify(all, null, 2)}\n`);
   return true;
 }
@@ -125,24 +125,24 @@ async function init({ rest, flags }: Call) {
     await api(workspace.request, "apply", { blueprint: JSON.parse(readFileSync(file, "utf8")), reason: `Preset ${preset}` });
     workspace.close();
   }
-  const told = tellAi(target, NAMED ? { command: "npx", args: ["-y", "banto", "mcp"] } : { command: process.execPath, args: [SELF, "mcp"] });
+  const told = tellAi(target, NAMED ? { command: "npx", args: ["-y", "obanto", "mcp"] } : { command: process.execPath, args: [SELF, "mcp"] });
   const where = target === process.cwd() ? "" : ` --dir ${target}`;
   return print(`Your workspace is open: ${target}
 
-  Claude Code         ${told ? `${where ? `cd ${rest[0]} && ` : ""}claude (it finds the workspace through .mcp.json)` : "claude mcp add banto, with the command below"}
-  Any other AI        ${BANTO} mcp${where} (tools over stdio)
+  Claude Code         ${told ? `${where ? `cd ${rest[0]} && ` : ""}claude (it finds the workspace through .mcp.json)` : "claude mcp add obanto, with the command below"}
+  Any other AI        ${OBANTO} mcp${where} (tools over stdio)
   Register a device   http://localhost:8787/join#${keys.invite}
-                      (open it while an AI is connected, or while this runs: ${BANTO} serve${where})
-  Put it online       ${BANTO} deploy${where}
-  All commands        ${BANTO} help
+                      (open it while an AI is connected, or while this runs: ${OBANTO} serve${where})
+  Put it online       ${OBANTO} deploy${where}
+  All commands        ${OBANTO} help
 
 There is no admin screen. Ask the AI you connect.
 Once a device is registered, you answer the AI's confirmations by unlocking it. Only what you asked to confirm, and what cannot be undone, needs that. The link works once, within 3 days.
-The keys of the owner and banto are in .banto/keys.json (git ignores it).`);
+The keys of the owner and banto are in .obanto/keys.json (git ignores it).`);
 }
 
 async function logIn({ rest, flags }: Call) {
-  const done = await login(workspaceUrl(rest[0] ?? fail("invalid", "The URL of the workspace is needed")), BANTO, print, flags.wait === true);
+  const done = await login(workspaceUrl(rest[0] ?? fail("invalid", "The URL of the workspace is needed")), OBANTO, print, flags.wait === true);
   if (!done) process.exitCode = 2;
   return done ? print(done) : undefined;
 }
@@ -155,19 +155,19 @@ async function logOut({ rest }: Call) {
 
 async function toNewest({ folder, flags }: Call) {
   return print(await upgrade(folder, {
-    self: BANTO, look: flags.look === true, yes: flags.yes === true, ...given({ to: said(flags, "to") }),
+    self: OBANTO, look: flags.look === true, yes: flags.yes === true, ...given({ to: said(flags, "to") }),
     ja: japanese(),
   }));
 }
 
 async function goBack({ folder, flags }: Call) {
   const [to, name, url] = ["to", "name", "url"].map((name) => said(flags, name));
-  const base = [BANTO, "rewind", ...(name ? ["--name", name] : []), ...(url ? ["--url", url] : []), ...(said(flags, "dir") ? ["--dir", folder] : [])].join(" ");
+  const base = [OBANTO, "rewind", ...(name ? ["--name", name] : []), ...(url ? ["--url", url] : []), ...(said(flags, "dir") ? ["--dir", folder] : [])].join(" ");
   return print(await rewind(folder, { back: flags.back === true, yes: flags.yes === true, base, ...given({ to, name, url }) }));
 }
 
 async function putOnline({ folder, flags }: Call) {
-  if (process.env.BANTO_URL || !hasLocal(folder)) fail("invalid", "deploy starts from the workspace in a folder", "Go to that folder and leave out BANTO_URL.");
+  if (process.env.OBANTO_URL || !hasLocal(folder)) fail("invalid", "deploy starts from the workspace in a folder", "Go to that folder and leave out OBANTO_URL.");
   const workspace = connect(folder, true, undefined, true);
   try {
     const { revision } = (await api(workspace.request, "blueprint", {})) as { revision: number };
@@ -176,7 +176,7 @@ async function putOnline({ folder, flags }: Call) {
     const out = await deploy(folder, {
       ...given({ name: said(flags, "name") }), temporary, full: revision > 0,
       move: async (url, key, files) => {
-        const path = join(folder, ".banto", "moving.json");
+        const path = join(folder, ".obanto", "moving.json");
         try {
           lost = (await exportTo(workspace.request, path, files)).lost;
           await importFrom(far(url, key), path, true);
@@ -193,9 +193,9 @@ ${out.keys ? `
   Claude Code         claude, in this folder. .mcp.json now points to the workspace online` : ""}
 
 Register your phone first. The link works once, within 3 days, and then unlocking the phone is all you need.
-The keys are in .banto/${temporary ? "cloudflare-trial" : "cloudflare"}/place.json, in case you lose the device.` : ""}${out.moved ? `
+The keys are in .obanto/${temporary ? "cloudflare-trial" : "cloudflare"}/place.json, in case you lose the device.` : ""}${out.moved ? `
 Everything in the workspace on this computer was copied. From now on use the one online: changes in one do not reach the other.` : ""}${out.files ? "" : `
-Files cannot be sent yet. ${temporary ? "A workspace without an account has no place for them." : "Turn on R2 in the Cloudflare dashboard, or set up another store (docs/files.md), and run banto deploy again."}`}${lost.length ? `
+Files cannot be sent yet. ${temporary ? "A workspace without an account has no place for them." : "Turn on R2 in the Cloudflare dashboard, or set up another store (docs/files.md), and run obanto deploy again."}`}${lost.length ? `
 Files whose content is missing: ${lost.join(", ")}` : ""}${temporary ? `
 This one goes away after an hour, unless you keep it with the claim link above.` : ""}`);
   } finally {
@@ -229,10 +229,10 @@ const WORKSPACE: Record<string, (call: Call) => Promise<unknown>> = {
 /** What an action of this workspace takes. */
 async function explain(topic: string, workspace: Connection) {
   const { actions } = (await api(workspace.request, "describe", {})) as { actions: Record<string, { label?: string; description?: string; on?: string; input?: Record<string, Field & { required?: boolean }>; requires?: string[] }> };
-  const action = actions[topic] ?? fail("not_found", `There is no command or action "${topic}"`, `Actions here: ${Object.keys(actions).join(", ") || "none"}. All commands: ${BANTO} help`);
+  const action = actions[topic] ?? fail("not_found", `There is no command or action "${topic}"`, `Actions here: ${Object.keys(actions).join(", ") || "none"}. All commands: ${OBANTO} help`);
   const about = [action.label, action.description].filter(Boolean).join(": ");
   const lines = Object.entries(action.input ?? {}).map(([n, f]) => `  ${`${n}=`.padEnd(14)} ${[f.label, f.type === "select" ? f.options.join(" | ") : f.type === "ref" ? `id of ${f.to}` : f.type, f.required ? "required" : "", f.default === undefined ? "" : `default ${JSON.stringify(f.default)}`].filter(Boolean).join(", ")}`);
-  return print([`banto ${topic}${action.on ? ` <id of ${action.on}>` : ""}${lines.length ? " name=value …" : ""}`, about, lines.join("\n"), action.requires?.length ? `Refused when:\n${action.requires.map((r) => `  ${r}`).join("\n")}` : "", "--preview tries it, -m gives a reason"].filter(Boolean).join("\n\n"));
+  return print([`obanto ${topic}${action.on ? ` <id of ${action.on}>` : ""}${lines.length ? " name=value …" : ""}`, about, lines.join("\n"), action.requires?.length ? `Refused when:\n${action.requires.map((r) => `  ${r}`).join("\n")}` : "", "--preview tries it, -m gives a reason"].filter(Boolean).join("\n\n"));
 }
 
 async function upload({ rest, flags }: Call, workspace: Connection) {
@@ -249,7 +249,7 @@ async function firstKeys(_: Call, workspace: Connection) {
 }
 
 async function wait({ rest }: Call, workspace: Connection) {
-  const id = rest[0] ?? fail("invalid", "The id of the change is needed", "It is in change of the answer, and in banto changes.");
+  const id = rest[0] ?? fail("invalid", "The id of the change is needed", "It is in change of the answer, and in obanto changes.");
   // The page of a workspace on this computer has to be there while the person decides.
   const window = workspace.local ? await serve(workspace.local, { port: 8787 }).catch(() => null) : null;
   const until = Date.now() + WAIT;
@@ -271,8 +271,8 @@ async function wait({ rest }: Call, workspace: Connection) {
 }
 
 async function takeOut({ rest, flags }: Call, workspace: Connection) {
-  const path = rest[0] ?? "banto-export.json";
-  if (!flags.owner && !process.env.BANTO_KEY) fail("forbidden", "An export holds everything, so it takes the key of the owner", "Add --owner in the folder of the workspace, when the person asked for the export.");
+  const path = rest[0] ?? "obanto-export.json";
+  if (!flags.owner && !process.env.OBANTO_KEY) fail("forbidden", "An export holds everything, so it takes the key of the owner", "Add --owner in the folder of the workspace, when the person asked for the export.");
   const { files, lost } = await exportTo(workspace.request, path);
   return print(`Exported to ${path}.${files ? ` It has the content of ${files} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
 }
@@ -284,8 +284,8 @@ const USE: Record<string, (call: Call, workspace: Connection) => Promise<unknown
 
 /** Which operation a command means, and what goes to it: words by their place, --flags, and name=value as fields. */
 async function inputOf(command: string, { rest, flags, pairs }: Call, workspace: Connection): Promise<{ name: string; input: Data }> {
-  const deciding = flags.owner === true || !!process.env.BANTO_KEY;
-  if (command === "approve" && !deciding) fail("forbidden", "Only a person can approve", "Show them the link of the request, then run banto wait with its id.");
+  const deciding = flags.owner === true || !!process.env.OBANTO_KEY;
+  if (command === "approve" && !deciding) fail("forbidden", "Only a person can approve", "Show them the link of the request, then run obanto wait with its id.");
   const sugar = (command === "approve" || command === "decline") && deciding;
   // An AI cannot decline for a person. What it asked for itself, it takes back.
   const name = sugar ? "decide" : command === "decline" ? "withdraw" : command.replace(/-/g, "_");
@@ -370,7 +370,7 @@ async function operate(call: Call, workspace: Connection) {
     // Nothing happened yet, so whoever chains commands must not go on.
     process.exitCode = 2;
     if (result.yourPersonCanDecide === false) return void console.error("Someone else decides this. Tell the person for whom it waits. There is nothing to wait for here.");
-    console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${BANTO} wait ${String(result.change)}${workspace.local ? ` --dir ${folder}` : ` --workspace ${workspace.url}`}${workspace.local && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(String(result.url)) ? "\nThe link opens on this computer, while that command runs." : ""}`);
+    console.error(`Show the person the link, then run this at once. It returns when they decide, so do not ask them to tell you:\n  ${OBANTO} wait ${String(result.change)}${workspace.local ? ` --dir ${folder}` : ` --workspace ${workspace.url}`}${workspace.local && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(String(result.url)) ? "\nThe link opens on this computer, while that command runs." : ""}`);
   }
 }
 
@@ -380,9 +380,9 @@ async function main(argv: string[]) {
   const asked = !!flags.help || command === "help";
   const topic = command === "help" ? rest[0] : command;
   const about = asked ? STANDARD.find((o) => o.name === topic?.replace(/-/g, "_")) : undefined;
-  if (about) return print(`banto ${about.name} ${about.args?.map((a) => `<${a}>`).join(" ") ?? ""}\n\n${about.description}\n\n${Object.entries(about.input).map(([n, s]) => `  --${n.padEnd(12)} ${s.description ?? s.type}${about.required.includes(n) ? " (required)" : ""}`).join("\n")}`);
+  if (about) return print(`obanto ${about.name} ${about.args?.map((a) => `<${a}>`).join(" ") ?? ""}\n\n${about.description}\n\n${Object.entries(about.input).map(([n, s]) => `  --${n.padEnd(12)} ${s.description ?? s.type}${about.required.includes(n) ? " (required)" : ""}`).join("\n")}`);
   if (command === "version") return print(VERSION);
-  if (!command || (asked && (!topic || HELP.includes(`banto ${topic} `)))) return print(HELP);
+  if (!command || (asked && (!topic || HELP.includes(`obanto ${topic} `)))) return print(HELP);
 
   const at = said(flags, "workspace");
   const call: Call = { ...parsed, command, rest, folder: resolve(said(flags, "dir") ?? "."), ...(at ? { at } : {}), here: flags.here === true };
@@ -397,7 +397,7 @@ async function main(argv: string[]) {
 }
 
 main(process.argv.slice(2).map((word, i) => (!i && word === "--version" ? "version" : word))).catch((e: unknown) => {
-  const body = e instanceof BantoError ? e.toJSON() : (e as { body?: unknown }).body ?? { error: { code: "internal", message: e instanceof Error ? e.message : String(e) } };
+  const body = e instanceof ObantoError ? e.toJSON() : (e as { body?: unknown }).body ?? { error: { code: "internal", message: e instanceof Error ? e.message : String(e) } };
   console.error(JSON.stringify(body, null, 2));
   process.exitCode = 1;
-}).then(() => follow(theirs(), BANTO));
+}).then(() => follow(theirs(), OBANTO));

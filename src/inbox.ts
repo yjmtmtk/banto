@@ -19,8 +19,8 @@ export const SIGNATURES: Record<string, Known> = {
   /** standardwebhooks.com, which many services follow. */
   standard: standard("webhook"),
   svix: standard("svix"),
-  /** The hooks of another Banto. */
-  banto: pairs("Banto-Signature", "Banto-Message"),
+  /** The hooks of another Obanto. */
+  obanto: pairs("Obanto-Signature", "Obanto-Message"),
 };
 
 export const wayOf = (inbox: Inbox): Known => {

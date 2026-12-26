@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { STATES } from "../src/changes.ts";
-import { BantoError } from "../src/errors.ts";
+import { ObantoError } from "../src/errors.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { dice } from "./dice.ts";
 import { as, banto, inUse, open, owner, refuses } from "./helpers.ts";
@@ -86,7 +86,7 @@ test("made-up lives of changes: done once, never without the yes they need, and 
         answer = run();
         count(what);
       } catch (e) {
-        if (!(e instanceof BantoError) || e.code === "internal") throw e;
+        if (!(e instanceof ObantoError) || e.code === "internal") throw e;
       }
       if (typeof answer?.change === "string") {
         known.push(answer.change);

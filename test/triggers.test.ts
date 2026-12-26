@@ -175,7 +175,7 @@ test("jobs: figures say when work that was due has not run yet", () => {
 });
 
 test("jobs: what was due while nothing ran is done before the first answer", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "banto-late-"));
+  const folder = mkdtempSync(join(tmpdir(), "obanto-late-"));
   const local = openLocal(folder, true);
   call(local.workspace, owner, "apply", { blueprint: club() });
   call(local.workspace, owner, "create", { collection: "members", records: Array.from({ length: 450 }, () => ({ name: "a" })) });
@@ -304,7 +304,7 @@ const pay = {
     line: { verify: "line", secret: "$LINE_SECRET", if: "type == 'message'", run: "hear", input: { text: "=message.text & ' to ' & sent.destination" } },
     github: { verify: "github", secret: "$GITHUB_SECRET", run: "hear", input: { text: "=commits.0.id" } },
     slack: { verify: "slack", secret: "$SLACK_SECRET", run: "hear", input: { text: "=event.text" } },
-    other: { verify: "banto", secret: "$OTHER_SECRET", run: "hear", input: { text: "=a" } },
+    other: { verify: "obanto", secret: "$OTHER_SECRET", run: "hear", input: { text: "=a" } },
     standard: { verify: "standard", secret: "$STANDARD_SECRET", run: "hear", input: { text: "=a" } },
     own: { verify: { header: "X-Token", token: true }, secret: "$OWN_SECRET", once: "n", run: "hear", input: { text: "=n" } },
   },
@@ -362,7 +362,7 @@ test("inbox: only what is genuine comes in, once, and what cannot be dealt with 
   const copy = (id?: string) => post("github", push, { "X-Hub-Signature-256": `sha256=${mac("gh", push)}`, ...(id ? { "X-GitHub-Delivery": id } : {}) });
   assert.deepEqual([(await copy("d1")).body.again, (await copy("d2")).status, (await copy()).status], [1, 409, 409]);
   assert.equal((await post("github", `${"[".repeat(3000)}${"]".repeat(3000)}`, { "X-Hub-Signature-256": `sha256=${mac("gh", `${"[".repeat(3000)}${"]".repeat(3000)}`)}` })).status, 422);
-  const other = (id: string, at = seconds()) => post("other", '{"a":"same"}', { "Banto-Signature": `t=${at},v1=${mac("bt", `${at}.{"a":"same"}`)}`, "Banto-Message": id });
+  const other = (id: string, at = seconds()) => post("other", '{"a":"same"}', { "Obanto-Signature": `t=${at},v1=${mac("bt", `${at}.{"a":"same"}`)}`, "Obanto-Message": id });
   assert.deepEqual([(await other("m1")).body.done, (await other("m1")).body.again, (await other("m2")).status, (await other("m2", seconds() - 1)).body.done], [1, 1, 409, 1]);
   const slack = (body: string) => post("slack", body, { "X-Slack-Request-Timestamp": String(seconds()), "X-Slack-Signature": `v0=${mac("sl", `v0:${seconds()}:${body}`)}` });
   assert.deepEqual((await slack('{"type":"url_verification","challenge":"abc"}')).body, { challenge: "abc" });
@@ -385,7 +385,7 @@ test("inbox: opening one takes a person, and mistakes in it are found before it 
   assert.match(t.do(banto, "messages").inbox[0].missing, /STRIPE_SECRET/);
   assert.notEqual(t.do(banto, "apply", { patch: { inbox: { x: null } } }).state, "waiting", "closing it does not");
   for (const bad of [
-    { secret: "whsec_abc" }, { secret: "$BANTO_SETUP" }, { verify: "strip" }, { id: undefined }, { run: "none" }, { input: {} }, { if: "type = 1" },
+    { secret: "whsec_abc" }, { secret: "$OBANTO_SETUP" }, { verify: "strip" }, { id: undefined }, { run: "none" }, { input: {} }, { if: "type = 1" },
     { verify: { header: "X-S", signed: "{timestamp}" } }, { verify: { header: "X-S", timestamp: "X-T" } }, { verify: { header: "X S" } },
   ]) refuses("invalid", () => set({ ...inbox.stripe, ...bad }));
 });

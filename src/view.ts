@@ -7,7 +7,7 @@ import type { Workspace } from "./workspace.ts";
 
 /**
  * One request, in words a person can read. The page, the confirmation inside a conversation,
- * and screens built by whoever runs Banto all use this.
+ * and screens built by whoever runs Obanto all use this.
  * Every value is plain text for display. Never treat it as HTML.
  */
 export interface Row {

@@ -22,7 +22,7 @@ const [cup, vase, bowl, plate, lamp, desk] = was.ids;
 const [ann, hal] = [as("staff", "ann"), as("head", "hal")];
 
 function before(now = "2026-12-23T01:00:00Z") {
-  const path = join(mkdtempSync(join(tmpdir(), "banto-moved-")), "workspace.db");
+  const path = join(mkdtempSync(join(tmpdir(), "obanto-moved-")), "workspace.db");
   writeFileSync(path, gunzipSync(readFileSync(fixture("db.gz"))));
   const clock = { now: new Date(now) };
   const db = openDb(path);

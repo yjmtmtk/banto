@@ -1,6 +1,6 @@
 import { appName, leading } from "./actors.ts";
 import { issue, type Mode, question, redeem } from "./confirm.ts";
-import { BantoError } from "./errors.ts";
+import { ObantoError } from "./errors.ts";
 import { newSecret } from "./ids.ts";
 import { finished } from "./imports.ts";
 import { lasting, voice } from "./messages.ts";
@@ -18,7 +18,7 @@ import type { Workspace } from "./workspace.ts";
 const MODERN = "2026-07-28";
 const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const META = "io.modelcontextprotocol/";
-const SERVER = { name: "banto", title: "Banto", version: VERSION };
+const SERVER = { name: "obanto", title: "Obanto", version: VERSION };
 
 export interface Reply {
   status: number;
@@ -250,7 +250,7 @@ export async function handleMcp(workspace: Workspace, who: Actor, message: unkno
         return ok({ content: [{ type: "text", text: JSON.stringify(shown) }], structuredContent: shown });
       } catch (e) {
         // A refusal by the workspace is a result of the tool, not a protocol error, so the AI can read it and correct itself.
-        if (!(e instanceof BantoError)) throw e;
+        if (!(e instanceof ObantoError)) throw e;
         const shown = e.toJSON();
         return ok({ content: [{ type: "text", text: JSON.stringify(shown) }], structuredContent: shown, isError: true });
       }

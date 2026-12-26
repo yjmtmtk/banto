@@ -1,4 +1,4 @@
-import type { BantoError, ErrorCode, Say } from "./errors.ts";
+import type { ObantoError, ErrorCode, Say } from "./errors.ts";
 import { DAY, duration, HOUR } from "./time.ts";
 
 /**
@@ -201,7 +201,7 @@ const en = {
   noticeHome3: "Open the new icon and press “Turn on”.",
   noticeDenied: "This device doesn’t let this page send notices. Allow them in the settings of the device or browser, then try again.",
   noticeNoBrowser: "This browser can’t receive notices.",
-  error_noticePlace: "Banto can’t send notices to this browser. Try Safari, Chrome, Edge or Firefox.",
+  error_noticePlace: "Obanto can’t send notices to this browser. Try Safari, Chrome, Edge or Firefox.",
   error_noticeGone: "This notice is no longer here, or it’s for someone else.",
   cannotOpen: "This page can’t be opened",
 
@@ -284,7 +284,7 @@ const en = {
   error_unregistered: "This device isn’t registered yet.",
   error_notYours: "This isn’t yours to decide.",
   error_noAsk: "This request can’t be found.",
-  error_cardGone: "Banto no longer has shortcuts. Ask your AI for another way.",
+  error_cardGone: "Obanto no longer has shortcuts. Ask your AI for another way.",
   error_decided: "This has already been decided.",
   error_askedAgain: "This changed since you opened it. Look at it again, then decide.",
   error_tooLate: "This was meant for a time that has passed before it was approved. Nothing changed.",
@@ -635,7 +635,7 @@ const ja: Messages = {
   error_unregistered: "この端末は、まだ登録されていません。",
   error_notYours: "この伺いは、あなたには決められません。",
   error_noAsk: "この伺いは見つかりません。",
-  error_cardGone: "今の Banto には、ショートカットがありません。ほかの方法を AI に頼んでください。",
+  error_cardGone: "今の Obanto には、ショートカットがありません。ほかの方法を AI に頼んでください。",
   error_decided: "この伺いは、もう決まっています。",
   error_askedAgain: "開いたあとに内容が変わりました。もう一度見て、決めてください。",
   error_tooLate: "認める前に、予定の時刻が過ぎました。何も変えていません。",
@@ -750,7 +750,7 @@ export function heard({ code, say }: { code: ErrorCode; say?: Say | undefined },
 }
 
 /** What a page gets of an error: everything a program gets, and as text what to show. */
-export const spoken = (e: BantoError, speak: Voice) => ({ error: { ...e.toJSON().error, text: heard(e, speak) } });
+export const spoken = (e: ObantoError, speak: Voice) => ({ error: { ...e.toJSON().error, text: heard(e, speak) } });
 
 function speak(lang: string, tag: string, words: Language): Voice {
   const all = { ...en, ...words };

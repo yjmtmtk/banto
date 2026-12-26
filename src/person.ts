@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, createVerify } from "node:crypto";
 import { CONFIRM, NOTIFY, PERSON } from "./assets.gen.ts";
-import { BantoError, fail, failTo } from "./errors.ts";
+import { ObantoError, fail, failTo } from "./errors.ts";
 import { newSecret, same, sha256 } from "./ids.ts";
 import { opOf } from "./changes.ts";
 import { heard, lasting, type Messages, spoken, type Voice, voice } from "./messages.ts";
@@ -94,7 +94,7 @@ function register(workspace: Workspace, url: URL, secret: string, member: Actor,
   return workspace.people.addPasskey(member, { id, publicKey: decode(passkey.publicKey).toString("base64url"), site: url.hostname, label: deviceName(agent, passkey.apart === true) }, secret);
 }
 
-const COOKIE = "banto-in";
+const COOKIE = "obanto-in";
 /** How many requests the page lists at once. The others move up. */
 const WAITS_MAX = 20;
 const cookie = (url: URL, value: string, seconds: number) => `${COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${url.protocol === "https:" ? "; Secure" : ""}`;
@@ -110,7 +110,7 @@ function signedIn(workspace: Workspace, request: Request, url: URL): { person: A
     const { actor: { id, name, role, roles, kind, connection }, scope } = workspace.people.authenticate(key);
     return scope === "dashboard" ? { person: { id, name, role, ...(roles ? { roles } : {}), kind }, connection: connection!, key } : null;
   } catch (e) {
-    if (e instanceof BantoError) return null;
+    if (e instanceof ObantoError) return null;
     throw e;
   }
 }
@@ -174,7 +174,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
   try {
     return json(id ? await decide(id) : path === "/notify" ? await notify() : await join(), 200, signed ? { ...cors, "Set-Cookie": signed } : cors);
   } catch (e) {
-    if (!(e instanceof BantoError)) throw e;
+    if (!(e instanceof ObantoError)) throw e;
     return json(spoken(e, speak), e.status, cors);
   }
 
@@ -213,7 +213,7 @@ export async function handlePerson(workspace: Workspace, request: Request, url: 
     const to = (): Omit<Device, "id"> => {
       const s = (input.subscription ?? {}) as { endpoint?: unknown; keys?: Data };
       const [p256dh, auth] = [String(s.keys?.p256dh ?? ""), String(s.keys?.auth ?? "")];
-      if (!servesPush(s.endpoint, url.hostname) || decode(p256dh).length !== 65 || decode(auth).length !== 16) return failTo("noticePlace", "invalid", "This browser takes messages at a place Banto does not know");
+      if (!servesPush(s.endpoint, url.hostname) || decode(p256dh).length !== 65 || decode(auth).length !== 16) return failTo("noticePlace", "invalid", "This browser takes messages at a place Obanto does not know");
       return { endpoint: String(s.endpoint), p256dh, auth };
     };
     if (typeof input.id === "string") {

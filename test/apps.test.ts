@@ -9,7 +9,7 @@ import { call } from "../src/ops.ts";
 import type { Data } from "../src/types.ts";
 import { as, device, inUse, open, owner, refuses } from "./helpers.ts";
 
-const folder = mkdtempSync(join(tmpdir(), "banto-apps-"));
+const folder = mkdtempSync(join(tmpdir(), "obanto-apps-"));
 let local: ReturnType<typeof openLocal>;
 let web: Awaited<ReturnType<typeof serve>>;
 const phones: Record<string, ReturnType<typeof device>> = {};

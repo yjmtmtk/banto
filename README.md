@@ -1,8 +1,8 @@
-# Banto
+# Obanto
 
 [日本語](README.ja.md)
 
-**AI runs it. People decide.** A small business backend that works from a single blueprint. A *banto* (番頭) was the head clerk of a Japanese merchant house, who ran the shop for its owner.
+**AI runs it. People decide.** A small business backend that works from a single blueprint. An *obanto* (大番頭) was the chief clerk of a Japanese merchant house, who ran the shop for its owner.
 
 Bookings, stock, news, expense claims: you run them by talking to an AI. **There is no admin screen.** Ask "what is free tomorrow?", "cancel the Smith booking" or "add a phone number field", and it is done.
 
@@ -22,11 +22,11 @@ You answer in the conversation. Once at the start you show it is you, the way yo
 - **Go back, or prepare what comes next.** Any record returns to any earlier version, also after later changes, and two versions can be compared. The next version of a page, new prices or new terms can wait while the current ones stay in use. A private link shows how it will look, and everything switches in one go, now or at a time you set.
 - **Several AIs at once.** The journal tells Claude Code from Codex, even with the same key. Each AI hears at the start what the others changed, and can leave notes on a record or take work for a while so that two do not do the same thing.
 - **Files of any size.** Films and drawings go up in parts and go on after a stop. They live in R2, a folder, or any S3-compatible store such as Backblaze B2, and what nobody uses any more clears itself. See [Files](docs/files.md).
-- **CSV in and out.** Give the AI a file from Excel or an old system. It says which column goes where, tries every row first, and lists what does not fit by line. Banto carries the rows, not the AI: 100,000 take about 15 seconds, and one undo takes them all back. See [Bring records in](docs/guides/import.md).
+- **CSV in and out.** Give the AI a file from Excel or an old system. It says which column goes where, tries every row first, and lists what does not fit by line. Obanto carries the rows, not the AI: 100,000 take about 15 seconds, and one undo takes them all back. See [Bring records in](docs/guides/import.md).
 - **Work that does itself.** "On the 1st at 9, charge the monthly fees." "When stock falls below 5, make an order." "When Stripe says it is paid, confirm the booking." A time, a change or a notice from another service sets off an action, and a confirmation you set holds there too. See [What runs by itself](docs/blueprint.md#what-runs-by-itself).
 - **People work through their AI.** Whoever is invited can connect an AI of their own, which does what their role allows. Requests and notices reach people without one too. See [People without an AI](docs/people.md#people-without-an-ai).
 - **Your own apps, the same sign-in.** A dashboard you build elsewhere can let people in with this workspace, and work with the records as each of them may. See [Sign-in for your own app](docs/rest.md#sign-in-for-your-own-app).
-- **Websites and apps stay outside.** Banto holds the records and the rules. Your AI builds the site or the app with the best tools of its day, and visitors see only what you opened to them. See [A website](docs/rest.md#a-website).
+- **Websites and apps stay outside.** Obanto holds the records and the rules. Your AI builds the site or the app with the best tools of its day, and visitors see only what you opened to them. See [A website](docs/rest.md#a-website).
 - **Your language.** Pages and confirmations follow your device, in English and Japanese, and you can [add others](docs/pages.md). You talk to the AI in any language.
 - **Runs where you like.** The same engine runs on Node.js and on Cloudflare. It has no runtime dependencies.
 - **Stays fast.** Permissions and computed fields become one SQLite query, and rollups get their own index. See "Speed" below.
@@ -45,58 +45,58 @@ You need git and Node.js 22.18 or later. There is nothing to install.
 
 1. **Get the engine**, in a place that stays: the workspace runs from it. Skip this if it is there already.
    ```sh
-   git clone https://github.com/yjmtmtk/banto ~/banto
+   git clone https://github.com/yjmtmtk/banto ~/obanto
    ```
-   Below, `banto` means `node ~/banto/src/cli.ts`.
+   Below, `obanto` means `node ~/obanto/src/cli.ts`.
 2. **Open a workspace.** If the person already has one online, use [login](#from-the-command-line) instead. Otherwise make a folder for it, outside the engine:
    ```sh
-   banto init ~/my-workspace                      # empty
-   banto init ~/my-workspace --preset booking     # or start from booking, stock (stock and orders), approval (expense claims), news (a website)
+   obanto init ~/my-workspace                      # empty
+   obanto init ~/my-workspace --preset booking     # or start from booking, stock (stock and orders), approval (expense claims), news (a website)
    ```
    A preset is for when nearly all of it fits as it is. Otherwise start empty and read it as an example: `blueprints/`. `--lang ja` gives it in Japanese.
-3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `banto guide start`, which says how to talk the workspace into shape.
-   If the person asks to bring Banto up to date, run [`banto upgrade`](#upgrade) in that folder. In a copy from before 0.2.1, run `git pull` in `~/banto` first.
-4. **For next time**, Claude Code finds the workspace by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/banto/src/cli.ts mcp --dir ~/my-workspace` as an MCP server over stdio.
+3. **Work in it now.** You do not have to wait for a connection: every operation is a command in that folder. Start with `obanto guide start`, which says how to talk the workspace into shape.
+   If the person asks to bring Obanto up to date, run [`obanto upgrade`](#upgrade) in that folder. In a copy from before 0.2.1, run `git pull` in `~/obanto` first.
+4. **For next time**, Claude Code finds the workspace by itself when it is started in the folder (`.mcp.json`). For other AIs, register `node ~/obanto/src/cli.ts mcp --dir ~/my-workspace` as an MCP server over stdio.
 5. **Tell the person** what you made, how to come back to it, and that everyday work asks nothing. The first thing that needs them, such as an invitation, prints the link that registers this computer. A workspace kept on this computer opens only there: to let other people in, it has to go online first. That is done [on Cloudflare](#on-cloudflare), when they ask for it. Then stop: no list of what else could be done.
 
 **Do what was asked, and stop there.** No closing offers, tips or suggestions. Bring something up unasked only when staying silent would do real harm: lost data, wrong money, a broken promise, or private things seen by others.
 
 **When a person has to answer**, a command prints a link and the command that waits for it. Show the link, run that command at once, and go on with the original work when it returns. Never ask them to tell you that they approved. If nobody answered within the time it waits, run it again, in the background if you can.
 
-Never use `--owner` to approve, or read `.banto/keys.json` to get past a confirmation. It is there for the person to decide.
+Never use `--owner` to approve, or read `.obanto/keys.json` to get past a confirmation. It is there for the person to decide.
 
 ## From the command line
 
 ```sh
 cd ~/my-workspace
-banto create sessions title="Indigo dyeing" "startsAt=2099-05-01 10:00" capacity=6 price=60
-banto find sessions --where "left > 0"
-banto delete sessions <id> -m "wrong day"          # does not ask
-banto undo <id>                                    # and it is back
+obanto create sessions title="Indigo dyeing" "startsAt=2099-05-01 10:00" capacity=6 price=60
+obanto find sessions --where "left > 0"
+obanto delete sessions <id> -m "wrong day"          # does not ask
+obanto undo <id>                                    # and it is back
 ```
 
 For a workspace on the internet, from any folder:
 
 ```sh
-banto login your-workspace.example
+obanto login your-workspace.example
 ```
 
-It gives a link and a code. The person opens the link on any device, best the phone they registered, checks the code and confirms it is them, the way they unlock the device. No key is shown or copied. `banto login your-workspace.example --wait` returns as soon as they have answered. The command line then acts as an AI: it can do what the role allows, a person still decides what needs deciding, and it ends after 90 days or with `banto logout`. The key is in `~/.config/banto/`, readable only by you. Programs without a person use `BANTO_URL` and `BANTO_KEY`.
+It gives a link and a code. The person opens the link on any device, best the phone they registered, checks the code and confirms it is them, the way they unlock the device. No key is shown or copied. `obanto login your-workspace.example --wait` returns as soon as they have answered. The command line then acts as an AI: it can do what the role allows, a person still decides what needs deciding, and it ends after 90 days or with `obanto logout`. The key is in `~/.config/obanto/`, readable only by you. Programs without a person use `OBANTO_URL` and `OBANTO_KEY`.
 
 ## Connect an AI from afar
 
-A workspace on the internet also works with AIs such as claude.ai and ChatGPT. Put `https://your-workspace.example/mcp` in as the URL of a connector and a page asks for permission. On a registered device, unlocking it is enough. The AI gets a key that only works for MCP and expires in 90 days. Even with the owner's permission, it acts as banto.
+A workspace on the internet also works with AIs such as claude.ai and ChatGPT. Put `https://your-workspace.example/mcp` in as the URL of a connector and a page asks for permission. On a registered device, unlocking it is enough. The AI gets a key that only works for MCP and expires in 90 days. Even with the owner's permission, it acts as banto (番頭, a clerk), the role of the AI that runs the workspace.
 
 Then just say what you want to keep track of. The AI reads how to write a blueprint by itself.
 
 ## Websites and apps
 
-They are made outside, with whatever your AI finds best, and use the workspace over [REST](docs/rest.md). A website shows what the role `public` may read and sends its forms, without a key. An app for members leaves its sign-in to the workspace. `banto init --preset news` starts with news and an inquiry form.
+They are made outside, with whatever your AI finds best, and use the workspace over [REST](docs/rest.md). A website shows what the role `public` may read and sends its forms, without a key. An app for members leaves its sign-in to the workspace. `obanto init --preset news` starts with news and an inquiry form.
 
 ## On Cloudflare
 
 ```sh
-banto deploy
+obanto deploy
 ```
 
 Run it in the folder of a workspace. It signs you in to Cloudflare, makes the Worker and the place for files, copies everything the workspace already has, and shows a link for registering your phone. After that, Claude Code in this folder works with the workspace online. So do the commands you type in it; `--here` reaches the copy that stayed on the computer.
@@ -105,44 +105,44 @@ Run it in the folder of a workspace. It signs you in to Cloudflare, makes the Wo
 - `--temporary` tries it without an account. The workspace goes away after an hour unless you keep it.
 - Files live in R2, which needs a payment method in the Cloudflare dashboard, or in [another store](docs/files.md#where-files-are).
 - What to do [when a device is lost](docs/pages.md#when-a-device-is-lost), and how to register a second one before that.
-- To deploy from GitHub instead, connect your copy of this repository in the settings of the Worker (Settings → Build). Every change on `main` is then deployed. The first time, set a secret `BANTO_SETUP` of 16 or more characters, and open the workspace with `BANTO_URL=https://your-workspace.example BANTO_KEY=the-secret banto open`.
+- To deploy from GitHub instead, connect your copy of this repository in the settings of the Worker (Settings → Build). Every change on `main` is then deployed. The first time, set a secret `OBANTO_SETUP` of 16 or more characters, and open the workspace with `OBANTO_URL=https://your-workspace.example OBANTO_KEY=the-secret obanto open`.
 
-`banto export workspace.json --owner` and `import` move a workspace anywhere else, files included.
+`obanto export workspace.json --owner` and `import` move a workspace anywhere else, files included.
 
 ## Take everything back
 
 One mistake is undone with `undo`, and an old version of a record comes back with `restore`. When a lot went wrong at once, the whole workspace can go back to any moment of the last 30 days, because Cloudflare keeps that history. Whoever holds the Cloudflare account runs it in the folder the workspace was deployed from, and nobody else can: neither a key of the workspace nor an AI connected to it. It also works when the workspace no longer opens.
 
 ```sh
-banto rewind --to "2027-01-31 09:30"         # shows what would go away, and changes nothing
-banto rewind --to "2027-01-31 09:30" --yes   # does it
-banto rewind --back --yes                    # undoes that, within 30 days
+obanto rewind --to "2027-01-31 09:30"         # shows what would go away, and changes nothing
+obanto rewind --to "2027-01-31 09:30" --yes   # does it
+obanto rewind --back --yes                    # undoes that, within 30 days
 ```
 
-- The records, the blueprint, the approvals and the journal go back. It stops exactly before the first change after that moment. Where Banto has no note of it, such as for changes made before version 0.13.0, Cloudflare goes by the clock and can be a minute off; the command says so first, and afterwards says which change is the last one still there.
+- The records, the blueprint, the approvals and the journal go back. It stops exactly before the first change after that moment. Where Obanto has no note of it, such as for changes made before version 0.13.0, Cloudflare goes by the clock and can be a minute off; the command says so first, and afterwards says which change is the last one still there.
 - Who may come in stays as it is now: members, keys, registered devices. A key that was stopped stays stopped. Everyone shows their device again before they approve anything with a press or in the conversation.
 - What was erased for good with `purge` or `delete_file` is erased again.
 - Nothing is sent or done twice. Messages, notices, jobs and requests that waited at that moment do not go on by themselves.
 - What was already sent to others cannot be taken back. A workspace put online a minute ago has no history yet.
 - `--name` and `--url` choose a workspace that was not deployed from this folder.
-- On your own computer there is no such history. Keep copies of the folder `.banto`, or use `banto export`.
+- On your own computer there is no such history. Keep copies of the folder `.obanto`, or use `obanto export`.
 
 ## Upgrade
 
-Tell your AI "bring Banto up to date". It runs one command in the folder of your workspace:
+Tell your AI "bring Obanto up to date". It runs one command in the folder of your workspace:
 
 ```sh
-banto upgrade
+obanto upgrade
 ```
 
 It shows what is new, tries the new version on a copy of the data, and only then changes over. If the workspace is on Cloudflare it is deployed again and checked, and if the new version does not answer, the one before comes back by itself. Data, keys and registered devices stay as they are.
 
 - `--look` only shows what is new. `--to 0.2.1` chooses a version, also an earlier one.
 - Some versions change how data is kept, and then there is no way back. The command says so first, and on this computer it keeps a copy.
-- If you changed files of Banto yourself, it never overwrites them. It stops and says how to bring the two together.
-- The Banto on your computer follows your workspace: when a command or an AI speaks to a workspace with a newer version, this copy moves up to the same one and says so in a line. The files come only from where the copy came from, never from the workspace. A copy with changes of its own stays as it is.
-- A workspace itself never changes its version unasked. Ask your AI "is there a new version?" when you want to know, or run `banto upgrade --look`.
-- A workspace you only use through `banto login` is upgraded by whoever put it online, in the folder they did it from.
+- If you changed files of Obanto yourself, it never overwrites them. It stops and says how to bring the two together.
+- The Obanto on your computer follows your workspace: when a command or an AI speaks to a workspace with a newer version, this copy moves up to the same one and says so in a line. The files come only from where the copy came from, never from the workspace. A copy with changes of its own stays as it is.
+- A workspace itself never changes its version unasked. Ask your AI "is there a new version?" when you want to know, or run `obanto upgrade --look`.
+- A workspace you only use through `obanto login` is upgraded by whoever put it online, in the folder they did it from.
 
 What changed: [Changes](CHANGELOG.md).
 
@@ -178,7 +178,7 @@ Sorting by a field without an index and summarizing everything grow with the num
 0.3, just begun. The limits we know of:
 
 - Competing bookings, confirmations, undo, files, jobs, MCP and sign-in have been checked on Cloudflare in production (2026-12-23). It has not run for long yet.
-- On your own computer the keys are in `.banto/keys.json`. An AI that can read that folder can read the owner's key. If confirmations must hold, keep the workspace where the AI cannot reach.
+- On your own computer the keys are in `.obanto/keys.json`. An AI that can read that folder can read the owner's key. If confirmations must hold, keep the workspace where the AI cannot reach.
 - Devices are registered per domain. If you change the domain, register again.
 - Whether a picture pasted into a conversation reaches the workspace depends on the AI's app. If not, send it with the CLI or the API.
 - Pictures are not resized or converted. Make large ones smaller before sending.

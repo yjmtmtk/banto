@@ -51,7 +51,7 @@ const shop = (more: Data = {}): Data => ({
 
 function start(more?: Data) {
   const s = open(shop(more));
-  const backend: Backend = { workspace: s.workspace, blobs: fileBlobs(mkdtempSync(join(tmpdir(), "banto-leaving-"))) };
+  const backend: Backend = { workspace: s.workspace, blobs: fileBlobs(mkdtempSync(join(tmpdir(), "obanto-leaving-"))) };
   const staff = s.member("mika", "staff");
   const key = s.do(owner, "issue_key", { member: "mika" }).key as string;
   const http = async (method: string, path: string, headers: Record<string, string> = {}, body?: string) => {

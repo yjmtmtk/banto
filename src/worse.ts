@@ -1,5 +1,5 @@
 import type { Tx } from "./change.ts";
-import { BantoError } from "./errors.ts";
+import { ObantoError } from "./errors.ts";
 import { type Demand, demandOf, type Node } from "./expr.ts";
 import type { SqlValue } from "./sql.ts";
 
@@ -22,12 +22,12 @@ export interface Broke {
   /** Whether what was answered before makes this no worse. */
   bearable: (before: SqlValue[], after: SqlValue[]) => boolean;
   message: string;
-  error: BantoError;
+  error: ObantoError;
 }
 export const placeOf = ({ collection, id, rule }: Pick<Broke, "collection" | "id" | "rule">) => `${collection}/${id} ${rule}`;
 
 /** The refusal of a change that leaves rules broken. Whoever cannot try again passes it on as it is. */
-export class Broken extends BantoError {
+export class Broken extends ObantoError {
   readonly list: Broke[];
   readonly now: Date;
   constructor(tx: Tx) {

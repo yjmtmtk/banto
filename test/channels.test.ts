@@ -14,7 +14,7 @@ import { call } from "../src/ops.ts";
 import type { Data } from "../src/types.ts";
 import { cli, banto, device, owner, preset, refuses } from "./helpers.ts";
 
-const folder = mkdtempSync(join(tmpdir(), "banto-"));
+const folder = mkdtempSync(join(tmpdir(), "obanto-"));
 let local: ReturnType<typeof openLocal>;
 let running: Awaited<ReturnType<typeof serve>>;
 let keys: { owner: string; banto: string; invite: string };
@@ -52,7 +52,7 @@ after(async () => {
 test("HTTP: keys, what is public, GET and POST", async () => {
   assert.equal((await post("/api/find", { collection: "bookings" })).status, 404);
   assert.equal((await post("/api/journal", {})).status, 401);
-  assert.equal((await post("/api/find", { collection: "sessions" }, "bnt_wrong")).status, 401);
+  assert.equal((await post("/api/find", { collection: "sessions" }, "obnt_wrong")).status, 401);
   const seen = await fetch(`${running.url}/api/find?collection=sessions&where=${encodeURIComponent("left > 0")}&limit=1`);
   assert.equal(((await seen.json()) as any).records.length, 1);
   assert.equal((await fetch(`${running.url}/api/create?collection=sessions`)).status, 405);
@@ -110,7 +110,7 @@ test("approval: only the person with a registered device decides, once, the requ
   const invited = (await post("/api/invite", { member: "owner" }, keys.banto)).body;
   assert.equal(JSON.stringify(invited).includes("/join#"), false, "the AI does not see the invitation link");
   const c = (await post(`/ask/${invited.change}`, {})).body.challenges.approve;
-  assert.match((await post(`/ask/${invited.change}`, { answer: "approve", passkey: phone.get(c) })).body.result.url, /\/join#bnt_/);
+  assert.match((await post(`/ask/${invited.change}`, { answer: "approve", passkey: phone.get(c) })).body.result.url, /\/join#obnt_/);
 });
 
 test("there is no admin screen", async () => {
@@ -210,7 +210,7 @@ test("OAuth: a person's key gives a key for MCP only; a code works once", async 
   bad.set("redirect_uri", "https://evil.example/cb");
   assert.equal((await fetch(`${meta.authorization_endpoint}?${bad}`, { redirect: "manual" })).status, 400);
   const approve = (key: string) => fetch(meta.authorization_endpoint, { method: "POST", redirect: "manual", body: new URLSearchParams([...query, ["key", key], ["decision", "yes"]]) });
-  assert.equal((await approve("bnt_bad")).status, 200, "a wrong key goes nowhere");
+  assert.equal((await approve("obnt_bad")).status, 200, "a wrong key goes nowhere");
   const done = await approve(keys.owner);
   assert.equal(done.status, 303);
   const to = new URL(done.headers.get("Location")!);
@@ -218,7 +218,7 @@ test("OAuth: a person's key gives a key for MCP only; a code works once", async 
   const token = (code: string, v = verifier) =>
     fetch(meta.token_endpoint, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: client, redirect_uri: redirect, code_verifier: v }) });
   const granted = (await (await token(to.searchParams.get("code")!)).json()) as any;
-  assert.match(granted.access_token, /^bnt_/);
+  assert.match(granted.access_token, /^obnt_/);
   assert.equal((await token(to.searchParams.get("code")!)).status, 400);
   assert.equal((await post("/api/asks", {}, granted.access_token)).status, 403, "does not open the API for people");
   const me = await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "describe", arguments: {} } }, granted.access_token);
@@ -234,7 +234,7 @@ test("messages: signed, and sent again later when they fail", async () => {
   const receiver = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c)).on("end", () => {
-      got.push({ signature: String(req.headers["banto-signature"]), body });
+      got.push({ signature: String(req.headers["obanto-signature"]), body });
       res.writeHead(status).end();
     });
   });
@@ -306,7 +306,7 @@ test("CLI: turns words into types; mistakes give exit code 1 and go to standard 
 test("what is erased for good is not left in the files of the database, nor in one from an earlier version", () => {
   const name = "Yamada-Hanako-7";
   for (const old of [false, true]) {
-    const dir = mkdtempSync(join(tmpdir(), "banto-erase-"));
+    const dir = mkdtempSync(join(tmpdir(), "obanto-erase-"));
     let here = openLocal(dir, true);
     if (old) here.workspace.db.all("PRAGMA user_version = 0"), here.workspace.db.all("PRAGMA secure_delete = OFF");
     const act = (op: string, input: Data) => call(here.workspace, owner, op, input) as any;
@@ -315,7 +315,7 @@ test("what is erased for good is not left in the files of the database, nor in o
     act("update", { collection: "people", id, data: { about: "short" } });
     act("create", { collection: "people", data: { name: "someone else" } });
     act("delete", { collection: "people", id });
-    const found = () => readdirSync(join(dir, ".banto")).filter((f) => /\.db/.test(f) && readFileSync(join(dir, ".banto", f)).includes(name));
+    const found = () => readdirSync(join(dir, ".obanto")).filter((f) => /\.db/.test(f) && readFileSync(join(dir, ".obanto", f)).includes(name));
     assert.notEqual(found().length, 0);
     if (old) {
       // Erased before there was any cleaning: opening it with this version is enough.
@@ -348,7 +348,7 @@ test("moving: an export has the files too, and opens as it is in another workspa
   const photo = randomBytes(3000);
   const sent = await fetch(`${running.url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: photo });
   const id = ((await sent.json()) as any).file.id;
-  const next = mkdtempSync(join(tmpdir(), "banto-next-"));
+  const next = mkdtempSync(join(tmpdir(), "obanto-next-"));
   try {
     const run = (dir: string, ...args: string[]) => {
       const done = spawnSync(process.execPath, [cli, "--dir", dir, "--owner", ...args], { encoding: "utf8" });
@@ -369,7 +369,7 @@ test("moving: an export has the files too, and opens as it is in another workspa
 });
 
 test("a workspace from an earlier version, with an AI the owner connected by passkey: a refund over the limit always asks the owner", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "banto-old-"));
+  const dir = mkdtempSync(join(tmpdir(), "obanto-old-"));
   // Earlier versions only had confirmations on roles.
   const bp = preset("booking");
   delete bp.actions!.cancel_booking!.ask;

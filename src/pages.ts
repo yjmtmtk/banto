@@ -1,7 +1,7 @@
 import type { Language } from "./messages.ts";
 
 /**
- * How the pages people see look. Set by whoever runs Banto, in code.
+ * How the pages people see look. Set by whoever runs Obanto, in code.
  * It never comes from the blueprint, so an AI cannot restyle the page a person trusts.
  */
 export interface Pages {

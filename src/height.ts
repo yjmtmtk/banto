@@ -1,6 +1,6 @@
 /**
  * How high a piece of our own SQL is, as SQLite counts it. Durable Objects refuse an expression over 100, node:sqlite one over 1000,
- * so Banto counts for itself and gives the same answer in both.
+ * so Obanto counts for itself and gives the same answer in both.
  *
  * An operator or function is one higher than the highest thing in it. While SQLite reads a SELECT inside an expression, it adds the height
  * of that expression to those within, but a SELECT after FROM is no part of the height of what stands around it. That is why a value moved there costs next to nothing.

@@ -1,7 +1,7 @@
 import { PUBLIC, rolesOf } from "./actors.ts";
 import { changesOf, distinct, type Glimpse, type Need, reasons, type Tx, type WriteOptions } from "./change.ts";
 import { type Basis, type Change, type Changes, type Step } from "./changes.ts";
-import { BantoError, fail, failTo } from "./errors.ts";
+import { ObantoError, fail, failTo } from "./errors.ts";
 import { newId, same } from "./ids.ts";
 import { mentions, type Shelf } from "./shelf.ts";
 import { inTheWay, type Since } from "./since.ts";
@@ -115,8 +115,8 @@ export class Drafts {
         // A confirmation meant for the one who prepared it does not go away because someone else releases it.
         if (!how.authors && !tx.approver && c.asks && c.who.id !== tx.actor.id && !this.home.isOwner(tx.actor) && (c.asks.some((n) => n.by !== undefined) || !this.home.approves(tx.actor, [collection ?? c.op.slice(4)]))) tx.asks.push(...c.asks);
       } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
-        throw new BantoError(e.code, `${what}: ${e.message}`, e.hint, e.details, e.say);
+        if (!(e instanceof ObantoError)) throw e;
+        throw new ObantoError(e.code, `${what}: ${e.message}`, e.hint, e.details, e.say);
       }
     });
   }
@@ -137,7 +137,7 @@ export class Drafts {
         return { tx, problem: null };
       }, at));
     } catch (e) {
-      if (!(e instanceof BantoError) || !carried) throw e;
+      if (!(e instanceof ObantoError) || !carried) throw e;
       return { tx, problem: e.message };
     }
   }
@@ -188,7 +188,7 @@ export class Drafts {
       const { tx, problem: found } = this.trial(actor, c.steps, { authors: true, clashes }, this.releaseTime(c));
       [problem, asks] = [found, tx.asks];
     } catch (e) {
-      if (!(e instanceof BantoError)) throw e;
+      if (!(e instanceof ObantoError)) throw e;
       problem = e.message;
     }
     const seen = this.home.glimpse(actor, c.steps.map((s) => ({ collection: s.input.collection, record: s.id ?? s.input.id, before: s.was ?? null, after: s.input.data ?? null })));
@@ -282,7 +282,7 @@ export class Drafts {
       ({ tx, problem } = this.trial(actor, list, { authors: true, clashes, fresh }));
     } catch (e) {
       // Dropping one must work even while another cannot run.
-      if (!(e instanceof BantoError) || steps.length) throw e;
+      if (!(e instanceof ObantoError) || steps.length) throw e;
       problem = e.message;
     }
     return this.home.write(actor, "prepare", input, options, (own) => {
@@ -404,7 +404,7 @@ export class Drafts {
       if (result.state !== "waiting") return;
       error = "A person must approve it first.";
     } catch (e) {
-      if (!(e instanceof BantoError)) throw e;
+      if (!(e instanceof ObantoError)) throw e;
       error = e.message;
       this.home.changes.move(c, "prepared", { ended: "failed", error });
     }

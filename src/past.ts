@@ -4,7 +4,7 @@ import { within } from "./actors.ts";
 import { ANY_ROLE, change, changesOf, differing, type Glimpse, LAST_IN_TX, type Tx, type WriteOptions } from "./change.ts";
 import type { Changes } from "./changes.ts";
 import type { Drafts } from "./drafts.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { actorVar, type Scope, table, type Var } from "./expr.ts";
 import type { Lookup } from "./fields.ts";
 import { alike } from "./json.ts";
@@ -508,7 +508,7 @@ export class Past {
         grants = this.home.writable(tx.actor, collection, grants, { [name]: value });
         changes[name] = value;
       } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
+        if (!(e instanceof ObantoError)) throw e;
         kept.push(name);
       }
     }

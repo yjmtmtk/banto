@@ -2,13 +2,13 @@
 
 [日本語](ja/design.md)
 
-Banto is the next generation of [femtocms](https://github.com/yjmtmtk/femtocms). It keeps the idea femtocms showed, a small backend that an AI uses as its tools, and leaves the frame of a CMS behind.
+Obanto is the next generation of [femtocms](https://github.com/yjmtmtk/femtocms). It keeps the idea femtocms showed, a small backend that an AI uses as its tools, and leaves the frame of a CMS behind.
 
 ## What changed
 
-In femtocms every record has a draft and a published state, and the kinds of roles are fixed. That fits news well, but not bookings or stock. In Banto, publishing, roles and business actions are all ordinary rules in the blueprint.
+In femtocms every record has a draft and a published state, and the kinds of roles are fixed. That fits news well, but not bookings or stock. In Obanto, publishing, roles and business actions are all ordinary rules in the blueprint.
 
-| | femtocms | Banto |
+| | femtocms | Obanto |
 |---|---|---|
 | Publishing | A special state every record has | A condition in `where`. Collections that do not need it do not have it |
 | Roles | Chosen from fixed kinds | Written per collection, record, field and action |
@@ -28,7 +28,7 @@ So the question for each addition is what a much better AI would make of it. An 
 
 ### 1. The blueprint is data that can change while running
 
-When collections and actions are code, every change takes a developer and a deployment. In Banto they are JSON, so an AI can try a change (`plan`), make it (`apply`) and go back to an earlier revision. No change deletes existing data.
+When collections and actions are code, every change takes a developer and a deployment. In Obanto they are JSON, so an AI can try a change (`plan`), make it (`apply`) and go back to an earlier revision. No change deletes existing data.
 
 So ordinary changes are left to the AI. A person is asked only about what roles may do, messages to the outside, and changes that would get around a confirmation someone set.
 
@@ -38,7 +38,7 @@ Permissions, searches, rules and computed fields are all written in one small la
 
 Values never go into the SQL text. A condition that cannot be computed counts as not true, which means refusing or asking a person.
 
-A computed field may build on others. Written out in place, each would be computed again wherever it is named, and Cloudflare refuses expressions nested over 100 deep. So what is needed more than once, or would get too deep, is computed once in a row below and used by its name. Banto measures the depth itself, the same on Node and on Cloudflare: a blueprint accepted on one runs on the other.
+A computed field may build on others. Written out in place, each would be computed again wherever it is named, and Cloudflare refuses expressions nested over 100 deep. So what is needed more than once, or would get too deep, is computed once in a row below and used by its name. Obanto measures the depth itself, the same on Node and on Cloudflare: a blueprint accepted on one runs on the other.
 
 ### 3. Rules look at the state at the end of a transaction
 
@@ -85,7 +85,7 @@ Changes that only make things stricter do not ask. If we cannot be sure a change
 
 An AI that gave someone a link can wait for the answer with `wait` on `changes`, up to 45 seconds at a time. The workspace does the waiting, by looking at one row once a second. The person does not have to type that they approved, and the AI does not keep asking.
 
-The same goes for talking. An AI connected to Banto does what was asked and stops. It brings something up unasked only when staying silent would do real harm: lost data, wrong money, a broken promise, or private things seen by others. New versions, tidying up and better ways to work wait until someone asks.
+The same goes for talking. An AI connected to Obanto does what was asked and stops. It brings something up unasked only when staying silent would do real harm: lost data, wrong money, a broken promise, or private things seen by others. New versions, tidying up and better ways to work wait until someone asks.
 
 ### A new field is hidden until somebody shows it
 
@@ -103,15 +103,15 @@ What is dangerous is the adding up. If the rows of one role were joined with the
 
 ### Keys carry no permissions
 
-If every key had its own permissions and limits, reading the blueprint would no longer tell you who can do what. A key in Banto has a holder, an expiry and an off switch. What it may do, and how often, belongs to the role. For an AI with other permissions, add a role and a member.
+If every key had its own permissions and limits, reading the blueprint would no longer tell you who can do what. A key in Obanto has a holder, an expiry and an off switch. What it may do, and how often, belongs to the role. For an AI with other permissions, add a role and a member.
 
 An AI whose role has no limit still stops at 1000 writes an hour. Ordinary work never gets there, and one stuck in a loop stops.
 
 ### Apps are made elsewhere, and only sign in here
 
-Banto does not host applications. A company builds its own dashboard with whatever it likes, and the workspace answers two questions for it: who is this, and what may they do here. The entrance is OpenID Connect, because every language has a library for it. Which apps there are stands in the blueprint, so one place says who gets in and one line shuts it.
+Obanto does not host applications. A company builds its own dashboard with whatever it likes, and the workspace answers two questions for it: who is this, and what may they do here. The entrance is OpenID Connect, because every language has a library for it. Which apps there are stands in the blueprint, so one place says who gets in and one line shuts it.
 
-An app acts for a person, but Banto cannot see whether the person really pressed something there. So it may do what an AI may: work within the role, wait where a confirmation is set, never approve. There is no client secret. PKCE and the fixed addresses in `returns` do that work, and nobody has a secret to lose.
+An app acts for a person, but Obanto cannot see whether the person really pressed something there. So it may do what an AI may: work within the role, wait where a confirmation is set, never approve. There is no client secret. PKCE and the fixed addresses in `returns` do that work, and nobody has a secret to lose.
 
 ### No dashboard, and designs apart from the data
 
@@ -142,7 +142,7 @@ These need the device even while it is open:
 
 **The weak spot.** While it is open, a press on the page is made by whoever holds the unlocked device, or by an AI that controls its browser. And answers in the conversation come through the AI's app. We rely on the app honestly asking the person. An AI that can read the key of the connection and send requests by itself, such as one that controls your computer, could fake an answer while it is open, and the workspace could not tell. That is why it ends, belongs to one connection, is marked `chat` in the journal, and why changes to data can be undone. Where that is not enough, set `faceId: true`. An AI cannot fake a passkey.
 
-The command line keeps its key in a file such an AI can read. So `banto login` never opens the conversation: what needs a person always goes to the page.
+The command line keeps its key in a file such an AI can read. So `obanto login` never opens the conversation: what needs a person always goes to the page.
 
 Apps that cannot ask, and older versions of MCP, get a link, and the person decides on their device each time. An AI saying "they approved" never moves anything.
 
@@ -152,7 +152,7 @@ The page shows one request. It has no list, no menu and no login. Approving take
 
 The AI that asked can see the link too. It can open the page, but without the owner's device and the owner it cannot make an answer. The signature is tied to that request and to approving or declining it, expires in 15 minutes and works once. If the change contains something the AI may not see, the page checks the person first and shows it after.
 
-Whoever runs Banto can change how the page looks, or replace it, [in code](pages.md). It is not in the blueprint, because then an AI could change, by conversation, the very page the person trusts.
+Whoever runs Obanto can change how the page looks, or replace it, [in code](pages.md). It is not in the blueprint, because then an AI could change, by conversation, the very page the person trusts.
 
 A simple condition is shown in words with the labels of the workspace, next to how it is written. If it cannot be said exactly, only the expression is shown. A person approves what they read, so an almost right sentence would be worse than none.
 
@@ -162,11 +162,11 @@ What programs and AIs read is in English. What people read, on pages, in confirm
 
 ### No plugins
 
-femtocms was made for websites. The core of Banto does not know what a website is. It has collections, rules, actions, confirmations and a journal, and works the same for bookings, stock and claims.
+femtocms was made for websites. The core of Obanto does not know what a website is. It has collections, rules, actions, confirmations and a journal, and works the same for bookings, stock and claims.
 
 Websites are made outside. Until 0.34.0 a plugin, `site`, served them from the workspace, with marks of its own for lists and forms. We let AIs build twelve sites, half with it and half without. Nothing leaked and every form worked either way, because the core sees to that, and pages were as quick. What it saved was writing, and that is what AIs get better at. One thing they could not do as well by themselves was to send old addresses on, so that is in `get` now. The rest was taken out.
 
-With `site` gone nothing used the way to add code to the engine, so that went too. What people would add has a better place. Rules, actions, times and messages belong in the blueprint, where they can be tried first and taken back. Screens and everything that talks to other services belong in an app outside, which signs people in with the workspace and uses the API. Such an app is the person's own: an upgrade of Banto does not touch it. Code inside the engine did not have that, since `banto upgrade` stops at a copy that was changed.
+With `site` gone nothing used the way to add code to the engine, so that went too. What people would add has a better place. Rules, actions, times and messages belong in the blueprint, where they can be tried first and taken back. Screens and everything that talks to other services belong in an app outside, which signs people in with the workspace and uses the API. Such an app is the person's own: an upgrade of Obanto does not touch it. Code inside the engine did not have that, since `obanto upgrade` stops at a copy that was changed.
 
 It also keeps the line simple. No page that an AI wrote for visitors comes from the address of the workspace, where it could pose as a login and use the person's Face ID to approve.
 
@@ -202,10 +202,10 @@ Searching for words uses an index of character pairs, because Japanese has no sp
 
 ### References that find their record
 
-The price of the day and the bill of the month follow from other fields. Before there was `match`, about half of all `when` in the companies we made up only kept such a reference right, and a case is easily forgotten: a price entered late, a corrected customer, a record taken back. The blueprint now says what fits, and Banto keeps it so.
+The price of the day and the bill of the month follow from other fields. Before there was `match`, about half of all `when` in the companies we made up only kept such a reference right, and a case is easily forgotten: a price entered late, a corrected customer, a record taken back. The blueprint now says what fits, and Obanto keeps it so.
 
 - **The id is stored,** like that of any reference, so indexes, totals and rights work on it as on others. Working it out at every reading would cost that again and again, and no total could be kept over it.
-- **What a change concerns is known, not guessed.** Compiling a `match` says which fields it reads, on both sides and behind references. From the changed records Banto goes back along those ways, set by set, to the records whose link may move, and looks for all of them in one question. So a late price for 300 orders asks the database as often as one for three.
+- **What a change concerns is known, not guessed.** Compiling a `match` says which fields it reads, on both sides and behind references. From the changed records Obanto goes back along those ways, set by set, to the records whose link may move, and looks for all of them in one question. So a late price for 300 orders asks the database as often as one for three.
 - **A link that moves is no act of somebody.** It asks nobody, needs no right, and stops at no record that someone holds. It is in the journal, since the record says something else now, but undoing it is not a question: once the cause is taken back, it moves back by itself.
 - **What it cannot do is refused when the blueprint is checked:** look at the clock, or hang on itself.
 
@@ -213,7 +213,7 @@ A test makes up workspaces and works out by itself, without the engine, where ev
 
 ### What is closed stays
 
-A sent bill must not move, and it can in four ways: someone changes it, someone changes an order in it, an order comes or goes, or a price it reads from elsewhere is corrected. Rules catch the first and miss the others. So `lock` says when a record is settled and what belongs to it, and Banto holds all four.
+A sent bill must not move, and it can in four ways: someone changes it, someone changes an order in it, an order comes or goes, or a price it reads from elsewhere is corrected. Rules catch the first and miss the others. So `lock` says when a record is settled and what belongs to it, and Obanto holds all four.
 
 - **It is judged where every change passes,** by how things were before. No operation, action, import or undo has a check of its own, so none can lack one. A test tries every operation against closed records of made-up workspaces, and compares what they show before and after.
 - **What a closed record shows is stored at the moment it closes,** in one column of its row. A computed field takes the stored value first, wherever it is read, so lists, totals and exports cannot differ. Only closed records pay for it. The totals of open ones are kept as always.
@@ -268,15 +268,15 @@ HTTP    MCP    CLI
 - **What is old can live outside the database, and nobody has to know.** With `archive` the oldest entries of the journal go into files of up to 5,000 (src/stacks.ts), about eighteen times smaller. For each the database keeps one row: its time span, its hash, and a small filter that says which records may be in it. Whoever asks for something old runs into `Fetch`, the files are fetched, and the same question is asked again with their entries laid into the journal, in a transaction that is taken back. So permissions, undo and versions have no second way for old things. The files are ordinary files of the workspace, so moving to another store, exporting and `rewind` know them already. They never change, except that `purge` writes a new one without what was erased.
 - **Records that are done with can go there too, and still count.** A workspace fills up with lines and stock moves, not with customers. With `archive.records` they go into files as well (src/cold.ts), and every question is answered as if they had stayed. For each file the database knows the smallest and the largest value of every stored field and a filter of the ids and references in it. Compiling a condition tells what it demands of the record's own fields, and so which files can have some of the answer. Their rows are laid into the table of the collection, the usual question runs, and they are taken out again. So nothing had to learn a second way of reading. What totals got from the records stays in them, since the triggers look away while records move, and the table `carried` has it for when totals are counted anew. A record somebody writes to comes back for good. So whether the condition was a wise one never touches correctness, only speed.
 - **What cannot be answered from the archive stays out of it.** Overlaps, uniqueness and references have to see every record at every write, and a `min` cannot be kept while records come and go. Such collections are refused when the blueprint is checked. An exact rule that says no is better than one that is slow at every sale.
-- **Waiting for a file is not an error anyone handles.** `Fetch` is no `BantoError`, so whatever turns a refusal into a note, a retry or an "Item 3:" lets it pass, up to `reaching()`, which fetches and begins again. What was written before is taken back with its transaction or known as done. When a file cannot be had, whoever asked for it hears an ordinary refusal, so a store that fails stops one job and not all of them. Whoever asks a workspace something goes through `reaching()`. What visitors read of the archive counts toward the time they have.
+- **Waiting for a file is not an error anyone handles.** `Fetch` is no `ObantoError`, so whatever turns a refusal into a note, a retry or an "Item 3:" lets it pass, up to `reaching()`, which fetches and begins again. What was written before is taken back with its transaction or known as done. When a file cannot be had, whoever asked for it hears an ordinary refusal, so a store that fails stops one job and not all of them. Whoever asks a workspace something goes through `reaching()`. What visitors read of the archive counts toward the time they have.
 - **One thing is lost when going back.** When the whole database goes back to before a record of the archive was erased for good, the record stays erased, but totals that counted it then count it still, since nobody knows any more what it said.
-- **Going back as a whole is not an operation.** `banto rewind` takes the database back with the point in time recovery of Cloudflare. It undoes the work of everyone, so it belongs to whoever runs the installation, and it has to work when the workspace does not open and no passkey can be checked. The command puts a secret on the Worker, which only the holder of the account can do, and takes it away again. What must not come alive again (who may come in, what was erased, what was sent) is written down in a second object before, and applied when the database opens there, before anything else happens. See src/rewind.ts.
-- **Messages are queued in the same transaction as the change.** There is never one without the other. On rare occasions the receiver gets the same message twice. Each carries a signature in `Banto-Signature`.
+- **Going back as a whole is not an operation.** `obanto rewind` takes the database back with the point in time recovery of Cloudflare. It undoes the work of everyone, so it belongs to whoever runs the installation, and it has to work when the workspace does not open and no passkey can be checked. The command puts a secret on the Worker, which only the holder of the account can do, and takes it away again. What must not come alive again (who may come in, what was erased, what was sent) is written down in a second object before, and applied when the database opens there, before anything else happens. See src/rewind.ts.
+- **Messages are queued in the same transaction as the change.** There is never one without the other. On rare occasions the receiver gets the same message twice. Each carries a signature in `Obanto-Signature`.
 
 ## What it does not protect
 
-- Anyone who can touch the database file or `.banto/keys.json`.
-- What `purge` erased stays in earlier exports, and in the point in time history of Cloudflare for 30 days. `banto rewind` erases it again. The database file and its log on your own computer keep nothing.
+- Anyone who can touch the database file or `.obanto/keys.json`.
+- What `purge` erased stays in earlier exports, and in the point in time history of Cloudflare for 30 days. `obanto rewind` erases it again. The database file and its log on your own computer keep nothing.
 - Anyone who has the owner's key can do everything.
 - Adding `rules` does not fix older records. They are checked the next time they are written.
 - In places with daylight saving time, every date in an expression uses the offset of its own day. A time that is skipped counts on from before the change, and one that comes twice is the first.
@@ -285,7 +285,7 @@ HTTP    MCP    CLI
 
 Besides bookings, we ran seven kinds of work through the blueprint alone: stock, claims, a website, film projects with review of drawings and films, attendance, customer support and inspections of equipment. What was missing for several of them went into the core, such as `noOverlap` and changing many records in one call. These stay outside, on purpose:
 
-- **Opening the content of files.** Banto keeps films and drawings, streams them, and holds remarks with a time in them. It does not convert films, show CAD drawings, or read what is on a picture. The AI, or a service that a webhook tells, does that.
+- **Opening the content of files.** Obanto keeps films and drawings, streams them, and holds remarks with a time in them. It does not convert films, show CAD drawings, or read what is on a picture. The AI, or a service that a webhook tells, does that.
 - **Steps that wait.** Each thing that runs by itself runs one action, at once. What takes days, such as a reminder three days after an offer, is a state on the record and a job that looks for it. So it can be seen, corrected and undone like any record, and nothing invisible is under way.
 - **Sending mail or messages itself.** A webhook hands over each event once it is stored, and the service of your choice sends it.
 - **Rules within the rows of a `list`.** A list belongs to its record and is not summed or checked row by row. What needs that, such as a measured value against its limit, gets its own collection.

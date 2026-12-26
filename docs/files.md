@@ -8,10 +8,10 @@ Pictures, films, drawings, contracts: a workspace keeps files of any size next t
 |---|---|
 | An AI | `upload` for something small that it has at hand |
 | A person | The AI makes a page with `upload_link`. They open it on their phone or computer and choose files. It works for 24 hours and opens nothing else |
-| A computer | `banto upload film.mp4`, or with such a link: `banto upload film.mp4 --link <url>` |
+| A computer | `obanto upload film.mp4`, or with such a link: `obanto upload film.mp4 --link <url>` |
 | A form on a website | `<input type="file">` whose name is a field of type `file` |
 
-Banto has no size limit of its own. Files over 16 MB go in parts. When the connection breaks, sending the same file again sends only what is missing.
+Obanto has no size limit of its own. Files over 16 MB go in parts. When the connection breaks, sending the same file again sends only what is missing.
 
 Members may send files if their role has `"upload": true`, or `"upload": "50mb"` to set the largest one. Visitors (`public`) can send 20 MB unless the role says otherwise, and files of theirs that nothing uses stop at 1 GB in total.
 
@@ -61,12 +61,12 @@ What this cannot reach:
 
 ## Where files are
 
-In a folder (`.banto/files`) on your own computer, in R2 on Cloudflare. Any store with an S3 API can take their place: Backblaze B2, Amazon S3, Wasabi, MinIO and others. Who may see what, links and undo work the same, because every file still goes through the workspace. Keep the bucket private.
+In a folder (`.obanto/files`) on your own computer, in R2 on Cloudflare. Any store with an S3 API can take their place: Backblaze B2, Amazon S3, Wasabi, MinIO and others. Who may see what, links and undo work the same, because every file still goes through the workspace. Keep the bucket private.
 
-Set `BANTO_FILES` on the server. It is a secret, so it does not go into the blueprint and no AI can read it.
+Set `OBANTO_FILES` on the server. It is a secret, so it does not go into the blueprint and no AI can read it.
 
 ```sh
-npx wrangler secret put BANTO_FILES     # on Cloudflare: paste the JSON when it asks
+npx wrangler secret put OBANTO_FILES     # on Cloudflare: paste the JSON when it asks
 ```
 
 ```json
@@ -75,10 +75,10 @@ npx wrangler secret put BANTO_FILES     # on Cloudflare: paste the JSON when it 
 
 On Node, set an environment variable with the same JSON. `region` is taken from the endpoint and can be given. `prefix` puts everything in one folder of the bucket. With Backblaze B2, make an application key for that one bucket which can read, write and delete.
 
-Before the first file goes there, Banto writes, reads and deletes a small one of its own, whole and in parts. Until that works, files stay where they were going, and the workspace is open all along. `https://your-workspace.example/health` and `files` say what is wrong. For Backblaze B2, note that the master key does not work: make an application key for the one bucket, with read and write.
+Before the first file goes there, Obanto writes, reads and deletes a small one of its own, whole and in parts. Until that works, files stay where they were going, and the workspace is open all along. `https://your-workspace.example/health` and `files` say what is wrong. For Backblaze B2, note that the master key does not work: make an application key for the one bucket, with read and write.
 
 To try it with a large file, `scripts/try-files.sh` sends 300 MB, breaks off on the way, goes on, and reads it back. It needs only curl and the links an AI makes with `upload_link` and `file_link`.
 
-**Moving.** Once `BANTO_FILES` is set, files kept so far move there by themselves, a little at a time, and are served from where they are until then. `files` shows how much is left. To move from one such store to another, set the old one as `BANTO_FILES_FROM`. To come back, remove `BANTO_FILES` and set it as `BANTO_FILES_FROM`. When nothing is left, remove `BANTO_FILES_FROM`.
+**Moving.** Once `OBANTO_FILES` is set, files kept so far move there by themselves, a little at a time, and are served from where they are until then. `files` shows how much is left. To move from one such store to another, set the old one as `OBANTO_FILES_FROM`. To come back, remove `OBANTO_FILES` and set it as `OBANTO_FILES_FROM`. When nothing is left, remove `OBANTO_FILES_FROM`.
 
-Banto only ever deletes objects it put there itself.
+Obanto only ever deletes objects it put there itself.

@@ -4,7 +4,7 @@
 #   bash try-files.sh send <link from upload_link> [megabytes]   sends a file, breaks off on the way, goes on, prints its id
 #   bash try-files.sh view <link from file_link>                 reads from the middle, then all of it, and compares
 set -euo pipefail
-folder="${TMPDIR:-/tmp}/banto-try-files"
+folder="${TMPDIR:-/tmp}/obanto-try-files"
 file="$folder/film.bin"
 fail() { echo "FAILED: $*" >&2; exit 1; }
 sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }

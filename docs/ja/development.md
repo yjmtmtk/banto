@@ -1,4 +1,4 @@
-# Banto の開発
+# Obanto の開発
 
 [English](../../CLAUDE.md)
 

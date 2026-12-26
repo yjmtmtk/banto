@@ -44,12 +44,12 @@ export interface Places {
 
 /**
  * Reads where files go from the settings of the server. Never from the blueprint: these are the credentials of whoever runs it.
- * BANTO_FILES is the store in use, BANTO_FILES_FROM one whose files should move here. Both are the JSON of S3Settings.
+ * OBANTO_FILES is the store in use, OBANTO_FILES_FROM one whose files should move here. Both are the JSON of S3Settings.
  * A mistake here must not close the workspace. It goes on with the place it has, and says what is wrong.
  */
 export function places(own: Blobs | null, env: Record<string, unknown>, sized?: Sized): Places {
   const problems: string[] = [];
-  const [to, from] = ["BANTO_FILES", "BANTO_FILES_FROM"].map((name) => {
+  const [to, from] = ["OBANTO_FILES", "OBANTO_FILES_FROM"].map((name) => {
     const text = env[name];
     if (typeof text !== "string" || !text.trim()) return null;
     const settings = readSettings(text);

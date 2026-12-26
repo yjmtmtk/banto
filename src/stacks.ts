@@ -1,5 +1,5 @@
 import { change } from "./change.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { newId, sha256 } from "./ids.ts";
 import { type Db, packed, recall, remember, type SqlRow, type SqlValue } from "./sql.ts";
 import type { Cold } from "./cold.ts";
@@ -136,7 +136,7 @@ const concerns = ({ collection, id, by, tx }: About, l: Line) =>
   (tx === undefined || l.tx === tx) && (id === undefined || l.record === id) && (by === undefined || l.actor === by) && (collection === undefined || l.collection === collection);
 
 /**
- * The answer needs files first. It is no BantoError, so whoever turns refusals into something else lets it pass, up to reaching(), which gets them
+ * The answer needs files first. It is no ObantoError, so whoever turns refusals into something else lets it pass, up to reaching(), which gets them
  * and asks again. Where nobody waits for files it is never thrown, and a refusal is.
  */
 class Fetch extends Error {
@@ -192,7 +192,7 @@ export class Stacks {
   // ---- Reading ----
 
   /** Only there while whoever asks can wait for files: what was read for this question, or why it could not be. */
-  private open: Map<string, Line[] | BantoError> | null = null;
+  private open: Map<string, Line[] | ObantoError> | null = null;
   /** Whether whoever asks can wait. */
   get waits() {
     return this.open !== null;
@@ -206,7 +206,7 @@ export class Stacks {
     if (missing.length) throw new Fetch(missing, get(new Set(missing)));
     return places.flatMap((p) => {
       const lines = open.get(p)!;
-      if (lines instanceof BantoError) throw lines;
+      if (lines instanceof ObantoError) throw lines;
       return lines;
     });
   }
@@ -217,7 +217,7 @@ export class Stacks {
    */
   async reaching<T>(run: () => T): Promise<Awaited<T>> {
     if (!this.any() && !this.home.cold.any()) return await run();
-    const read = new Map<string, Line[] | BantoError>();
+    const read = new Map<string, Line[] | ObantoError>();
     let heavy = 0;
     for (let turn = 0; ; turn++) {
       try {
@@ -232,8 +232,8 @@ export class Stacks {
         return await result;
       } catch (e) {
         if (!(e instanceof Fetch)) throw e;
-        const tooMuch = () => new BantoError("too_large", "This needs too much of the archive", "Ask for less at once, such as a shorter time, by comparing a date or a reference of the record itself in where.");
-        let problem: BantoError | null = turn < TURNS ? null : tooMuch();
+        const tooMuch = () => new ObantoError("too_large", "This needs too much of the archive", "Ask for less at once, such as a shorter time, by comparing a date or a reference of the record itself in where.");
+        let problem: ObantoError | null = turn < TURNS ? null : tooMuch();
         try {
           if (!problem)
             await e.get((place, lines) => {
@@ -241,10 +241,10 @@ export class Stacks {
               read.set(place, lines);
             });
         } catch (error) {
-          if (!(error instanceof BantoError)) console.error(error);
-          problem = error instanceof BantoError ? error : new BantoError("internal", "The archive could not be read", "Try again in a moment.");
+          if (!(error instanceof ObantoError)) console.error(error);
+          problem = error instanceof ObantoError ? error : new ObantoError("internal", "The archive could not be read", "Try again in a moment.");
         }
-        for (const place of e.places) if (!read.has(place)) read.set(place, problem ?? new BantoError("internal", "The archive could not be read"));
+        for (const place of e.places) if (!read.has(place)) read.set(place, problem ?? new ObantoError("internal", "The archive could not be read"));
       }
     }
   }

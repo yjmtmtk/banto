@@ -11,7 +11,7 @@ import { changes } from "../src/upgrade.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), "utf8");
-const all = mkdtempSync(join(tmpdir(), "banto-upgrade-"));
+const all = mkdtempSync(join(tmpdir(), "obanto-upgrade-"));
 const origin = join(all, "origin");
 const next = "90.0.0", oneWay = "91.0.0", broken = "92.0.0";
 
@@ -51,10 +51,10 @@ const clone = (name: string, version = VERSION) => {
   git(at, "reset", "-q", "--hard", commits[version]!);
   return at;
 };
-const banto = (engine: string, args: string[], env: Record<string, string> = {}) =>
+const obanto = (engine: string, args: string[], env: Record<string, string> = {}) =>
   new Promise<{ code: number; out: string; err: string }>((resolve) => {
     const { NODE_TEST_CONTEXT: _, CI: __, ...rest } = process.env;
-    const child = spawn(process.execPath, [join(engine, "src/cli.ts"), ...args], { cwd: all, env: { ...rest, BANTO_HOME: join(all, "home"), LANG: "C", LC_ALL: "C", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [join(engine, "src/cli.ts"), ...args], { cwd: all, env: { ...rest, OBANTO_HOME: join(all, "home"), LANG: "C", LC_ALL: "C", ...env }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
@@ -74,39 +74,39 @@ test("the version is the same everywhere, and both change logs know it", () => {
 
 test("one command brings the engine and a workspace on this computer up to date, and back", async () => {
   const engine = clone("engine"), folder = join(all, "ws");
-  assert.equal((await banto(engine, ["init", folder, "--preset", "booking"])).code, 0);
-  await banto(engine, ["create", "sessions", "title=Kept", "startsAt=2099-01-01", "capacity=5", "price=1", "--dir", folder]);
+  assert.equal((await obanto(engine, ["init", folder, "--preset", "booking"])).code, 0);
+  await obanto(engine, ["create", "sessions", "title=Kept", "startsAt=2099-01-01", "capacity=5", "price=1", "--dir", folder]);
 
-  const look = await banto(engine, ["upgrade", "--look", "--dir", folder]);
+  const look = await obanto(engine, ["upgrade", "--look", "--dir", folder]);
   assert.match(look.out, /90\.0\.0 is out[\s\S]*News of 90\.0\.0/);
   assert.equal(versionOf(engine), VERSION);
 
-  const done = await banto(engine, ["upgrade", "--dir", folder]);
+  const done = await obanto(engine, ["upgrade", "--dir", folder]);
   assert.equal(done.code, 0, done.err);
-  assert.match(done.out, /Banto is now 90\.0\.0/);
+  assert.match(done.out, /Obanto is now 90\.0\.0/);
   assert.equal(git(engine, "rev-parse", "HEAD"), commits[next]);
   assert.equal(git(engine, "branch", "--show-current"), "main");
-  assert.match((await banto(engine, ["find", "sessions", "--dir", folder])).out, /Kept/);
-  assert.match((await banto(engine, ["upgrade", "--dir", folder])).out, /is the newest/);
-  assert.deepEqual(readdirSync(join(folder, ".banto")).filter((n) => /trial|before/.test(n)), []);
+  assert.match((await obanto(engine, ["find", "sessions", "--dir", folder])).out, /Kept/);
+  assert.match((await obanto(engine, ["upgrade", "--dir", folder])).out, /is the newest/);
+  assert.deepEqual(readdirSync(join(folder, ".obanto")).filter((n) => /trial|before/.test(n)), []);
   assert.equal(git(engine, "worktree", "list").split("\n").length, 1);
 
-  assert.equal((await banto(engine, ["upgrade", "--to", VERSION, "--dir", folder])).code, 0);
+  assert.equal((await obanto(engine, ["upgrade", "--to", VERSION, "--dir", folder])).code, 0);
   assert.equal(versionOf(engine), VERSION);
-  assert.match((await banto(engine, ["find", "sessions", "--dir", folder])).out, /Kept/);
+  assert.match((await obanto(engine, ["find", "sessions", "--dir", folder])).out, /Kept/);
 });
 
 test("changes of one's own are never overwritten", async () => {
   const engine = clone("own");
   writeFileSync(join(engine, "src/pages.ts"), `${readFileSync(join(engine, "src/pages.ts"), "utf8")}\n// mine\n`);
-  const dirty = await banto(engine, ["upgrade"]);
+  const dirty = await obanto(engine, ["upgrade"]);
   assert.equal(dirty.code, 1);
   assert.match(dirty.err, /changed by hand[\s\S]*src\/pages\.ts/);
   git(engine, "commit", "-qam", "Mine");
-  assert.match((await banto(engine, ["upgrade"])).err, /changes of its own[\s\S]*Mine/);
+  assert.match((await obanto(engine, ["upgrade"])).err, /changes of its own[\s\S]*Mine/);
   assert.match(readFileSync(join(engine, "src/pages.ts"), "utf8"), /\/\/ mine/);
   git(engine, "merge", "-q", "--no-edit", commits[next]!);
-  assert.match((await banto(engine, ["upgrade"])).out, /is the newest/);
+  assert.match((await obanto(engine, ["upgrade"])).out, /is the newest/);
 });
 
 test("a workspace online follows, and goes back when the new version does not answer", async () => {
@@ -127,29 +127,29 @@ if (args[0] === "deploy") {
   await fetch("${url}/" + encodeURIComponent(main.replace("cloudflare.ts", "version.ts")));
   writeFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.stringify({ type: "deploy", targets: ["${url}"] }) + "\\n");
 }`);
-  const env = { BANTO_WRANGLER: stand, BANTO_PATIENCE: "100" };
+  const env = { OBANTO_WRANGLER: stand, OBANTO_PATIENCE: "100" };
   const engine = clone("cloud"), folder = join(all, "online");
   try {
-    await banto(engine, ["init", folder]);
-    mkdirSync(join(folder, ".banto/cloudflare"));
-    writeFileSync(join(folder, ".banto/cloudflare/place.json"), JSON.stringify({ name: "x", files: true, url, keys: { owner: "o", banto: "b", join: "" } }));
+    await obanto(engine, ["init", folder]);
+    mkdirSync(join(folder, ".obanto/cloudflare"));
+    writeFileSync(join(folder, ".obanto/cloudflare/place.json"), JSON.stringify({ name: "x", files: true, url, keys: { owner: "o", banto: "b", join: "" } }));
 
     dead = next;
-    const failed = await banto(engine, ["upgrade", "--dir", folder], env);
+    const failed = await obanto(engine, ["upgrade", "--dir", folder], env);
     assert.equal(failed.code, 1);
     assert.match(failed.err, /runs the version before again/);
     assert.deepEqual([running, versionOf(engine)], [VERSION, VERSION]);
 
     dead = "";
-    const done = await banto(engine, ["upgrade", "--dir", folder], env);
+    const done = await obanto(engine, ["upgrade", "--dir", folder], env);
     assert.equal(done.code, 0, done.err);
-    assert.match(done.out, /now runs Banto 90\.0\.0/);
+    assert.match(done.out, /now runs Obanto 90\.0\.0/);
     assert.deepEqual([running, versionOf(engine)], [next, next]);
 
     // Another copy, still at the earlier version, does not take it back by accident.
-    assert.match((await banto(clone("late"), ["deploy", "--dir", folder], env)).err, /newer than this copy/);
+    assert.match((await obanto(clone("late"), ["deploy", "--dir", folder], env)).err, /newer than this copy/);
     running = VERSION;
-    assert.match((await banto(engine, ["upgrade", "--dir", folder], env)).out, /now runs Banto 90\.0\.0/, "a second workspace of the same engine");
+    assert.match((await obanto(engine, ["upgrade", "--dir", folder], env)).out, /now runs Obanto 90\.0\.0/, "a second workspace of the same engine");
 
     // Once something is in the archive, no version may come back that does not know it.
     const version = join(origin, "src/version.ts");
@@ -158,26 +158,26 @@ if (args[0] === "deploy") {
     running = "90.2.0";
     format = MOVED;
     const aware = clone("aware", "90.2.0");
-    assert.match((await banto(aware, ["upgrade", "--to", "90.1.0", "--dir", folder], env)).err, /in the archive/);
+    assert.match((await obanto(aware, ["upgrade", "--to", "90.1.0", "--dir", folder], env)).err, /in the archive/);
     assert.deepEqual([running, versionOf(aware)], ["90.2.0", "90.2.0"]);
     format = FORMAT;
-    assert.equal((await banto(aware, ["upgrade", "--to", "90.1.0", "--dir", folder], env)).code, 0);
+    assert.equal((await obanto(aware, ["upgrade", "--to", "90.1.0", "--dir", folder], env)).code, 0);
     running = next;
 
     release(oneWay, () => edit(join(origin, "src/version.ts"), /FORMAT = \d+/, `FORMAT = ${MOVED + 1}`));
-    const asks = await banto(engine, ["upgrade", "--dir", folder], env);
+    const asks = await obanto(engine, ["upgrade", "--dir", folder], env);
     assert.match(asks.err, /cannot go back[\s\S]*export[\s\S]*--yes/);
     assert.equal(running, next);
 
     // On this computer a copy is kept, and an engine that is too old says so.
     const here = clone("here", next), local = join(all, "local");
-    await banto(here, ["init", local]);
-    const moved = await banto(here, ["upgrade", "--dir", local]);
+    await obanto(here, ["init", local]);
+    const moved = await obanto(here, ["upgrade", "--dir", local]);
     assert.equal(moved.code, 0, moved.err);
-    assert.ok(existsSync(join(local, `.banto/before-${oneWay}/.banto/workspace.db`)));
-    await banto(here, ["describe", "--dir", local]);
-    assert.match((await banto(clone("old"), ["describe", "--dir", local])).err, /newer version of Banto/);
-    assert.match((await banto(here, ["upgrade", "--to", next, "--dir", local])).err, /not possible/);
+    assert.ok(existsSync(join(local, `.obanto/before-${oneWay}/.obanto/workspace.db`)));
+    await obanto(here, ["describe", "--dir", local]);
+    assert.match((await obanto(clone("old"), ["describe", "--dir", local])).err, /newer version of Obanto/);
+    assert.match((await obanto(here, ["upgrade", "--to", next, "--dir", local])).err, /not possible/);
   } finally {
     server.close();
   }
@@ -185,10 +185,10 @@ if (args[0] === "deploy") {
 
 test("a copy here follows the workspace it speaks to, and only when nothing of its own is lost", async () => {
   let says = next;
-  const server = createServer((_, res) => void res.writeHead(200, { "Content-Type": "application/json", "Banto-Version": says }).end(JSON.stringify({ records: [], next: null })));
+  const server = createServer((_, res) => void res.writeHead(200, { "Content-Type": "application/json", "Obanto-Version": says }).end(JSON.stringify({ records: [], next: null })));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const env = { BANTO_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}`, BANTO_KEY: "k" };
-  const find = (engine: string, more: Record<string, string> = {}) => banto(engine, ["find", "a"], { ...env, ...more });
+  const env = { OBANTO_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}`, OBANTO_KEY: "k" };
+  const find = (engine: string, more: Record<string, string> = {}) => obanto(engine, ["find", "a"], { ...env, ...more });
   try {
     const engine = clone("follows");
     const first = await find(engine);
@@ -206,7 +206,7 @@ test("a copy here follows the workspace it speaks to, and only when nothing of i
     assert.equal((await find(engine)).err, "", "said once");
     says = oneWay;
     assert.equal((await find(engine)).err, "", "not at every new number either");
-    rmSync(join(engine, ".git/banto-follow"));
+    rmSync(join(engine, ".git/obanto-follow"));
     assert.match((await find(engine)).err, /keeps data in another way/);
 
     says = next;
@@ -220,7 +220,7 @@ test("a copy here follows the workspace it speaks to, and only when nothing of i
     assert.equal(versionOf(branch), VERSION);
 
     const mcp = clone("follows-mcp");
-    const child = spawn(process.execPath, [join(mcp, "src/cli.ts"), "mcp"], { cwd: all, env: { ...process.env, ...env, BANTO_HOME: join(all, "home") }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [join(mcp, "src/cli.ts"), "mcp"], { cwd: all, env: { ...process.env, ...env, OBANTO_HOME: join(all, "home") }, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stdin.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
@@ -235,8 +235,8 @@ test("a copy here follows the workspace it speaks to, and only when nothing of i
 test("a version that cannot open the workspace changes nothing", async () => {
   release(broken, () => edit(join(origin, "src/workspace.ts"), "createSystem(db);", 'throw new Error("broken on purpose");'));
   const engine = clone("safe", oneWay), folder = join(all, "safe-ws");
-  await banto(engine, ["init", folder]);
-  const tried = await banto(engine, ["upgrade", "--dir", folder]);
+  await obanto(engine, ["init", folder]);
+  const tried = await obanto(engine, ["upgrade", "--dir", folder]);
   assert.equal(tried.code, 1);
   assert.match(tried.err, /nothing has changed[\s\S]*broken on purpose/);
   assert.equal(versionOf(engine), oneWay);

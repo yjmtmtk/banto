@@ -1,6 +1,6 @@
 import { RECORDS_MIN, staysHere } from "./cold.ts";
 import { JOURNAL_MIN } from "./stacks.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { actorVar, compile, computeAll, daysOf, namesNobody, scope, type Scope, sentVar, type Var } from "./expr.ts";
 import { type Problem, record } from "./fields.ts";
 import { SIGNATURES } from "./inbox.ts";
@@ -120,7 +120,7 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
         continue;
       }
       if (where === "collection" && isSystemField(name)) {
-        bad(path, "Banto adds a field with this name to every record");
+        bad(path, "Obanto adds a field with this name to every record");
         continue;
       }
       const type = (value as Data | null)?.type as Field["type"];
@@ -367,7 +367,7 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
     const url = (value as Data).url as string;
     if (!/^https?:\/\//.test(url) && !/^\$[A-Z][A-Z0-9_]*$/.test(url))
       bad(`${at}.url`, "must be an http(s) URL or $NAME for an environment variable");
-    if (url.startsWith("$BANTO_")) bad(`${at}.url`, "cannot be a setting of Banto itself. Use another name, such as $HOOK_URL");
+    if (url.startsWith("$OBANTO_")) bad(`${at}.url`, "cannot be a setting of Obanto itself. Use another name, such as $HOOK_URL");
     for (const event of [(value as Data).on].flat()) {
       const [head, verb, more] = String(event).split(".");
       const known =
@@ -425,7 +425,7 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
     const at = `inbox.${name}`;
     if (!shape(at, value, { verify: "any", secret: "string", if: "string", each: "string", once: "string", run: "string", id: "string", input: "object" }, ["verify", "secret", "run"])) continue;
     const { verify, secret, run, id, each } = value as unknown as Inbox;
-    if (!/^\$[A-Z][A-Z0-9_]*$/.test(secret) || secret.startsWith("$BANTO_")) bad(`${at}.secret`, "is $NAME for an environment variable, never the secret itself, and not a setting of Banto");
+    if (!/^\$[A-Z][A-Z0-9_]*$/.test(secret) || secret.startsWith("$OBANTO_")) bad(`${at}.secret`, "is $NAME for an environment variable, never the secret itself, and not a setting of Obanto");
     if (typeof verify === "string") {
       if (!Object.hasOwn(SIGNATURES, verify)) bad(`${at}.verify`, `must be one of ${Object.keys(SIGNATURES).join(", ")}, or a description such as { "header": "X-Signature", "encoding": "hex" }`);
     } else if (shape(`${at}.verify`, verify, { header: "string", algorithm: "string", encoding: "string", prefix: "string", signed: "string", timestamp: "string", id: "string", token: "boolean" }, ["header"])) {
@@ -481,7 +481,7 @@ export function expressions(bp: Blueprint, bad: (field: string, message: string)
       run();
       return true;
     } catch (e) {
-      if (!(e instanceof BantoError)) throw e;
+      if (!(e instanceof ObantoError)) throw e;
       bad(at, e.hint ? `${e.message} (${e.hint})` : e.message);
       return false;
     }

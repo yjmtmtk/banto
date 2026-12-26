@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { createInterface } from "node:readline";
 import { api, type Request_ } from "./connect.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { PART, partSize } from "./files.ts";
 import type { Data } from "./types.ts";
 
@@ -68,7 +68,7 @@ export async function exportTo(request: Request_, path: string, contents = true)
     }
   }
   // The first line holds the tables, then one file per line. Even many pictures are never in memory all at once.
-  writeFileSync(path, `${JSON.stringify({ banto: 1, tables: out })}\n`, { mode: 0o600 });
+  writeFileSync(path, `${JSON.stringify({ obanto: 1, tables: out })}\n`, { mode: 0o600 });
   const files = (out.files as { id: string; name: string; size: number; gone: number }[]).filter((f) => contents && !f.gone);
   const lost: string[] = [];
   for (const file of files) {
@@ -94,7 +94,7 @@ export async function importFrom(request: Request_, path: string, again = false)
     if (!line.trim()) continue;
     const part = JSON.parse(line) as { tables?: unknown; file?: string; part?: number; base64?: string };
     if (part.tables) loaded = await api(request, "load", { tables: part.tables }).catch((e: unknown) => {
-      if (again && e instanceof BantoError && e.code === "refused") return { loaded: 0 };
+      if (again && e instanceof ObantoError && e.code === "refused") return { loaded: 0 };
       throw e;
     });
     else if (part.file && part.part) {
@@ -114,5 +114,5 @@ export async function importFrom(request: Request_, path: string, again = false)
       files++;
     }
   }
-  return { ...(loaded ?? fail("invalid", "This is not a Banto export")), files };
+  return { ...(loaded ?? fail("invalid", "This is not an Obanto export")), files };
 }

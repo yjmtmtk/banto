@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BantoError } from "../src/errors.ts";
+import type { ObantoError } from "../src/errors.ts";
 import type { Data } from "../src/types.ts";
 import { banto, inUse, open, owner, refuses } from "./helpers.ts";
 
@@ -139,7 +139,7 @@ test("an approver who could never be anyone is refused, and one who is nobody ye
     try {
       return run(owner, "plan", { patch }).notes?.join("\n") ?? "";
     } catch (error) {
-      return JSON.stringify((error as BantoError).details);
+      return JSON.stringify((error as ObantoError).details);
     }
   };
   const settle = (approver: string) => ({ actions: { settle: { approver } } });

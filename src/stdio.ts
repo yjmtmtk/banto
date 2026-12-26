@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline";
-import { BANTO, connect, theirs } from "./connect.ts";
+import { OBANTO, connect, theirs } from "./connect.ts";
 import { onlineAt } from "./deploy.ts";
 import { newId } from "./ids.ts";
 import { handleMcp } from "./mcp.ts";
@@ -10,7 +10,7 @@ import { follow } from "./upgrade.ts";
 
 /** MCP over standard input and output, for the workspace of a folder or for one far away. */
 export async function speak(folder: string, port: number, workspace?: string, here = false): Promise<void> {
-  const remote = workspace || process.env.BANTO_URL || !hasLocal(folder) || (onlineAt(folder) && !here) ? connect(folder, false, workspace) : null;
+  const remote = workspace || process.env.OBANTO_URL || !hasLocal(folder) || (onlineAt(folder) && !here) ? connect(folder, false, workspace) : null;
   const local = remote ? null : openLocal(folder);
   // The person at this computer started it, so it is the owner's AI. Each start is a connection of its own.
   const actor = local ? { ...local.workspace.people.authenticate(localKeys(folder).owner).actor, connection: newId("conn") } : null;
@@ -54,14 +54,14 @@ export async function speak(folder: string, port: number, workspace?: string, he
           });
           session = response.headers.get("Mcp-Session-Id") ?? session;
           // This one goes on as it is. The next start finds the newer files.
-          if (theirs() !== followed) following = follow((followed = theirs()), BANTO);
+          if (theirs() !== followed) following = follow((followed = theirs()), OBANTO);
           const text = await response.text();
           body = text ? JSON.parse(text) : null;
         }
         if (body) console.log(JSON.stringify(body));
       } catch (e) {
         console.error(e);
-        if (message.id != null) console.log(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "Cannot reach Banto" } }));
+        if (message.id != null) console.log(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "Cannot reach Obanto" } }));
       }
     };
     // Keep answering while one call waits for a person.

@@ -103,7 +103,7 @@ test("being signed in on the page opens nothing else, and ends with the device",
   }
   // A key for something else is nobody here, and a challenge of another page does not open this one.
   const other = t.workspace.people.newKey("ken", "AI", "mcp", 1).key;
-  assert.ok((await b.send("/notify", {}, { Cookie: `banto-in=${other}` })).body.enter);
+  assert.ok((await b.send("/notify", {}, { Cookie: `obanto-in=${other}` })).body.enter);
   assert.ok((await b.send("/notify", { enter: true, passkey: b.phone.get((await b.list()).challenge) }, { Cookie: "" })).body.error);
 
   t.do(owner, "save_member", { id: "ken", role: "staff", disabled: true });

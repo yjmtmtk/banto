@@ -2,7 +2,7 @@ import { PUBLIC } from "./actors.ts";
 import { GUIDE, GUIDES } from "./assets.gen.ts";
 import type { WriteOptions } from "./change.ts";
 import { describe } from "./describe.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { jsonSchema } from "./fields.ts";
 import { finished, readCsv, runImports, STILL } from "./imports.ts";
 import { openapi } from "./openapi.ts";
@@ -293,7 +293,7 @@ export const STANDARD: Op[] = [
   op("retry", "Try again", "Tries at once what failed: a message to another service, or a notice from one.", "write", { id: text("id from messages, or the name of a job that did not work") }, ["id"], keeper,
     (workspace, actor, input, options) => (options.preview ? { preview: true } : workspace.post.retry(actor, String(input.id))), { args: ["id"] }),
 
-  op("hook_secret", "Secret of a hook", "Returns the secret with which the receiver of a hook checks Banto-Signature.", "read", { hook: text("Name of the hook") }, ["hook"], owner,
+  op("hook_secret", "Secret of a hook", "Returns the secret with which the receiver of a hook checks Obanto-Signature.", "read", { hook: text("Name of the hook") }, ["hook"], owner,
     (workspace, _, input) => {
       if (!Object.hasOwn(workspace.blueprint.hooks ?? {}, String(input.hook))) fail("not_found", `There is no hook "${String(input.hook)}"`);
       return { hook: input.hook, secret: workspace.post.secretOf(String(input.hook)) };
@@ -387,7 +387,7 @@ export function linked(result: Data, base: string): Data {
   if (result.invite === true) {
     const { key, invite: _, ...rest } = result;
     return { ...rest, url: `${base}/join#${String(key)}`,
-      ...(/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]?/.test(base) ? { note: "This link opens only on this computer, while Banto runs here. For someone on another device, put it online first, then invite them." } : {}) };
+      ...(/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]?/.test(base) ? { note: "This link opens only on this computer, while Obanto runs here. For someone on another device, put it online first, then invite them." } : {}) };
   }
   return result;
 }
@@ -484,7 +484,7 @@ export function call(workspace: Workspace, actor: Actor, name: string, input: un
     return carryOut(workspace, actor, name, input, viaMcp, triedBy);
   } catch (e) {
     // A visitor hears the message somebody wrote for them, not the condition behind it, which names fields nobody showed them.
-    if (e instanceof BantoError && ["refused", "conflict", "forbidden"].includes(e.code)) throw new BantoError(e.code, e.message, undefined, undefined, e.say);
+    if (e instanceof ObantoError && ["refused", "conflict", "forbidden"].includes(e.code)) throw new ObantoError(e.code, e.message, undefined, undefined, e.say);
     throw e;
   }
 }
@@ -502,7 +502,7 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, sent: unknow
   const found = all.find((o) => o.name === name);
   if (!found) {
     if (actor.kind === "public") return fail("unauthorized", "This operation needs a key", "Add Authorization: Bearer <key>.");
-    // The operations of Banto are no secret. What the workspace adds is.
+    // The operations of Obanto are no secret. What the workspace adds is.
     if (STANDARD.some((o) => o.name === name) && keeper(workspace, actor) && !Object.keys(workspace.blueprint.collections).length)
       return fail("refused", `${name} needs a collection, and there is none yet`, "Make one with apply first. The guide start shows how.");
     if (STANDARD.some((o) => o.name === name)) return fail("forbidden", `Your role cannot use ${name} here`, `You can use: ${all.map((o) => o.name).join(", ")}`);

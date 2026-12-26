@@ -1,4 +1,4 @@
-# Developing Banto
+# Developing Obanto
 
 This is for changing the engine. To set up or use a workspace, follow "For the AI" in README.md instead, and work in the folder of the workspace.
 
@@ -11,7 +11,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 - The core (files directly in src/) knows no particular use, such as websites. Sites and apps are made outside and use the API. There are no plugins.
 - src/workspace.ts must not import node: modules that Workers lacks.
 - After changing web/, docs/blueprint.md, docs/rest.md or docs/guides/, run `npm run assets`.
-- Markdown is turned into HTML by the Rust crate in md2html/ (see its README). The built src/md2html.wasm is in the repository, so nobody needs Rust to use Banto. After changing the crate, run `cargo test` in it, then `npm run md2html`. `npm run md2html -- --check` tells whether the file is what the source builds.
+- Markdown is turned into HTML by the Rust crate in md2html/ (see its README). The built src/md2html.wasm is in the repository, so nobody needs Rust to use Obanto. After changing the crate, run `cargo test` in it, then `npm run md2html`. `npm run md2html -- --check` tells whether the file is what the source builds.
 - Keep it fast. One operation asks the database few times, never once per row, and reads no growing table from end to end. test/speed.test.ts checks this with query plans; add new operations there. Measure at 100,000 rows. Add an index only when a measurement shows it pays. Background work goes in small batches. Never trade permission checks or the journal for speed.
 - Fix causes, not places. When something is wrong, look for the same cause elsewhere, repair it where it is decided, and add a test that would find the next one by itself.
 - Some things are decided in one place, and only there:
@@ -55,7 +55,7 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
 
 ## Releases
 
-- People upgrade from version to version with `banto upgrade`. A version is the commit on main that raises VERSION in src/version.ts, so what comes after it reaches them with the next one.
+- People upgrade from version to version with `obanto upgrade`. A version is the commit on main that raises VERSION in src/version.ts, so what comes after it reaches them with the next one.
 - To release: have everything tested on main, then in one last commit raise the version in src/version.ts, package.json and package-lock.json, and add what changed for people to CHANGELOG.md and docs/ja/changelog.md. Push.
 - Raise FORMAT in src/version.ts only when an earlier engine could not work with the data any more, and then above MOVED, which a workspace gets by using the archive. After that nobody can go back, so prefer additions an earlier engine ignores.
 

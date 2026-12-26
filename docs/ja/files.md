@@ -8,10 +8,10 @@
 |---|---|
 | AI | 手元にある小さなものは `upload` |
 | 人 | AI が `upload_link` でページを作る。スマホやパソコンで開いて、ファイルを選ぶ。24 時間だけ使え、ほかには何も開けない |
-| パソコン | `banto upload film.mp4`。上のリンクでも送れる: `banto upload film.mp4 --link <url>` |
+| パソコン | `obanto upload film.mp4`。上のリンクでも送れる: `obanto upload film.mp4 --link <url>` |
 | サイトのフォーム | `<input type="file">`。name を `file` 型の項目に合わせる |
 
-Banto としての大きさの上限はありません。16 MB を超えるファイルは、分けて送ります。通信が切れても、同じファイルをもう一度送れば、足りない分だけを送ります。
+Obanto としての大きさの上限はありません。16 MB を超えるファイルは、分けて送ります。通信が切れても、同じファイルをもう一度送れば、足りない分だけを送ります。
 
 送れるのは、役割に `"upload": true` があるメンバーです。`"upload": "50mb"` と書けば、1 つの大きさを制限できます。訪問者（`public`）は、書かなければ 20 MB までです。訪問者が送って、どこにも使われていないファイルは、合計 1 GB で止まります。
 
@@ -61,12 +61,12 @@ curl -X POST "$WORKSPACE/api/files?name=a.png" -H "Authorization: Bearer $KEY" -
 
 ## 置き場所
 
-手元ではフォルダ（`.banto/files`）、Cloudflare では R2 に置きます。代わりに、S3 と同じ API を持つストレージも使えます。Backblaze B2、Amazon S3、Wasabi、MinIO などです。ファイルは必ずワークスペースを通るので、見せる相手の決まりも、リンクも、取り消しも、どこに置いても同じです。バケットは非公開にしておいてください。
+手元ではフォルダ（`.obanto/files`）、Cloudflare では R2 に置きます。代わりに、S3 と同じ API を持つストレージも使えます。Backblaze B2、Amazon S3、Wasabi、MinIO などです。ファイルは必ずワークスペースを通るので、見せる相手の決まりも、リンクも、取り消しも、どこに置いても同じです。バケットは非公開にしておいてください。
 
-サーバーに `BANTO_FILES` を設定します。鍵を含むので、設計図には入れません。AI からも見えません。
+サーバーに `OBANTO_FILES` を設定します。鍵を含むので、設計図には入れません。AI からも見えません。
 
 ```sh
-npx wrangler secret put BANTO_FILES     # Cloudflare の場合。聞かれたら下の JSON を貼る
+npx wrangler secret put OBANTO_FILES     # Cloudflare の場合。聞かれたら下の JSON を貼る
 ```
 
 ```json
@@ -75,10 +75,10 @@ npx wrangler secret put BANTO_FILES     # Cloudflare の場合。聞かれたら
 
 Node では、同じ JSON を環境変数に入れます。`region` は endpoint から読み取り、書いて指定もできます。`prefix` を書くと、バケットの中の 1 つのフォルダにまとまります。Backblaze B2 では、そのバケットだけを読み、書き、消せるアプリケーションキーを作ってください。
 
-最初のファイルを置く前に、Banto が自分の小さなファイルで、書く、読む、消す、分けて送る、を試します。うまくいくまで、ファイルはそれまでの場所に置き続け、ワークスペースも止まりません。どこがおかしいかは、`https://ワークスペースのアドレス/health` と `files` で分かります。Backblaze B2 では、マスターキーは使えません。そのバケットだけを読み書きできるアプリケーションキーを作ってください。
+最初のファイルを置く前に、Obanto が自分の小さなファイルで、書く、読む、消す、分けて送る、を試します。うまくいくまで、ファイルはそれまでの場所に置き続け、ワークスペースも止まりません。どこがおかしいかは、`https://ワークスペースのアドレス/health` と `files` で分かります。Backblaze B2 では、マスターキーは使えません。そのバケットだけを読み書きできるアプリケーションキーを作ってください。
 
 大きなファイルで試すには `scripts/try-files.sh` を使う。300 MB を送り、途中で切って続きから送り、読み戻して比べる。要るのは curl と、AI が `upload_link` と `file_link` で作るリンクだけ。
 
-**引っ越し。** `BANTO_FILES` を設定すると、それまでのファイルは、自動で少しずつ移ります。移し終えるまでは元の場所から見せるので、止まりません。残りは `files` で分かります。別のストレージどうしで移すときは、古いほうを `BANTO_FILES_FROM` に入れます。元に戻すときは、`BANTO_FILES` を外し、その内容を `BANTO_FILES_FROM` に入れます。残りがなくなったら、`BANTO_FILES_FROM` は外せます。
+**引っ越し。** `OBANTO_FILES` を設定すると、それまでのファイルは、自動で少しずつ移ります。移し終えるまでは元の場所から見せるので、止まりません。残りは `files` で分かります。別のストレージどうしで移すときは、古いほうを `OBANTO_FILES_FROM` に入れます。元に戻すときは、`OBANTO_FILES` を外し、その内容を `OBANTO_FILES_FROM` に入れます。残りがなくなったら、`OBANTO_FILES_FROM` は外せます。
 
-Banto が消すのは、自分で置いたものだけです。
+Obanto が消すのは、自分で置いたものだけです。

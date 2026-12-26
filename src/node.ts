@@ -157,11 +157,10 @@ export interface LocalWorkspace {
   close(): void;
 }
 
-/** Folders made before 2026-12-24 have shop.db. It stays where it is. */
-const database = (folder: string) => ["workspace.db", "shop.db"].map((name) => join(folder, ".banto", name)).find((path) => existsSync(path)) ?? join(folder, ".banto", "workspace.db");
+const database = (folder: string) => join(folder, ".obanto", "workspace.db");
 /** Copies the data and keys of a workspace to another folder, also while something uses it. Contents of files stay behind. */
 export function copyLocal(folder: string, to: string) {
-  const home = join(to, ".banto");
+  const home = join(to, ".obanto");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const path = join(home, "workspace.db");
   rmSync(path, { force: true });
@@ -172,14 +171,14 @@ export function copyLocal(folder: string, to: string) {
     db.close();
   }
   chmodSync(path, 0o600);
-  copyFileSync(join(folder, ".banto", "keys.json"), join(home, "keys.json"));
+  copyFileSync(join(folder, ".obanto", "keys.json"), join(home, "keys.json"));
 }
 
 export const hasLocal = (folder: string) => existsSync(database(folder));
 
-/** Opens folder/.banto. Makes it if asked, and puts the keys of the owner and banto in keys.json. */
+/** Opens folder/.obanto. Makes it if asked, and puts the keys of the owner and banto in keys.json. */
 export function openLocal(folder: string, create = false): LocalWorkspace & { created: boolean } {
-  const home = join(folder, ".banto");
+  const home = join(folder, ".obanto");
   const path = database(folder);
   const created = !existsSync(path);
   if (created && !create) throw new Error(`There is no workspace in ${folder}. Make one with init, or connect to one far away with login.`);
@@ -198,7 +197,7 @@ export function openLocal(folder: string, create = false): LocalWorkspace & { cr
 }
 
 export function localKeys(folder: string): { owner: string; banto: string; invite: string } {
-  return JSON.parse(readFileSync(join(folder, ".banto", "keys.json"), "utf8"));
+  return JSON.parse(readFileSync(join(folder, ".obanto", "keys.json"), "utf8"));
 }
 
 
@@ -216,7 +215,7 @@ export async function serve(
       const body = req.method === "GET" || req.method === "HEAD" ? null : (Readable.toWeb(req) as unknown as ReadableStream);
       const request = new Request(new URL(req.url ?? "/", base), { method: req.method ?? "GET", headers, ...(body ? { body, duplex: "half" } : {}) } as RequestInit);
       const forwarded = options.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1)!.trim() : "";
-      const response = await handle(request, { ...local, secrets: process.env, origin: forwarded || (req.socket.remoteAddress ?? ""), ...(options.pages ? { pages: options.pages } : {}), ...(process.env.BANTO_RECOVER ? { recover: process.env.BANTO_RECOVER } : {}) });
+      const response = await handle(request, { ...local, secrets: process.env, origin: forwarded || (req.socket.remoteAddress ?? ""), ...(options.pages ? { pages: options.pages } : {}), ...(process.env.OBANTO_RECOVER ? { recover: process.env.OBANTO_RECOVER } : {}) });
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body && req.method !== "HEAD") pipe(Readable.fromWeb(response.body as unknown as NodeStream), res, () => {});
       else res.end();

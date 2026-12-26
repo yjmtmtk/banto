@@ -48,7 +48,7 @@ async function deliver(workspace: Workspace, message: Message, secrets: Record<s
     const at = Math.floor(Date.now() / 1000) - before;
     const response = await send(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Banto-Message": message.id, "Banto-Signature": `t=${at},v1=${await sign(workspace.post.secretOf(message.hook), `${at}.${message.body}`)}` },
+      headers: { "Content-Type": "application/json", "Obanto-Message": message.id, "Obanto-Signature": `t=${at},v1=${await sign(workspace.post.secretOf(message.hook), `${at}.${message.body}`)}` },
       body: message.body,
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),

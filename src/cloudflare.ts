@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { handle } from "./http.ts";
 import { sha256 } from "./ids.ts";
 import { useMarkdown } from "./markdown.ts";
@@ -15,15 +15,15 @@ useMarkdown(md2html);
 const FEW_ROWS = 1000;
 
 interface Env {
-  SHOP: DurableObjectNamespace<BantoShop>;
+  WORKSPACE: DurableObjectNamespace<ObantoWorkspace>;
   FILES?: R2Bucket;
-  BANTO_SETUP?: string;
-  BANTO_RECOVER?: string;
-  /** Only there while `banto rewind` runs. */
-  BANTO_REWIND?: string;
+  OBANTO_SETUP?: string;
+  OBANTO_RECOVER?: string;
+  /** Only there while `obanto rewind` runs. */
+  OBANTO_REWIND?: string;
   /** An S3-compatible store instead of R2, as JSON. See docs/files.md. */
-  BANTO_FILES?: string;
-  BANTO_FILES_FROM?: string;
+  OBANTO_FILES?: string;
+  OBANTO_FILES_FROM?: string;
 }
 
 function bucket(r2: R2Bucket, sized: Sized): Blobs {
@@ -42,9 +42,9 @@ function bucket(r2: R2Bucket, sized: Sized): Blobs {
   };
 }
 
-const refusal = (e: unknown, words = "Something went wrong inside Banto") => {
-  if (!(e instanceof BantoError)) console.error(e);
-  const known = e instanceof BantoError ? e : new BantoError("internal", words);
+const refusal = (e: unknown, words = "Something went wrong inside Obanto") => {
+  if (!(e instanceof ObantoError)) console.error(e);
+  const known = e instanceof ObantoError ? e : new ObantoError("internal", words);
   return Response.json(known.toJSON(), { status: known.status });
 };
 const unavailable = (e: unknown) => fail("refused", `Cloudflare has no copy of that moment: ${e instanceof Error ? e.message : String(e)}`);
@@ -53,8 +53,8 @@ const unavailable = (e: unknown) => fail("refused", `Cloudflare has no copy of t
  * One workspace is one Durable Object.
  * The database lives next to the code and no other request can interrupt a transaction, so the same engine runs as on Node.
  */
-/** The names BantoShop, SHOP and "shop" are where the data lives on Cloudflare. Changing one would leave it behind. */
-export class BantoShop extends DurableObject<Env> {
+/** The names ObantoWorkspace, WORKSPACE and "workspace" are where the data lives on Cloudflare. Changing one would leave it behind. */
+export class ObantoWorkspace extends DurableObject<Env> {
   /** Extend this class to give one Worker its own look. */
   protected readonly pages: Pages = PAGES;
   private readonly db: Db;
@@ -106,7 +106,7 @@ export class BantoShop extends DurableObject<Env> {
   private async start(): Promise<Workspace> {
     const { env } = this;
     // Whoever takes the workspace back sets the secret first and removes it last, so at any other time nobody has to be asked.
-    const kept = env.BANTO_REWIND ? await this.pending() : null;
+    const kept = env.OBANTO_REWIND ? await this.pending() : null;
     const workspace = new Workspace(this.db);
     if (kept) {
       await this.remember(workspace);
@@ -136,8 +136,8 @@ export class BantoShop extends DurableObject<Env> {
       pages: this.pages,
       secrets: this.env as unknown as Record<string, string>,
       origin: request.headers.get("CF-Connecting-IP") ?? "",
-      ...(this.env.BANTO_SETUP ? { setup: this.env.BANTO_SETUP } : {}),
-      ...(this.env.BANTO_RECOVER ? { recover: this.env.BANTO_RECOVER } : {}),
+      ...(this.env.OBANTO_SETUP ? { setup: this.env.OBANTO_SETUP } : {}),
+      ...(this.env.OBANTO_RECOVER ? { recover: this.env.OBANTO_RECOVER } : {}),
     });
     await this.wake(workspace);
     await this.remember(workspace);
@@ -173,9 +173,9 @@ export class BantoShop extends DurableObject<Env> {
 
   private async rewind(request: Request): Promise<Response> {
     try {
-      const { BANTO_REWIND: secret } = this.env;
+      const { OBANTO_REWIND: secret } = this.env;
       const key = request.headers.get("Authorization")?.replace(/^Bearer /, "");
-      if (request.method !== "POST" || !secret || secret.length < 16 || !key || sha256(key) !== sha256(secret)) fail("unauthorized", "Only banto rewind can do this");
+      if (request.method !== "POST" || !secret || secret.length < 16 || !key || sha256(key) !== sha256(secret)) fail("unauthorized", "Only obanto rewind can do this");
       const input = (await request.json()) as { to?: string; back?: boolean; token?: string };
       if (this.leaving) return Response.json({ leaving: true });
       if (!this.db.all("SELECT 1 FROM sqlite_master WHERE name = 'meta'").length) fail("refused", "There is no workspace here yet");
@@ -232,7 +232,7 @@ export class BantoShop extends DurableObject<Env> {
 
   /** The whole database goes back, so what has to outlive that lies in another object. */
   private beside() {
-    return this.env.SHOP.get(this.env.SHOP.idFromName(`beside ${this.ctx.id}`));
+    return this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(`beside ${this.ctx.id}`));
   }
   keep(n: number, piece: string) {
     this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS kept (n INTEGER PRIMARY KEY, piece TEXT NOT NULL)");
@@ -248,5 +248,5 @@ export class BantoShop extends DurableObject<Env> {
 }
 
 export default {
-  fetch: (request: Request, env: Env): Promise<Response> => env.SHOP.get(env.SHOP.idFromName("shop")).fetch(request),
+  fetch: (request: Request, env: Env): Promise<Response> => env.WORKSPACE.get(env.WORKSPACE.idFromName("workspace")).fetch(request),
 };

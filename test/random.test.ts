@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BantoError } from "../src/errors.ts";
+import { ObantoError } from "../src/errors.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { dice } from "./dice.ts";
 import { banto, open, owner } from "./helpers.ts";
@@ -85,7 +85,7 @@ test("random workspaces: a preview tells what comes, an answer is what is there,
         try {
           return { done: s.do(actor, op, { ...given, ...more }) as Data };
         } catch (e) {
-          assert.ok(e instanceof BantoError && e.code !== "internal", say("breaks", [op, given, String((e as Error).stack)]));
+          assert.ok(e instanceof ObantoError && e.code !== "internal", say("breaks", [op, given, String((e as Error).stack)]));
           return { refused: `${e.code} ${e.message}` };
         }
       };

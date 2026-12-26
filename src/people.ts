@@ -163,7 +163,7 @@ export class People {
   newKey(member: string, label: string | null, scope: "all" | "mcp" | "cli" | "join" | "dashboard" | `app:${string}`, days: number | null) {
     if (!this.member(member)) return fail("not_found", `There is no member "${member}"`);
     const id = newId("key", this.home.time().getTime());
-    const secret = newSecret("bnt");
+    const secret = newSecret("obnt");
     const now = this.home.time();
     this.db.all(
       "INSERT INTO keys(id,member,hash,label,scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",

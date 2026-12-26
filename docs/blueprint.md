@@ -239,7 +239,7 @@ A member can have several roles: `save_member` with `"roles": ["sales", "safety"
 }
 ```
 
-`$NAME` in `url` is read from an environment variable. Always do this for a URL that contains a key. The name cannot begin with `BANTO_`. Without `body`, only the event and the id are sent.
+`$NAME` in `url` is read from an environment variable. Always do this for a URL that contains a key. The name cannot begin with `OBANTO_`. Without `body`, only the event and the id are sent.
 Field names work when every event in `on` is about the same collection. A failed message is sent again up to 8 times, with growing gaps.
 `ask.create` has `ask.id` `ask.title` `ask.reason` `ask.url`. `ask.url` is the link to the page for deciding.
 
@@ -287,9 +287,9 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 - `days` goes with `at`: `mon-fri`, `sat`, `25` (of the month; `31` is the last day of a shorter one), `last`, `last weekday` (Monday to Friday), `2nd tue`, `last fri`, `04-01` (once a year), or a list of these. Every day without it.
 - With `where`, the action runs on every record that matches, each on its own, so one refusal does not stop the rest. An action without `on` runs once and takes no `where`.
 - `job.due` is the time it was due, also when it runs later. Use it rather than `today()` for what belongs to a period.
-- `missed` says what happens with times that passed while Banto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, with the latest of the times as `job.due`, and a note says how many there were if it is due once a day or less often. `"each"`: one run for each, oldest first, and a note says so. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder, and a note says what was left out.
+- `missed` says what happens with times that passed while Obanto was not running, as on a computer that was off. `"once"`, the usual: one run for all of them, with the latest of the times as `job.due`, and a note says how many there were if it is due once a day or less often. `"each"`: one run for each, oldest first, and a note says so. Choose it when each counts, such as a monthly fee. A length such as `"2h"`: later than that it does not run at all, as for a reminder, and a note says what was left out.
 - A job due once a day or less often does not give up at once. When it worked for no record, or something other than a rule stopped it, it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later, and with `"missed": "each"` every 6 hours until the cause is gone. What already went through is not done twice. A note says so, and `retry` with the name of the job runs it at once.
-- Nothing looks at the clock every minute. The workspace knows its next time and sleeps until then. On your own computer, jobs run while an AI is connected through `banto mcp`, or while `banto serve` runs.
+- Nothing looks at the clock every minute. The workspace knows its next time and sleeps until then. On your own computer, jobs run while an AI is connected through `obanto mcp`, or while `obanto serve` runs.
 
 ### when: a record changes
 
@@ -311,7 +311,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 
 | `on` | When | `happened.` |
 |---|---|---|
-| `customers.export` | Records of the collection go out as a CSV file, or with `banto export` | `how` (`csv`, `dump`) `from` (the collection asked for) `where` `search` `columns` `rows` (empty with `search`) `reason` `link` `app` |
+| `customers.export` | Records of the collection go out as a CSV file, or with `obanto export` | `how` (`csv`, `dump`) `from` (the collection asked for) `where` `search` `columns` `rows` (empty with `search`) `reason` `link` `app` |
 | `customers.open` | The content of a file goes out that a record of the collection has | `file` `name` `field` `from` `link` `app`. The fields of the record have their names |
 | `ask.decline` | A person declined a request | `change` `what` `reason` `by` `byName` (who asked) `approver` (whom it waited for, empty when the roles say so) `since` `url` `decidedBy` `note` |
 | `ask.wait` | A request still waits, `after` this long | The same, without `decidedBy` and `note` |
@@ -362,8 +362,8 @@ Nobody can `undo` what an export or an opening set off, since what went out stay
 
 The other service sends to `https://<workspace>/inbox/<name>`. Only what it signed is let in; anything else gets 401 and leaves no trace.
 
-- `verify` is `stripe` `line` `github` `slack` `standard` ([standardwebhooks.com](https://www.standardwebhooks.com), which many follow) `svix` or `banto` (the hooks of another Banto). For others, describe it: `{ "header": "X-Signature", "algorithm": "sha256", "encoding": "hex", "prefix": "sha256=", "timestamp": "X-Time", "signed": "{timestamp}.{body}", "id": "X-Id" }`; all but `header` can be left out. If a service cannot sign, `{ "header": "Authorization", "token": true }` compares the header with the secret.
-- `secret` is the name of an environment variable, never the value. Set it with `npx wrangler secret put STRIPE_SECRET` on Cloudflare, or in the environment of `banto serve`. The person does this, so that the secret is in no conversation.
+- `verify` is `stripe` `line` `github` `slack` `standard` ([standardwebhooks.com](https://www.standardwebhooks.com), which many follow) `svix` or `obanto` (the hooks of another Obanto). For others, describe it: `{ "header": "X-Signature", "algorithm": "sha256", "encoding": "hex", "prefix": "sha256=", "timestamp": "X-Time", "signed": "{timestamp}.{body}", "id": "X-Id" }`; all but `header` can be left out. If a service cannot sign, `{ "header": "Authorization", "token": true }` compares the header with the secret.
+- `secret` is the name of an environment variable, never the value. Set it with `npx wrangler secret put STRIPE_SECRET` on Cloudflare, or in the environment of `obanto serve`. The person does this, so that the secret is in no conversation.
 - Expressions use the names in what was sent: `data.object.id`, `items.0.price` for the first of a list. Nobody can check these names beforehand; one that is not there is empty. Look at a real notice in the documentation of the service first.
 - `each` runs the action for every item of a list, whose names then go without a prefix; `sent.` has the whole. LINE needs nothing here: `events` is known.
 - The same notice twice runs once. It is known by the id the service gives, by `once` (such as `"once": "order.id"`), or else by its content. Where the service does not sign its id, as with GitHub, the same content under another id is turned away with 409.
@@ -371,7 +371,7 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 - After a long stop, jobs run before the other service has sent its notices again. A job that cancels what is unpaid should leave time for that, such as `createdAt < now('-2d')`, or `"missed": "1h"`, so that it skips the times it slept through.
 - Adding or changing an inbox asks a person.
 
-`messages` shows when each job runs next, what went wrong, which record a hook was about, and what came in. `lastRefused` beside an inbox is the last notice it turned away since Banto started, for example because of a wrong secret.
+`messages` shows when each job runs next, what went wrong, which record a hook was about, and what came in. `lastRefused` beside an inbox is the last notice it turned away since Obanto started, for example because of a wrong secret.
 
 **Drafts of what is live** need no extra collection or state. `prepare` holds the next version of any record while the current one stays in use, `preview_link` shows it, and `release` switches, also at a set time. If the computer is off then, it happens at the next start, before anything planned for later. If it needs a person and nobody approved it by then, it is prepared again and a note says so. A state such as `draft` is for records that nobody has seen yet.
 
@@ -403,11 +403,11 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 - Only a collection that nothing refers to can move, so the lines but not the orders. It also cannot have `unique`, `noOverlap`, `single`, `search`, a markdown field, a reference with `match` or `lock`, and no `min` or `max` total may look at it. `apply` says what stands in the way, and later refuses a change to the blueprint that would.
 - Set it for the few collections with the most records. For small ones it gains nothing.
 
-Both move in small batches in the background, and each file is read back and compared before anything is deleted here. `purge` erases from the archive too, and `banto rewind` works as before. Once something has moved, the workspace cannot go back to a version of Banto that does not know the archive: 0.24.0 for old changes, 0.25.0 for records.
+Both move in small batches in the background, and each file is read back and compared before anything is deleted here. `purge` erases from the archive too, and `obanto rewind` works as before. Once something has moved, the workspace cannot go back to a version of Obanto that does not know the archive: 0.24.0 for old changes, 0.25.0 for records.
 
 ## apps: signing in to apps made elsewhere
 
-An app that someone builds outside Banto, such as a dashboard on a server or Worker of its own, can leave its sign-in to the workspace. Nobody gets another password, and whoever is stopped here is out there too.
+An app that someone builds outside Obanto, such as a dashboard on a server or Worker of its own, can leave its sign-in to the workspace. Nobody gets another password, and whoever is stopped here is out there too.
 
 ```json
 "apps": {

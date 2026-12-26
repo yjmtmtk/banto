@@ -1,7 +1,7 @@
 import { validate, isExpression } from "./blueprint.ts";
 import type { Tx, WriteOptions } from "./change.ts";
 import { type Change, diff, loosensProof } from "./diff.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { table } from "./expr.ts";
 import { type Problem, record as checkRecord } from "./fields.ts";
 import type { Jobs } from "./jobs.ts";
@@ -68,8 +68,8 @@ export class Design {
     });
     const lost = Object.entries({ ...bp.collections, ...bp.actions }).flatMap(([name, { approver }]) =>
       approver && !isExpression(approver) && !this.home.peopleNamed(bp, approver).length ? [`The approver of ${name} is "${approver}", but no person has this id or role, so only the owner can approve`] : []);
-    const idle = Object.keys(bp.plugins ?? {}).map((name) => `Banto has no plugins any more, so plugins.${name} does nothing. Take it out: { "patch": { "plugins": { "${name}": null } } }`);
-    idle.push(...Object.entries(bp.roles ?? {}).filter(([, role]) => role.shortcuts !== undefined).map(([name]) => `Banto has no shortcuts any more, so roles.${name}.shortcuts does nothing. Take it out: { "patch": { "roles": { "${name}": { "shortcuts": null } } } }`));
+    const idle = Object.keys(bp.plugins ?? {}).map((name) => `Obanto has no plugins any more, so plugins.${name} does nothing. Take it out: { "patch": { "plugins": { "${name}": null } } }`);
+    idle.push(...Object.entries(bp.roles ?? {}).filter(([, role]) => role.shortcuts !== undefined).map(([name]) => `Obanto has no shortcuts any more, so roles.${name}.shortcuts does nothing. Take it out: { "patch": { "roles": { "${name}": { "shortcuts": null } } } }`));
     return [...askNotes(bp), ...idle, ...unset, ...lost, ...silentTells(bp), ...new Set(silent)];
   }
 
@@ -197,7 +197,7 @@ export class Design {
           // Closed days are not counted: what was booked before them may stay.
           this.home.judge({ ...tx, op: "undo", entries: new Map([[`${collection}/${id}`, as]]) }, collection, id, data, true);
         } catch (e) {
-          if (!(e instanceof BantoError)) throw e;
+          if (!(e instanceof ObantoError)) throw e;
           note(e.message, id);
         }
       }

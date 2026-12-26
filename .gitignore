@@ -1,7 +1,9 @@
 node_modules/
 dist/
-.banto/
+.obanto/
 .wrangler/
 *.tgz
 .DS_Store
 md2html/target/
+# From before the name Obanto. It holds keys.
+.banto/

@@ -11,7 +11,7 @@ import { device, open, owner, preset } from "./helpers.ts";
 test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
   const mf = new Miniflare(convertV4MiniflareOptions({
     ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
-    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
+    durableObjects: { WORKSPACE: { className: "ObantoWorkspace", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { OBANTO_SETUP: "0123456789abcdef-setup" },
   }));
   try {
     const url = "http://workspace.example";
@@ -38,7 +38,7 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     await at("/join", { key: invite, passkey: phone.create((await at("/join", { key: invite })).challenge) });
     const done = { body: await at(`/ask/${asked}`, { answer: "approve", passkey: phone.get((await at(`/ask/${asked}`, {})).challenges.approve) }) };
     assert.equal(done.body.state, "done");
-    assert.match(keys.join, /^http:\/\/workspace\.example\/join#bnt_/);
+    assert.match(keys.join, /^http:\/\/workspace\.example\/join#obnt_/);
     const renamed = await post("apply", { rename: { "bookings.note": "memo" }, patch: { actions: { book: { steps: [{ create: "bookings", as: "booking", set: { session: "=input.session", name: "=input.name", seats: "=input.seats" } }] } }, roles: { staff: { can: { bookings: { update: { fields: ["name"] } } } } } } }, keys.owner);
     assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
     const file = await mf.dispatchFetch(`${url}/api/files?name=a.png`, { method: "POST", headers: { "Content-Type": "image/png", Authorization: `Bearer ${keys.banto}` }, body: "png" });
@@ -150,7 +150,7 @@ test("what runs by itself runs on workerd too", async () => {
   const pushed: { url: string; length: number; signed: boolean }[] = [];
   const mf = new Miniflare(convertV4MiniflareOptions({
     ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
-    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup", GITHUB_SECRET: "gh" },
+    durableObjects: { WORKSPACE: { className: "ObantoWorkspace", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { OBANTO_SETUP: "0123456789abcdef-setup", GITHUB_SECRET: "gh" },
     outboundService: async (request) => {
       pushed.push({ url: request.url, length: (await request.arrayBuffer()).byteLength, signed: /^vapid t=[\w-]+\.[\w-]+\.[\w-]{86}, k=/.test(request.headers.get("Authorization") ?? "") });
       return new Reply(null, { status: 201 });
@@ -253,7 +253,7 @@ test("a CSV file goes in and out on workerd, in Shift_JIS too", async () => {
   const rows = Number(process.env.CSV_ROWS ?? 1200);
   const mf = new Miniflare(convertV4MiniflareOptions({
     ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
-    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
+    durableObjects: { WORKSPACE: { className: "ObantoWorkspace", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { OBANTO_SETUP: "0123456789abcdef-setup" },
   }));
   try {
     const url = "http://workspace.example";
@@ -305,7 +305,7 @@ test("a CSV file goes in and out on workerd, in Shift_JIS too", async () => {
 test("only whoever holds the Cloudflare account can take a workspace back", async () => {
   const mf = new Miniflare(convertV4MiniflareOptions({
     ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
-    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, bindings: { BANTO_SETUP: "0123456789abcdef-setup", BANTO_REWIND: "0123456789abcdef-rewind" },
+    durableObjects: { WORKSPACE: { className: "ObantoWorkspace", useSQLite: true } }, bindings: { OBANTO_SETUP: "0123456789abcdef-setup", OBANTO_REWIND: "0123456789abcdef-rewind" },
   }));
   try {
     const post = async (path: string, body: unknown, key: string) => {
@@ -346,7 +346,7 @@ test("old rows of the journal move to R2 on workerd, and are read, taken back an
   delete tables.keys;
   const mf = new Miniflare(convertV4MiniflareOptions({
     ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
-    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
+    durableObjects: { WORKSPACE: { className: "ObantoWorkspace", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { OBANTO_SETUP: "0123456789abcdef-setup" },
   }));
   try {
     const url = "http://workspace.example";
@@ -397,7 +397,7 @@ test("records move to R2 on workerd, and are counted, found and changed as befor
   delete tables.keys;
   const mf = new Miniflare(convertV4MiniflareOptions({
     ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
-    durableObjects: { SHOP: { className: "BantoShop", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { BANTO_SETUP: "0123456789abcdef-setup" },
+    durableObjects: { WORKSPACE: { className: "ObantoWorkspace", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { OBANTO_SETUP: "0123456789abcdef-setup" },
   }));
   try {
     let key = "0123456789abcdef-setup";

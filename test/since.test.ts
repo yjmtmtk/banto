@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PUBLIC } from "../src/actors.ts";
-import { BantoError } from "../src/errors.ts";
+import { ObantoError } from "../src/errors.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { dice } from "./dice.ts";
 import { banto, open, owner, refuses } from "./helpers.ts";
@@ -119,7 +119,7 @@ test("made-up changes: undo and version go by field, as a model without the engi
         for (const [id, r] of next) live.set(id, r);
         for (const [id, r] of now) assert.equal(r.version, versions.get(id)!.length, `${what}: version of ${id}`);
       } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
+        if (!(e instanceof ObantoError)) throw e;
         assert.ok(!expected || [...next.values()].some((r) => r.of && !next.has(String(r.of))), `${what}: ${e.message}`);
         if (named && op === "update") { assert.equal(e.code, "conflict", what); assert.deepEqual(Object.keys((e.details as any)[0].fields).sort(), named.sort(), what); late++; }
         assert.deepEqual(new Map([...stands()].map(([id, r]) => [id, pick(r)])), live, `${what}: a refusal leaves everything`);
@@ -297,7 +297,7 @@ test("made-up changes under rules that came later: what held goes on holding, an
       try {
         answer = go(op, input);
       } catch (e) {
-        if (!(e instanceof BantoError) || e.code !== "refused") throw e;
+        if (!(e instanceof ObantoError) || e.code !== "refused") throw e;
         assert.ok(bad.length || same2.length, `${what}: refused though nothing is worse: ${e.message}`);
         assert.deepEqual([all("boxes"), all("things")], asked, `${what}: a refusal leaves everything`);
         refused++;

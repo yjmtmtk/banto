@@ -18,7 +18,7 @@ async function store(run: (t: {
   connect: (key: string, answer: (asked: Asked) => Promise<Answer> | Answer, elicitation?: Data | null) => Promise<(name: string, input: Data) => Promise<any>>;
   page: (url: string, answer?: "approve" | "decline") => Promise<any>; send: (path: string, body: unknown, key?: string) => Promise<any>; book: () => string;
 }) => Promise<void>) {
-  const dir = mkdtempSync(join(tmpdir(), "banto-confirm-"));
+  const dir = mkdtempSync(join(tmpdir(), "obanto-confirm-"));
   const local = openLocal(dir, true);
   const { workspace } = local;
   const web = await serve(local, { every: 1e8 });
@@ -86,7 +86,7 @@ test("the device once at the start, then answers in the conversation", () => sto
   await ai("apply", { patch: { session: null } });
   const invited = await ai("invite", { id: "sato", name: "佐藤", role: "staff" });
   assert.equal(t.seen.at(-1)!.mode, "url");
-  assert.equal(JSON.stringify(invited).includes("bnt_"), false, "the AI does not get the invitation");
+  assert.equal(JSON.stringify(invited).includes("obnt_"), false, "the AI does not get the invitation");
   // The first device ends the other links this member was given, and nobody else's.
   call(t.workspace, owner, "save_member", { id: "mori", name: "Mori", role: "staff" });
   const [one, two, other] = [t.workspace.people.newKey("mori", "a", "join", 1).key, t.workspace.people.newKey("mori", "b", "join", 1).key, t.workspace.people.newKey("owner", "c", "join", 1).key];
@@ -215,8 +215,8 @@ test("the size of text on every page is the reader's: none is fixed in px", asyn
   }
 });
 
-test("whoever runs Banto can change how the pages look, replace them, and answer from their own site", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "banto-pages-"));
+test("whoever runs Obanto can change how the pages look, replace them, and answer from their own site", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "obanto-pages-"));
   const local = openLocal(dir, true);
   const app = "https://app.example.com";
   const web = await serve(local, { every: 1e8, pages: { logo: { src: "https://example.com/logo.svg", alt: "Workspace" }, css: ":root{--main:#0a7}</style><script>", origins: [app] } });

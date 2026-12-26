@@ -86,11 +86,11 @@ async function join() {
   const goesOn = /^\/(ask\/[\w-]+|notify)$/.test(next || "");
   let key = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search);
-  const field = h("input", { type: "password", autocomplete: "off", placeholder: "bnt_…" });
+  const field = h("input", { type: "password", autocomplete: "off", placeholder: "obnt_…" });
   const bad = h("p.bad", { role: "alert" });
   const enter = () => show(h("h1", {}, t("joinTitle")), h("p", {}, t("joinKey")), h("label", {}, t("joinKeyLabel"), field), bad,
     h("div.row", {}, h("button.go", { onclick: () => { key = field.value.trim(); bad.textContent = ""; open(true); } }, t("register"))));
-  const here = () => `${location.origin}/join${location.search}${/^bnt_/.test(key) && field.value === "" ? `#${key}` : ""}`;
+  const here = () => `${location.origin}/join${location.search}${/^obnt_/.test(key) && field.value === "" ? `#${key}` : ""}`;
   async function open(go) {
     const usable = await window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.().catch(() => false);
     if (!able()) return show(h("h1", {}, t("joinTitle")), elsewhere(t("joinNoBrowser"), here()));
@@ -196,7 +196,7 @@ async function upload() {
 /* ---- What waits for this person, and notices on this device ---- */
 async function notify() {
   const id = new URLSearchParams(location.search).get("id");
-  const device = localStorage.getItem("banto-device");
+  const device = localStorage.getItem("obanto-device");
   const say = (body) => post("/notify", { ...(device ? { device } : {}), ...body });
   const bad = h("p.bad", { role: "alert" });
   const head = (v, title) => [h("p.workspace", {}, v.workspace), h("h1", {}, title)];
@@ -289,7 +289,7 @@ async function notify() {
       ({ challenge } = await post("/notify", {}));
       throw e;
     }
-    localStorage.setItem("banto-device", kept.device);
+    localStorage.setItem("obanto-device", kept.device);
     location.reload();
   }, true));
 
@@ -297,7 +297,7 @@ async function notify() {
     both(v, about(t("noticeIsOn"), t("noticeIsOnNote")), button(t("noticeOff"), async () => {
       await say({ off: true });
       await current.unsubscribe();
-      localStorage.removeItem("banto-device");
+      localStorage.removeItem("obanto-device");
       show(head(v, t("noticeIsOff")), h("p.sub", {}, t("close")));
     }));
   }

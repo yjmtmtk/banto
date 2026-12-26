@@ -1,7 +1,7 @@
 import type { Importing } from "./batches.ts";
 import { distinct, type Need } from "./change.ts";
 import { cellText, cellValue, csvLine, type CsvRow, delimiterOf, DELIMITERS, encode, type Encoding, encodingOf, headingsOf, pieces, plain, type Reading, rowsOf, Unread } from "./csv.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { sha256 } from "./ids.ts";
 import { type Actor, type Collection, type Data, type Field, isComputed, isFound } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
@@ -275,7 +275,7 @@ export function runImports(workspace: Workspace, budget = 10_000): Promise<void>
       try {
         await step(workspace, job, until);
       } catch (e) {
-        if (!(e instanceof BantoError)) console.error(e);
+        if (!(e instanceof ObantoError)) console.error(e);
         workspace.imports.troubled(job.id, e);
       }
       if (Date.now() >= until) return;

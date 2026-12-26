@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { fail } from "./errors.ts";
@@ -18,12 +18,11 @@ interface Known {
 }
 type Workspaces = Record<string, Known>;
 
-export const home = () => process.env.BANTO_HOME ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "banto");
+export const home = () => process.env.OBANTO_HOME ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "obanto");
 
 function workspaces(): Workspaces {
   try {
-    const [now, before] = ["workspaces.json", "shops.json"].map((name) => join(home(), name)) as [string, string];
-    return JSON.parse(readFileSync(existsSync(now) || !existsSync(before) ? now : before, "utf8")) as Workspaces;
+    return JSON.parse(readFileSync(join(home(), "workspaces.json"), "utf8")) as Workspaces;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
     return fail("invalid", `${join(home(), "workspaces.json")} cannot be read`, "Correct it, or delete it and log in again.");
@@ -67,7 +66,7 @@ export function loggedIn(url: string | null): { url: string; key: string } | nul
 
 const send = async (url: string, path: string, form: Record<string, string>): Promise<Data> => {
   const response = await fetch(url + path, { method: "POST", redirect: "error", body: new URLSearchParams(form) }).catch(() => fail("internal", `Cannot reach ${url}`));
-  return (await response.json().catch(() => fail("invalid", `${url} does not answer like a Banto workspace`, "Its engine may be older than this one."))) as Data;
+  return (await response.json().catch(() => fail("invalid", `${url} does not answer like an Obanto workspace`, "Its engine may be older than this one."))) as Data;
 };
 
 /** Many AIs stop a command after two minutes. */
@@ -112,7 +111,7 @@ Try it: ${self} describe${Object.keys(workspaces()).length > 1 ? ` --workspace $
     const done = await redeem();
     if (done) return done;
   } else {
-    const given = await send(url, "/oauth/device", { client_name: `Banto CLI (${hostname()})` });
+    const given = await send(url, "/oauth/device", { client_name: `Obanto CLI (${hostname()})` });
     if (!/^[A-Z]{4}-[A-Z]{4}$/.test(String(given.user_code)) || typeof given.device_code !== "string") return fail("invalid", `${url} does not know this way to log in`, "Its engine is older than this one. Update the workspace first.");
     waiting = { device: given.device_code, code: String(given.user_code), until: new Date(Date.now() + Number(given.expires_in) * 1000).toISOString() };
     save(url, { ...known, waiting });

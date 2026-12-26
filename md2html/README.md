@@ -1,6 +1,6 @@
 # md2html
 
-Turns Markdown into HTML. Written in Rust without any library, compiled to `src/md2html.wasm`, which is in the repository: using, testing and deploying Banto never needs Rust.
+Turns Markdown into HTML. Written in Rust without any library, compiled to `src/md2html.wasm`, which is in the repository: using, testing and deploying Obanto never needs Rust.
 
 It reads [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/), the tables, check lists and `~~struck~~` of [GitHub](https://github.github.com/gfm/), and the [amendment](https://github.com/tats-u/markdown-cjk-friendly) that lets emphasis stand beside Chinese, Japanese and Korean text. What it writes differs from the examples there on purpose: raw HTML is text, links that run scripts are dropped, every line break is `<br>`, bare URLs are links that stop at Japanese text, and images have `loading="lazy"`.
 

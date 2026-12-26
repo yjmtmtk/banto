@@ -3,7 +3,7 @@ import { workOf } from "./actors.ts";
 import { add, changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
 import { type Change, type Changes, type Patch, type State } from "./changes.ts";
 import { cellText, plain } from "./csv.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { actorVar, column, compile, needsOf, type Scope, table, type Var } from "./expr.ts";
 import type { Lookup } from "./fields.ts";
 import { newId, sha256 } from "./ids.ts";
@@ -213,7 +213,7 @@ export class Imports {
   /** Whether they may write these fields, before anything is said about their values. Returns those that are filled although only actions change them. */
   private fills(actor: Actor, collection: string, given: string[], key: string | undefined, create: boolean): string[] {
     const { fields } = this.home.collection(collection);
-    // Records from before Banto come with their states and settled amounts. After that, only actions change those.
+    // Records from before Obanto come with their states and settled amounts. After that, only actions change those.
     const fills = this.home.runsWorkspace(actor) ? given.filter((n) => Object.hasOwn(fields, n) && fields[n]!.locked) : [];
     if (fills.length && key) fail("forbidden", `${fills.join(", ")} can only be filled in new records`, "Only actions change it later. Leave it out of columns, or leave out key when every row is a new record.");
     for (const verb of [...(!key || create ? ["create" as const] : []), ...(key ? ["update" as const] : [])])
@@ -373,7 +373,7 @@ export class Imports {
           counts[kind]++;
           this.join(tx, part);
         } catch (e) {
-          if (!careful || !(e instanceof BantoError)) throw e;
+          if (!careful || !(e instanceof ObantoError)) throw e;
           met.length = count;
           // Such as stock that a batch before this one would have brought in. The import itself sees it.
           if (trial && memory.position && e.tables?.includes(table(collection))) {
@@ -447,13 +447,13 @@ export class Imports {
     try {
       return run(false);
     } catch (e) {
-      if (!(e instanceof BantoError) || e.code === "internal") throw e;
+      if (!(e instanceof ObantoError) || e.code === "internal") throw e;
       return run(true);
     }
   }
 
   /** What a refusal says about one line, with the headings of the file instead of the names of the fields. */
-  private misfit(e: BantoError, row: ImportRow, targets: Target[]): Misfit[] {
+  private misfit(e: ObantoError, row: ImportRow, targets: Target[]): Misfit[] {
     const details = Array.isArray(e.details) ? (e.details as { field?: string; message?: string }[]).filter((d) => d?.field && d.message) : [];
     if (!details.length) return [{ line: row.line, problem: e.message }];
     return details.map(({ field, message }) => {
@@ -516,8 +516,8 @@ export class Imports {
   troubled(id: string, e: unknown) {
     this.home.forget();
     const { phase, tries } = this.one(id);
-    const refused = e instanceof BantoError && e.code !== "internal";
-    const error = refused ? [e.message, e.hint].filter(Boolean).join(". ") : "Something went wrong inside Banto";
+    const refused = e instanceof ObantoError && e.code !== "internal";
+    const error = refused ? [e.message, e.hint].filter(Boolean).join(". ") : "Something went wrong inside Obanto";
     if (!refused && tries < IMPORT_TRIES) return this.set(id, { tries: tries + 1, due: new Date(this.home.time().getTime() + Math.min(60, 2 ** tries) * 1000).toISOString() });
     if (phase === "writing") this.breakOff(id, error);
     else this.close(id, "failed", "failed", { error });
@@ -614,7 +614,7 @@ export class Imports {
         this.join(tx, part);
         tx.asks.push(...part.asks);
       } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
+        if (!(e instanceof ObantoError)) throw e;
         left.push({ line: 0, record: one.id, problem: e.message });
       }
     }

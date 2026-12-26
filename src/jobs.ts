@@ -3,7 +3,7 @@ import { SYSTEM_ACTOR } from "./actors.ts";
 import { KEEP_REQUESTS_MS, type WriteOptions } from "./change.ts";
 import type { Changes } from "./changes.ts";
 import type { Events } from "./events.ts";
-import { BantoError } from "./errors.ts";
+import { ObantoError } from "./errors.ts";
 import { condition, type Scope, scope, table, type Var } from "./expr.ts";
 import { alike, canonical } from "./json.ts";
 import type { Subject } from "./overlap.ts";
@@ -91,15 +91,15 @@ export class Jobs {
       const { last, before } = passed(job, due, now, zone);
       // Said when it begins to catch up. What it ran since then came after this time was due.
       if (before && noticed(job) && !(row.last_at && String(row.last_at) > due.toISOString()))
-        this.home.tell(`missed_${name}`, `The job ${name} should have run ${before + 1} times from ${localTime(due, zone)} to ${localTime(last, zone)}, while Banto was not running. It runs now, once for each, so what it makes is dated later than it should be.`);
+        this.home.tell(`missed_${name}`, `The job ${name} should have run ${before + 1} times from ${localTime(due, zone)} to ${localTime(last, zone)}, while Obanto was not running. It runs now, once for each, so what it makes is dated later than it should be.`);
     } else if (!row.due) {
       const { last, before } = passed(job, due, now, zone);
       const runs = now.getTime() - last.getTime() <= late;
       if ((before || !runs) && noticed(job))
         this.home.tell(`missed_${name}`, [
-          `The job ${name} should have run ${before ? `${before + 1} times from ${localTime(due, zone)} to` : "at"} ${localTime(last, zone)}, while Banto was not running.`,
+          `The job ${name} should have run ${before ? `${before + 1} times from ${localTime(due, zone)} to` : "at"} ${localTime(last, zone)}, while Obanto was not running.`,
           runs ? `It ran once, for ${localTime(last, zone)}.` : `It did not run, because missed allows no more than ${job.missed}.`,
-          late === Infinity ? 'If each time counts, such as a monthly fee, do what is missing by hand and set missed to "each".' : `If what was left out is still needed, run ${job.run} by hand. If this comes often, choose a time when Banto runs, or a longer missed.`,
+          late === Infinity ? 'If each time counts, such as a monthly fee, do what is missing by hand and set missed to "each".' : `If what was left out is still needed, run ${job.run} by hand. If this comes often, choose a time when Obanto runs, or a longer missed.`,
         ].join(" "));
       if (!runs) {
         this.wait(name, job, nextRun(job, last, zone));
@@ -123,7 +123,7 @@ export class Jobs {
         // They are about to be written, so those in the archive come back together, not one after the other.
         this.home.cold.back(on, found.map((r) => String(r.id)));
       } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
+        if (!(e instanceof ObantoError)) throw e;
         // Such as a file of the archive that cannot be had now.
         found = [];
         tally.failed++;
@@ -144,7 +144,7 @@ export class Jobs {
           this.home.run(SYSTEM_ACTOR, { action: job.run, ...(id === null ? {} : { id }), input }, { reason: `Job ${name}`, requestId });
         tally.done++;
       } catch (e) {
-        if (!(e instanceof BantoError)) throw e;
+        if (!(e instanceof ObantoError)) throw e;
         tally.failed++;
         // A rule that says no to one record is everyday life. Anything else is not about the record.
         tally.broken ||= e.code !== "refused";

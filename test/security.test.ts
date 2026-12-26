@@ -127,7 +127,7 @@ test("a release at a time does what was approved, or nothing", () => {
 
 test("messages tell nothing of the server's settings", async () => {
   const bp = (url: string) => ({ name: "x", collections: { a: { fields: { t: { type: "text" } } } }, hooks: { h: { on: "a.create", url } } });
-  refuses("invalid", () => made(bp("$BANTO_FILES")));
+  refuses("invalid", () => made(bp("$OBANTO_FILES")));
   for (const [secret, says] of [["not-a-url-SECRET", /not an http/], ["https://127.0.0.1:1/SECRET", /Could not connect/]] as const) {
     const t = made(bp("$HOOK_URL"));
     t.do(owner, "create", { collection: "a", data: { t: "x" } });

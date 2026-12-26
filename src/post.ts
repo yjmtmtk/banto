@@ -2,7 +2,7 @@ import { SYSTEM_ACTOR } from "./actors.ts";
 import { ASK, isExpression } from "./blueprint.ts";
 import type { Tx, WriteOptions } from "./change.ts";
 import { Events, kindOfWhen } from "./events.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { actorVar, type Scope, scope, sentVar, type Var } from "./expr.ts";
 import { newId, sha256 } from "./ids.ts";
 import { type Mark, wayOf } from "./inbox.ts";
@@ -203,7 +203,7 @@ export class Post {
     if (mark.proof) {
       const proof = `${name}:${mark.proof}`;
       this.db.all("INSERT OR IGNORE INTO proofs(id,notice,at) VALUES(?,?,?)", proof, found, now.toISOString());
-      // Another Banto that did send the same twice in one second sends it again, and signs the new time. Whoever only has a copy cannot.
+      // Another Obanto that did send the same twice in one second sends it again, and signs the new time. Whoever only has a copy cannot.
       if (this.db.all("SELECT notice FROM proofs WHERE id = ?", proof)[0]!.notice !== found)
         return fail("conflict", "Exactly this was already sent under another id", "If it is new, sign and send it again.");
     }
@@ -249,7 +249,7 @@ export class Post {
       this.home.settled(`inbox_${id}`);
       return { state: result.state === "waiting" ? "asked" : "done" };
     } catch (e) {
-      if (!(e instanceof BantoError)) throw e;
+      if (!(e instanceof ObantoError)) throw e;
       const attempts = Number(row.attempts) + 1;
       const wait = RETRY_MS[attempts - 1];
       const state = wait ? "waiting" : "failed";

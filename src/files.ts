@@ -58,7 +58,7 @@ export async function handleFiles(request: Request, url: URL, { workspace, blobs
 
   if (path === "/api/files" && method === "POST") {
     const size = lengthOf(request);
-    if (size > REQUEST_MAX) return fail("too_large", `One request carries at most ${REQUEST_MAX / MB} MB`, "Send larger files in parts: POST /api/uploads with name, type and size. banto upload does it for you.");
+    if (size > REQUEST_MAX) return fail("too_large", `One request carries at most ${REQUEST_MAX / MB} MB`, "Send larger files in parts: POST /api/uploads with name, type and size. obanto upload does it for you.");
     return json(await keep(workspace, blobs, actor, url.searchParams.get("name"), request.headers.get("Content-Type"), request.body ?? none, size));
   }
 

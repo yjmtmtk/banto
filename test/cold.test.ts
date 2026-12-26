@@ -47,7 +47,7 @@ const blueprint = {
 const RULE = { archive: { records: { lines: { after: "30d", when: "bill != null" }, moves: { after: "30d" } } } };
 
 function twin(from: { db: { all(sql: string, ...p: any[]): unknown } }, now: () => Date, rows: number) {
-  const folder = mkdtempSync(join(tmpdir(), "banto-cold-"));
+  const folder = mkdtempSync(join(tmpdir(), "obanto-cold-"));
   from.db.all("VACUUM INTO ?", join(folder, "x.db"));
   const db = openDb(join(folder, "x.db"));
   const workspace = new Workspace(db, now);

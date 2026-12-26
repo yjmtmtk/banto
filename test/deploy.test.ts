@@ -13,7 +13,7 @@ import { call } from "../src/ops.ts";
 
 
 test("a workspace moves from a folder to Cloudflare with one command, and a second one only updates it", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "banto-deploy-"));
+  const folder = mkdtempSync(join(tmpdir(), "obanto-deploy-"));
   const calls: string[][] = [];
   const taken = new Set(["mine"]);
   let mf: Miniflare | null = null;
@@ -30,7 +30,7 @@ test("a workspace moves from a folder to Cloudflare with one command, and a seco
     if (!mf) {
       mf = new Miniflare(convertV4MiniflareOptions({
         ...(await bundled(config.main)), compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
-        durableObjects: { SHOP: { className: config.durable_objects.bindings[0].class_name, useSQLite: true } }, r2Buckets: [config.r2_buckets[0].binding], bindings: secrets,
+        durableObjects: { WORKSPACE: { className: config.durable_objects.bindings[0].class_name, useSQLite: true } }, r2Buckets: [config.r2_buckets[0].binding], bindings: secrets,
       }));
     }
     answer(0, { url: String(await mf.ready).replace(/\/$/, "") });
@@ -43,50 +43,50 @@ const answer = await (await fetch("http://127.0.0.1:${(control.address() as { po
 if (answer.text) console.log(answer.text);
 if (answer.url) writeFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.stringify({ type: "deploy", targets: [answer.url] }) + "\\n");
 process.exit(answer.code);`);
-  const banto = (...args: string[]) => new Promise<{ code: number; text: string }>((resolve) => {
+  const obanto = (...args: string[]) => new Promise<{ code: number; text: string }>((resolve) => {
     let text = "";
-    const child = spawn(process.execPath, [cli, ...args, "--dir", workspace], { env: { ...process.env, BANTO_WRANGLER: stand }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [cli, ...args, "--dir", workspace], { env: { ...process.env, OBANTO_WRANGLER: stand }, stdio: ["ignore", "pipe", "pipe"] });
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (part) => (text += part));
     child.on("close", (code) => resolve({ code: code!, text }));
   });
   const workspace = join(folder, "My Workspace");
   try {
-    assert.equal((await banto("init", workspace)).code, 0);
+    assert.equal((await obanto("init", workspace)).code, 0);
     const servers = () => JSON.parse(readFileSync(join(workspace, ".mcp.json"), "utf8")).mcpServers;
-    assert.deepEqual(servers().banto.args, [cli, "mcp"]);
+    assert.deepEqual(servers().obanto.args, [cli, "mcp"]);
     const local = openLocal(workspace);
     call(local.workspace, owner, "apply", { blueprint: preset("booking") });
     call(local.workspace, owner, "create", { collection: "sessions", data: { title: "藍染め", startsAt: "2099-01-01", capacity: 5, price: 3000 } });
     local.close();
     writeFileSync(join(folder, "a.txt"), "kept");
-    const sent = JSON.parse((await banto("upload", join(folder, "a.txt"))).text.replace(/\(node:[\s\S]*$/, "")).file.id;
+    const sent = JSON.parse((await obanto("upload", join(folder, "a.txt"))).text.replace(/\(node:[\s\S]*$/, "")).file.id;
 
-    const clash = await banto("deploy", "--name", "mine");
+    const clash = await obanto("deploy", "--name", "mine");
     assert.match(clash.text, /already a Worker called/);
     assert.ok(!calls.some((c) => c[0] === "deploy"), "nothing of someone else is replaced");
 
-    const first = await banto("deploy");
+    const first = await obanto("deploy");
     assert.equal(first.code, 0, first.text);
     assert.match(first.text, /Your workspace is online/);
-    const place = JSON.parse(readFileSync(join(workspace, ".banto", "cloudflare", "place.json"), "utf8"));
+    const place = JSON.parse(readFileSync(join(workspace, ".obanto", "cloudflare", "place.json"), "utf8"));
     assert.deepEqual([place.name, place.setup, place.moving], ["my-workspace", undefined, undefined]);
     assert.ok(calls.some((c) => c.join(" ").startsWith("r2 bucket create my-workspace-files")));
-    assert.ok(calls.some((c) => c.join(" ").startsWith("secret delete BANTO_SETUP")));
-    assert.ok(!existsSync(join(workspace, ".banto", "cloudflare", "secrets.json")) && !existsSync(join(workspace, ".banto", "moving.json")));
-    assert.equal(servers().banto.url, `${place.url}/mcp`);
+    assert.ok(calls.some((c) => c.join(" ").startsWith("secret delete OBANTO_SETUP")));
+    assert.ok(!existsSync(join(workspace, ".obanto", "cloudflare", "secrets.json")) && !existsSync(join(workspace, ".obanto", "moving.json")));
+    assert.equal(servers().obanto.url, `${place.url}/mcp`);
     const ask = async (path: string, body?: unknown) => fetch(place.url + path, { method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${place.keys.banto}`, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
     assert.equal(((await (await ask("/api/find", { collection: "sessions" })).json()) as any).records[0].title, "藍染め");
     assert.equal(await (await ask(`/files/${sent}`)).text(), "kept");
     assert.equal((await fetch(first.text.match(/http\S+\/join/)![0])).status, 200);
 
-    const second = await banto("deploy");
+    const second = await obanto("deploy");
     assert.equal(second.code, 0, second.text);
     assert.match(second.text, /up to date/);
-    assert.ok(!second.text.includes("bnt_"), "keys are shown once");
+    assert.ok(!second.text.includes("obnt_"), "keys are shown once");
     assert.ok(!calls.at(-1)!.includes("--secrets-file"));
-    assert.match((await banto("rewind")).text, /Say where to/);
-    assert.match((await banto("rewind", "--to", "soon")).text, /not a moment/);
-    assert.match((await banto("deploy", "--name", "other")).text, /already on Cloudflare as/);
+    assert.match((await obanto("rewind")).text, /Say where to/);
+    assert.match((await obanto("rewind", "--to", "soon")).text, /not a moment/);
+    assert.match((await obanto("deploy", "--name", "other")).text, /already on Cloudflare as/);
   } finally {
     control.close();
     await (mf as Miniflare | null)?.dispose();

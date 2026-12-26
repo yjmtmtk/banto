@@ -119,7 +119,7 @@ test("purging a record takes its notes along", () => {
 
 // ---- Real connections ----
 
-const folder = mkdtempSync(join(tmpdir(), "banto-"));
+const folder = mkdtempSync(join(tmpdir(), "obanto-"));
 let local: ReturnType<typeof openLocal>;
 let running: Awaited<ReturnType<typeof serve>>;
 before(async () => {

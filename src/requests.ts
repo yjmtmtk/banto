@@ -6,7 +6,7 @@ import type { Design } from "./design.ts";
 import { type Change as Difference, loosensProof } from "./diff.ts";
 import type { Drafts } from "./drafts.ts";
 import type { Eraser } from "./eraser.ts";
-import { BantoError, type ErrorCode, fail, failTo } from "./errors.ts";
+import { ObantoError, type ErrorCode, fail, failTo } from "./errors.ts";
 import { alike } from "./json.ts";
 import type { Past } from "./past.ts";
 import type { People } from "./people.ts";
@@ -348,10 +348,10 @@ export class Requests {
       }));
     } catch (e) {
       this.home.forget();
-      if (!(e instanceof BantoError) || e.code === "internal") throw e;
+      if (!(e instanceof ObantoError) || e.code === "internal") throw e;
       // It cannot run as approved. Leave the reason for the one who asked.
       over("failed", { result: e.toJSON() as unknown as Data, error: e.message, say: e.say ?? null });
-      throw new BantoError(e.code, `It could not run: ${e.message}`, "Nothing changed. If it is still needed, ask again.", e.details, e.say);
+      throw new ObantoError(e.code, `It could not run: ${e.message}`, "Nothing changed. If it is still needed, ask again.", e.details, e.say);
     }
   }
 
@@ -377,7 +377,7 @@ export class Requests {
     switch (op) {
       case "share_shortcut":
         // Asked by an earlier version. Such a request can still be waiting.
-        return failTo("cardGone", "refused", "Banto has no shortcuts any more");
+        return failTo("cardGone", "refused", "Obanto has no shortcuts any more");
       case "restore":
         return this.home.past.bringBack(tx, input);
       case "undo":

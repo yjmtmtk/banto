@@ -8,7 +8,7 @@ curl -X POST "$WORKSPACE/api/find" -H "Authorization: Bearer $KEY" -H "Content-T
 ```
 
 ```js
-const banto = async (name, input = {}) => {
+const obanto = async (name, input = {}) => {
   const response = await fetch(`${WORKSPACE}/api/${name}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(KEY ? { Authorization: `Bearer ${KEY}` } : {}) },
@@ -18,7 +18,7 @@ const banto = async (name, input = {}) => {
   if (body.error) throw Object.assign(new Error(body.error.message), body.error);
   return body;
 };
-const { records, next } = await banto("find", { collection: "news" });
+const { records, next } = await obanto("find", { collection: "news" });
 ```
 
 - **What there is.** `GET /api/openapi` describes this workspace for the key you send, in OpenAPI 3.1: only the collections, fields and actions that key may use. Make a client or types from it. It changes with the blueprint. `GET /api/describe` says the same in short.
@@ -99,4 +99,4 @@ It is OpenID Connect, so a library for that does the work. Give it the address o
 
 ## Hearing about changes
 
-A hook in the blueprint sends a POST after something happened (see [hooks](blueprint.md#hooks-telling-the-outside)). Check that it is from the workspace: `Banto-Signature: t=<time>,v1=<sign>`, where `sign` is the HMAC-SHA256 in hex of `<time>.<body>`. The secret for it is what `banto hook_secret <hook> --owner` shows. Refuse a `<time>` in seconds that is more than five minutes old. The same message can come twice, so remember `Banto-Message`.
+A hook in the blueprint sends a POST after something happened (see [hooks](blueprint.md#hooks-telling-the-outside)). Check that it is from the workspace: `Obanto-Signature: t=<time>,v1=<sign>`, where `sign` is the HMAC-SHA256 in hex of `<time>.<body>`. The secret for it is what `obanto hook_secret <hook> --owner` shows. Refuse a `<time>` in seconds that is more than five minutes old. The same message can come twice, so remember `Obanto-Message`.

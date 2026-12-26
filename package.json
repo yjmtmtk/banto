@@ -1,19 +1,19 @@
 {
-  "name": "banto",
+  "name": "obanto",
   "version": "0.38.0",
   "private": true,
   "license": "MIT",
   "description": "AI runs it, people decide: a small business backend that works from a single blueprint",
   "type": "module",
   "engines": { "node": ">=22.18" },
-  "bin": { "banto": "dist/cli.js" },
+  "bin": { "obanto": "dist/cli.js" },
   "exports": {
     ".": "./dist/index.js",
     "./cloudflare": "./dist/cloudflare.js"
   },
   "files": ["dist", "blueprints", "docs", "README.ja.md"],
   "scripts": {
-    "banto": "node src/cli.ts",
+    "obanto": "node src/cli.ts",
     "assets": "node scripts/assets.ts",
     "md2html": "node scripts/md2html.ts",
     "check": "tsc --noEmit",

@@ -1,5 +1,5 @@
 import type { Look } from "./drafts.ts";
-import { BantoError, fail } from "./errors.ts";
+import { ObantoError, fail } from "./errors.ts";
 import { handleFiles } from "./files.ts";
 import type { Backend } from "./http.ts";
 import { lines } from "./lines.ts";
@@ -45,7 +45,7 @@ export async function handlePreview(request: Request, url: URL, backend: Backend
     return note(speak.t("previewNothing"), 404);
   } catch (e) {
     // A script gets the error as every other call does. A person gets a page.
-    if (!(e instanceof BantoError) || api) throw e;
+    if (!(e instanceof ObantoError) || api) throw e;
     const own = !e.say && e.code === "not_found" ? speak.t("previewNothing") : speak.t("previewFailed", { reason: heard(e, speak) });
     return note(own, e.status);
   }
