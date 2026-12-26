@@ -4,6 +4,13 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.44.5
+
+2026-12-26
+
+- **After a move with `obanto deploy` or `import`, a CSV import can be taken back as before**: in small steps, however large it is, leaving what others changed since. Before, the new workspace took it for one ordinary change, which was all or nothing and slow for a large file. This holds for workspaces that moved already, too.
+- An import that is still going on when the workspace moves ends in the new one with nothing left of it, and says so. Where it came from it goes on.
+
 ## 0.44.4
 
 2026-12-26
