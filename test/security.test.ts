@@ -535,6 +535,39 @@ test("before a person agrees, whoever asks sees what comes of it only as far as 
   assert.equal(t.do(sano, "get", { collection: "intros", id }).record.shown, 4321);
 });
 
+test("a name that a waiting step takes from a hidden field is not told before a person agreed", async () => {
+  const t = open({
+    name: "x",
+    collections: {
+      people: { fields: { name: { type: "text" }, secret: { type: "text" } } },
+      jobs: { title: "memo", fields: { who: { type: "ref", to: "people" }, memo: { type: "text" }, next: { type: "ref", to: "jobs" } } },
+      calls: { fields: { job: { type: "ref", to: "jobs" }, n: { type: "number" } } },
+    },
+    actions: { mark: { on: "jobs", ask: true, steps: [{ set: { memo: "='' & who.secret" } }, { create: "calls", as: "made", set: { job: "=target.id", n: 1 } }] } },
+    roles: { staff: { can: { people: { read: { fields: ["name"] } }, jobs: { read: true, create: true, update: true }, calls: { read: true, create: true } }, run: { mark: true } } },
+  });
+  inUse(t.workspace);
+  const mi = t.member("mi", "staff");
+  const who = t.do(owner, "create", { collection: "people", data: { name: "Ann", secret: "Zorro" } }).record.id;
+  const id = t.do(owner, "create", { collection: "jobs", data: { who, memo: "Old" } }).record.id;
+  const quiet = (answer: unknown) => (assert.doesNotMatch(JSON.stringify(answer), /Zorro/), answer as any);
+  const page = (change: string) => t.workspace.drafts.comparison(t.workspace.drafts.look(String(t.do(mi, "preview_link", { change }).path).split("/")[2]!)) as any;
+
+  quiet(t.do(mi, "mark", { id, preview: true }));
+  const { change } = quiet(t.do(mi, "prepare", { steps: [{ op: "mark", id }] }));
+  const seen = quiet(page(change));
+  assert.deepEqual([seen.changes[0].title, seen.names[id]], ["Old", "Old"], "it goes by what it is called now");
+  quiet(t.do(mi, "changes", { change }));
+  quiet(t.do(mi, "release", { change, preview: true }));
+  quiet(t.workspace.requests.slip(quiet(t.do(mi, "mark", { id })).change, null));
+
+  // A record that is only planned has its name from the plan.
+  const both = t.do(mi, "prepare", { steps: [{ op: "create", collection: "jobs", data: { memo: "Brand new" } }] });
+  const made = page(both.change).changes[0].record;
+  const more = t.do(mi, "prepare", { change: both.change, steps: [{ op: "create", collection: "calls", data: { job: made, n: 2 } }] });
+  assert.equal(page(more.change).names[made], "Brand new");
+});
+
 test("whoever may not read the journal finds what they did themselves, by collection and record too, and nothing of what they may not see", () => {
   const t = open({ name: "x", collections: { a: { fields: { n: { type: "text" } } }, b: { fields: { n: { type: "text" } } } }, roles: { staff: { can: { a: { read: true, create: true }, b: { create: true } } } } });
   const staff = t.member("mi", "staff");

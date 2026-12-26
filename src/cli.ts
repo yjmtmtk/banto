@@ -63,7 +63,7 @@ History
   obanto undo <id>                take one back
 
 Other operations: ${STANDARD.map((o) => o.name).filter((n) => !/^(describe|find|create|update|summarize|changes|decide|blueprint|plan|apply|undo|load|dump|start_trial|in_trial|end_trial)$/.test(n)).join(", ")}
-Move: obanto export workspace.json --owner / obanto import workspace.json --owner
+Move: obanto export workspace.json --owner / obanto import workspace.json --owner      -m says what the export is for
 CSV:  obanto read-csv customers.csv customers        headings, first rows, which column could go where
       obanto import-csv customers.csv customers --key code --columns '{"No.":"code","Name":"name"}' --preview
       obanto export-csv customers --out customers.csv
@@ -184,7 +184,7 @@ async function putOnline({ folder, flags }: Call) {
       move: async (url, key, files) => {
         const path = join(folder, ".obanto", "moving.json");
         try {
-          lost = (await exportTo(workspace.request, path, files)).lost;
+          lost = (await exportTo(workspace.request, path, { contents: files, reason: said(flags, "reason") })).lost;
           await importFrom(far(url, key), path, true);
         } finally {
           rmSync(path, { force: true });
@@ -279,7 +279,7 @@ async function wait({ rest }: Call, workspace: Connection) {
 async function takeOut({ rest, flags }: Call, workspace: Connection) {
   const path = rest[0] ?? "obanto-export.json";
   if (!flags.owner && !process.env.OBANTO_KEY) fail("forbidden", "An export holds everything, so it takes the key of the owner", "Add --owner in the folder of the workspace, when the person asked for the export.");
-  const { files, lost } = await exportTo(workspace.request, path);
+  const { files, lost } = await exportTo(workspace.request, path, { reason: said(flags, "reason") });
   return print(`Exported to ${path}.${files ? ` It has the content of ${files} files.` : ""}${lost.length ? `\nFiles whose content is missing: ${lost.join(", ")}` : ""}`);
 }
 

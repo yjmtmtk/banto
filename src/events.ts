@@ -31,7 +31,7 @@ export const KINDS = {
   },
   ask: {
     events: ["ask.decline", "ask.wait"],
-    fields: { change: text!, what: text!, reason: text!, by: text!, byName: text!, approver: text!, since: moment!, url: text!, decidedBy: text!, note: text! },
+    fields: { change: text!, what: text!, collection: text!, record: text!, title: text!, reason: text!, by: text!, byName: text!, approver: text!, since: moment!, url: text!, decidedBy: text!, note: text! },
   },
   reading: { events: ["read_much"], within: true, fields: { member: text!, name: text!, ai: yes!, app: text!, from: text!, records: number!, limit: number!, stopped: yes!, day: { type: "date" } } },
   work: { events: ["work.fail"], fields: { kind: text!, name: text!, error: text!, id: text! } },

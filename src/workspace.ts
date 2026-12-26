@@ -1468,6 +1468,9 @@ export class Workspace {
       const limited = reader && !this.runsWorkspace(reader) ? reader : null;
       if (limited && !this.sight(limited, to)) continue;
       const rows = this.rowsFor(limited, to, [...ids]);
+      // What is only planned to be made is not there yet. The changes say what it will be.
+      const there = new Set(rows.map((row) => row.id));
+      for (const c of changes) if (c.collection === to && !c.before && c.after && ids.has(String(c.record)) && !there.has(String(c.record))) rows.push({ id: String(c.record), data: c.after as Data });
       const titles = this.titlesOf(limited, rows.map(({ data }) => ({ collection: to, data, ...(limited ? { may: new Set(Object.keys(data)) } : {}) })));
       rows.forEach((row, i) => { if (titles[i] || !limited) names[row.id] = titles[i] || row.id; });
     }
@@ -2729,7 +2732,7 @@ export class Workspace {
     if (!tables.includes(String(input.table) as never)) return fail("not_found", "There is no such table");
     const offset = Math.max(0, Math.trunc(Number(input.offset ?? 0)));
     // Once for a table. It comes 500 rows at a time.
-    if (offset < PAGE_MAX && String(input.table).startsWith("c_")) this.events.exporting(actor, { collection: String(input.table).slice(2) }, { how: "dump" });
+    if (offset < PAGE_MAX && String(input.table).startsWith("c_")) this.events.exporting(actor, { collection: String(input.table).slice(2) }, { how: "dump", reason: (input.reason as string | undefined) ?? null });
     // The columns of fields are made from data, there as here.
     const columns = String(input.table).startsWith("c_") ? [...SYSTEM_COLUMNS, ...(closes(this.blueprint, String(input.table).slice(2)) ? ["kept"] : [])].join(", ") : "*";
     const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}"${input.table === "changes" ? " WHERE kind != 'import'" : ""} ORDER BY ${KEYED[String(input.table)] ?? "rowid"} LIMIT ${PAGE_MAX} OFFSET ${offset}`);

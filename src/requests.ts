@@ -169,7 +169,19 @@ export class Requests {
     const c = this.home.changes.find(id);
     if (!c?.asker || c.round !== round || (c.state === "waiting") !== waiting) return null;
     const { approverName, approverNames, approver } = this.waitsFor(c);
-    return { change: c.id, what: this.home.opName(opOf(c)), reason: c.reason, by: c.asker!.id, byName: c.asker!.name, approver: ((approverNames as string[] | undefined) ?? [approverName ?? approver ?? ""]).join(", ") || null, since: c.askedAt, url: `${this.home.base}/ask/${c.id}`, decidedBy: c.decidedBy, note: c.note };
+    return { change: c.id, what: this.home.opName(opOf(c)), ...this.recordOf(c), reason: c.reason, by: c.asker!.id, byName: c.asker!.name, approver: ((approverNames as string[] | undefined) ?? [approverName ?? approver ?? ""]).join(", ") || null, since: c.askedAt, url: `${this.home.base}/ask/${c.id}`, decidedBy: c.decidedBy, note: c.note };
+  }
+
+  /** The one record a request is about: what it was called with, or else the only one it changes. What it is called now, or will be if it makes it. */
+  private recordOf(c: Change): Data {
+    const step = c.kind === "set" ? undefined : c.steps[0]!;
+    const on = step && (step.op.startsWith("run.") ? this.home.blueprint.actions?.[step.op.slice(4)]?.on : (step.input.collection as string | undefined));
+    const records = c.shown.filter((one) => one.collection);
+    const one = on && step.input.id ? { collection: on, record: String(step.input.id), after: null } : records.length === 1 ? records[0]! : null;
+    const collection = one ? String(one.collection) : (on ?? null);
+    if (!one || !this.home.blueprint.collections[collection!]) return { collection, record: null, title: null };
+    const data = this.home.raw(collection!, one.record)?.data ?? (one.after as Data | null);
+    return { collection, record: one.record, title: (data && this.home.titlesOf(null, [{ collection: collection!, data }])[0]) || null };
   }
 
   // ---- Showing ----

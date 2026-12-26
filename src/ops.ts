@@ -355,7 +355,7 @@ export const STANDARD: Op[] = [
   op("revoke_key", "Stop a key", "Stops a key or a registered device at once.", "danger", { id: text("id of the key or device, from members") }, ["id"], keeper,
     (workspace, actor, input, options) => workspace.revokeKey(actor, input, options)),
 
-  op("dump", "Export", "Returns the tables, 500 rows at a time, for moving.", "read", { table: text("Name of the table"), offset: number("next from the last answer") }, [], owner,
+  op("dump", "Export", "Returns the tables, 500 rows at a time, for moving.", "read", { table: text("Name of the table"), offset: number("next from the last answer"), reason: text("What it is for, in one line. Kept where the workspace takes down exports") }, [], owner,
     (workspace, actor, input) => workspace.dump(actor, input), { mcp: false, args: ["table"] }),
 
   op("load", "Import", "Puts what dump returned into an empty workspace. A large one goes in parts, in the order of the tables: nothing of it counts until the one with last is there.", "read", {

@@ -56,8 +56,8 @@ export async function sendFile(request: Request_, path: string, name = basename(
   }
 }
 
-/** Everything in a workspace, in one file. */
-export async function exportTo(request: Request_, path: string, contents = true): Promise<{ files: number; lost: string[] }> {
+/** Everything in a workspace, in one file. reason is for a workspace that takes down exports, or lets none go without one. */
+export async function exportTo(request: Request_, path: string, { contents = true, reason }: { contents?: boolean; reason?: string | undefined } = {}): Promise<{ files: number; lost: string[] }> {
   const { tables } = (await api(request, "dump", {})) as { tables: string[] };
   const files: { id: string; name: string; size: number; gone: number }[] = [];
   const write = (line: Data) => appendFileSync(path, `${JSON.stringify(line)}\n`);
@@ -65,7 +65,7 @@ export async function exportTo(request: Request_, path: string, contents = true)
   // A page of a table is a line, and so is a file. However much there is, it is never in memory all at once.
   for (const table of tables)
     for (let offset: number | null = 0; offset !== null; ) {
-      const page = (await api(request, "dump", { table, offset })) as { rows: unknown[]; next: number | null };
+      const page = (await api(request, "dump", { table, offset, ...(reason ? { reason } : {}) })) as { rows: unknown[]; next: number | null };
       write({ obanto: 2, rows: { [table]: page.rows } });
       if (contents && table === "files") files.push(...(page.rows as typeof files).filter((f) => !f.gone));
       offset = page.next;

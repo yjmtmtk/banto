@@ -373,13 +373,13 @@ AI は、1 件も 1 万件も同じように読む。しかも読むだけなら
 | `customers.export` | そのコレクションの記録が、CSV か `obanto export` で外に出るとき | `how`（`csv` `dump`） `from`（書き出しを頼まれたコレクション） `where` `search` `columns` `rows`（`search` のときは空） `reason` `link` `app` |
 | `customers.open` | そのコレクションの記録に付いたファイルの中身が送られるとき | `file` `name` `field` `from` `link` `app`。記録の項目も、そのままの名前で使える |
 | `customers.read_much` | 1 人が 1 日に読んだ違う記録が、そのコレクションの `reads` の `tell` に届いたとき、`limit` で断られたとき | `member` `name` `ai` `app` `from`（コレクション） `records` `limit` `stopped` `day` |
-| `ask.decline` | 人が伺いを断ったとき | `change` `what` `reason` `by` `byName`（頼んだ人） `approver`（返事を待っていた相手。役割で決まるときは空） `since` `url` `decidedBy` `note` |
+| `ask.decline` | 人が伺いを断ったとき | `change` `what` `collection` `record` `title`（伺いが 1 件の記録についてのとき、その記録と呼び名。何件もあるときは空） `reason` `by` `byName`（頼んだ人） `approver`（返事を待っていた相手。役割で決まるときは空） `since` `url` `decidedBy` `note` |
 | `ask.wait` | 伺いが `after` の長さだけ待っても、まだ返事がないとき | 同じ。ただし `decidedBy` と `note` はない |
 | `work.fail` | 定期の仕事、`hooks` の送信、`inbox` の知らせ、`when` の操作がうまくいかなかったとき | `kind`（`job` `hook` `inbox` `when`） `name` `error` `id`（`retry` に使う） |
 | `member.join` `member.leave` `member.change` | メンバーが加わった（戻った）、止められた、役割が変わったとき。`terms` の期間で役割が始まったときと終わったときも | `member` `name` `kind`（`person` `agent`） `role` `roles`（`leave` では、それまでの役割） `before`（それまでの役割） `by`（期間によるときは `system`） |
 
 ```json
-"late":     { "on": "ask.wait", "after": "3d", "run": "tell_owner", "input": { "text": "=happened.byName & ' さんの「' & happened.what & '」が返事を待っています'" } },
+"late":     { "on": "ask.wait", "after": "3d", "run": "tell_owner", "input": { "text": "=happened.byName & ' さんの「' & happened.what & '」（' & happened.title & '）が返事を待っています'" } },
 "trouble":  { "on": "work.fail", "run": "tell_owner", "input": { "text": "=happened.name & ': ' & happened.error" } },
 "curious":  { "on": "customers.read_much", "run": "tell_owner", "input": { "text": "=happened.name & 'さんが今日、顧客を' & happened.records & '件読みました'" } },
 "leaves":   { "on": "member.leave", "run": "hand_over", "input": { "from": "=happened.member" } },
@@ -387,7 +387,7 @@ AI は、1 件も 1 万件も同じように読む。しかも読むだけなら
 ```
 
 - 1 つの項目に書けるのは、同じ種類の出来事だけ。種類ごとに分かることが違うため。`on` のある操作には `id` が要る。`open` だけは要らず、ファイルの付いた記録に対して動く。
-- **`export` と `open` は、外に出る前に動く。** 操作が断られれば、何も出ていかない。だから操作の `require` で、書き出しを止めることもできる。`actor` は持ち出す人。ファイルを開く間に人の返事は待てないので、操作に `ask` は付けられない。
+- **`export` と `open` は、外に出る前に動く。** 操作が断られれば、何も出ていかない。だから操作の `require` で、書き出しを止めることもできる。理由は、`export_csv` では `reason`、`obanto export` と `obanto deploy` では `-m` で渡す。`actor` は持ち出す人。ファイルを開く間に人の返事は待てないので、操作に `ask` は付けられない。
 - 数えるのはリンクを作ったときではなく、中身を送るとき。`actor` はリンクを作った人になり、`happened.link` が真になる。実際に開いたのが誰かは分からない。2 度開けば 2 度動く。`customer.name` のような列のある CSV は、`customers` の書き出しでもある。
 - 訪問者が開けるファイルでは動かない。動画は何回にも分けて送られ、そのたびに動く。1 度だけ残すには、`create` に `"unless": "file == input.file and by == input.by and createdAt > now('-1h')"` と書き、コレクションに `"index": [["file", "by", "createdAt"]]` を付ける。
 - 会話やプログラムから `find` で読んだ分は、書き出しではない。そちらは、コレクションに `reads` を付けて `read_much` で聞く。

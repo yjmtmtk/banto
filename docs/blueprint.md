@@ -372,13 +372,13 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 | `customers.export` | Records of the collection go out as a CSV file, or with `obanto export` | `how` (`csv`, `dump`) `from` (the collection asked for) `where` `search` `columns` `rows` (empty with `search`) `reason` `link` `app` |
 | `customers.open` | The content of a file goes out that a record of the collection has | `file` `name` `field` `from` `link` `app`. The fields of the record have their names |
 | `customers.read_much` | Somebody read as many different records in a day as `tell` says in `reads` of the collection, or was stopped at its `limit` | `member` `name` `ai` `app` `from` (the collection) `records` `limit` `stopped` `day` |
-| `ask.decline` | A person declined a request | `change` `what` `reason` `by` `byName` (who asked) `approver` (whom it waited for, empty when the roles say so) `since` `url` `decidedBy` `note` |
+| `ask.decline` | A person declined a request | `change` `what` `collection` `record` `title` (the one record it is about and what it is called, empty when it is about several) `reason` `by` `byName` (who asked) `approver` (whom it waited for, empty when the roles say so) `since` `url` `decidedBy` `note` |
 | `ask.wait` | A request still waits, `after` this long | The same, without `decidedBy` and `note` |
 | `work.fail` | A job, a message of a hook, a notice in an inbox, or an entry of `when` did not go through | `kind` (`job` `hook` `inbox` `when`) `name` `error` `id` (for `retry`) |
 | `member.join` `member.leave` `member.change` | Somebody was added or let back in, was stopped, has other roles. Also when roles begin or end by their `terms` | `member` `name` `kind` (`person`, `agent`) `role` `roles` (with `leave`, those they had) `before` (the roles until then) `by` (`system` when a term did it) |
 
 ```json
-"late":     { "on": "ask.wait", "after": "3d", "run": "tell_owner", "input": { "text": "=happened.what & ' for ' & happened.byName & ' still waits'" } },
+"late":     { "on": "ask.wait", "after": "3d", "run": "tell_owner", "input": { "text": "=happened.what & ' (' & happened.title & ') for ' & happened.byName & ' still waits'" } },
 "trouble":  { "on": "work.fail", "run": "tell_owner", "input": { "text": "=happened.name & ': ' & happened.error" } },
 "curious":  { "on": "customers.read_much", "run": "tell_owner", "input": { "text": "=happened.name & ' read ' & happened.records & ' customers today'" } },
 "leaves":   { "on": "member.leave", "run": "hand_over", "input": { "from": "=happened.member" } },
@@ -386,7 +386,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 ```
 
 - One entry has events of one kind, since each kind tells other things. An action with `on` needs an `id`, except with `open`: it runs on the record that has the file.
-- **`export` and `open` come before anything goes out.** If the action is refused, nothing goes out, so a `require` in it can also stop an export. `actor` is who takes it. The action cannot have an `ask`, because nobody can wait for a person while a file is opened.
+- **`export` and `open` come before anything goes out.** If the action is refused, nothing goes out, so a `require` in it can also stop an export. The reason comes with `reason` in `export_csv` and with `-m` on `obanto export` and `obanto deploy`. `actor` is who takes it. The action cannot have an `ask`, because nobody can wait for a person while a file is opened.
 - They count when the content is sent, not when a link is made. `actor` is then who made the link, and `happened.link` is true: who opened it, nobody knows. Whoever opens it twice is heard twice. A CSV file with columns such as `customer.name` counts for `customers` too.
 - What visitors may open sets off nothing. A film is sent in many parts, and each is heard, so take an opening down once: `"unless": "file == input.file and by == input.by and createdAt > now('-1h')"` in the `create`, with `"index": [["file", "by", "createdAt"]]` on the collection.
 - Records read with `find`, in a conversation or by a program, are not an export. For those, give the collection `reads` and listen to `read_much`.

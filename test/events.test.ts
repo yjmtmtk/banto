@@ -252,6 +252,43 @@ test("a request that is declined, and one that waits too long", () => {
   assert.equal(s.do(owner, "changes", { change: second }).state, "waiting");
 });
 
+test("what is told of a request says which record it is about, as it is called now", () => {
+  const s = open(office({ declined: { on: "ask.decline", run: "jot", input: { text: "=happened.what & ': ' & coalesce(happened.collection, '-') & ' ' & coalesce(happened.title, '-') & ' ' & coalesce(happened.record, '-')" } } }, {
+    actions: {
+      jot: { input: { text: { type: "text" } }, steps: [{ create: "log", set: { text: "=input.text" } }] },
+      pay: { on: "bills", ask: true, steps: [{ set: { total: 1 } }, { create: "tasks", set: { title: "More" } }] },
+      enter: { ask: true, steps: [{ create: "bills", set: { name: "New", total: 5 } }] },
+      all: { ask: true, steps: [{ update: "bills", where: "total > 0", set: { total: 2 } }] },
+    },
+    collections: { bills: { ask: { delete: true }, fields: { name: { type: "text" }, total: { type: "number" } } }, tasks: { fields: { title: { type: "text" } } }, log: { fields: { text: { type: "text" } } } },
+    roles: { staff: { can: { bills: true, tasks: true }, run: { pay: true, enter: true, all: true } }, lead: { can: { bills: true }, approve: true } },
+  }));
+  const [mika, lead] = [s.member("mika", "staff"), s.member("lead", "lead")];
+  const [a] = ["a", "b"].map((name) => s.do(owner, "create", { collection: "bills", data: { name, total: 5 } }).record.id as string);
+  const declined = (op: string, input: Data, before = () => {}) => {
+    const { change } = s.do(mika, op, input);
+    before();
+    s.do(lead, "decide", { change, approve: false });
+    s.workspace.tick();
+    return logged(s).at(-1);
+  };
+  assert.equal(declined("pay", { id: a }, () => s.do(owner, "update", { collection: "bills", id: a, data: { name: "Renamed" } })), `pay: bills Renamed ${a}`);
+  assert.match(String(declined("enter", {})), /^enter: bills New \w+/);
+  assert.equal(declined("all", {}), "all: - - -");
+  assert.match(String(declined("delete", { collection: "bills", id: a })), new RegExp(`: bills Renamed ${a}$`));
+});
+
+test("an export that needs a reason goes out with one", () => {
+  const s = open(office({ out: { on: "bills.export", run: "note_out", input: { why: "=happened.reason" } } }, {
+    actions: { note_out: { input: { why: { type: "text" } }, require: [{ check: "input.why != null", message: "Say why" }], steps: [{ create: "log", set: { text: "=input.why" } }] } },
+    roles: {},
+  }));
+  s.do(owner, "create", { collection: "bills", data: { name: "a", total: 5 } });
+  assert.throws(() => s.do(owner, "dump", { table: "c_bills" }), /Say why/);
+  assert.equal(s.do(owner, "dump", { table: "c_bills", reason: "moving" }).rows.length, 1);
+  assert.deepEqual(logged(s), ["moving"]);
+});
+
 test("a job that fails is told of once, until it has worked again", () => {
   const s = open(office({ failed: { on: "work.fail", run: "jot", input: { text: "=happened.kind & ' ' & happened.name & ': ' & happened.error" } } }, { jobs: { nightly: { every: "1d", run: "broken", where: "total > 0" } } }));
   const { id } = s.do(banto, "create", { collection: "bills", data: { name: "x", total: 5 } }).record;

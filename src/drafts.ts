@@ -465,10 +465,14 @@ export class Drafts {
   /** What a set changes, for a page that shows it to a person. */
   comparison(look: Look) {
     const p = this.open(null, look.set!);
-    return this.home.peek(() => {
+    const { tx, all } = this.home.peek(() => {
       const tx = this.home.begin(look.actor, "release", null, look.actor.id);
       this.carry(tx, p.steps, { authors: true, clashes: [] });
-      const changes = this.home.runsWorkspace(look.actor) ? this.home.net(tx) : this.home.previewFor(look.actor, this.home.net(tx), tx.subjects);
+      return { tx, all: this.home.net(tx) };
+    }, look.at);
+    // What they see of it, and what records are called, is asked of the workspace as it is. Carried out, a hidden value could already be a name.
+    return this.home.peek(() => {
+      const changes = this.home.runsWorkspace(look.actor) ? all : this.home.previewFor(look.actor, all, tx.subjects);
       return { name: p.name, releaseAt: p.due, op: "release", why: [] as string[], now: tx.now.toISOString(), workspace: { name: this.home.blueprint.name, timezone: this.home.zone }, changes, names: this.home.namesIn(changes, look.actor), words: this.home.wordsFor(changes) };
     }, look.at);
   }
