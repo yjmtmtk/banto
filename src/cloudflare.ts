@@ -153,6 +153,8 @@ export class ObantoWorkspace extends DurableObject<Env> {
 
   /** Sends messages and runs jobs. Wakes only when needed, so an idle workspace costs nothing. */
   override async alarm() {
+    // A copy that is gone may have been set to wake by what was still going on in it. It must not begin anew.
+    if (!this.db.all("SELECT 1 FROM sqlite_master WHERE name = 'meta'").length) return;
     const workspace = await this.open();
     if ((workspace.copy.over ?? Infinity) <= Date.now()) return this.vanish();
     await work({ workspace, ...this.places }, this.env as unknown as Record<string, string>);

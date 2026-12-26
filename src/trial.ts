@@ -191,6 +191,8 @@ export class Trial {
   }
   /** Begins anew, because what was copied so far does not fit any more. */
   again() {
+    // A database that went back to while a copy was being made still listens, though nobody waits for it now.
+    this.listen(false);
     const t = this.running;
     // The journal may have gone back behind where it was then.
     if (t) this.note(t.token, { seq: Math.min(t.seq, this.last) });

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { hear } from "../src/hear.ts";
 import { handle } from "../src/http.ts";
@@ -6,6 +9,7 @@ import { ObantoError } from "../src/errors.ts";
 import { type Clash, merge } from "../src/merge.ts";
 import { openDb } from "../src/node.ts";
 import { available, callAndWait } from "../src/ops.ts";
+import { keep, type Kept } from "../src/rewind.ts";
 import { DAY } from "../src/time.ts";
 import type { Actor, Data } from "../src/types.ts";
 import { Workspace } from "../src/workspace.ts";
@@ -325,6 +329,34 @@ test("going back to an earlier moment keeps the trial apart", async () => {
   await s.run(owner, "end_trial");
   await s.run(banto, "start_trial");
   await s.inside(banto, "find", { collection: "customers" });
+});
+
+test("a database that went back to while a copy was being made does not go on listening", async () => {
+  const s = shop();
+  inUse(s.workspace);
+  customer(s);
+  const folder = mkdtempSync(join(tmpdir(), "obanto-trial-"));
+  try {
+    for (const [n, ended] of [false, true].entries()) {
+      s.workspace.trial.start(banto, {}, {});
+      const to = s.clock.now.toISOString();
+      const path = join(folder, `${n}.db`);
+      s.db.all("VACUUM INTO ?", path);
+      s.advance(60_000);
+      await s.workspace.trial.go();
+      assert.equal((await s.run(owner, "in_trial")).trial.state, "ready");
+      if (ended) await s.run(owner, "end_trial");
+      const then = openDb(path);
+      const triggers = () => then.all("SELECT count(*) n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 't:%'")[0]!.n;
+      assert.ok(Number(triggers()) > 0);
+      const workspace = new Workspace(then, () => new Date(s.clock.now));
+      workspace.eraser.afterReturn(JSON.parse(JSON.stringify(keep(s.db, { token: "t1", at: s.clock.now.toISOString(), to, undo: "u" }))) as Kept);
+      assert.deepEqual([triggers(), workspace.trial.on, workspace.trial.copying], [0, !ended, false]);
+      if (!ended) await s.run(owner, "end_trial");
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("whatever only one side changed comes along, and what both changed alike is no conflict", () => {
