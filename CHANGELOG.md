@@ -2,7 +2,18 @@
 
 [日本語](docs/ja/changelog.md)
 
-`banto upgrade` shows what is new here and brings Banto up to date.
+`obanto upgrade` shows what is new here and brings Obanto up to date.
+
+## 0.39.0
+
+2026-12-26
+
+**Banto is now called Obanto** (大番頭, the chief clerk). What it does has not changed. The old names are not kept, so an existing workspace does not come along by `banto upgrade`.
+
+- The command is `obanto`, the settings begin with `OBANTO_`, the headers of hooks with `Obanto-` (an inbox reads them with `"verify": "obanto"`), and the folder of a workspace is `.obanto`. Logins are kept in `~/.config/obanto`.
+- The AI that runs a workspace still has the role `banto` (番頭), so blueprints and records stay as they are.
+- On Cloudflare the class is `ObantoWorkspace` and the binding `WORKSPACE`. Data kept under the names before is not found under these, so do not deploy over an earlier Worker.
+- **To move a workspace:** make a file with the earlier version, `banto export workspace.json --owner`. In an empty folder, run `obanto init` or `obanto deploy`, then `obanto import workspace.json --owner`. Devices, AIs, apps and logins have to be connected again, and settings kept as secrets set again. Then stop the earlier one, or its jobs and hooks run twice.
 
 ## 0.38.0
 

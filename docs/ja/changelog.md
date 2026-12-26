@@ -2,7 +2,18 @@
 
 [English](../../CHANGELOG.md)
 
-`banto upgrade` を動かすと、ここにある新しい点が表示され、Banto が最新になります。
+`obanto upgrade` を動かすと、ここにある新しい点が表示され、Obanto が最新になります。
+
+## 0.39.0
+
+2026-12-26
+
+**Banto は、Obanto（大番頭）という名前になりました。** できることは変わりません。前の名前は残していないので、今あるワークスペースは `banto upgrade` では移れません。
+
+- 命令は `obanto`、設定の名前は `OBANTO_` 始まり、hooks のヘッダーは `Obanto-` 始まり（受け取る側の inbox は `"verify": "obanto"`）、ワークスペースのフォルダは `.obanto` です。ログインは `~/.config/obanto` に入ります。
+- ワークスペースを切り盛りする AI の役割は、これまでどおり `banto`（番頭）です。設計図も記録もそのまま使えます。
+- Cloudflare では、クラスが `ObantoWorkspace`、つなぎの名前が `WORKSPACE` になりました。前の名前で置いたデータは見えないので、前の Worker に上書きで公開しないでください。
+- **ワークスペースを移すには:** 前の版で `banto export workspace.json --owner` を動かし、ファイルを作ります。空のフォルダで `obanto init` か `obanto deploy` を動かし、`obanto import workspace.json --owner` で取り込みます。端末、AI、アプリ、ログインはつなぎ直し、秘密の設定も入れ直します。済んだら前のほうを止めてください。止めないと、jobs と hooks が 2 回動きます。
 
 ## 0.38.0
 
