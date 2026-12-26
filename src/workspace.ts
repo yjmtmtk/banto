@@ -14,6 +14,7 @@ import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord }
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
 import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
+import { type Call, Events, type Scene } from "./events.ts";
 import { alike, canonical, listIn } from "./json.ts";
 import { Listing, type Window } from "./listing.ts";
 import { Links, type Ties, writtenIn } from "./links.ts";
@@ -305,6 +306,10 @@ export class Workspace {
     wordsFor: (...given) => on.wordsFor(...given),
     handed: (...given) => on.handed(...given),
     run: (...given) => on.run(...given),
+    aside: (...given) => on.aside(...given),
+    get events() { return on.events; },
+    toldOf: (...given) => on.requests.toldOf(...given),
+    count: (actor, collection, where) => on.summarize(actor, { collection, ...(where ? { where } : {}) }).rows[0]?.count as number,
 
     opName: (op) => on.opName(op),
     decidedSince: (...given) => on.requests.decidedSince(...given),
@@ -317,7 +322,7 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store)(this);
+  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene)(this);
 
   readonly changes = new Changes(this.own);
   readonly requests = new Requests(this.own);
@@ -330,6 +335,7 @@ export class Workspace {
   readonly post = new Post(this.own);
   readonly jobs = new Jobs(this.own);
   readonly imports = new Imports(this.own);
+  readonly events = new Events(this.own);
   readonly team = new Team(this.own);
   readonly drafts = new Drafts(this.own);
   readonly eraser = new Eraser(this.own);
@@ -1826,6 +1832,25 @@ export class Workspace {
     });
   }
 
+  /** Runs actions the blueprint sets off beside something that is no change itself. All of them or none. Nobody is asked, and it is no write of theirs. */
+  private aside(actor: Actor, op: string, reason: string | null, calls: (now: Date) => Call[]) {
+    try {
+      this.bearing((again) => this.db.tx(() => {
+        const now = this.clock();
+        const list = calls(now);
+        if (!list.length) return;
+        const tx = again(this.begin(actor, op, reason));
+        for (const { action, id, input } of list) this.perform(tx, action, [{}], id, undefined, input);
+        this.concluded(tx, {});
+        if (tx.asks.length) fail("refused", `This would first need a person to approve: ${reasons(tx.asks).join(", ")}`);
+        this.commit(tx);
+      }));
+    } catch (e) {
+      this.forget();
+      throw e;
+    }
+  }
+
   /** What a step repeats over, each as what item. stands for. Without each, once. */
   private itemsOf(each: Step["each"], action: Action, input: Data, make: (extra?: Record<string, Var>, row?: string) => (params: Params) => Scope, record?: { collection: string; id: string }): (Var | null)[] {
     if (!each) return [null];
@@ -2543,7 +2568,7 @@ export class Workspace {
   /** A link to a file made at the moment it is opened, with what the caller may read then. */
   exportCsv(actor: Actor, input: Data): Data {
     assertShape(input);
-    const { collection, columns, where, search, sort, encoding } = input as Record<string, unknown> & { collection: string };
+    const { collection, columns, where, search, sort, encoding, reason } = input as Record<string, unknown> & { collection: string };
     this.need(actor, collection, "read");
     const names = exportColumns(this, actor, collection, columns);
     const query = { collection, columns: Object.fromEntries(names.map((c) => [c.heading, c.via ? `${c.name}.${c.via.name}` : c.name])), ...(where ? { where } : {}), ...(search ? { search } : {}), ...(sort ? { sort } : {}), ...(encoding ? { encoding } : {}) };
@@ -2551,9 +2576,9 @@ export class Workspace {
     this.find(actor, query, 1);
     const rows = search ? undefined : (this.summarize(actor, { collection, ...(where ? { where } : {}) }).rows[0]?.count as number);
     const minutes = 15;
-    const { id, name, role, kind } = actor;
-    const body = Buffer.from(JSON.stringify({ who: { id, name, role, kind }, query, until: this.clock().getTime() + minutes * 60_000 })).toString("base64url");
-    if (body.length > 12_000) fail("too_large", "The columns and conditions are too long for a link", "Use fewer columns or shorter headings.");
+    const { id, name, role, kind, app } = actor;
+    const body = Buffer.from(JSON.stringify({ who: { id, name, role, kind, ...(app ? { app } : {}) }, query, ...(reason ? { reason } : {}), until: this.clock().getTime() + minutes * 60_000 })).toString("base64url");
+    if (body.length > 12_000) fail("too_large", "The columns, the conditions and the reason are too long for a link", "Use fewer columns or shorter headings.");
     const file = `${(this.collection(collection).label ?? collection).replace(/[\\/:*?"<>|\s]+/g, "-")}-${localDate(this.clock(), this.zone)}.csv`;
     return { ...(rows === undefined ? {} : { rows }), headings: names.map((c) => c.heading), path: `/files/csv/${body}.${this.exportSign(body)}/${encodeURIComponent(file)}`, minutes };
   }
@@ -2561,11 +2586,11 @@ export class Workspace {
   private exportSign = (body: string) => this.sign(`csv:${body}`);
 
   /** Reads a link to a CSV file. Whoever made it must still be a member, and gets what they may read now. */
-  exported(token: string): { actor: Actor; query: Data } {
+  exported(token: string): { actor: Actor; query: Data; reason: string | null } {
     const [body = "", sign = ""] = token.split(".");
-    const sent = same(this.exportSign(body), sign) ? (JSON.parse(Buffer.from(body, "base64url").toString()) as { who: Actor; query: Data; until: number }) : null;
+    const sent = same(this.exportSign(body), sign) ? (JSON.parse(Buffer.from(body, "base64url").toString()) as { who: Actor; query: Data; reason?: string; until: number }) : null;
     const actor = sent && sent.until > this.clock().getTime() ? this.asNow(sent.who) : null;
-    return actor ? { actor, query: sent!.query } : failTo("linkEnded", "not_found", "This link no longer works");
+    return actor ? { actor, query: sent!.query, reason: sent!.reason ?? null } : failTo("linkEnded", "not_found", "This link no longer works");
   }
 
   exportPage(actor: Actor, query: Data) {
@@ -2588,6 +2613,8 @@ export class Workspace {
     if (input.table === undefined) return { tables };
     if (!tables.includes(String(input.table) as never)) return fail("not_found", "There is no such table");
     const offset = Math.max(0, Math.trunc(Number(input.offset ?? 0)));
+    // Once for a table. It comes 500 rows at a time.
+    if (offset < PAGE_MAX && String(input.table).startsWith("c_")) this.events.exporting(actor, { collection: String(input.table).slice(2) }, { how: "dump" });
     // The columns of fields are made from data, there as here.
     const columns = String(input.table).startsWith("c_") ? [...SYSTEM_COLUMNS, ...(closes(this.blueprint, String(input.table).slice(2)) ? ["kept"] : [])].join(", ") : "*";
     const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}"${input.table === "changes" ? " WHERE kind != 'import'" : ""} ORDER BY rowid LIMIT ${PAGE_MAX} OFFSET ${offset}`);

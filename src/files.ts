@@ -136,7 +136,8 @@ export async function handleFiles(request: Request, url: URL, { workspace, blobs
   if (method !== "GET" && method !== "HEAD") return null;
   const csv = /^\/files\/csv\/([\w-]+\.[\w-]+)\/([^/]+)$/.exec(path);
   if (csv) {
-    const { actor: as, query } = workspace.exported(csv[1]!);
+    const { actor: as, query, reason } = workspace.exported(csv[1]!);
+    if (method === "GET") await workspace.stacks.reaching(() => workspace.events.exporting(as, query, { reason, link: true }));
     return new Response(method === "HEAD" ? null : csvStream(workspace, as, query), {
       headers: {
         "Content-Type": `text/csv; charset=${String(query.encoding ?? "utf-8")}`, "Content-Disposition": `attachment; filename*=UTF-8''${csv[2]!.replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
@@ -148,7 +149,8 @@ export async function handleFiles(request: Request, url: URL, { workspace, blobs
   const [, one, collection, record, field] = /^\/files\/(?:([\w-]+)|([a-z][a-z0-9_]*)\/([\w-]+)\/([A-Za-z]\w*))$/.exec(path) ?? [];
   if (!one && !collection) return null;
   const sign = one ? url.searchParams.get("sign") : null;
-  const info = collection ? workspace.shelf.at(actor, collection, record!, field!) : sign ? workspace.shelf.linked(one!, Number(url.searchParams.get("until")), sign) : workspace.shelf.get(actor, one!);
+  const linked = sign ? workspace.shelf.linked(one!, Number(url.searchParams.get("until")), url.searchParams.get("by") ?? "", sign) : null;
+  const info = linked?.info ?? (collection ? workspace.shelf.at(actor, collection, record!, field!) : workspace.shelf.get(actor, one!));
   const store = [blobs, ...others].find((b) => b?.name === info.store);
   const tag = `"${info.id}"`;
   const headers: Record<string, string> = {
@@ -168,6 +170,8 @@ export async function handleFiles(request: Request, url: URL, { workspace, blobs
     headers: { ...headers, "Content-Length": String(size), ...(range ? { "Content-Range": `bytes ${range.from}-${range.to}/${info.size}` } : {}) },
   };
   if (method === "HEAD") return new Response(null, answer);
+  // Every part counts, so that asking for all but the first byte is no way around it.
+  await workspace.stacks.reaching(() => workspace.events.opening(linked?.by ?? actor, info, { link: !!linked, ...(collection ? { at: { collection, record: record!, field: field! } } : {}) }));
   const body = info.size === 0 ? none : await store?.get(info.id, range ?? undefined);
   if (!body) return fail("not_found", "The content of the file is missing");
   return new Response(body as BodyInit, answer);

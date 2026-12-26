@@ -232,6 +232,7 @@ export const STANDARD: Op[] = [
     collection, where: text(WHERE), search: text("Words to look for in text fields"), sort: text("Order. - means descending, such as -createdAt,name"),
     columns: texts('Headings and fields, in order: {"Name": "name", "Customer": "customer.name"}. All fields unless set, with their labels, and the id so that the file can be imported again with key: id'),
     encoding: text("utf-8 (Excel opens it) or shift_jis for older programs. utf-8 unless set"),
+    reason: text("What it is for, in one line. Kept where the workspace takes down exports"),
   }, ["collection"], (workspace, actor) => actor.kind !== "public" && verb("read")(workspace, actor), (workspace, actor, input) => workspace.exportCsv(actor, input)),
 
   op("history", "See the versions of a record", "Returns who changed one record, when and what, newest first. With version, returns the record as it was then. With version and compare, returns only what differs between the two.", "read", {
@@ -286,7 +287,7 @@ export const STANDARD: Op[] = [
   op("members", "See the members", "Returns the people and AIs, their roles, and when their keys expire. Never the keys themselves.", "read", {}, [], keeper,
     (workspace, actor) => workspace.people.list(actor)),
 
-  op("messages", "See jobs and messages", "Returns when each job runs next and what went wrong with it, the messages waiting to be sent or that failed, and what other services sent in.", "read", {}, [], keeper,
+  op("messages", "See jobs and messages", "Returns when each job runs next and what went wrong with it, the messages waiting to be sent or that failed, what other services sent in, and what events set off.", "read", {}, [], keeper,
     (workspace, actor) => workspace.post.list(actor)),
 
   op("retry", "Try again", "Tries at once what failed: a message to another service, or a notice from one.", "write", { id: text("id from messages, or the name of a job that did not work") }, ["id"], keeper,

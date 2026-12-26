@@ -9,6 +9,7 @@ import { scheduleProblems } from "./schedule.ts";
 import { Params } from "./sql.ts";
 import { DAY, duration, MINUTE, offsetMinutes } from "./time.ts";
 import { checkLinks, linkScope } from "./links.ts";
+import { eventOf, happenedVar, kindOfWhen, KINDS } from "./events.ts";
 import { checkLocks } from "./locks.ts";
 import { redirectable } from "./address.ts";
 import { alike } from "./json.ts";
@@ -394,17 +395,31 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
   };
   for (const [name, value] of entries("when", bp.when, NAME)) {
     const at = `when.${name}`;
-    if (!shape(at, value, { on: "any", if: "string", run: "string", id: "string", input: "object" }, ["on", "run"])) continue;
-    const { on, run, id } = value as unknown as When;
+    if (!shape(at, value, { on: "any", if: "string", run: "string", id: "string", input: "object", after: "string" }, ["on", "run"])) continue;
+    const { on, run, id, after } = value as unknown as When;
+    const action = bp.actions?.[run];
     const places: string[] = [];
+    const sorts = new Set<string>();
     for (const event of [on].flat()) {
       const [collection, verb, more] = String(event).split(".");
-      if (!bp.collections[collection!] || !["create", "update", "delete"].includes(verb!) || more) bad(`${at}.on`, `there is no change "${event}" (such as bookings.create)`);
-      else places.push(collection!);
-      if (verb === "delete" && id === undefined && bp.actions?.[run]?.on) bad(`${at}.id`, "is required: a record that was just deleted cannot be worked on");
+      const other = eventOf(String(event));
+      if (other ? other.collection !== undefined && !bp.collections[other.collection] : !bp.collections[collection!] || !["create", "update", "delete"].includes(verb!) || more) {
+        bad(`${at}.on`, `there is no event "${event}" (such as bookings.create, bookings.export, ${Object.values(KINDS).flatMap((k) => ("within" in k ? [] : k.events)).join(", ")})`);
+        continue;
+      }
+      sorts.add(other?.kind ?? "change");
+      if (!other || other.collection) places.push(collection!);
+      if (verb === "delete" && !other && id === undefined && action?.on) bad(`${at}.id`, "is required: a record that was just deleted cannot be worked on");
+      if (other && !other.record && id === undefined && action?.on) bad(`${at}.id`, `is required: ${event} is not about one record of ${action.on}`);
+      if (action?.ask && other?.kind === "out") bad(`${at}.run`, `asks a person, and nobody can wait for that while something is being ${verb === "open" ? "opened" : "exported"}. Refuse it with require, or run an action without ask`);
+      if (action?.ask && other?.kind === "ask") bad(`${at}.run`, "asks a person itself, and that could go on without end. Run an action without ask");
     }
+    if (sorts.size > 1) bad(`${at}.on`, "has events of different kinds, which know different things. Write one entry for each");
     if (new Set(places).size > 1) bad(`${at}.on`, "must be about one collection. Write one entry for each");
-    targeted(at, run, id, places);
+    const waits = [on].flat().every((e) => e === "ask.wait");
+    if (waits ? !(after && duration(after)! >= MINUTE && duration(after)! <= 90 * DAY) : after !== undefined) bad(`${at}.after`, waits ? 'is required: how long it has waited by then, such as "3d". 1m to 90d' : "only goes with ask.wait");
+    if (!action || (sorts.size === 1 && places.length)) targeted(at, run, id, places);
+    else if (id !== undefined || !action.on) targeted(at, run, id);
   }
   for (const [name, value] of entries("inbox", bp.inbox, NAME)) {
     const at = `inbox.${name}`;
@@ -645,7 +660,11 @@ export function expressions(bp: Blueprint, bad: (field: string, message: string)
   }
   for (const [name, when] of Object.entries(bp.when ?? {})) {
     const collection = [when.on].flat()[0]!.split(".")[0]!;
-    const make = { vars: { actor: someone, before: beforeVar(bp.collections[collection]!, null) }, ...row(collection) };
+    const kind = kindOfWhen(when);
+    const make: Partial<Scope> = kind === null
+      ? { vars: { actor: someone, before: beforeVar(bp.collections[collection]!, null) }, ...row(collection) }
+      // Only when all of them are about a record do its fields have a name here.
+      : { vars: { happened: happenedVar(kind), ...(kind === "out" ? { actor: someone } : {}) }, ...([when.on].flat().every((e) => eventOf(e)!.record) ? row(collection) : {}) };
     if (when.if) attempt(`when.${name}.if`, when.if, make);
     given(`when.${name}`, when, make);
   }

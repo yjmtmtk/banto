@@ -271,7 +271,7 @@ When someone says "let me know when …", a `tell` step sends a notice to the ph
 
 ## What runs by itself
 
-Three things set off an action without anyone asking: a time (`jobs`), a change (`when`) and a notice from another service (`inbox`). Each names one action in `run` and can give it an `input`; a text there that begins with `=` is an expression.
+Three things set off an action without anyone asking: a time (`jobs`), something that happens in the workspace (`when`) and a notice from another service (`inbox`). Each names one action in `run` and can give it an `input`; a text there that begins with `=` is an expression.
 What the action does, its conditions and its `ask` stay in the action, in one place. An `ask` holds here too: nothing happens until a person says yes. To let what runs by itself pass, write it into the condition: `"ask": "actor.role != 'system' and total > 10000"`.
 
 ### jobs: at a time
@@ -304,6 +304,50 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 - It runs whoever made the change, whatever they may do themselves, and however it was written: by hand, by an action or by a job. Only an undo and an import set nothing off (`hooks: true` on an import does).
 - It hears of what is written to a record. A `rollup` or `formula` moves without the record being written, so watch the collection it is computed from.
 - For one record it runs once per change, however many steps wrote it: `before` is how it was before all of them. When something set off writes to a record made in the same change, that counts as an update from how it was made. Two that set each other off come to an end. New records that set off the next can go on for 10 in a row; more is refused, and nothing is saved.
+
+### when: something else happens
+
+`when` hears more than changes. What an event tells is in `happened`:
+
+| `on` | When | `happened.` |
+|---|---|---|
+| `customers.export` | Records of the collection go out as a CSV file, or with `banto export` | `how` (`csv`, `dump`) `from` (the collection asked for) `where` `search` `columns` `rows` (empty with `search`) `reason` `link` `app` |
+| `customers.open` | The content of a file goes out that a record of the collection has | `file` `name` `field` `from` `link` `app`. The fields of the record have their names |
+| `ask.decline` | A person declined a request | `change` `what` `reason` `by` `byName` (who asked) `approver` (whom it waited for, empty when the roles say so) `since` `url` `decidedBy` `note` |
+| `ask.wait` | A request still waits, `after` this long | The same, without `decidedBy` and `note` |
+| `work.fail` | A job, a message of a hook, a notice in an inbox, or an entry of `when` did not go through | `kind` (`job` `hook` `inbox` `when`) `name` `error` `id` (for `retry`) |
+| `member.join` `member.leave` `member.change` | Somebody was added or let back in, was stopped, has other roles | `member` `name` `kind` (`person`, `agent`) `role` `roles` `before` (the roles until then) `by` |
+
+```json
+"late":     { "on": "ask.wait", "after": "3d", "run": "tell_owner", "input": { "text": "=happened.what & ' for ' & happened.byName & ' still waits'" } },
+"trouble":  { "on": "work.fail", "run": "tell_owner", "input": { "text": "=happened.name & ': ' & happened.error" } },
+"leaves":   { "on": "member.leave", "run": "hand_over", "input": { "from": "=happened.member" } },
+"exported": { "on": "customers.export", "run": "log_export", "input": { "by": "=actor.id", "ai": "=actor.kind == 'agent'", "where": "=happened.where", "rows": "=happened.rows", "why": "=happened.reason" } }
+```
+
+- One entry has events of one kind, since each kind tells other things. An action with `on` needs an `id`, except with `open`: it runs on the record that has the file.
+- **`export` and `open` come before anything goes out.** If the action is refused, nothing goes out, so a `require` in it can also stop an export. `actor` is who takes it. The action cannot have an `ask`, because nobody can wait for a person while a file is opened.
+- They count when the content is sent, not when a link is made. `actor` is then who made the link, and `happened.link` is true: who opened it, nobody knows. Whoever opens it twice is heard twice. A CSV file with columns such as `customer.name` counts for `customers` too.
+- What visitors may open sets off nothing. A film is sent in many parts, and each is heard, so take an opening down once: `"unless": "file == input.file and by == input.by and createdAt > now('-1h')"` in the `create`, with `"index": [["file", "by", "createdAt"]]` on the collection.
+- Records read with `find`, in a conversation or by a program, are not an export and are not heard.
+- **All others have already happened.** Their action runs right after, as what runs by itself, and a refusal takes nothing back: it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later, and then a note says so. `messages` lists them under `events`.
+- `work.fail` comes once for a job or a hook that goes on failing, and again only after it has worked in between. A job is told of at its first failure, a hook, an inbox and a `when` when they are given up. What fails while telling of a failure is not told of. Notices to phones are not in it.
+- `ask.wait` concerns requests made after the entry was written, each once. For a second reminder write a second entry. An action for `ask.` events cannot have an `ask` itself.
+
+**A record of what went out** that nobody can change is a collection with a `lock`, and it can go by itself after a year. Set it up when someone asks for it:
+
+```json
+"collections": { "taken": { "lock": { "when": "old != true" }, "fields": { "by": { "type": "member" }, "ai": { "type": "boolean" }, "where": { "type": "text" }, "rows": { "type": "number" }, "why": { "type": "text" }, "old": { "type": "boolean", "locked": true } } } },
+"actions": {
+  "log_export": { "input": { "by": { "type": "member" }, "ai": { "type": "boolean" }, "where": { "type": "text" }, "rows": { "type": "number" }, "why": { "type": "text" } },
+                  "steps": [{ "create": "taken", "set": { "by": "=input.by", "ai": "=input.ai", "where": "=input.where", "rows": "=input.rows", "why": "=input.why" } }] },
+  "expire": { "on": "taken", "require": [{ "check": "createdAt < now('-365d')", "message": "Not a year yet" }], "steps": [{ "set": { "old": true } }] },
+  "drop":   { "on": "taken", "require": [{ "check": "old", "message": "Not a year yet" }], "steps": [{ "delete": true }] }
+},
+"jobs": { "expire": { "every": "1d", "run": "expire", "where": "createdAt < now('-365d')" }, "drop": { "every": "1d", "run": "drop", "where": "old" } }
+```
+
+Nobody can `undo` what an export or an opening set off, since what went out stays out. Removing or changing such an entry of `when`, its action, or the `lock` of what it writes to asks a person, so an AI cannot switch it off by itself. Give `read` of the collection only to those who are to see it. A condition can hold a name, so what is in `where` is personal data too.
 
 ### inbox: another service sends a notice
 

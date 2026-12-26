@@ -272,7 +272,7 @@
 
 ## ひとりでに動くもの
 
-誰かが頼まなくても操作を動かすきっかけは 3 つある。時刻（`jobs`）、変更（`when`）、ほかのサービスからの知らせ（`inbox`）。どれも `run` に操作を 1 つ書き、`input` で値を渡せる。`=` で始まる文字は式になる。
+誰かが頼まなくても操作を動かすきっかけは 3 つある。時刻（`jobs`）、ワークスペースの中の出来事（`when`）、ほかのサービスからの知らせ（`inbox`）。どれも `run` に操作を 1 つ書き、`input` で値を渡せる。`=` で始まる文字は式になる。
 何をするか、条件、`ask` は、操作の側に 1 か所だけ書く。`ask` はここでも効き、人が「はい」と言うまで何も起きない。ひとりでに動く分だけ通したいなら、条件に書く: `"ask": "actor.role != 'system' and total > 10000"`。
 
 ### jobs: 決まった時刻に
@@ -305,6 +305,50 @@
 - 誰が変えたか、その人に何ができるかに関係なく動く。手で書いても、操作でも、定期の仕事でも同じ。動かないのは、取り消しと取り込みだけ（取り込みは `hooks: true` なら動く）。
 - 動くのは、レコードに書き込まれたとき。`rollup` や `formula` の値が動いても、そのレコードには書き込まれないので、計算の元になるコレクションを見る。
 - 1 つの記録には、1 回の変更で 1 度だけ動く。途中で何度書かれても 1 つの変更として扱い、`before` はそのすべてより前の値になる。同じ変更の中で作られた記録に、動き出した操作が書き込んだときは、作られた時点からの `update` として扱う。互いに動かし合う 2 つも、そこで終わる。新しい記録が次の記録を作るつながりは、続けて 10 回まで。それより長いと断り、何も保存しない。
+
+### when: そのほかの出来事
+
+`when` は、記録の変更のほかにも、次の出来事を聞ける。出来事の中身は `happened` に入っている。
+
+| `on` | いつ | `happened.` |
+|---|---|---|
+| `customers.export` | そのコレクションの記録が、CSV か `banto export` で外に出るとき | `how`（`csv` `dump`） `from`（書き出しを頼まれたコレクション） `where` `search` `columns` `rows`（`search` のときは空） `reason` `link` `app` |
+| `customers.open` | そのコレクションの記録に付いたファイルの中身が送られるとき | `file` `name` `field` `from` `link` `app`。記録の項目も、そのままの名前で使える |
+| `ask.decline` | 人が伺いを断ったとき | `change` `what` `reason` `by` `byName`（頼んだ人） `approver`（返事を待っていた相手。役割で決まるときは空） `since` `url` `decidedBy` `note` |
+| `ask.wait` | 伺いが `after` の長さだけ待っても、まだ返事がないとき | 同じ。ただし `decidedBy` と `note` はない |
+| `work.fail` | 定期の仕事、`hooks` の送信、`inbox` の知らせ、`when` の操作がうまくいかなかったとき | `kind`（`job` `hook` `inbox` `when`） `name` `error` `id`（`retry` に使う） |
+| `member.join` `member.leave` `member.change` | メンバーが加わった（戻った）、止められた、役割が変わったとき | `member` `name` `kind`（`person` `agent`） `role` `roles` `before`（それまでの役割） `by` |
+
+```json
+"late":     { "on": "ask.wait", "after": "3d", "run": "tell_owner", "input": { "text": "=happened.byName & ' さんの「' & happened.what & '」が返事を待っています'" } },
+"trouble":  { "on": "work.fail", "run": "tell_owner", "input": { "text": "=happened.name & ': ' & happened.error" } },
+"leaves":   { "on": "member.leave", "run": "hand_over", "input": { "from": "=happened.member" } },
+"exported": { "on": "customers.export", "run": "log_export", "input": { "by": "=actor.id", "ai": "=actor.kind == 'agent'", "where": "=happened.where", "rows": "=happened.rows", "why": "=happened.reason" } }
+```
+
+- 1 つの項目に書けるのは、同じ種類の出来事だけ。種類ごとに分かることが違うため。`on` のある操作には `id` が要る。`open` だけは要らず、ファイルの付いた記録に対して動く。
+- **`export` と `open` は、外に出る前に動く。** 操作が断られれば、何も出ていかない。だから操作の `require` で、書き出しを止めることもできる。`actor` は持ち出す人。ファイルを開く間に人の返事は待てないので、操作に `ask` は付けられない。
+- 数えるのはリンクを作ったときではなく、中身を送るとき。`actor` はリンクを作った人になり、`happened.link` が真になる。実際に開いたのが誰かは分からない。2 度開けば 2 度動く。`customer.name` のような列のある CSV は、`customers` の書き出しでもある。
+- 訪問者が開けるファイルでは動かない。動画は何回にも分けて送られ、そのたびに動く。1 度だけ残すには、`create` に `"unless": "file == input.file and by == input.by and createdAt > now('-1h')"` と書き、コレクションに `"index": [["file", "by", "createdAt"]]` を付ける。
+- 会話やプログラムから `find` で読んだ分は書き出しではないので、動かない。
+- **ほかの出来事は、もう起きたこと。** 操作はすぐ後に、ひとりでに動くものとして動く。断られても、起きたことは戻らない。1 分後、10 分後、1 時間後、6 時間後にやり直し、だめなら伝言に残る。`messages` の `events` に並ぶ。
+- `work.fail` は、続けて失敗している仕事や送信について 1 度だけ動き、その後うまくいってからまた失敗すれば、もう 1 度動く。定期の仕事は最初の失敗で、`hooks` `inbox` `when` はあきらめたときに動く。失敗を伝える操作の失敗では動かない。スマホへの知らせの失敗は入らない。
+- `ask.wait` は、この項目を書いた後の伺いについて、1 件に 1 度動く。2 度目の催促が要るなら、項目をもう 1 つ書く。`ask.` の出来事で動かす操作に、`ask` は付けられない。
+
+**持ち出しの記録**を誰にも変えられないように残すには、`lock` を付けたコレクションに書く。1 年たったらひとりでに消すこともできる。頼まれたら作る。
+
+```json
+"collections": { "taken": { "lock": { "when": "old != true" }, "fields": { "by": { "type": "member" }, "ai": { "type": "boolean" }, "where": { "type": "text" }, "rows": { "type": "number" }, "why": { "type": "text" }, "old": { "type": "boolean", "locked": true } } } },
+"actions": {
+  "log_export": { "input": { "by": { "type": "member" }, "ai": { "type": "boolean" }, "where": { "type": "text" }, "rows": { "type": "number" }, "why": { "type": "text" } },
+                  "steps": [{ "create": "taken", "set": { "by": "=input.by", "ai": "=input.ai", "where": "=input.where", "rows": "=input.rows", "why": "=input.why" } }] },
+  "expire": { "on": "taken", "require": [{ "check": "createdAt < now('-365d')", "message": "まだ1年たっていません" }], "steps": [{ "set": { "old": true } }] },
+  "drop":   { "on": "taken", "require": [{ "check": "old", "message": "まだ1年たっていません" }], "steps": [{ "delete": true }] }
+},
+"jobs": { "expire": { "every": "1d", "run": "expire", "where": "createdAt < now('-365d')" }, "drop": { "every": "1d", "run": "drop", "where": "old" } }
+```
+
+書き出しやファイルを開いたことで動いた分は、誰も `undo` できない。出ていったものは戻らないため。こうした `when` の項目、その操作、書き込み先の `lock` を外したり変えたりするときは人に尋ねるので、AI が勝手に止めることはできない。コレクションの `read` は、見てよい人にだけ付ける。条件に名前が入ることもあるので、`where` の中身も個人の情報になりうる。
 
 ### inbox: ほかのサービスから知らせが来たとき
 

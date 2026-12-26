@@ -2,6 +2,7 @@ import { type Bound, type Cold } from "./cold.ts";
 import { SYSTEM_ACTOR } from "./actors.ts";
 import { KEEP_REQUESTS_MS, type WriteOptions } from "./change.ts";
 import type { Changes } from "./changes.ts";
+import type { Events } from "./events.ts";
 import { BantoError } from "./errors.ts";
 import { condition, type Scope, scope, table, type Var } from "./expr.ts";
 import { alike, canonical } from "./json.ts";
@@ -20,6 +21,8 @@ interface Tally {
   done: number;
   failed: number;
   broken: boolean;
+  /** It did not work the last time either, so nobody needs to hear it again. */
+  before?: boolean;
 }
 
 /** What this needs of the workspace. */
@@ -29,6 +32,7 @@ export interface Works {
   readonly blueprint: Blueprint;
   readonly zone: string;
   readonly changes: Changes;
+  readonly events: Events;
   time(): Date;
   few: NonNullable<Scope["few"]>;
   action(name: string): Action;
@@ -81,7 +85,7 @@ export class Jobs {
     const zone = this.home.zone;
     let due = new Date(String(row.due ?? row.own_at ?? row.next_at));
     // tries is how often this time was tried before. The rest adds up over the rounds of one try.
-    const tally = row.tally ? (JSON.parse(String(row.tally)) as Tally) : { tries: 0, done: 0, failed: 0, broken: false };
+    const tally = row.tally ? (JSON.parse(String(row.tally)) as Tally) : { tries: 0, done: 0, failed: 0, broken: false, before: row.error !== null };
     const late = job.missed && !["once", "each"].includes(job.missed) ? duration(job.missed)! : Infinity;
     if (!row.due && job.missed === "each") {
       const { last, before } = passed(job, due, now, zone);
@@ -157,8 +161,9 @@ export class Jobs {
     if (noticed(job) && error && (tally.broken || !tally.done)) {
       const wait = RETRY_MS[tally.tries] ?? (job.missed === "each" && tally.broken && tally.tries < TRIES_MAX ? RETRY_MS.at(-1) : undefined);
       if (wait && now.getTime() + wait - due.getTime() <= late) {
-        this.db.all("UPDATE jobs SET due = ?, after = NULL, error = ?, tally = ? WHERE name = ?", at, error, JSON.stringify({ tries: tally.tries + 1, done: 0, failed: 0, broken: false }), name);
+        this.db.all("UPDATE jobs SET due = ?, after = NULL, error = ?, tally = ? WHERE name = ?", at, error, JSON.stringify({ tries: tally.tries + 1, done: 0, failed: 0, broken: false, before: true }), name);
         this.home.tell(`job_${name}`, `The job ${name} for ${localTime(due, zone)} did not work and is tried again at ${localTime(new Date(now.getTime() + wait), zone)}. Once the cause is gone, retry with the id ${name} runs it at once. ${error}`);
+        if (!tally.before) this.home.events.failed("job", name, name, error);
         this.wait(name, job, new Date(now.getTime() + wait));
         return found.length + 1;
       }
@@ -166,6 +171,7 @@ export class Jobs {
     const next = nextRun(job, due, zone);
     this.db.all("UPDATE jobs SET last_at = ?, due = NULL, after = NULL, tally = NULL, error = ? WHERE name = ?", now.toISOString(), error, name);
     this.wait(name, job, next);
+    if (error && !tally.before) this.home.events.failed("job", name, name, error);
     if (error) this.home.tell(`job_${name}`, `The job ${name} for ${localTime(due, zone)} ran, but ${tally.failed} of ${tally.done + tally.failed} did not go through${noticed(job) && !tally.done ? ", and it is not tried again" : ""}: ${error}`);
     else if (row.error || row.last_at === null) this.home.settled(`job_${name}`);
     return found.length + 1;

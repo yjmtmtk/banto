@@ -75,6 +75,7 @@ Only these ask from the start. Without them the other protections mean nothing.
 | Adding a role back that members still have | They would have its rights at once |
 | Adding or changing messages to the outside | Data leaves and cannot be taken back |
 | Opening an inbox for another service, or changing one | Someone outside can then set off an action |
+| Stopping or changing what takes down exports and opened files | An AI could take something out unseen |
 | Removing a confirmation, or adding an action that gets around it | The confirmation would mean nothing |
 | Undoing what a person approved | An AI would overturn a person's decision |
 
@@ -247,6 +248,7 @@ HTTP    MCP    CLI
           │     people.ts   members, keys, devices           team.ts      working at the same time
           │     shelf.ts    files on record
           │     jobs.ts     scheduled work                   post.ts      messages and the inbox
+          │     events.ts   what else sets off an action
           │     batches.ts  imports, batch by batch          phones.ts    notices on the phone
           │     overlap.ts  taking the same time             links.ts     references that find their record
           │     locks.ts    what is closed                   since.ts     what others changed meanwhile

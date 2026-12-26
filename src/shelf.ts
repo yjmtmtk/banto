@@ -1,4 +1,4 @@
-import { sender, SYSTEM_ACTOR, voiceOf } from "./actors.ts";
+import { sender, SYSTEM_ACTOR, voiceOf, whoOf, whoText } from "./actors.ts";
 import { keepMs } from "./blueprint.ts";
 import { fail, failTo } from "./errors.ts";
 import { table } from "./expr.ts";
@@ -299,14 +299,16 @@ export class Shelf {
     const { name, type } = this.get(actor, id);
     const minutes = /^(audio|video)\//.test(type) ? 240 : 15;
     const until = this.home.time().getTime() + minutes * 60_000;
-    return { name, type, path: `/files/${id}?until=${until}&sign=${this.fileSign(id, until)}`, minutes };
+    const by = whoText(actor);
+    return { name, type, path: `/files/${id}?until=${until}&by=${by}&sign=${this.fileSign(id, until, by)}`, minutes };
   }
 
-  private fileSign = (id: string, until: number) => this.home.sign(`file:${id}:${until}`);
+  private fileSign = (id: string, until: number, by: string) => this.home.sign(`file:${id}:${until}:${by}`);
 
-  linked(id: string, until: number, sign: string) {
-    if (!(until > this.home.time().getTime()) || !same(this.fileSign(id, until), sign)) return fail("not_found", "This link no longer works");
-    return this.get(SYSTEM_ACTOR, id);
+  /** The file a link is good for, and who made it. That they could open it then is enough. */
+  linked(id: string, until: number, by: string, sign: string) {
+    if (!(until > this.home.time().getTime()) || !same(this.fileSign(id, until, by), sign)) return fail("not_found", "This link no longer works");
+    return { info: this.get(SYSTEM_ACTOR, id), by: whoOf(by) };
   }
 
   /** Clears what nothing has used for its whole time. A request still waiting for an answer keeps its files a little longer. */

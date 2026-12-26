@@ -1,6 +1,7 @@
 import { SYSTEM_ACTOR } from "./actors.ts";
 import { ASK, isExpression } from "./blueprint.ts";
 import type { Tx, WriteOptions } from "./change.ts";
+import { Events, kindOfWhen } from "./events.ts";
 import { BantoError, fail } from "./errors.ts";
 import { actorVar, type Scope, scope, sentVar, type Var } from "./expr.ts";
 import { newId, sha256 } from "./ids.ts";
@@ -16,13 +17,14 @@ import type { Actor, Blueprint, Data, Job, Trigger } from "./types.ts";
 /** Messages sent at the same time. */
 const MESSAGE_BATCH = 20;
 
-type Make = (params: Params) => Scope;
+export type Make = (params: Params) => Scope;
 /** What this needs of the workspace. */
 export interface Sender {
   readonly db: Db;
   readonly blueprint: Blueprint;
   readonly base: string;
   readonly phones: Phones;
+  readonly events: Events;
   time(): Date;
   runsWorkspace(actor: Actor): boolean;
   sign(text: string): string;
@@ -116,13 +118,17 @@ export class Post {
     const wait = Math.min(30_000 * 4 ** (attempts - 1), 6 * HOUR);
     // Once it has arrived, nobody needs its words here. It could name anyone.
     if (error === null) this.db.all("UPDATE outbox SET state = 'sent', error = NULL, body = CASE WHEN hook = '' THEN body ELSE '' END WHERE id = ?", id);
-    else if (attempts >= 8) this.db.all("UPDATE outbox SET state = 'failed', error = ? WHERE id = ?", error, id);
+    else if (attempts >= 8) this.db.tx(() => {
+      const hook = String(this.db.all("UPDATE outbox SET state = 'failed', error = ? WHERE id = ? RETURNING hook", error, id)[0]?.hook ?? "");
+      // When a service is gone, every message to it fails. That is said once, until one arrives again.
+      if (hook && this.home.events.hears("work.fail") && this.db.all("SELECT state FROM outbox WHERE hook = ? AND state != 'waiting' AND id != ? ORDER BY id DESC LIMIT 1", hook, id)[0]?.state !== "failed") this.home.events.failed("hook", hook, id, error);
+    });
     else this.db.all("UPDATE outbox SET next_at = ?, error = ? WHERE id = ?", new Date(this.home.time().getTime() + wait).toISOString(), error, id);
   }
 
   list(actor: Actor) {
     if (!this.home.runsWorkspace(actor)) fail("forbidden", "You may not see the messages");
-    const { jobs = {}, inbox = {} } = this.home.blueprint;
+    const { jobs = {}, inbox = {}, when = {} } = this.home.blueprint;
     const bare = (row: Data) => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null));
     return {
       messages: this.named(this.db.all("SELECT id, at, hook, record, state, attempts, next_at AS nextAt, error FROM outbox WHERE hook != '' ORDER BY id DESC LIMIT 100")),
@@ -131,7 +137,10 @@ export class Post {
       ...(Object.keys(jobs).length ? { jobs: this.db.all("SELECT name, coalesce(own_at, next_at) AS nextAt, last_at AS lastAt, error FROM jobs ORDER BY name").map(bare) } : {}),
       ...(Object.keys(inbox).length ? {
         inbox: Object.entries(inbox).map(([name, { secret }]) => ({ name, url: `${this.home.base}/inbox/${name}`, ...(this.turnedAway.has(name) ? { lastRefused: this.turnedAway.get(name) } : {}), ...(this.hasSecret?.(secret.slice(1)) === false ? { missing: `The environment variable ${secret.slice(1)} is not set, so everything is refused` } : {}) })),
-        received: this.db.all("SELECT id, name, at, state, attempts, next_at AS nextAt, error FROM inbox ORDER BY at DESC LIMIT 50").map(bare),
+        received: this.db.all("SELECT id, name, at, state, attempts, next_at AS nextAt, error FROM inbox WHERE name NOT LIKE 'when:%' ORDER BY at DESC LIMIT 50").map(bare),
+      } : {}),
+      ...(Object.values(when).some((w) => ![null, "out"].includes(kindOfWhen(w))) ? {
+        events: this.db.all("SELECT id, substr(name, 6) AS 'when', at, state, attempts, next_at AS nextAt, error FROM inbox WHERE name LIKE 'when:%' ORDER BY at DESC LIMIT 50").map(bare),
       } : {}),
     };
   }
@@ -220,16 +229,21 @@ export class Post {
     return scope({ blueprint: this.home.blueprint, params, now, sent: one, vars: { sent: item === sent ? one : sentVar(sent, params) } });
   };
 
-  /** Runs the action for one notice. If it is refused, it tries again by itself for some hours, because what it is about may only come later. */
+  /** Runs the action for one notice, of another service or of an event here. If it is refused, it tries again by itself for some hours, because what it is about may only come later. */
   private take(id: string): Data {
     const row = this.db.all("SELECT * FROM inbox WHERE id = ?", id)[0]!;
-    const inbox = this.home.blueprint.inbox?.[String(row.name)];
+    const own = Events.nameOf(String(row.name));
+    const name = own ?? String(row.name);
     const now = this.home.time();
     try {
-      if (!inbox) return fail("not_found", `The blueprint no longer has the inbox ${String(row.name)}`);
       const [item, sent = item] = JSON.parse(String(row.body)) as unknown[];
-      const { id: record, input } = this.home.handed(inbox, this.sees(item, sent, now));
-      const result = this.home.run(SYSTEM_ACTOR, { action: inbox.run, ...(record ? { id: record } : {}), input }, { reason: `Inbox ${String(row.name)}`, requestId: `inbox:${id}` });
+      const call = own === null ? this.callOf(name, item, sent, now) : this.home.events.dueFor(own, item);
+      if (!call) {
+        this.db.all("DELETE FROM inbox WHERE id = ?", id);
+        return { state: "ignored" };
+      }
+      const run = () => this.home.run(SYSTEM_ACTOR, { ...call }, { reason: `${own === null ? "Inbox" : "When"} ${name}`, requestId: `inbox:${id}` });
+      const result = own === null ? run() : this.home.events.within(own, run);
       // What was in it is in the records now. Only the mark stays, to know a copy by.
       this.db.all("UPDATE inbox SET state = ?, body = NULL, error = NULL, next_at = NULL WHERE id = ?", result.state === "waiting" ? "asked" : "done", id);
       this.home.settled(`inbox_${id}`);
@@ -239,10 +253,19 @@ export class Post {
       const attempts = Number(row.attempts) + 1;
       const wait = RETRY_MS[attempts - 1];
       const state = wait ? "waiting" : "failed";
-      this.db.all("UPDATE inbox SET state = ?, error = ?, attempts = ?, next_at = ? WHERE id = ?", state, e.message, attempts, wait ? new Date(now.getTime() + wait).toISOString() : null, id);
-      if (!wait) this.home.tell(`inbox_${id}`, `What came to the inbox ${String(row.name)} at ${String(row.at)} could not be dealt with: ${e.message} Its id is ${id}. Once the cause is gone, retry runs it again.`);
+      this.db.tx(() => {
+        this.db.all("UPDATE inbox SET state = ?, error = ?, attempts = ?, next_at = ? WHERE id = ?", state, e.message, attempts, wait ? new Date(now.getTime() + wait).toISOString() : null, id);
+        if (wait) return;
+        this.home.tell(`inbox_${id}`, `${own === null ? `What came to the inbox ${name}` : `What set off ${name} in when`} at ${String(row.at)} could not be dealt with: ${e.message} Its id is ${id}. Once the cause is gone, retry runs it again.`);
+        this.home.events.failed(own === null ? "inbox" : "when", name, id, e.message);
+      });
       return { state, error: e.message };
     }
+  }
+
+  private callOf(name: string, item: unknown, sent: unknown, now: Date) {
+    const inbox = this.home.blueprint.inbox?.[name] ?? fail("not_found", `The blueprint no longer has the inbox ${name}`);
+    return { action: inbox.run, ...this.home.handed(inbox, this.sees(item, sent, now)) };
   }
 
   /** One notice that was refused and whose time to be tried again has come. */

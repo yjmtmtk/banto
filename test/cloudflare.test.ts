@@ -260,7 +260,9 @@ test("a CSV file goes in and out on workerd, in Shift_JIS too", async () => {
     const post = async (op: string, body: unknown, key: string) =>
       (await (await mf.dispatchFetch(`${url}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body) })).json()) as any;
     const keys = await post("open", {}, "0123456789abcdef-setup");
-    await post("apply", { blueprint: { name: "a", timezone: "Asia/Tokyo", collections: { customers: { label: "顧客", fields: { code: { type: "text", unique: true, label: "番号" }, name: { type: "text", label: "氏名" }, since: { type: "date", label: "登録日" } } } } } }, keys.owner);
+    await post("apply", { blueprint: { name: "a", timezone: "Asia/Tokyo", collections: { customers: { label: "顧客", fields: { code: { type: "text", unique: true, label: "番号" }, name: { type: "text", label: "氏名" }, since: { type: "date", label: "登録日" } } }, taken: { fields: { what: { type: "text" }, rows: { type: "number" } } }, joined: { fields: { who: { type: "text" } } } },
+      actions: { note_taken: { input: { what: { type: "text" }, rows: { type: "number" } }, steps: [{ create: "taken", set: { what: "=input.what", rows: "=input.rows" } }] }, note_joined: { input: { who: { type: "text" } }, steps: [{ create: "joined", set: { who: "=input.who" } }] } },
+      when: { export: { on: "customers.export", run: "note_taken", input: { what: "=happened.from", rows: "=happened.rows" } }, join: { on: "member.join", run: "note_joined", input: { who: "=happened.name" } } } } }, keys.owner);
     const send = async (text: string) => {
       const body = iconv.encode(text, "cp932");
       return ((await (await mf.dispatchFetch(`${url}/api/files?name=a.csv`, { method: "POST", headers: { "Content-Type": "text/csv", Authorization: `Bearer ${keys.banto}` }, body })).json()) as any).file.id;
@@ -283,6 +285,16 @@ test("a CSV file goes in and out on workerd, in Shift_JIS too", async () => {
     const text = iconv.decode(Buffer.from(await out.arrayBuffer()), "cp932").trimEnd().split("\r\n");
     assert.equal(text.length, rows + 1);
     assert.equal(text[1], "000000,髙橋 0,2026-12-01");
+    // What goes out sets off its action before it goes, and what happened to the members runs by itself, on the alarm,
+    // also while one request follows another.
+    assert.deepEqual((await post("find", { collection: "taken" }, keys.owner)).records.map((r: any) => [r.what, r.rows]), [["customers", rows]]);
+    await post("save_member", { id: "ann", name: "Ann", role: "banto", kind: "agent" }, keys.owner);
+    let joined: any[] = [];
+    for (let i = 0; i < 50 && !joined.length; i++) {
+      await new Promise((done) => setTimeout(done, 100));
+      joined = (await post("find", { collection: "joined" }, keys.owner)).records;
+    }
+    assert.deepEqual(joined.map((r) => r.who), ["Ann"]);
     assert.equal((await end(await post("undo", { change: done.change }, keys.owner))).returned, rows);
     if (process.env.CSV_ROWS) console.log(`all ${Date.now() - begun} ms`);
   } finally {

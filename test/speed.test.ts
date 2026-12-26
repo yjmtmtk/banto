@@ -367,3 +367,29 @@ test("the rows of one change are found by it alone, however large the collection
   assert.ok(inside.length > 8, asked.join("\n"));
   for (const d of inside) assert.match(d, /journal_tx/);
 });
+
+test("taking down what goes out costs a few questions, and nothing where nobody listens", async () => {
+  const s = workspace();
+  const blueprint = (when: Data): Data => ({
+    name: "Shop",
+    collections: {
+      customers: { fields: { name: { type: "text" }, contract: { type: "file" } } },
+      taken: { index: [["file", "by", "createdAt"]], fields: { file: { type: "text" }, by: { type: "text" }, rows: { type: "number" } } },
+    },
+    actions: { take: { input: { file: { type: "text" }, by: { type: "text" }, rows: { type: "number" } }, steps: [{ create: "taken", unless: "input.file != null and file == input.file and by == input.by and createdAt > now('-1h')", set: { file: "=input.file", by: "=input.by", rows: "=input.rows" } }] } },
+    when,
+  });
+  s.do(owner, "apply", { blueprint: blueprint({}) });
+  for (let i = 0; i < 10; i++) s.workspace.shelf.add(owner, { id: `file_${i}`, name: "c.pdf", type: "application/pdf", size: 1 });
+  s.do(owner, "create", { collection: "customers", records: Array.from({ length: 500 }, (_, i) => ({ name: `c${i}`, contract: `file_${i % 10}` })) });
+  s.do(owner, "create", { collection: "taken", records: Array.from({ length: 500 }, (_, i) => ({ file: `file_${i % 10}`, by: `m${i}` })) });
+  const file = { id: "file_1", name: "c.pdf" };
+  const open = () => s.workspace.events.opening(owner, file, { link: false });
+  const take = () => s.workspace.events.exporting(owner, { collection: "customers" }, {});
+  // One of them looks up the blueprint.
+  assert.ok((await s.watch("opening a file nobody watches", open)) <= 1);
+  assert.ok((await s.watch("an export nobody watches", take)) <= 1);
+  s.do(owner, "apply", { blueprint: blueprint({ out: { on: ["customers.open", "customers.export"], run: "take", input: { file: "=happened.file", by: "=actor.id", rows: "=happened.rows" } } }) });
+  const [first, again, exported] = [await s.watch("opening a file", open), await s.watch("opening it again", open), await s.watch("an export", take)];
+  assert.ok(first <= 25 && again <= 12 && exported <= 25, `${first}, ${again}, ${exported}`);
+});

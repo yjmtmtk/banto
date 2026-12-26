@@ -2,8 +2,10 @@ import { appName, PUBLIC, rolesOf } from "./actors.ts";
 import { SESSION, SESSION_MAX } from "./blueprint.ts";
 import type { Tx } from "./change.ts";
 import { fail, failTo } from "./errors.ts";
+import type { Events } from "./events.ts";
 import { column, table } from "./expr.ts";
 import { newId, newSecret, sha256 } from "./ids.ts";
+import { alike } from "./json.ts";
 import { grantOf, runOf, VERBS } from "./rights.ts";
 import { type Db, recall, remember } from "./sql.ts";
 import { DAY, duration } from "./time.ts";
@@ -26,10 +28,11 @@ export interface House {
   time(): Date;
   roles(actor: Actor): Role[];
   runsWorkspace(actor: Actor): boolean;
+  readonly events: Events;
 }
 
 /** What a change of people adds to: the notes in the journal. */
-type Noted = Pick<Tx, "notes" | "now">;
+type Noted = Pick<Tx, "notes" | "now" | "id" | "actor">;
 
 /** Members, their keys and devices, and which conversations of theirs are open. Who may change them is decided by the workspace. */
 export class People {
@@ -62,7 +65,7 @@ export class People {
   }
 
   save(tx: Noted, input: Data): Data {
-    const member = this.put(input);
+    const member = this.put(tx, input);
     tx.notes.push({ member });
     return { member, ...(member.kind === "person" && !member.disabled ? this.unnamed(member.id) : {}) };
   }
@@ -110,7 +113,7 @@ export class People {
     const there = this.db.all("SELECT 1 FROM members WHERE id = ?", id).length > 0;
     if (there && (input.name !== undefined || input.role !== undefined || input.roles !== undefined)) return fail("refused", `"${id}" is already a member`, "For another person choose another id. To invite this one again, send only member. To change them, use save_member.");
     if (!there && input.role === undefined && input.roles === undefined) return fail("refused", `There is no member "${id}"`, "For someone new, send name and role, or roles, too.");
-    if (!there) this.put({ id, name: input.name, role: input.role, roles: input.roles, kind: "person" });
+    if (!there) this.put(tx, { id, name: input.name, role: input.role, roles: input.roles, kind: "person" });
     const member = this.member(id);
     if (member?.kind !== "person") return fail("refused", "Only a person who has not been stopped can be invited", "An AI or a program gets a key with issue_key.");
     const key = this.newKey(member.id, "invitation", "join", 3);
@@ -118,7 +121,7 @@ export class People {
     return { ...key, member: member.id, name: member.name, invite: true, ...about() };
   }
 
-  private put(input: Data) {
+  private put(tx: Noted | null, input: Data) {
     const id = String(input.id);
     if (!MEMBER_ID.test(id) || ["public", "system"].includes(id)) fail("invalid", "A member id uses lowercase letters, digits, - and _, up to 40 characters");
     const old = this.db.all("SELECT * FROM members WHERE id = ?", id)[0];
@@ -143,6 +146,10 @@ export class People {
     );
     if (!this.db.all("SELECT 1 FROM members WHERE role = 'owner' AND disabled = 0").length)
       fail("refused", "This would leave the workspace without an owner");
+    const before = old && !old.disabled ? rolesOf(heldBy(old) as Actor) : null;
+    // Somebody who was stopped and is back has joined again.
+    const event = !before ? (member.disabled ? null : "join") : member.disabled ? "leave" : alike([...before].sort(), [...roles].sort()) ? null : "change";
+    if (event && tx) this.home.events.happened(`member.${event}`, `${tx.id}:${id}`, { member: id, name: member.name, kind, role, roles, before: before ?? [], by: tx.actor.id });
     return member;
   }
 
@@ -266,8 +273,8 @@ export class People {
   open(owner = "Owner"): { owner: string; banto: string; invite: string } {
     return this.db.tx(() => {
       if (this.db.all("SELECT 1 FROM members LIMIT 1").length) fail("refused", "This workspace is already open");
-      this.put({ id: "owner", name: owner, role: "owner", kind: "person" });
-      this.put({ id: "banto", name: "Banto", role: "banto", kind: "agent" });
+      this.put(null, { id: "owner", name: owner, role: "owner", kind: "person" });
+      this.put(null, { id: "banto", name: "Banto", role: "banto", kind: "agent" });
       return { owner: this.newKey("owner", "first key", "all", null).key, banto: this.newKey("banto", "first key", "all", null).key, invite: this.newKey("owner", "first invitation", "join", 3).key };
     });
   }

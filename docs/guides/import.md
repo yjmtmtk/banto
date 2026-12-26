@@ -38,7 +38,7 @@ For: a spreadsheet, a CSV file, another system, or a pile of paper.
 
 **Without a CSV file**, from paper or a chat, use `create` with `records`, up to 500 in one call, each call with a `requestId`.
 
-**The other way.** `export_csv` makes a link to a file for Excel, with the headings and fields you choose and only what you may read. A text that Excel would run as a formula gets a `'` in front, and it goes away when the file is read here again. Excel drops zeros in front when it opens a CSV file with a double click. To keep them, open it with Data > From Text/CSV and set those columns to Text.
+**The other way.** `export_csv` makes a link to a file for Excel, with the headings and fields you choose and only what you may read. Give a `reason`: the workspace may take down who exported what. A text that Excel would run as a formula gets a `'` in front, and it goes away when the file is read here again. Excel drops zeros in front when it opens a CSV file with a double click. To keep them, open it with Data > From Text/CSV and set those columns to Text.
 
 **A whole site, or an app**, from its folder, an export or its database. There is no program for each system: you read what is there and write a short script that sends it.
 

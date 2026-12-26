@@ -11,6 +11,7 @@ import { alike } from "./json.ts";
 import type { Past } from "./past.ts";
 import type { People } from "./people.ts";
 import type { Phones, Waiting } from "./phones.ts";
+import type { Events } from "./events.ts";
 import type { Post } from "./post.ts";
 import { showSize } from "./shelf.ts";
 import type { Db } from "./sql.ts";
@@ -39,6 +40,7 @@ export interface Counter {
   readonly design: Design;
   readonly phones: Phones;
   readonly post: Post;
+  readonly events: Events;
   time(): Date;
   forget(): void;
   asNow(who: Actor): Actor | null;
@@ -156,7 +158,16 @@ export class Requests {
     const c = this.home.changes.one(known?.id ?? tx.id);
     this.home.post.queue({ ...tx, events: [{ event: "ask.create" }] }, { id: c.id, url: `${this.home.base}/ask/${c.id}`, title: this.home.opName(op), reason: tx.reason });
     this.home.phones.ringFor(about(c), tx.now);
+    this.home.events.happened("ask.wait", `${c.id}:${c.round}`, { change: c.id, round: c.round });
     return { change: c.id, state: "waiting", ...this.waitsFor(c), ...(known?.state === "planned" ? { unscheduled: `It was planned for ${known.due}, and is no longer.` } : {}) };
+  }
+
+  /** What an event says of a request, read when it is needed, so that its words are kept in one place only. null when it was answered, or asked again, since. */
+  toldOf(id: string, round: number, waiting: boolean): Data | null {
+    const c = this.home.changes.find(id);
+    if (!c?.asker || c.round !== round || (c.state === "waiting") !== waiting) return null;
+    const { approverName, approverNames, approver } = this.waitsFor(c);
+    return { change: c.id, what: this.home.opName(opOf(c)), reason: c.reason, by: c.asker!.id, byName: c.asker!.name, approver: ((approverNames as string[] | undefined) ?? [approverName ?? approver ?? ""]).join(", ") || null, since: c.askedAt, url: `${this.home.base}/ask/${c.id}`, decidedBy: c.decidedBy, note: c.note };
   }
 
   // ---- Showing ----
@@ -312,7 +323,10 @@ export class Requests {
     /** What somebody put together is there again. A single call ends. */
     const over = (ended: "declined" | "failed", more: Patch = {}) => this.home.db.tx(() => this.home.changes.move(c, c.kind === "set" ? "prepared" : ended, { ...answer, ...(c.kind === "set" ? { ended } : {}), ...more }));
     if (!approve) {
-      over("declined");
+      this.home.db.tx(() => {
+        over("declined");
+        this.home.events.happened("ask.decline", `${c.id}:${c.round}`, { change: c.id, round: c.round });
+      });
       return { change: c.id, state: "declined" };
     }
     try {

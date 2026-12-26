@@ -1,3 +1,4 @@
+import { OUT } from "./events.ts";
 import type { Imports } from "./batches.ts";
 import { within } from "./actors.ts";
 import { ANY_ROLE, change, changesOf, differing, type Glimpse, LAST_IN_TX, type Tx, type WriteOptions } from "./change.ts";
@@ -226,12 +227,14 @@ export class Past {
   undo(actor: Actor, input: Data, options: WriteOptions) {
     const undoer = this.undoer(actor) ?? fail("forbidden", "You may not undo");
     const id = this.home.changes.txOf(String(input.change));
-    const { first, design } = this.home.stacks.whole(id, () => ({ first: this.home.db.all("SELECT actor, approver FROM journal WHERE tx = ? LIMIT 1", id)[0], design: this.designIn(id) }));
+    const { first, design } = this.home.stacks.whole(id, () => ({ first: this.home.db.all("SELECT actor, approver, op FROM journal WHERE tx = ? LIMIT 1", id)[0], design: this.designIn(id) }));
     // Going back to the blueprint before is a change of the blueprint, with the same questions. With a requestId it may be the answer to the first try that is asked for.
     if (design && (design.revision === this.home.rev || options.requestId)) return { ...this.home.apply(actor, { revision: design.revision - 1, baseRevision: design.revision, rename: design.rename }, options), undone: id };
     return this.home.write(actor, "undo", input, options, (tx) => {
       const own = first?.actor === actor.id;
       if (!first || (!own && !this.home.runsWorkspace(actor))) return fail("not_found", `Nothing was done as "${String(input.change)}"`, "changes lists what was done. What is still open ends with withdraw.");
+      // An undo brings back how things were. What went out stays out, so that it did has to stay on record.
+      if (OUT.includes(String(first.op))) return fail("refused", `This was set off by ${first.op === "open" ? "a file being opened" : "an export"}, which cannot be taken back`, "If what it wrote is wrong, correct that with update.");
       if (undoer !== actor && !within(undoer, (one) => this.couldDo(one, id))) return fail("forbidden", "You may not undo this", "The role in which you may do it is not one that may undo.");
       // An undo is in the journal and can be undone too. Only what a person approved is not reversed without asking.
       if (!this.home.isOwner(actor) && first.approver) {

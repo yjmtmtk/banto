@@ -188,12 +188,14 @@ export interface Job extends Trigger {
   /** Times that passed while Banto was not running: once for all of them, each of them, or not when later than this, such as 2h. */
   missed?: string;
 }
-/** When a record changes. Part of the same change: both happen, or neither. */
+/** When something happens in the workspace: a record changes, which is part of the same change, or an event of events.ts. */
 export interface When extends Trigger {
   on: string | string[];
   if?: string;
   /** The record the action runs on, when it is not the one that changed. */
   id?: string;
+  /** With ask.wait: how long a request has waited by then. */
+  after?: string;
 }
 /** When another service sends something to /inbox/<name>. */
 export interface Inbox extends Trigger {

@@ -26,6 +26,9 @@ let english: Voice | undefined;
 export const SYSTEM_ACTOR: Actor = { id: "system", name: "Scheduled job", role: "system", kind: "system" };
 /** Whom a file belongs to that is being sent. */
 export const sender = (actor: Actor) => (actor.kind === "public" ? "public" : actor.id);
+/** Somebody, to be named in a link they make. What they may do is looked up when the link is used. */
+export const whoText = ({ id, name, role, kind, app }: Actor) => Buffer.from(JSON.stringify({ id, name, role, kind, ...(app ? { app } : {}) })).toString("base64url");
+export const whoOf = (text: string) => JSON.parse(Buffer.from(text, "base64url").toString()) as Actor;
 /** Which conversation or program of theirs it is. */
 export const workOf = (actor: Actor) => actor.work ?? actor.connection ?? null;
 

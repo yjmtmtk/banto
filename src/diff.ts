@@ -1,9 +1,10 @@
 import { keepMs, SESSION, SESSION_MAX } from "./blueprint.ts";
 import { alike, canonical } from "./json.ts";
+import { watchesOut } from "./events.ts";
 import { guarded, newlyReached, type Uses, usesOf } from "./reach.ts";
 import { grantOf, looser, narrower, readable, runOf, tighter } from "./rights.ts";
 import { duration } from "./time.ts";
-import { type Action, type Blueprint, type Collection, type Data, type Field, isComputed, isFound, type Role, type Trigger } from "./types.ts";
+import { type Action, type Blueprint, type Collection, type Data, type Field, isComputed, isFound, type Role, type Trigger, type When } from "./types.ts";
 
 export interface Change {
   path: string;
@@ -97,8 +98,11 @@ export function diff(before: Blueprint, after: Blueprint, held: ReadonlySet<stri
   const exposes = (collection: string, name: string, old: Field | undefined, now: Field | undefined) =>
     !!now && !alike(plain(old), plain(now)) && (reached.place(collection, name) || ((!!old || isComputed(now) || isFound(now)) && reached.field(collection, name)) || (reached.any && now.type === "ref" && old?.type === "ref" && old.to !== now.to));
   const holds = (collection: string) => [...guard.fields, ...guard.asks].some((f) => f.startsWith(`${collection}.`));
+  /** What takes down who took what, and where it is kept. It is there to watch, the AI included, so loosening it is a matter for a person. */
+  const watched = new Set(Object.values(before.when ?? {}).filter(watchesOut).map((w) => w.run));
+  const watching = new Set([...watched].flatMap((name) => before.actions?.[name]?.steps.flatMap((s) => s.create ?? []) ?? []));
   section("collections", before.collections, after.collections, (kind, name) => kind === "remove"
-    ? holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId
+    ? watching.has(name) || holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId
     : !!after.collections[name]!.approver || Object.entries(after.collections[name]!.fields).some(([f, field]) => exposes(name, f, undefined, field)), (collection, path, a, b) => {
     section(`${path}.fields`, a.fields as Data, b.fields as Data, (kind, field, old, now) =>
       exposes(collection, field, old as Field | undefined, now as Field | undefined) ||
@@ -109,7 +113,7 @@ export function diff(before: Blueprint, after: Blueprint, held: ReadonlySet<stri
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!alike(a[key], b[key]))
-        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: reached.under(`${path}.${key}`) || key === "approver" || (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
+        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: reached.under(`${path}.${key}`) || key === "approver" || (key === "lock" && !!a.lock && watching.has(collection)) || (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
   });
   // Adding a confirmation or making one stricter does not keep anyone waiting.
   const onlyTighter = (old: unknown, now: unknown) =>
@@ -124,13 +128,14 @@ export function diff(before: Blueprint, after: Blueprint, held: ReadonlySet<stri
     (old as Action | undefined)?.approver !== (now as Action | undefined)?.approver ||
     others(old as Action | undefined, now as Action | undefined) ||
     tells(name, old as Action | undefined, now as Action | undefined) || (!!now && reached.under(`actions.${name}`)) ||
+    (!!old && watched.has(name)) ||
     guard.actions.has(name) || (!!now && guard.written(now as Action).some((f) => guard.fields.has(f)))));
   section("roles", before.roles as Data, after.roles as Data, (kind, name, old, now) => (kind === "change" && (!narrower([before, shown[name]!], [after, now as Role]))) || (kind === "add" && (name === "public" || (held.has(name) && !narrower([before, {}], [after, now as Role])))));
   // A confirmation of the action or of a collection holds whatever sets it off. One that only a role has would be gone around.
   const unasked = (now: unknown) => !!now && guard.actions.has((now as Trigger).run) && !after.actions?.[(now as Trigger).run]?.ask;
   section("hooks", before.hooks as Data, after.hooks as Data, (kind) => kind !== "remove");
   section("jobs", before.jobs as Data, after.jobs as Data, (_, __, ___, now) => unasked(now));
-  section("when", before.when as Data, after.when as Data, (_, __, ___, now) => unasked(now));
+  section("when", before.when as Data, after.when as Data, (_, __, old, now) => unasked(now) || (!!old && watchesOut(old as When)));
   section("inbox", before.inbox as Data, after.inbox as Data, (kind) => kind !== "remove");
   // Its name stands on the page where people sign in, so another name is a matter for a person too.
   section("apps", before.apps as unknown as Data, after.apps as unknown as Data, (kind) => kind !== "remove", (_, path, a, b) => { if (!equal(a, b)) changes.push({ path, kind: "change", careful: true }); });
