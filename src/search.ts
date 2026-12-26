@@ -78,24 +78,33 @@ export function prepareSearch(db: Db, bp: Blueprint) {
 /** For records that came in past indexRecord, as from an export: build reads them in. */
 export const rereadSearch = (db: Db) => db.all("UPDATE meta SET value = json_set(value, '$.after', '') WHERE key LIKE 'search:%'");
 
-function put(db: Db, name: string, id: string, text: string) {
-  const [row] = db.all(`INSERT INTO ${rows(name)}(id) VALUES(?) RETURNING n`, id);
-  db.all(`INSERT INTO ${words(name)}(rowid, t) VALUES(?,?)`, row!.n!, pairs(text));
-}
-
 /** Keeps the index in step with one record, in the same transaction. */
 export function indexRecord(db: Db, c: Collection | undefined, name: string, id: string, before: Data | null, after: Data | null) {
   const fields = searched(c);
   if (!fields.length) return;
   const [old, now] = [textOf(fields, before), textOf(fields, after)];
   if (before && after && old === now) return;
-  if (before) unindex(db, name, id);
-  if (after) put(db, name, id, now);
+  if (before) unindex(db, name, [id]);
+  if (after) put(db, name, [[id, now]]);
 }
 
-function unindex(db: Db, name: string, id: string) {
-  const [row] = db.all(`DELETE FROM ${rows(name)} WHERE id = ? RETURNING n`, id);
-  if (row) db.all(`DELETE FROM ${words(name)} WHERE rowid = ?`, row.n!);
+/** The same for many records at once whose words went, all of them or some. left: what each has left, for those that stay. */
+export function indexAgain(db: Db, c: Collection | undefined, name: string, ids: string[], left: Map<string, Data>) {
+  const fields = searched(c);
+  if (!fields.length || !ids.length) return;
+  unindex(db, name, ids);
+  if (left.size) put(db, name, Array.from(left, ([id, data]) => [id, textOf(fields, data)]));
+}
+
+function put(db: Db, name: string, texts: [string, string][]) {
+  const list = JSON.stringify(texts.map(([id, text]) => [id, pairs(text)]));
+  db.all(`INSERT INTO ${rows(name)}(id) SELECT json_extract(value,'$[0]') FROM json_each(?)`, list);
+  db.all(`INSERT INTO ${words(name)}(rowid, t) SELECT w.n, json_extract(j.value,'$[1]') FROM json_each(?) j CROSS JOIN ${rows(name)} w ON w.id = json_extract(j.value,'$[0]')`, list);
+}
+
+function unindex(db: Db, name: string, ids: string[]) {
+  const gone = db.all(`DELETE FROM ${rows(name)} WHERE id IN (SELECT value FROM json_each(?)) RETURNING n`, JSON.stringify(ids)).map((r) => r.n);
+  if (gone.length) db.all(`DELETE FROM ${words(name)} WHERE rowid IN (SELECT value FROM json_each(?))`, JSON.stringify(gone));
 }
 
 /** Records that may have these words. null when the index does not help: not ready, no letters, or so many that reading in order is quicker. */
@@ -118,7 +127,7 @@ export function buildSearch(db: Db, budget: number): boolean {
         const { fields, after } = state(db, name)!;
         const found = db.all(`SELECT id, deleted_at, data FROM "c_${name}" WHERE id > ? ORDER BY id LIMIT ${BATCH}`, after);
         for (const r of found)
-          if (!r.deleted_at && !db.all(`SELECT 1 FROM ${rows(name)} WHERE id = ?`, r.id!).length) put(db, name, String(r.id), textOf(fields, JSON.parse(String(r.data)) as Data));
+          if (!r.deleted_at && !db.all(`SELECT 1 FROM ${rows(name)} WHERE id = ?`, r.id!).length) put(db, name, [[String(r.id), textOf(fields, JSON.parse(String(r.data)) as Data)]]);
         keep(db, name, { fields, after: found.length ? String(found.at(-1)!.id) : null });
         return found.length > 0;
       });

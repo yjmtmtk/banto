@@ -9,11 +9,11 @@ import type { Locks } from "./locks.ts";
 import { alike } from "./json.ts";
 import { type Kept, putBack } from "./rewind.ts";
 import { COPIES } from "./schema.ts";
-import { indexRecord, searched } from "./search.ts";
+import { indexAgain, searched } from "./search.ts";
 import { mentions, type Shelf } from "./shelf.ts";
 import type { Cold } from "./cold.ts";
 import type { Stacks } from "./stacks.ts";
-import { commonStart, type Db, hasOne, namesOne, remember, strip, stripped } from "./sql.ts";
+import { commonStart, type Db, hasOne, namesOne, remember, stripped } from "./sql.ts";
 import type { Actor, Blueprint, Collection, Data, Row } from "./types.ts";
 
 /** How many records one purge erases. A person looks through them before approving. */
@@ -217,16 +217,10 @@ export class Eraser {
     for (const name of COPIES) clear[name]();
     // Last, because what is closed together with it was found through it.
     const c = bp.collections[collection];
-    const rows = searched(c).length ? db.all(`SELECT id, data, deleted_at FROM ${table(collection)} WHERE ${mine("id")}`, list) : [];
     if (fields) db.all(`UPDATE ${table(collection)} SET data = ${stripped("data", fields, "?2")} WHERE ${mine("id")} AND ${hasOne("data", "?2")}`, list, JSON.stringify(fields));
     else db.all(`DELETE FROM ${table(collection)} WHERE ${mine("id")}`, list);
-    for (const { id, data, deleted_at } of rows) {
-      if (deleted_at !== null) continue;
-      const before = JSON.parse(String(data)) as Data;
-      const after = fields ? { ...before } : null;
-      if (after) strip(after, fields!);
-      indexRecord(db, c, collection, String(id), before, after);
-    }
+    const left = fields && searched(c).length ? db.all(`SELECT id, data FROM ${table(collection)} WHERE ${mine("id")} AND deleted_at IS NULL`, list) : [];
+    indexAgain(db, c, collection, ids, new Map(left.map((r) => [String(r.id), JSON.parse(String(r.data)) as Data])));
     tx.subjects.add(collection);
     for (const id of ids) tx.notes.push({ purged: `${collection}/${id}`, ...(fields ? { fields } : {}) });
   }

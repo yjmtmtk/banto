@@ -13,7 +13,7 @@ import { banto, owner, preset } from "./helpers.ts";
  * Timings differ between machines, so this looks at what the database is asked instead:
  * how many statements an operation needs, and whether any of them reads a whole table that grows with the workspace.
  */
-const GROWS = /\b(reads|read_days|c_\w+|k:\w+|journal|files|links|file_uses|asks|requests|outbox|notes|notices|r)\b/;
+const GROWS = /\b(erasures|reads|read_days|c_\w+|k:\w+|journal|files|links|file_uses|asks|requests|outbox|notes|notices|r)\b/;
 /** Read whole on purpose. */
 const FINE = [
   /FROM \(SELECT NULL AS id/, // one row that is not stored yet
@@ -50,8 +50,8 @@ function workspace() {
         const stops = / LIMIT /.test(text.replace(/ LIMIT -?1\)/g, ")"));
         for (const { detail, parent } of plan) {
           // To give one page in order it would read everything that matches first, however many there are.
-          // Not so for what a list of ids has narrowed down already, or where all of them are counted anyway.
-          if (stops && /^USE TEMP B-TREE FOR .*ORDER BY$/.test(String(detail)) && /FROM "c_/.test(text) && !/r\.id IN \(|OVER \(\)/.test(text)) assert.fail(`${what} sorts all that match: ${text}`);
+          // Not so for what a list of ids or a window of rows has narrowed down already, or where all of them are counted anyway.
+          if (stops && /^USE TEMP B-TREE FOR .*ORDER BY$/.test(String(detail)) && /FROM "c_/.test(text) && !/r\.id IN \(|r\.rowid <= |OVER \(\)/.test(text)) assert.fail(`${what} sorts all that match: ${text}`);
           const read = /^SCAN (.*)$/.exec(String(detail))?.[1];
           // Rows computed just before, whose own reading has its place in the plan.
           if (plan.some((p) => p.parent === parent && /^(CO-ROUTINE|MATERIALIZE) /.test(String(p.detail)) && String(p.detail).split(" ")[1] === read)) continue;
@@ -409,4 +409,27 @@ test("writing down who reads costs a few questions, none when it was read before
   assert.ok(await s.watch("letting go of what is old", () => s.workspace.reads.sweep(new Date("2030-01-01"))) <= 3);
   reads(null);
   assert.ok(await s.watch("find", find()) <= plain);
+});
+
+test("looking for whose time is up goes along the rows a window at a time, and erasing asks for a batch, not for a record", async () => {
+  const s = workspace();
+  s.do(owner, "apply", { blueprint: { name: "Office", collections: {
+    people: { search: true, erase: { when: "leftOn < today()", wait: "1d", deleted: "30d" }, fields: { name: { type: "text" }, leftOn: { type: "date" }, paid: { type: "rollup", from: "bills", via: "who", op: "sum", field: "total" } } },
+    bills: { sort: "total", fields: { who: { type: "ref", to: "people" }, total: { type: "number" } } },
+  } } });
+  for (let k = 0; k < 2; k++) s.do(owner, "create", { collection: "people", records: Array.from({ length: 450 }, (_, i) => ({ name: `p${i}`, leftOn: i % 2 ? "2020-01-01" : null })) });
+  s.workspace.expiry.limits.window = 1000;
+  // The rows are gone through by their number, from where the last round ended.
+  const first = await s.watch("a round that finds many", () => s.workspace.expiry.round());
+  while (s.workspace.expiry.round());
+  assert.ok(await s.watch("nothing to look at yet", () => s.workspace.expiry.round()) <= 2);
+  s.clock.now = new Date(s.clock.now.getTime() + 2 * 86_400_000);
+  const count = () => Number(s.all("SELECT count(*) AS n FROM c_people")[0]!.n);
+  const many = await s.watch("a round that erases", () => s.workspace.expiry.round());
+  assert.equal(count(), 700, "200 at a time");
+  s.workspace.expiry.round();
+  const few = await s.watch("a round that erases the last", () => s.workspace.expiry.round());
+  assert.equal(count(), 450);
+  assert.ok(first <= 8 && many <= few + 1 && many <= 60, `${first}, ${many}, ${few}`);
+  assert.ok(await s.watch("erasures", () => s.do(owner, "erasures")) <= 6);
 });
