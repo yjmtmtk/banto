@@ -121,7 +121,7 @@ obanto rewind --back --yes                    # undoes that, within 30 days
 
 - The records, the blueprint, the approvals and the journal go back. It stops exactly before the first change after that moment. Where Obanto has no note of it, such as for changes made before version 0.13.0, Cloudflare goes by the clock and can be a minute off; the command says so first, and afterwards says which change is the last one still there.
 - Who may come in stays as it is now: members, keys, registered devices. A key that was stopped stays stopped. Everyone shows their device again before they approve anything with a press or in the conversation.
-- What was erased for good with `purge` or `delete_file` is erased again.
+- What was erased for good, with `purge`, `delete_file` or because its time was up (`erase`), is erased again.
 - Nothing is sent or done twice. Messages, notices, jobs and requests that waited at that moment do not go on by themselves.
 - What was already sent to others cannot be taken back. A workspace put online a minute ago has no history yet.
 - `--name` and `--url` choose a workspace that was not deployed from this folder.

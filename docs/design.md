@@ -67,6 +67,7 @@ Only these ask from the start. Without them the other protections mean nothing.
 | Asks | Why |
 |---|---|
 | Deleting without a trace (`purge`) | Cannot be undone |
+| A rule by which records are erased by themselves (`erase`), or one that reaches further | The same, and nobody is asked again |
 | Giving a role more, opening `public` | An AI could give itself or others more power |
 | A formula, sum, answer or notice that shows someone what they may not read | It gives the right to read by another way |
 | Loosening the write limit of AIs | An AI could remove its own stop |
@@ -118,6 +119,17 @@ A person who copies the customers page by page is slow, and somebody notices. An
 - **A write is not refused for what it would show.** It is right and wanted. Only its answer comes without the record.
 - **Free where it is not wanted.** A workspace without `reads` does nothing for it. With it, reading 50 new records among 100,000 takes 1.3 instead of 0.5 ms, and reading them again takes no longer than before. A line for each member, record and day takes about 70 bytes.
 - **We did not guess what is unusual.** The number is written by whoever knows the work. What happens then, a notice, a record or a call to another service, is an action like any other.
+
+### What nobody needs any more goes by itself
+
+Everything here is made to keep: the journal, undo, versions, the archive. Personal data must not be kept for ever, and an AI that remembers to look every month is a promise, not a rule. So a collection can say when its records go (`erase`, src/expiry.ts), and one part takes them out of everything, whoever asked for it (`erase()` in src/eraser.ts).
+
+- **A person agrees to the rule, not to each time.** Someone asked every day soon says yes without reading. So the question comes once, with what matters then: how many records it concerns today, a few of them by name, and from which day on. It comes again when the rule reaches further.
+- **Time instead of a question.** What cannot be undone needs a moment in which it still can. A record goes when the condition has held for a while as Obanto saw it, not when it was true on paper. A wrong date, or a rule that hits everything, shows in `erasures` for days before anything is lost.
+- **Only the words go, where the figures are needed.** Bills have to stay for years after the customer may be forgotten. Emptying some fields leaves the record, its sums, and what refers to it, and takes the words out of its past too.
+- **Nothing is left pointing at nothing.** A record in use stays, and that is told. What refers to it can have a rule of its own, and then goes first.
+- **Going back does not bring it back.** `obanto rewind` returns to a copy in which the records still are, so the journal keeps which ones went, and they are erased once more before anyone can read them.
+- **It costs next to nothing.** Of 100,000 records, looking at all of them takes 0.06 seconds a day, in steps of 6 ms. Erasing 5,000 with their search index takes 0.6 seconds, in steps of 200 records and 25 ms. Without `erase` nothing is looked at.
 
 ### Apps are made elsewhere, and only sign in here
 
@@ -267,6 +279,7 @@ HTTP    MCP    CLI
           │     worse.ts    whether a broken rule gets worse   changes.ts   what is not over yet
           │     requests.ts who decides, and what they see   listing.ts   the list of all changes
           │     reads.ts    who read what, and how much is enough
+          │     expiry.ts   what is erased by itself, and when
           │     stacks.ts   old journal entries in files
           │     cold.ts     records that are done with in files
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
@@ -289,7 +302,7 @@ HTTP    MCP    CLI
 ## What it does not protect
 
 - Anyone who can touch the database file or `.obanto/keys.json`.
-- What `purge` erased stays in earlier exports, and in the point in time history of Cloudflare for 30 days. `obanto rewind` erases it again. The database file and its log on your own computer keep nothing.
+- What `purge` or `erase` took out stays in earlier exports, and in the point in time history of Cloudflare for 30 days. `obanto rewind` erases it again. The database file and its log on your own computer keep nothing.
 - Anyone who has the owner's key can do everything.
 - Adding `rules` does not fix older records. They are checked the next time they are written.
 - In places with daylight saving time, every date in an expression uses the offset of its own day. A time that is skipped counts on from before the change, and one that comes twice is the first.

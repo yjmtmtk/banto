@@ -127,6 +127,29 @@ An AI reads ten thousand customers as easily as one, and reading leaves nothing 
 - `describe` tells each role what is recorded, `perDay` and how many are `left`.
 - What an action or a default copies into another collection counts there, not here. The same for a `rollup` that takes the `min` or `max` of a text. Opening a file is heard with `open`.
 
+### What goes by itself when its time is up: erase
+
+Personal data may be kept only as long as it is needed, and nobody remembers to look. Write down when that is, and Obanto erases it for good, day after day. Set it up when someone asks for it, and ask them how long: laws and contracts often say how long something has to stay.
+
+```json
+"people": {
+  "erase": { "when": "leftOn < add(today(), -60, 'months')", "wait": "7d" },
+  "fields": { "name": { "type": "text", "required": true }, "phone": { "type": "text" }, "leftOn": { "type": "date" } }
+}
+```
+
+- `when` is a condition about one record, like a rule. All records are looked at once a day. One goes when it has been true for as long as `wait`, 7 days unless set and at least `"1d"`, counted from when Obanto first saw it so. Until then whoever corrects the record or the rule keeps it. **Afterwards nothing brings it back**, neither `undo` nor `obanto rewind`.
+- **Only some fields**, so that the figures stay for the accounts: `"fields": ["name", "phone"], "instead": { "name": "(erased)" }`. They are emptied, also in everything the record was before, and the rest stays. `instead` puts a fixed value in their place, which a `required` field needs. Name the fields that hold the words, not formulas made from them. Written again later, they go again.
+- `"deleted": "30d"` erases records that long after they were deleted. It goes alone or beside `when`. A deleted record for which `when` is true goes as a whole, even with `fields`.
+- It goes from everywhere in the workspace: the journal, earlier versions, prepared changes, requests, notices, the archive, closed records that show it, and files that belong to nothing else. The journal keeps that a record was erased and by which rule, not what was in it.
+- A record that live records refer to is not erased as a whole, since they would point at nothing. A note tells banto how many stay and why. Use `fields`, or give the other collection an `erase` too, which then goes first.
+- To hold something back, such as during a dispute, make it a field: `"leftOn < add(today(), -60, 'months') and not onHold"`.
+- **A person agrees once**, when the rule is set or reaches further: another `when`, a shorter `wait` or `deleted`, more `fields`, or whole records instead of fields. They see how many records it concerns now, some of them by name, and when the first go. So do you, in `plan` under `erases`. Compare it with what the person expects before you `apply`. Taking the rule away or making it milder asks nobody.
+- The operation `erasures` says what waits, since when and until when, and what stays because it is in use. It is for the owner and banto.
+- It does not ask `rules`, `ask` or `lock`, and sets off no `when`. `hooks` do hear `people.delete`, or `people.update` when only fields went, so that other systems can follow.
+- A total no longer counts a record that is gone. What a closed record showed as a number stays. Use `fields` where the sums of past years have to stay right.
+- What it does not reach: what was copied into other collections (they need an `erase` of their own), files of earlier exports, the CSV file a record was imported from (a note names it, `delete_file` removes it), what was sent to other services, and on Cloudflare the point in time history of 30 days. Records in the archive may go up to two weeks later.
+
 ## actions: what people do
 
 An action means something, like cancelling a booking. If any step is refused, nothing happened.
@@ -460,6 +483,7 @@ How the app does it: [Sign-in for your own app](rest.md#sign-in-for-your-own-app
    - a change of a `lock` or a formula by which records that are closed would open, or show something else
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
    - taking `reads` away, a higher `limit` or `tell` in it, or a shorter `keep`
+   - an `erase`, or one that takes more or sooner than before. Also what its condition is computed from
    - adding or changing `hooks`, `inbox` or `apps`
    - changing an action that has `ask`, or the `locked` fields only it writes, so that nothing slips past. Adding an `ask` or making one stricter (`> 50` to `> 30`, or `old condition or new condition`) goes through
 

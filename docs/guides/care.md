@@ -15,6 +15,6 @@ For: "is everything all right?". Only when they ask.
 
 **A secret ballot.** What one action writes stands together in the journal. So whoever runs the workspace can see which vote came with which ticket, even when no field connects them. Say so before people rely on it.
 
-**Personal data someone wants gone.** `delete` and then `purge`: the content leaves the journal too. A person confirms, and sees whose record it is. For several that belong together, such as a customer and their orders, give `purge` all of them in `records`: one approval. Two places keep a copy for a while: files made by `obanto export`, and on Cloudflare the point in time history, which goes back 30 days. Say so if they need it gone everywhere.
+**Personal data someone wants gone.** `delete` and then `purge`: the content leaves the journal too. A person confirms, and sees whose record it is. For several that belong together, such as a customer and their orders, give `purge` all of them in `records`: one approval. Two places keep a copy for a while: files made by `obanto export`, and on Cloudflare the point in time history, which goes back 30 days. Say so if they need it gone everywhere. If such data has to go after some time as a matter of course, propose `erase` on the collection: then nobody has to remember it.
 
 **Bringing Obanto itself up to date.** On the computer it was set up on, an AI runs `obanto upgrade` in the folder of the workspace. From here it cannot be done; say so when they ask for it, with the sentence to give that AI: "Bring Obanto up to date".
