@@ -4,6 +4,16 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.40.0
+
+2026-12-26
+
+- A collection can write down who reads what, and say when it is enough: `"reads": { "limit": { "*": 300, "banto": 2000 }, "tell": 100 }`. An AI that would read more different records of it in a day is refused, before anything is shown. Totals do not count, and what was read that day can be read again. See [Who reads, and how much is enough](docs/blueprint.md#who-reads-and-how-much-is-enough-reads).
+- The new operation `reads` tells who read a record, and who read how much on which day.
+- `when` hears of somebody who reads much, with `customers.read_much`.
+- Collections without `reads` remember nothing and are as fast as before.
+- **Before you go back to 0.39.0:** take `reads` out of the blueprint. With it the earlier version still reads and writes records, but refuses changes to the blueprint.
+
 ## 0.39.0
 
 2026-12-26
