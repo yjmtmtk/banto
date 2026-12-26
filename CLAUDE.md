@@ -21,6 +21,9 @@ This is for changing the engine. To set up or use a workspace, follow "For the A
   - That nothing is saved over an open confirmation: `commit()`. Work that goes on in batches has to ask before it begins.
   - What a visitor hears of a refusal: `call()` in src/ops.ts.
   - What a record is called: `titlesOf()`.
+  - Which ways to write a word are the same for a search: `fold()` in src/fold.ts. When it or `keyOf()` there changes, raise `FOLDED`, and every workspace reads its records in again. Any piece of a text must stay a piece of what `fold()` makes of the text.
+  - What is kept beside a record so that it is found: `spell()` in src/search.ts, in the column `plain`. Whatever writes `data` past `put()` writes that too.
+  - Which records look like one that is there, and who hears of it: `pairs()` in src/similar.ts.
   - What a reader sees of a change: `glimpse()`.
   - What a role may do with a collection, and whether it runs an action: `grantOf()` and `runOf()` in src/rights.ts. Never read `can` or `run` of a role elsewhere.
   - Which roles somebody has: `rolesOf()` in src/actors.ts. `actor.role` is only the first one, and is asked alone only about owner and banto.

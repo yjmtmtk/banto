@@ -7,6 +7,7 @@ import { compile, keptOf, type Scope, scope, table } from "../src/expr.ts";
 import { height } from "../src/height.ts";
 import { openDb } from "../src/node.ts";
 import { call, type Op } from "../src/ops.ts";
+import { spell, spelled } from "../src/search.ts";
 import { type Db, Params } from "../src/sql.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Actor, Blueprint, Data } from "../src/types.ts";
@@ -64,6 +65,19 @@ export function assertTotals(db: Db, blueprint: Blueprint) {
   }
 }
 
+/** What is kept of the texts of records for searching has to be what they say now, whatever wrote them last. */
+export function assertSpelled(db: Db, blueprint: Blueprint) {
+  for (const [name, c] of Object.entries(blueprint.collections)) {
+    if (!spelled(c)) continue;
+    const waits = db.all("SELECT 1 FROM meta WHERE key = ? AND json_extract(value,'$.after') IS NOT NULL", `words:${name}`).length > 0;
+    for (const { id, data, plain, deleted_at } of db.all(`SELECT id, data, plain, deleted_at FROM ${table(name)}`)) {
+      // What is not read in yet holds nothing, or what is right.
+      if (plain === null && waits) continue;
+      assert.equal(plain, deleted_at === null ? spell(c, JSON.parse(String(data)) as Data).plain : null, `${name}/${id} is kept as it was`);
+    }
+  }
+}
+
 /** A workspace in memory with a clock moved by hand. */
 export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.000Z") {
   const clock = { now: new Date(start) };
@@ -82,6 +96,7 @@ export function open(blueprint?: Blueprint | Data, start = "2026-12-23T00:00:00.
         return call(workspace, actor, op, input) as any;
       } finally {
         assertTotals(plain, workspace.blueprint);
+        assertSpelled(plain, workspace.blueprint);
       }
     },
     member: (id: string, role: string, kind: "person" | "agent" = "person") => {

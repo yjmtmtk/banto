@@ -9,7 +9,7 @@ import type { Locks } from "./locks.ts";
 import { alike } from "./json.ts";
 import { type Kept, putBack } from "./rewind.ts";
 import { COPIES } from "./schema.ts";
-import { indexAgain, searched } from "./search.ts";
+import { spellAgain, spelled } from "./search.ts";
 import { mentions, type Shelf } from "./shelf.ts";
 import type { Cold } from "./cold.ts";
 import type { Stacks } from "./stacks.ts";
@@ -219,8 +219,8 @@ export class Eraser {
     const c = bp.collections[collection];
     if (fields) db.all(`UPDATE ${table(collection)} SET data = ${stripped("data", fields, "?2")} WHERE ${mine("id")} AND ${hasOne("data", "?2")}`, list, JSON.stringify(fields));
     else db.all(`DELETE FROM ${table(collection)} WHERE ${mine("id")}`, list);
-    const left = fields && searched(c).length ? db.all(`SELECT id, data FROM ${table(collection)} WHERE ${mine("id")} AND deleted_at IS NULL`, list) : [];
-    indexAgain(db, c, collection, ids, new Map(left.map((r) => [String(r.id), JSON.parse(String(r.data)) as Data])));
+    const left = fields && spelled(c) ? db.all(`SELECT id, data FROM ${table(collection)} WHERE ${mine("id")} AND deleted_at IS NULL`, list) : [];
+    spellAgain(db, c, collection, ids, new Map(left.map((r) => [String(r.id), JSON.parse(String(r.data)) as Data])));
     tx.subjects.add(collection);
     for (const id of ids) tx.notes.push({ purged: `${collection}/${id}`, ...(fields ? { fields } : {}) });
   }

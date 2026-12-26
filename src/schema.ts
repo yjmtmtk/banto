@@ -3,7 +3,7 @@ import { closedUntil, column, compile, holdsSeveral, inData, keptOf, scope, tabl
 import { indexesFor } from "./links.ts";
 import { gather } from "./moved.ts";
 import { grantOf } from "./rights.ts";
-import { prepareSearch } from "./search.ts";
+import { keyIn, MARK, marked, prepareSearch } from "./search.ts";
 import { type Db, Params, type SqlRow } from "./sql.ts";
 import { FORGOTTEN } from "./terms.ts";
 import { createTables } from "./tables.ts";
@@ -269,6 +269,7 @@ export const stagesOf = (field: string) => [
  */
 export function createCollections(db: Db, bp: Blueprint) {
   createTables(db, bp);
+  const trusted = marked(db);
   /** Every index there should be, under names SQLite tells apart. */
   const wanted = new Map<string, { name: string; sql: string }>();
   const rollups = summaries(bp);
@@ -300,6 +301,7 @@ export function createCollections(db: Db, bp: Blueprint) {
       // Many records share one of these. In the usual order behind it, a page of them is found without sorting them all.
       else if ((def.type === "ref" || def.type === "select" || def.type === "member") && !def.multiple)
         index(`i_${name}_${field}__by_${keys.join("_").replace(/\W/g, "d")}`, target, [at(field), usual].filter(Boolean).join(", "));
+    for (const field of collection.similar ?? []) index(`i_${name}__like_${field}`, target, keyIn("", field));
     collection.index?.forEach((set) => index(`i_${name}_x_${set.join("_").replace(/\W/g, "d")}`, target, ordered(name, set)));
     collection.noOverlap?.forEach(({ by = [], from, to, max, amount }) => max === undefined
       ? index(`i_${name}_o_${[...by, from].join("_")}`, target, [...by, from].map(at).join(","))
@@ -317,6 +319,7 @@ export function createCollections(db: Db, bp: Blueprint) {
   }
   // Few records ever change their name, so this stays small, and it holds nothing the journal does not.
   for (const { collection, field } of namesOf(bp)) index(`i_journal__was_${collection}.${field}`, `journal(${was(field)}) WHERE ${renamed(collection, field)}`, "");
+  index(MARK, "meta(key) WHERE key = ''", "");
   // One that reads otherwise is from an earlier version, or a field has a column now.
   const right = new Set<string>();
   for (const { name, sql } of db.all("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name LIKE 'i!_%' ESCAPE '!'"))
@@ -325,7 +328,7 @@ export function createCollections(db: Db, bp: Blueprint) {
   for (const { name, sql } of wanted.values()) if (!right.has(name)) db.all(sql);
   createValues(db, bp);
   createTotals(db, bp);
-  prepareSearch(db, bp);
+  prepareSearch(db, bp, trusted);
 }
 
 /** A record as it stands in the table of its collection. */

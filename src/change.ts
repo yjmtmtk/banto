@@ -80,6 +80,8 @@ export interface Tx {
   borne?: Set<string>;
   /** Rules that are broken at the end, and it has to be seen how they were before. */
   broken: Broke[];
+  /** What it wrote that looks like something that was there, as the answer says it. */
+  similar?: Data;
   /** What it leaves broken as it was. */
   still: Map<string, { collection: string; id: string; message: string }>;
   /** What else a preview should say. */

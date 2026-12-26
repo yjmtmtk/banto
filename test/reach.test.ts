@@ -21,7 +21,7 @@ async function world({ journal, own, approve = false, several = false }: { journ
     name: "x",
     collections: {
       jobs: {
-        reads: true,
+        reads: true, similar: ["title", "secret", "note", "code"],
         sort: "-cost",
         fields: {
           title: { type: "text" }, secret: { type: "text" }, note: { type: "text" }, cost: { type: "number" }, code: { type: "text", unique: true }, mine: { type: "member" },
@@ -32,7 +32,7 @@ async function world({ journal, own, approve = false, several = false }: { journ
         lock: { when: "code == 'shut'", with: ["vault.job"], except: ["cost"] },
       },
       people: {
-        reads: true,
+        reads: true, similar: ["name", "state"],
         fields: { name: { type: "text" }, state: { type: "text" }, from: { type: "date" }, to: { type: "date" } },
         noOverlap: [{ by: ["state"], from: "from", to: "to", message: "Taken" }],
       },

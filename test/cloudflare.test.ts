@@ -82,6 +82,11 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     // The index for search is made of the SQLite that comes with workerd.
     await post("apply", { patch: { collections: { articles: { fields: { title: { type: "text" }, body: { type: "markdown" } } } } } }, keys.owner);
     await post("create", { collection: "articles", records: [{ title: "a", body: "冬の温泉まつり" }, { title: "b", body: "花火" }] }, keys.banto);
+    // However it is written. The same number is found with and without what stands between its digits.
+    await post("apply", { patch: { collections: { guests: { similar: ["name", "phone"], fields: { name: { type: "text" }, phone: { type: "text" } } } } } }, keys.owner);
+    await post("create", { collection: "guests", data: { name: "㈱ヤマダ 商店", phone: "03-1234-5678" } }, keys.banto);
+    for (const search of ["ﾔﾏﾀﾞ商店", "やまだ", "0312345678"]) assert.equal((await post("find", { collection: "guests", search }, keys.banto)).body.records.length, 1, search);
+    assert.deepEqual((await post("create", { collection: "guests", data: { name: "ﾔﾏﾀﾞ商店", phone: "0312345678" } }, keys.banto)).body.similar.map((s: any) => [s.title, s.same]), [["㈱ヤマダ 商店", ["name", "phone"]]]);
     const hit = (await post("find", { collection: "articles", search: "温泉" }, keys.banto)).body;
     assert.deepEqual(hit.records?.map((r: any) => r.title), ["a"], JSON.stringify(hit));
     // Trying prepared changes nests one transaction in another, which workerd must take back alone.

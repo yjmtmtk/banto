@@ -159,7 +159,7 @@ Rules become SQL every time and SQLite runs them. These are medians on Node.js 2
 | Book, with the capacity check and journal | 0.2 ms | 0.2 ms |
 | Summarize every booking by month | 5 ms | 53 ms |
 
-Search finds a word in 100,000 articles of 1,500 characters in 0.3 to 6 ms, two-character Japanese words included. Without its index that took up to 2 seconds. Collections with a `markdown` field have the index; `"search": true` adds it to others.
+Search finds a word in 100,000 articles of 1,500 characters in 0.3 to 6 ms, two-character Japanese words included. Without its index that took up to 2 seconds. Collections with a `markdown` field have the index; `"search": true` adds it to others. It finds `ヤマダ` for `ﾔﾏﾀﾞ` and `Café` for `cafe`, and `similar` tells whoever writes a record that one like it is there.
 
 Sorting by a field without an index and summarizing everything grow with the number of records. Over the internet, the network usually takes far longer.
 

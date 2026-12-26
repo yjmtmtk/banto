@@ -15,7 +15,7 @@ test("a purge leaves the words of a record nowhere", async () => {
   const s = open({
     name: "x",
     collections: {
-      people: { lock: { when: "shut == true" }, fields: { shut: { type: "boolean" }, hello: { type: "formula", expr: "'Hello ' & name" }, name: { type: "text" }, code: { type: "text", unique: true }, state: { type: "text", locked: true }, memo: { type: "markdown" }, doc: { type: "file" }, tags: { type: "select", options: ["a", "b"], multiple: true } } },
+      people: { similar: ["name"], lock: { when: "shut == true" }, fields: { shut: { type: "boolean" }, hello: { type: "formula", expr: "'Hello ' & name" }, name: { type: "text" }, code: { type: "text", unique: true }, state: { type: "text", locked: true }, memo: { type: "markdown" }, doc: { type: "file" }, tags: { type: "select", options: ["a", "b"], multiple: true } } },
       other: { fields: { t: { type: "text" } } },
     },
     actions: {
@@ -49,7 +49,7 @@ test("a purge leaves the words of a record nowhere", async () => {
   /** Every table that has the word somewhere. */
   const holding = () => Object.keys(texts).filter((name) => {
     try {
-      return s.db.all(`SELECT * FROM "${name}"`).some((r) => JSON.stringify(r).includes(WORD));
+      return s.db.all(`SELECT * FROM "${name}"`).some((r) => new RegExp(WORD, "i").test(JSON.stringify(r)));
     } catch {
       return false;
     }
@@ -58,7 +58,7 @@ test("a purge leaves the words of a record nowhere", async () => {
   const keep = (id: string) => (ids.push(id), id);
 
   // Written, sent again with a mark, changed, told, noted, and with a file whose name says it.
-  const first = keep(s.do(banto, "create", { collection: "people", requestId: "r1", reason: `${WORD} came by`, data: { name: `${WORD} One`, code: `${WORD}-1`, memo: `${WORD} says hello`, tags: ["a"], doc: file("file_one", `${WORD}.pdf`, "x") } }).record.id);
+  const first = keep(s.do(banto, "create", { collection: "people", requestId: "r1", reason: `${WORD} came by`, data: { name: `${WORD} One`, code: `${WORD}-1`, memo: `${WORD} says h\u00e9llo`, tags: ["a"], doc: file("file_one", `${WORD}.pdf`, "x") } }).record.id);
   s.do(banto, "tells", { id: first });
   // Closed, and opened again.
   for (const shut of [true, false]) s.do(banto, "update", { collection: "people", id: first, data: { shut } });
@@ -109,7 +109,7 @@ test("a purge leaves the words of a record nowhere", async () => {
   const tables = Object.keys(texts).filter((name) => !name.startsWith("c_") && !name.includes(":"));
   assert.deepEqual(tables.filter((name) => !(COPIES as readonly string[]).includes(name) && !Object.hasOwn(NO_COPIES, name)), [], "say in schema.ts whether these keep words of records");
   assert.deepEqual(COPIES.filter((name) => !before.includes(name)), [], "the record left no word here, so nothing was tested");
-  const left = holding().map((name) => s.db.all(`SELECT * FROM "${name}"`).filter((r) => JSON.stringify(r).includes(WORD)).map((r) => `${name}: ${JSON.stringify(Object.fromEntries(Object.entries(r).filter(([, v]) => String(v).includes(WORD))))}`));
+  const left = holding().map((name) => s.db.all(`SELECT * FROM "${name}"`).filter((r) => new RegExp(WORD, "i").test(JSON.stringify(r))).map((r) => `${name}: ${JSON.stringify(Object.fromEntries(Object.entries(r).filter(([, v]) => new RegExp(WORD, "i").test(String(v)))))}`));
   assert.deepEqual(left.flat(), []);
   assert.deepEqual(stillInFiles.sort(), ["file_b", "file_c"]);
   // The file of the archive is written anew without it. The old one goes.

@@ -28,6 +28,8 @@ const RESERVED = new Set([
 ]);
 
 const INDEX_MAX = 8;
+/** The same for the fields of similar. */
+const SIMILAR_MAX = 5;
 type Shape = Record<string, "string" | "boolean" | "number" | "object" | "array" | "any">;
 const COMMON: Shape = {
   type: "string", label: "string", description: "string", required: "boolean", default: "any",
@@ -218,7 +220,7 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", title: "string", index: "array", single: "boolean", lock: "object", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean", reads: "any", erase: "object",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", title: "string", index: "array", single: "boolean", lock: "object", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean", similar: "array", reads: "any", erase: "object",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
@@ -287,6 +289,11 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
       if (!Array.isArray(set) || !set.length || set.length > 6 || !set.every(plain) || new Set(set.map((f) => f.replace(/^-/, ""))).size < set.length)
         bad(`${at}.index[${i}]`, 'must be up to 6 stored fields with one value each: first those compared with ==, then the order, such as ["group", "-price"]');
     });
+    c.similar?.forEach((name, i) => {
+      if (typeof name !== "string" || !Object.hasOwn(c.fields, name) || c.fields[name]!.type !== "text") bad(`${at}.similar[${i}]`, "must be a text field of this collection");
+      else if (c.similar!.indexOf(name) < i) bad(`${at}.similar[${i}]`, `names ${name} twice`);
+    });
+    if ((c.similar?.length ?? 0) > SIMILAR_MAX) bad(`${at}.similar`, `takes up to ${SIMILAR_MAX}, because each makes every change a little slower`);
     const named = c.title === undefined ? undefined : Object.hasOwn(c.fields, c.title) ? c.fields[c.title]! : null;
     if (named === null) bad(`${at}.title`, `there is no field ${c.title}`);
     else if ( named && named.type !== "text" && (named.type !== "ref" || named.multiple)) bad(`${at}.title`, "must be a text field of this collection, or a ref to one record");
