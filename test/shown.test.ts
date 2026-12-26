@@ -232,6 +232,23 @@ test("a collection made in the same change is given like a new field, but not to
   assert.equal(plan(give("staff")).needsApproval, true);
 });
 
+test("which records are one's own tells nobody anything, whatever field says so", () => {
+  const s = open({ name: "x", collections: { drivers: { fields: { name: text, account: { type: "member" }, code: text, boss: { type: "member" }, team: { type: "member", multiple: true } } } }, roles: { driver: { can: { drivers: { read: { fields: ["name"] } } } } } });
+  s.member("dan", "driver");
+  inUse(s.workspace);
+  const asks = (where: string) => s.do(banto, "plan", { patch: { collections: { tours: { fields: { driver: { type: "ref", to: "drivers" }, day: { type: "date" } } } }, roles: { driver: { can: { tours: { read: { where } } } } } } }).needsApproval as boolean;
+  for (const where of ["driver.account == actor.id", "day != null and (driver.account == actor.id or has(driver.team, actor.id))", "not driver.boss==actor.id"]) assert.equal(asks(where), false, where);
+  for (const where of ["driver.code == 'x'", "driver.account == actor.id or driver.code == 'x'", "driver.name & driver.code == actor.id", "driver.account == actor.id & driver.code", "driver.account == driver.boss", "driver.account != null"]) assert.equal(asks(where), true, where);
+});
+
+test("a new field that a confirmation goes by says that the records without it ask", () => {
+  const s = open({ name: "x", collections: { jobs: { fields: { n: { type: "number" } } } }, actions: { bill: { on: "jobs", steps: [{ set: { n: 1 } }] } } });
+  s.do(owner, "create", { collection: "jobs", data: { n: 2 } });
+  const notes = (more: Data) => String(s.do(owner, "plan", { patch: { collections: { jobs: { fields: { odd: { type: "boolean", default: false } } } }, ...more } }).notes);
+  assert.match(notes({ actions: { bill: { ask: "odd" } } }), /1 that exist are empty there.*actions\.bill\.ask goes by it/);
+  assert.doesNotMatch(notes({}), /goes by it/);
+});
+
 test("why names what shows something hidden, not what else is new", () => {
   const s = open(funeral());
   s.member("clerk", "clerk");

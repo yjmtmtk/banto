@@ -405,7 +405,8 @@ export class Drafts {
       error = "A person must approve it first.";
     } catch (e) {
       if (!(e instanceof ObantoError)) throw e;
-      error = e.message;
+      const back = e.code === "forbidden" ? this.home.people.back(c.asker!) : null;
+      error = `${e.message}${back ? `. Whoever planned it has a role that begins again on ${back}` : ""}`;
       this.home.changes.move(c, "prepared", { ended: "failed", error });
     }
     this.home.leave(c.actor.role, `The prepared changes ${c.name ?? ""} (${c.id}) were planned for ${c.due}, but could not be released: ${error}`.slice(0, NOTE_MAX));

@@ -93,7 +93,7 @@ export function diff(before: Blueprint, after: Blueprint, held: ReadonlySet<stri
   if (!alike(before.archive, after.archive)) changes.push({ path: "archive", kind: kindOf(before.archive, after.archive), careful: false });
 
   // Showing a field that is new holds nothing back: there is nothing in it yet. What comes out through a computed one is judged as such.
-  const usesAfter = usesOf(after);
+  const usesAfter = usesOf({ ...after, roles: apartFromSelf(after.roles) });
   const shown = Object.fromEntries(Object.entries(before.roles ?? {}).map(([name, role]) => [name, withNew(name, role, after.roles?.[name], before, after, usesAfter, (c, f) => known(c, f, name))]));
   const reached = newlyReached(before, uses, after, shown);
   /** A field that shows someone what they may not read, or that now leads to other records which do. */
@@ -153,6 +153,14 @@ export function diff(before: Blueprint, after: Blueprint, held: ReadonlySet<stri
     ...parts,
   ];
 }
+
+/** Whether something names whoever asks. The whole comparison, so that nothing is joined to what is compared. */
+const SELF = /(?<=^|\(|\band\s|\bor\s|\bnot\s)\s*(?:[A-Za-z_][\w.]*\s*==\s*actor\.id|has\(\s*[A-Za-z_][\w.]*\s*,\s*actor\.id\s*\))(?=\s*(?:$|\)|and\b|or\b))/g;
+/** The roles without the comparisons that tell somebody only what is theirs, such as driver.account == actor.id. They give away no field, whatever it is. */
+const apartFromSelf = (roles: Blueprint["roles"] = {}): Record<string, Role> => Object.fromEntries(Object.entries(roles).map(([name, role]) => [name, {
+  ...role, can: Object.fromEntries(Object.entries(role.can ?? {}).map(([c, can]) => [c, typeof can !== "object" ? can
+    : Object.fromEntries(Object.entries(can).map(([verb, p]) => [verb, typeof (p as Data)?.where === "string" ? { ...(p as Data), where: String((p as Data).where).replace(SELF, " true") } : p]))])),
+} as Role]));
 
 /** A role as it was, with the fields and collections that are new and that it gets. A collection for everyone outside is another matter. */
 function withNew(name: string, role: Role, now: Role | undefined, before: Blueprint, after: Blueprint, uses: Uses, known: (collection: string, field: string) => boolean): Role {

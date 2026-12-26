@@ -13,7 +13,7 @@ import type { Links } from "./links.ts";
 import type { Locks } from "./locks.ts";
 import type { Phones } from "./phones.ts";
 import type { Post } from "./post.ts";
-import { askNotes, holdsBack, silentTells, spelledOut } from "./reach.ts";
+import { askNotes, holdsBack, silentTells, spelledOut, type Uses, usesOf } from "./reach.ts";
 import { blindTo, cannotCreate, grantOf, readable, showTo, writtenOut } from "./rights.ts";
 import { createCollections } from "./schema.ts";
 import { renameSearch } from "./search.ts";
@@ -221,13 +221,19 @@ export class Design {
     const touched = [...new Set(changes.map((c) => c.path.split(".")).filter(([part]) => part === "collections").map(([, name]) => name!))];
     const open = touched.flatMap((name) => (next.collections[name]?.noOverlap ?? []).filter((r) => !next.collections[name]!.fields[r.from]!.required && !new RegExp(`\\b${r.from}\\b`).test(r.where ?? ""))
       .map((r) => `A record of ${name} without ${r.from} takes no time, so noOverlap does not hold it. Make ${r.from} required if it should always.`));
+    let uses: Uses | undefined;
+    /** Where a confirmation goes by the field, being empty means that a person is asked. */
+    const asked = (collection: string, field: string) => {
+      const at = [...new Set((uses ??= usesOf(next)).fields.filter((u) => u.collection === collection && u.field === field && /(^|\.)ask(\.\w+)?$/.test(u.at)).map((u) => u.at))];
+      return at.length ? ` ${at.join(" and ")} ${at.length > 1 ? "go" : "goes"} by it, and a condition that comes out empty asks a person, so until then these records may ask every time.` : "";
+    };
     return [...open, ...changes.flatMap(({ kind, path }) => {
       const [, collection, field] = /^collections\.(\w+)\.fields\.(\w+)$/.exec(path) ?? [];
       if (kind !== "add" || !field || next.collections[collection!]!.fields[field]!.default === undefined || !this.home.blueprint.collections[collection!]) return [];
       const { locked } = next.collections[collection!]!.fields[field]!;
       // A field that was there before and was taken out still has what it held.
       const count = Number(this.home.db.all(`SELECT count(*) n FROM ${table(collection!)} WHERE deleted_at IS NULL AND data->>'$.${field}' IS NULL`)[0]!.n);
-      return count ? [`The default of ${collection}.${field} is only for new records. ${count} that exist are empty there. If they should have a value, ${locked ? "an action has to set it, because the field is locked" : "fill them with update"}.`] : [];
+      return count ? [`The default of ${collection}.${field} is only for new records. ${count} that exist are empty there. If they should have a value, ${locked ? "an action has to set it, because the field is locked" : "fill them with update"}.${asked(collection!, field)}`] : [];
     })];
   }
 

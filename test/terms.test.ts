@@ -203,7 +203,8 @@ test("what somebody asked for is not done once their role has ended", () => {
   inUse(s.workspace);
   s.save({ id: "ann", role: "support", terms: { support: { until: "2026-12-31" } } });
   s.save({ id: "ben", role: "support", terms: { support: { until: "2027-01-31" } } });
-  const ids = ["ann", "ben"].map((who) => {
+  s.save({ id: "cat", roles: ["support", "sales"], terms: { support: [{ until: "2026-12-31" }, { from: "2027-02-01" }] } });
+  const ids = ["ann", "ben", "cat"].map((who) => {
     const id = s.do(owner, "create", { collection: "orders", data: { title: "a" } }).record.id;
     const planned = s.do(s.member(who)!, "prepare", { name: who, steps: [{ op: "update", collection: "orders", id, data: { title: "b" } }] });
     const sent = s.do(s.member(who)!, "release", { change: planned.change, at: "2027-01-05T00:00:00+09:00" });
@@ -212,7 +213,9 @@ test("what somebody asked for is not done once their role has ended", () => {
   });
   s.to("2027-01-06T03:00:00.000Z");
   s.workspace.tick();
-  assert.deepEqual(ids.map((id) => s.do(owner, "get", { collection: "orders", id }).record.title), ["a", "b"]);
+  assert.deepEqual(ids.map((id) => s.do(owner, "get", { collection: "orders", id }).record.title), ["a", "b", "a"]);
+  // One who only lacks that role for a while: the note says from when on it would go.
+  assert.match(JSON.stringify(s.db.all("SELECT * FROM notes")), /cat[^}]*could not be released[^}]*has a role that begins again on 2027-02-01/);
 });
 
 test("the person who approves reads the days, and a role that changed meanwhile is asked anew", () => {
