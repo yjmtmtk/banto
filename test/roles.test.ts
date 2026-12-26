@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BantoError } from "../src/errors.ts";
 import type { Actor, Data } from "../src/types.ts";
+import { Workspace } from "../src/workspace.ts";
 import { dice } from "./dice.ts";
 import { banto, inUse, open, owner, refuses } from "./helpers.ts";
 
@@ -334,4 +335,48 @@ test("what somebody with several roles prepared is for others with as many", () 
   // The owner looks as that person, with all they have.
   const seen = s.do(owner, "describe", { as: "ann" });
   assert.deepEqual([seen.you.roles, Object.keys(seen.collections)], [["sales", "safety"], ["orders", "accidents"]]);
+});
+
+test("text that looks like a list names nobody, and stops nothing", () => {
+  const s = open({ name: "t", collections: { notes: { fields: { to: { type: "text" } } } },
+    actions: { pay: { on: "notes", ask: true, approver: "=target.to", steps: [{ set: { to: "x" } }] }, warn: { on: "notes", steps: [{ tell: "=target.to", title: "hi" }] } },
+    roles: { clerk: { can: { notes: true }, run: { pay: true, warn: true } } } });
+  s.do(owner, "save_member", { id: "ann", role: "clerk" });
+  const ann = s.workspace.people.member("ann")!;
+  for (const to of ["[urgent] ann", "[1, null]", "[]"]) {
+    const { id } = s.do(owner, "create", { collection: "notes", data: { to } }).record;
+    assert.equal(s.do(ann, "pay", { id }).approver, "owner", to);
+    assert.equal(s.do(ann, "warn", { id }).done, "warn", to);
+  }
+  assert.equal(s.db.all("SELECT * FROM notices").length, 0);
+});
+
+test("what was written while a field took one value counts as one of several, until it is written anew", () => {
+  const s = open({ name: "t", collections: {
+    teams: { fields: { lead: { type: "member" }, kind: { type: "select", options: ["a", "b"] } } },
+    jobs: { fields: { team: { type: "ref", to: "teams" }, n: { type: "number" } } } },
+    roles: { some: { can: { teams: { read: { where: "has(lead, actor.id)", fields: ["lead"] } } } }, all: { can: { teams: { read: { fields: ["kind"] } } } }, both: { can: { teams: "read", jobs: { read: { where: "has(team.lead, actor.id)" } } } } } });
+  const save = (id: string, ...roles: string[]): Actor => (s.do(owner, "save_member", { id, name: id, roles }), s.workspace.people.member(id)!);
+  const [ann, ben, kim] = [save("ann", "some"), save("ben", "some", "all"), save("kim", "both", "some")];
+  for (const lead of ["ann", "ben", "kim", null]) {
+    const { id } = s.do(owner, "create", { collection: "teams", data: { lead, kind: "a" } }).record;
+    s.do(owner, "create", { collection: "jobs", data: { team: id, n: 1 } });
+  }
+  s.do(owner, "apply", { patch: { collections: { teams: { fields: { lead: { multiple: true }, kind: { multiple: true } } } } } });
+  s.do(owner, "create", { collection: "teams", data: { lead: ["ann", "ben"], kind: ["a", "b"] } });
+  const groups = (who: Actor, by: string) => Object.fromEntries((s.do(who, "summarize", { collection: "teams", group: [by], measures: { n: "count()" } }).rows as Data[]).map((r) => [String(r[by]), r.n]));
+  assert.deepEqual(groups(owner, "lead"), { null: 1, ann: 2, ben: 2, kim: 1 });
+  assert.deepEqual(groups(owner, "kind"), { a: 5, b: 1 });
+  assert.deepEqual(groups(ben, "lead"), { null: 3, ann: 1, ben: 2 });
+  const count = (who: Actor, collection: string, where?: string) => s.do(who, "find", { collection, ...(where ? { where } : {}) }).records.length;
+  assert.deepEqual([count(ann, "teams"), count(ben, "teams"), count(ben, "teams", "has(lead, 'ben')"), count(kim, "jobs"), count(owner, "jobs", "has(team.lead, 'ann')")], [2, 5, 2, 1, 1]);
+});
+
+test("a role given by an earlier version, which knows only one, takes the place of all", () => {
+  const s = open(firm());
+  s.do(owner, "save_member", { id: "ann", roles: ["sales", "safety"] });
+  s.do(owner, "save_member", { id: "ben", roles: ["sales", "safety"] });
+  s.db.all("UPDATE members SET role = 'drivers' WHERE id = 'ann'");
+  const again = new Workspace(s.db);
+  assert.deepEqual([again.people.member("ann")!, again.people.member("ben")!].map((m) => [m.role, m.roles]), [["drivers", undefined], ["sales", ["sales", "safety"]]]);
 });

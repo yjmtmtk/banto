@@ -15,6 +15,15 @@ export function canonical(value: unknown): string {
 /** Whether two values say the same. Nothing and null do, and the order of keys does not matter. */
 export const alike = (a: unknown, b: unknown): boolean => canonical(a) === canonical(b);
 
+/** The list some text is, or the text itself when it only looks like one. */
+export function listIn(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 /** A patch as in RFC 7396. null removes the place it is written. */
 export function mergePatch(target: unknown, patch: unknown): unknown {
   if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return patch;

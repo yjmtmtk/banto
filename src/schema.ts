@@ -147,6 +147,8 @@ export function createSystem(db: Db) {
     for (const statement of SYSTEM.split(";\n")) if (statement.trim()) db.all(statement);
     for (const [name, column, type] of [["files", "used", "INTEGER"], ["files", "store", "TEXT"], ["files", "free_at", "TEXT"], ["files", "due_at", "TEXT"], ["files", "gone_at", "TEXT"], ["journal", "agent", "INTEGER"], ["journal", "proof", "TEXT"], ["journal", "via", "TEXT"], ["journal", "work", "TEXT"], ["members", "lang", "TEXT"], ["members", "roles", "TEXT"], ["jobs", "due", "TEXT"], ["jobs", "after", "TEXT"], ["jobs", "last_at", "TEXT"], ["jobs", "schedule", "TEXT"], ["jobs", "own_at", "TEXT"], ["jobs", "tally", "TEXT"], ["outbox", "record", "TEXT"], ["notices", "tx", "TEXT"], ["journal", "undoes", "TEXT"], ["journal", "said", "TEXT"]] as const)
       if (!db.all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", name, column).length) db.all(`ALTER TABLE ${name} ADD COLUMN ${column} ${type}`);
+    // An earlier version knows only role. Where it gave somebody another one, that is the only one they have.
+    db.all("UPDATE members SET roles = NULL WHERE roles IS NOT NULL AND roles->>0 IS NOT role");
     // After the columns they need. These serve what runs all the time: looking for work, and the journal of one collection.
     for (const index of [
       ...CHANGE_INDEXES,

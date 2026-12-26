@@ -9,12 +9,12 @@ import { liftAsks } from "./diff.ts";
 import { Drafts, type Stage } from "./drafts.ts";
 import { Eraser, type Ground } from "./eraser.ts";
 import { BantoError, fail, failTo, refuse } from "./errors.ts";
-import { actorVar, column, columnsOf, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, type Node, pathsOf, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
+import { actorVar, column, columnsOf, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, type Node, pathsOf, rowsIn, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
 import { JOB_BATCH, Jobs, type Works } from "./jobs.ts";
-import { alike, canonical } from "./json.ts";
+import { alike, canonical, listIn } from "./json.ts";
 import { Listing, type Window } from "./listing.ts";
 import { Links, type Ties, writtenIn } from "./links.ts";
 import { closes, Locks, type Vault } from "./locks.ts";
@@ -81,9 +81,12 @@ const PAGE = 50;
 /** What a name in the blueprint stands for: a role where there is one of this name, else the id of a member. An expression gives an id. */
 const roleOrMember = (bp: Blueprint, name: string) => (Object.hasOwn(bp.roles ?? {}, name) || BUILTIN_ROLES.includes(name) ? `${ROLE}${name}` : name);
 
-/** The members an expression gives: one, or all of a field that holds several. */
-const idsIn = (value: SqlValue | string[] | undefined): string[] =>
-  (value == null ? [] : Array.isArray(value) ? value : typeof value === "string" && value.startsWith("[") ? (JSON.parse(value) as string[]) : [String(value)]);
+/** The members an expression gives: one, or all of a field that holds several. Text that only looks like a list is nobody's id. */
+function idsIn(value: SqlValue | string[] | undefined): string[] {
+  if (value == null || Array.isArray(value)) return value ?? [];
+  const found = String(value).startsWith("[") ? listIn(String(value)) : value;
+  return (Array.isArray(found) ? found : [found]).filter((id) => id != null).map(String);
+}
 
 /** From this many records on that have the value looked for, a page is found sooner along the order of the list. */
 const FEW = 5000;
@@ -952,7 +955,7 @@ export class Workspace {
     const chosen = ` WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""}${filter}`;
     const source = (from: string) => (shared.length ? `(SELECT ${needsOf(columns)}, ${shared.map((sql, i) => `${sql} AS "$m${i}"`).join(", ")} FROM ${from} r${chosen} LIMIT -1) r` : `${from} r`);
     const sql = (from: string) =>
-      `SELECT ${columns.join(", ")} FROM ` + (quick ?? `${source(from)}${keys.map((g, i) => several[i] ? ` LEFT JOIN json_each(${g}) e${i}` : "").join("")}${shared.length ? "" : chosen}`) +
+      `SELECT ${columns.join(", ")} FROM ` + (quick ?? `${source(from)}${keys.map((g, i) => several[i] ? ` LEFT JOIN ${rowsIn(g)} e${i}` : "").join("")}${shared.length ? "" : chosen}`) +
         (groups.length ? ` GROUP BY ${groups.map((_, i) => i + 1).join(",")}` : "") +
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
         ` LIMIT 1000`;

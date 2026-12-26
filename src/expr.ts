@@ -407,6 +407,8 @@ export const closedUntil = (bp: Blueprint, { in: name, from, to }: NonNullable<N
   const at = (field: string) => column(bp, name, alias, field);
   return !to ? at(from) : `coalesce(${at(to)},${bp.collections[name]!.fields[from]!.type === "date" ? at(from) : "'9999'"})`;
 };
+/** What a field with several values holds, as rows. What was written while it still took one is a row too, until somebody writes it anew. */
+export const rowsIn = (sql: string) => `json_each((SELECT CASE WHEN v IS NULL THEN '[]' WHEN v LIKE '[%' OR v LIKE '{%' THEN v ELSE json_array(v) END FROM (SELECT ${sql} AS v)))`;
 export const holdsSeveral = (field: Field | undefined) => (field?.type === "ref" || field?.type === "select" || field?.type === "member") && field.multiple === true;
 
 /** A Durable Object takes 100 columns in a table and in a row that comes out. The rest is for what is computed beside them. */
@@ -709,7 +711,7 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
         return s.params.each(Array.isArray(value) ? value : value == null ? [] : [value]);
       }
     }
-    return `json_each(coalesce(${emit(arg)},'[]'))`;
+    return rowsIn(emit(arg));
   }
 
   /**
