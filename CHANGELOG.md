@@ -4,6 +4,17 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.42.0
+
+2026-12-26
+
+- A role of a member can hold for a time only: `save_member` and `invite` take `terms`, such as `{"support": {"until": "2027-03-31"}}`, also with `from`. It ends at that moment, with nothing running for it. Whoever has no other role is out, with all keys, devices, AIs and sign-ins, until a role holds again. See [Several roles, and groups](docs/blueprint.md#several-roles-and-groups).
+- Somebody who starts later can be invited and register their device before their first day.
+- `member.join`, `member.leave` and `member.change` in `when` hear of roles that begin or end by themselves too, and the journal has a line for it. With `member.leave`, `roles` are now those the person had.
+- `members` shows as `role` and `roles` what holds now. `role` is null for somebody whose roles have ended or have yet to begin.
+- Whoever may not come in now is told so on the page, no longer that their device is not registered.
+- Going back to 0.41.0 gives nobody more: it finds only the roles without a beginning or an end.
+
 ## 0.41.0
 
 2026-12-26
