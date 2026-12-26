@@ -110,6 +110,23 @@ A bill that was sent, a month that was closed, a sheet that was signed: nothing 
 - With a bill that `match` finds or makes, say what happens to an order that comes after the bill was sent. As above, it is refused. With `and sentOn == null` in the `match`, and an action that makes the next bill, it goes into a bill that is still open.
 - When moving in from another system, bring in the old records first and set the closing dates after, or bring in what belongs to them in the same change.
 
+### Who reads, and how much is enough: reads
+
+An AI reads ten thousand customers as easily as one, and reading leaves nothing behind to undo. For collections with personal data, or what a competitor would like to have, write down who reads, and say when it is enough. Set it up when someone asks for it. A collection without `reads` costs nothing and remembers nothing.
+
+```json
+"customers": { "reads": { "limit": { "*": 300, "banto": 2000, "phones": 50 }, "tell": 100, "keep": "365d" }, "fields": {…} }
+```
+
+- `"reads": true` only writes down: which member read which record on which day, and by which AI or app. Once a day for each record, so reading it again costs nothing and counts for nothing. `keep` is how long, 365 days unless set.
+- `limit` is how many **different** records of the collection one member may read a day, by the clock of the workspace. One number holds for everybody. With names of roles, `"*"` is for all others, `banto` for the AI of the owner. Of several roles, the tightest number holds. The owner in person is never stopped, and what they read is not taken from their AI. Visitors are not counted, so give `public` only what anyone may have.
+- What would go over the limit is refused as a whole, and nothing of it is shown. The refusal says how many are left. What was read that day can be read again, so work that has begun goes on. A change that was made stays, and its answer then comes without the record (`withheld`).
+- It counts what is in a record, whichever way it comes: `find`, `get`, `expand`, a formula that shows something of the record (`customer.phone` in an order), history, changes, previews, refusals that quote it, and files. A CSV file is counted before the first line goes out. Not counted are ids and names, and totals and counts over several records. So answer "how many" and "how much" with `summarize`. A line of it that stands for a single record counts as that record. `min` and `max` of a text over several are refused.
+- `tell`, or a refusal, sets off `customers.read_much` in `when`, once a day for each member. See "when: something else happens".
+- The operation `reads` answers who read how much on which day, who read one record (`collection` and `id`), and which records somebody read (`collection`, `day` and `by`). It is for the owner, banto, and roles with `journal` that read all records of the collection.
+- `describe` tells each role what is recorded, `perDay` and how many are `left`.
+- What an action or a default copies into another collection counts there, not here. The same for a `rollup` that takes the `min` or `max` of a text. Opening a file is heard with `open`.
+
 ## actions: what people do
 
 An action means something, like cancelling a booking. If any step is refused, nothing happened.
@@ -313,6 +330,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 |---|---|---|
 | `customers.export` | Records of the collection go out as a CSV file, or with `obanto export` | `how` (`csv`, `dump`) `from` (the collection asked for) `where` `search` `columns` `rows` (empty with `search`) `reason` `link` `app` |
 | `customers.open` | The content of a file goes out that a record of the collection has | `file` `name` `field` `from` `link` `app`. The fields of the record have their names |
+| `customers.read_much` | Somebody read as many different records in a day as `tell` says in `reads` of the collection, or was stopped at its `limit` | `member` `name` `ai` `app` `from` (the collection) `records` `limit` `stopped` `day` |
 | `ask.decline` | A person declined a request | `change` `what` `reason` `by` `byName` (who asked) `approver` (whom it waited for, empty when the roles say so) `since` `url` `decidedBy` `note` |
 | `ask.wait` | A request still waits, `after` this long | The same, without `decidedBy` and `note` |
 | `work.fail` | A job, a message of a hook, a notice in an inbox, or an entry of `when` did not go through | `kind` (`job` `hook` `inbox` `when`) `name` `error` `id` (for `retry`) |
@@ -321,6 +339,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 ```json
 "late":     { "on": "ask.wait", "after": "3d", "run": "tell_owner", "input": { "text": "=happened.what & ' for ' & happened.byName & ' still waits'" } },
 "trouble":  { "on": "work.fail", "run": "tell_owner", "input": { "text": "=happened.name & ': ' & happened.error" } },
+"curious":  { "on": "customers.read_much", "run": "tell_owner", "input": { "text": "=happened.name & ' read ' & happened.records & ' customers today'" } },
 "leaves":   { "on": "member.leave", "run": "hand_over", "input": { "from": "=happened.member" } },
 "exported": { "on": "customers.export", "run": "log_export", "input": { "by": "=actor.id", "ai": "=actor.kind == 'agent'", "where": "=happened.where", "rows": "=happened.rows", "why": "=happened.reason" } }
 ```
@@ -329,7 +348,7 @@ What the action does, its conditions and its `ask` stay in the action, in one pl
 - **`export` and `open` come before anything goes out.** If the action is refused, nothing goes out, so a `require` in it can also stop an export. `actor` is who takes it. The action cannot have an `ask`, because nobody can wait for a person while a file is opened.
 - They count when the content is sent, not when a link is made. `actor` is then who made the link, and `happened.link` is true: who opened it, nobody knows. Whoever opens it twice is heard twice. A CSV file with columns such as `customer.name` counts for `customers` too.
 - What visitors may open sets off nothing. A film is sent in many parts, and each is heard, so take an opening down once: `"unless": "file == input.file and by == input.by and createdAt > now('-1h')"` in the `create`, with `"index": [["file", "by", "createdAt"]]` on the collection.
-- Records read with `find`, in a conversation or by a program, are not an export and are not heard.
+- Records read with `find`, in a conversation or by a program, are not an export. For those, give the collection `reads` and listen to `read_much`.
 - **All others have already happened.** Their action runs right after, as what runs by itself, and a refusal takes nothing back: it is tried again 1 minute, 10 minutes, 1 hour and 6 hours later, and then a note says so. `messages` lists them under `events`.
 - `work.fail` comes once for a job or a hook that goes on failing, and again only after it has worked in between. A job is told of at its first failure, a hook, an inbox and a `when` when they are given up. What fails while telling of a failure is not told of. Notices to phones are not in it.
 - `ask.wait` concerns requests made after the entry was written, each once. For a second reminder write a second entry. An action for `ask.` events cannot have an `ask` itself.
@@ -440,6 +459,7 @@ How the app does it: [Sign-in for your own app](rest.md#sign-in-for-your-own-app
    - a formula, sum, answer or notice that shows someone a stored field they may not read. Computed fields are worked out with the rights of the blueprint, so this shows as much as the right to read it. Other numbers in a condition that is there already go through
    - a change of a `lock` or a formula by which records that are closed would open, or show something else
    - loosening `agentLimit` `session` `sessionMax`, keeping files for less (`keepFiles`), or removing `faceId`
+   - taking `reads` away, a higher `limit` or `tell` in it, or a shorter `keep`
    - adding or changing `hooks`, `inbox` or `apps`
    - changing an action that has `ask`, or the `locked` fields only it writes, so that nothing slips past. Adding an `ask` or making one stricter (`> 50` to `> 30`, or `old condition or new condition`) goes through
 

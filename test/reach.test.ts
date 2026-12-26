@@ -5,7 +5,7 @@ import { csvStream } from "../src/imports.ts";
 import { available, call, callAndWait, type Op } from "../src/ops.ts";
 import type { Blobs } from "../src/store.ts";
 import type { Actor, Data } from "../src/types.ts";
-import { as, banto, inUse, open, owner } from "./helpers.ts";
+import { as, attempts, banto, inUse, open, owner } from "./helpers.ts";
 
 /**
  * Everything the role may not read holds a word that begins with hush. The test calls every operation the role has, with every argument
@@ -21,6 +21,7 @@ async function world({ journal, own, approve = false, several = false }: { journ
     name: "x",
     collections: {
       jobs: {
+        reads: true,
         sort: "-cost",
         fields: {
           title: { type: "text" }, secret: { type: "text" }, note: { type: "text" }, cost: { type: "number" }, code: { type: "text", unique: true }, mine: { type: "member" },
@@ -31,6 +32,7 @@ async function world({ journal, own, approve = false, several = false }: { journ
         lock: { when: "code == 'shut'", with: ["vault.job"], except: ["cost"] },
       },
       people: {
+        reads: true,
         fields: { name: { type: "text" }, state: { type: "text" }, from: { type: "date" }, to: { type: "date" } },
         noOverlap: [{ by: ["state"], from: "from", to: "to", message: "Taken" }],
       },
@@ -121,7 +123,7 @@ async function world({ journal, own, approve = false, several = false }: { journ
     data: [{ note: "n" }, { secret: "x" }, { note: "bad" }, { code: own ? "hushcode" : "b" }, { code: "a1" }, { code: "shut" }, { person: "nobody" }, { person }, { doc: "file_doc2" }, { picture: "file_doc" }, { mine: "boss" }, { name: "n", state: "in", from: "2026-01-06", to: "2026-01-07" }, { cost: "many" }, { last: "x" }],
     records: [[{ note: "n" }, { note: "bad" }], [{ id: job, data: { note: "bad" } }], [{ id: theirs, data: { note: "n" } }]],
     state: [...STATES, "in"], note: ["n", ...s.db.all("SELECT id FROM notes").map((r) => String(r.id))], text: ["words"], take: ["1h"], done: [true], over: [true],
-    approve: [true, false], action: ["touch"], words: ["w"], name: ["n"], from: ["2026-01-01"], to: ["2026-01-20"], length: ["2d"], amount: [1], hours: [{ open: "09:00", close: "10:00" }], rule: [1, 2], field: ["code", "secret", "note"], value: ["a1", "b", "shut", "hushSecret"],
+    approve: [true, false], action: ["touch"], words: ["w"], name: ["n"], from: ["2026-01-01"], day: ["2026-12-23"], to: ["2026-01-20"], length: ["2d"], amount: [1], hours: [{ open: "09:00", close: "10:00" }], rule: [1, 2], field: ["code", "secret", "note"], value: ["a1", "b", "shut", "hushSecret"],
     steps: [[{ op: "update", collection: "jobs", id: job, data: { note: "x" } }], [{ op: "update", collection: "jobs", id: theirs, data: { secret: "x" } }], [{ op: "ring", id: job }], [{ op: "touch", id: shut, words: "x" }], [{ op: "delete", collection: "people", id: person }], [{ op: "update", collection: "people", id: person, data: { name: "x" } }]],
     drop: [[1]], at: ["2027-01-01T00:00"], round: [1], path: ["/", "roles"], days: [2], topic: ["start", "blueprint", "rest"], unused: [true], largest: [true],
     file: files, header: [1], delimiter: [","], encoding: ["utf-8"], columns: [{ code: "code", note: "note" }, { t: "title" }, { note: "note", who: "person.name" }], key: ["code"], skip: [true], create: [false], clear: [true], dates: ["ymd"], decimal: [","], hooks: [true],
@@ -129,27 +131,6 @@ async function world({ journal, own, approve = false, several = false }: { journ
     leaveChanged: [true], preview: [true], reason: ["r"], requestId: ["r1"], person: [person],
   };
   return { ...s, me, go, values };
-}
-
-/** The required arguments in every combination, each with none, one and two of the others. */
-function* attempts(op: Op, values: Record<string, unknown[]>): Generator<Data> {
-  const fits = (name: string) => {
-    const type = op.input[name]?.type;
-    const list = values[name] ?? assert.fail(`${op.name} takes ${name}, and this test has no value to try for it`);
-    return list.filter((v) => type === undefined || (type === "array" ? Array.isArray(v) : type === "integer" || type === "number" ? typeof v === "number" : type === "object" ? typeof v === "object" && !Array.isArray(v) : typeof v === type));
-  };
-  const others = Object.keys(op.input).filter((n) => !op.required.includes(n) && n !== "wait");
-  for (const n of others) fits(n);
-  let bases: Data[] = [{}];
-  for (const name of op.required) bases = bases.flatMap((b) => fits(name).map((v) => ({ ...b, [name]: v })));
-  for (const base of bases) {
-    yield base;
-    for (const [i, a] of others.entries())
-      for (const v of fits(a)) {
-        yield { ...base, [a]: v };
-        for (const b of others.slice(i + 1)) for (const w of fits(b)) yield { ...base, [a]: v, [b]: w };
-      }
-  }
 }
 
 for (const setup of [{ journal: true, own: true }, { journal: false, own: true }, { journal: true, own: false }, { journal: false, own: true, approve: true }, { journal: false, own: true, several: true }, { journal: false, own: true, several: true, approve: true }])

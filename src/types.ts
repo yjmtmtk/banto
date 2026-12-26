@@ -74,6 +74,16 @@ export interface Collection {
   /** Who alone may approve, besides the owner. As on an action. */
   approver?: string;
   faceId?: boolean;
+  /** Writes down who read which records, each once a day, and can stop somebody who reads too many. */
+  reads?: true | ReadLimits;
+}
+export interface ReadLimits {
+  /** How many different records one member may read a day. One number for everybody, or by role, where "*" is every other one. Never for the owner in person. */
+  limit?: number | Record<string, number>;
+  /** From this many a day on, the event read_much is heard. */
+  tell?: number;
+  /** How long it is kept, such as "365d". */
+  keep?: string;
 }
 export interface Lock {
   /** A condition on stored fields of the record. As soon as it is true, the record is closed. */

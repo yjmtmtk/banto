@@ -6,7 +6,7 @@ import { ObantoError } from "../src/errors.ts";
 import { compile, keptOf, type Scope, scope, table } from "../src/expr.ts";
 import { height } from "../src/height.ts";
 import { openDb } from "../src/node.ts";
-import { call } from "../src/ops.ts";
+import { call, type Op } from "../src/ops.ts";
 import { type Db, Params } from "../src/sql.ts";
 import { Workspace } from "../src/workspace.ts";
 import type { Actor, Blueprint, Data } from "../src/types.ts";
@@ -120,4 +120,25 @@ export function device(origin: string) {
     create: (challenge: string) => ({ ...answer("webauthn.create", challenge), publicKey: b64(publicKey.export({ format: "der", type: "spki" })) }),
     get: (challenge: string, flags?: number, from?: string) => answer("webauthn.get", challenge, flags, from),
   };
+}
+
+/** The required arguments in every combination, each with none, one and two of the others. */
+export function* attempts(op: Op, values: Record<string, unknown[]>): Generator<Data> {
+  const fits = (name: string) => {
+    const type = op.input[name]?.type;
+    const list = values[name] ?? assert.fail(`${op.name} takes ${name}, and this test has no value to try for it`);
+    return list.filter((v) => type === undefined || (type === "array" ? Array.isArray(v) : type === "integer" || type === "number" ? typeof v === "number" : type === "object" ? typeof v === "object" && !Array.isArray(v) : typeof v === type));
+  };
+  const others = Object.keys(op.input).filter((n) => !op.required.includes(n) && n !== "wait");
+  for (const n of others) fits(n);
+  let bases: Data[] = [{}];
+  for (const name of op.required) bases = bases.flatMap((b) => fits(name).map((v) => ({ ...b, [name]: v })));
+  for (const base of bases) {
+    yield base;
+    for (const [i, a] of others.entries())
+      for (const v of fits(a)) {
+        yield { ...base, [a]: v };
+        for (const b of others.slice(i + 1)) for (const w of fits(b)) yield { ...base, [a]: v, [b]: w };
+      }
+  }
 }

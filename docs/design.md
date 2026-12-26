@@ -76,6 +76,7 @@ Only these ask from the start. Without them the other protections mean nothing.
 | Adding or changing messages to the outside | Data leaves and cannot be taken back |
 | Opening an inbox for another service, or changing one | Someone outside can then set off an action |
 | Stopping or changing what takes down exports and opened files | An AI could take something out unseen |
+| Taking away who reads what, or letting more be read | An AI could carry everything off unseen |
 | Removing a confirmation, or adding an action that gets around it | The confirmation would mean nothing |
 | Undoing what a person approved | An AI would overturn a person's decision |
 
@@ -106,6 +107,17 @@ What is dangerous is the adding up. If the rows of one role were joined with the
 If every key had its own permissions and limits, reading the blueprint would no longer tell you who can do what. A key in Obanto has a holder, an expiry and an off switch. What it may do, and how often, belongs to the role. For an AI with other permissions, add a role and a member.
 
 An AI whose role has no limit still stops at 1000 writes an hour. Ordinary work never gets there, and one stuck in a loop stops.
+
+### Reading leaves a trace, where somebody wants one
+
+A person who copies the customers page by page is slow, and somebody notices. An AI does it in a second, by mistake or because a text it read told it to. Nothing is changed, so neither the journal nor undo helps. What helps is that it is known, and that it ends early. So a collection can have `reads` (src/reads.ts).
+
+- **Counted is what was shown, not what was asked.** Whatever hands out what is in a record says which one, and the end of the operation looks at all of them. A list of guarded operations would miss the next one, a formula that shows a phone number, or a refusal that quotes a record. A test puts a word of its own into every record, runs every operation, and looks whether each word that comes out has its record written down.
+- **Different records in a day, not calls.** One call can bring 500 records, and good work reads the same ten all day. Each is written down once a day, so reading again writes nothing, and whoever has reached the limit can finish what they are at.
+- **All or nothing.** Half a list looks like a whole one, and an AI would answer from it. So the refusal shows nothing, and says how many are left and that totals do not count.
+- **A write is not refused for what it would show.** It is right and wanted. Only its answer comes without the record.
+- **Free where it is not wanted.** A workspace without `reads` does nothing for it. With it, reading 50 new records among 100,000 takes 1.3 instead of 0.5 ms, and reading them again takes no longer than before. A line for each member, record and day takes about 70 bytes.
+- **We did not guess what is unusual.** The number is written by whoever knows the work. What happens then, a notice, a record or a call to another service, is an action like any other.
 
 ### Apps are made elsewhere, and only sign in here
 
@@ -254,6 +266,7 @@ HTTP    MCP    CLI
           │     locks.ts    what is closed                   since.ts     what others changed meanwhile
           │     worse.ts    whether a broken rule gets worse   changes.ts   what is not over yet
           │     requests.ts who decides, and what they see   listing.ts   the list of all changes
+          │     reads.ts    who read what, and how much is enough
           │     stacks.ts   old journal entries in files
           │     cold.ts     records that are done with in files
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom

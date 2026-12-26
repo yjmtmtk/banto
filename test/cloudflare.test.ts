@@ -64,6 +64,15 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     const crew = (await post("create", { collection: "crews", data: { who: ["ann", "owner"] } }, keys.owner)).body.record.id;
     assert.equal((await post("find", { collection: "crews", where: "has(who, 'ann')" }, keys.owner)).body.records.length, 1);
     assert.deepEqual((await post("call_crew", { id: crew }, keys.owner)).body.told.map((t: any) => t.member), ["ann"]);
+    // Who read what is written down once a day, and too many are refused. A total does not count, a line that stands for one record does.
+    await post("apply", { patch: { collections: { notes: { reads: { limit: 3, tell: 2 }, fields: { t: { type: "text" }, n: { type: "number" } } } }, roles: { kinds: { can: { notes: true } } } } }, keys.owner);
+    await post("create", { collection: "notes", records: [1, 2, 3, 4].map((n) => ({ t: `t${n}`, n })) }, keys.owner);
+    assert.equal((await post("find", { collection: "notes", limit: 2 }, ann)).body.records.length, 2);
+    assert.equal((await post("summarize", { collection: "notes", measures: { n: "sum(n)" } }, ann)).body.rows[0].n, 10);
+    assert.equal((await post("summarize", { collection: "notes", group: ["t"] }, ann)).status, 429);
+    assert.equal((await post("find", { collection: "notes", limit: 2 }, ann)).status, 200);
+    assert.deepEqual((await post("reads", { by: "ann" }, keys.owner)).body.days.map((d: any) => [d.records, d.stopped]), [[2, 1]]);
+    assert.equal((await post("reads", { collection: "notes", day: (await post("reads", {}, keys.owner)).body.days[0].day }, keys.owner)).body.records.length, 2);
     // What is closed keeps what it shows.
     const january = (await post("find", { collection: "months", sort: "month" }, keys.banto)).body.records[0].id;
     await post("update", { collection: "months", id: january, data: { sent: true } }, keys.banto);

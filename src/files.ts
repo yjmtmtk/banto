@@ -1,7 +1,7 @@
 import { fail } from "./errors.ts";
 import type { Backend } from "./http.ts";
 import { newId } from "./ids.ts";
-import { csvStream } from "./imports.ts";
+import { assertExport, csvStream } from "./imports.ts";
 import type { Blobs, Content } from "./store.ts";
 import type { Actor, Data } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
@@ -137,7 +137,10 @@ export async function handleFiles(request: Request, url: URL, { workspace, blobs
   const csv = /^\/files\/csv\/([\w-]+\.[\w-]+)\/([^/]+)$/.exec(path);
   if (csv) {
     const { actor: as, query, reason } = workspace.exported(csv[1]!);
-    if (method === "GET") await workspace.stacks.reaching(() => workspace.events.exporting(as, query, { reason, link: true }));
+    if (method === "GET") {
+      await assertExport(workspace, as, query);
+      await workspace.stacks.reaching(() => workspace.events.exporting(as, query, { reason, link: true }));
+    }
     return new Response(method === "HEAD" ? null : csvStream(workspace, as, query), {
       headers: {
         "Content-Type": `text/csv; charset=${String(query.encoding ?? "utf-8")}`, "Content-Disposition": `attachment; filename*=UTF-8''${csv[2]!.replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,

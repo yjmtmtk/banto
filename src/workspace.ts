@@ -29,7 +29,7 @@ import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
 import { Post, type Sender } from "./post.ts";
 import { restsOnHidden, usesOf } from "./reach.ts";
 import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf, type Sight, showsWhen, sightOf, tightest, writtenOut } from "./rights.ts";
-import { createCollections, createSystem, formerly, namesOf, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
+import { createCollections, createSystem, formerly, namesOf, KEYED, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Counter, Requests, ROLE } from "./requests.ts";
 import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
 import { type Keeper, Shelf } from "./shelf.ts";
@@ -39,6 +39,7 @@ import { Since, type Witness } from "./since.ts";
 import { type Broke, Broken, measure, placeOf } from "./worse.ts";
 import { lengthOf, openHours, timeOf } from "./spans.ts";
 import { type Db, packed, PAGE_MAX, Params, recall, remember, sqlScalar, type SqlRow, type SqlValue } from "./sql.ts";
+import { type Counter as Desk, Reads, shownBy, THROUGH } from "./reads.ts";
 import { type Room, Team } from "./team.ts";
 import { DAY, clockChanges, isDate, localDate, localTime, normalizeDateTime } from "./time.ts";
 import {
@@ -264,7 +265,7 @@ export class Workspace {
     raw: (...given) => on.raw(...given),
     rowsFor: (...given) => on.rowsFor(...given),
     titlesOf: (...given) => on.titlesOf(...given),
-    glimpse: (...given) => on.glimpse(...given),
+    glimpse: (actor: Actor, changes: Data[], stored?: boolean, counts?: (i: number) => boolean) => on.glimpse(actor, changes, stored, counts),
     changesIn: (...given) => on.past.changesIn(...given),
     file: (...given) => on.shelf.get(...given),
 
@@ -308,6 +309,7 @@ export class Workspace {
     run: (...given) => on.run(...given),
     aside: (...given) => on.aside(...given),
     get events() { return on.events; },
+    get reads() { return on.reads; },
     toldOf: (...given) => on.requests.toldOf(...given),
     count: (actor, collection, where) => on.summarize(actor, { collection, ...(where ? { where } : {}) }).rows[0]?.count as number,
 
@@ -322,7 +324,7 @@ export class Workspace {
     settled: (about) => on.team.settled(about),
     settleMessage: (...given) => on.post.settle(...given),
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
-  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene)(this);
+  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene & Desk)(this);
 
   readonly changes = new Changes(this.own);
   readonly requests = new Requests(this.own);
@@ -337,6 +339,7 @@ export class Workspace {
   readonly imports = new Imports(this.own);
   readonly events = new Events(this.own);
   readonly team = new Team(this.own);
+  readonly reads = new Reads(this.own);
   readonly drafts = new Drafts(this.own);
   readonly eraser = new Eraser(this.own);
   readonly past = new Past(this.own);
@@ -699,9 +702,11 @@ export class Workspace {
       }
     const hides = [...partly.values()];
     // The limit is for what a caller writes. The computed fields are the workspace's own, and a record always has to be readable.
-    const { guard: _, shows: __, ...own } = s;
+    const { guard: _, shows: __, policy: ___, ...own } = s;
     const computed = visible.filter(([, f]) => isComputed(f)).map(([name]) => name);
-    const { values, needs, from } = computeAll(computed, own);
+    // Whoever sees a formula that takes something from another record reads that one too.
+    const others = this.reads.counts ? computed.flatMap((name) => [...shownBy(this.blueprint, collection, name)]).filter(([way]) => way) : [];
+    const { values, needs, from } = computeAll([...computed, ...others.map(([way]) => way)], own);
     Object.assign(s.state, { lookups: 0, size: 0, length: 0, steps: 0, walks: 0 });
     const policy = this.policy(actor, collection, "r", params, now, s.state, s.few, false, s.bounds);
     const { where, extra = "", order = "", ids, page } = clause(params, s);
@@ -710,7 +715,7 @@ export class Workspace {
     // The rows are chosen and put in order first. Only for those that come out is anything computed.
     const chosen = `(SELECT ${needs}${extra}${marks} FROM ${table(collection)} r WHERE r.deleted_at IS NULL${policy ? ` AND (${policy})` : ""} AND (${where})${order || " LIMIT -1"})`;
     const sorts = [...extra.matchAll(/ AS ("\$s\d+")/g)].map((m) => m[1]!);
-    const columns = [...system.map((f) => `${column(this.blueprint, collection, "r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), 'r.data AS "$data"', ...sorts, ...hides.map((_, i) => `"$p${i}"`)];
+    const columns = [...system.map((f) => `${column(this.blueprint, collection, "r", f)} AS "${f}"`), ...computed.map((name, i) => `${values[i]} AS "x_${name}"`), ...others.map((_, i) => `${values[computed.length + i]} AS "$o${i}"`), 'r.data AS "$data"', ...sorts, ...hides.map((_, i) => `"$p${i}"`)];
     const sql = `SELECT ${columns.join(", ")} FROM ${from(chosen)} r`;
     const limits = () => [...this.cold.settle(bounds, params), ...(ids ? [{ field: "id", op: "==", values: ids }] : [])];
     // Most of them are here.
@@ -726,6 +731,7 @@ export class Workspace {
       }
       hides.forEach((names, i) => { if (row[`$p${i}`] !== 1) for (const name of names) delete out[name]; });
       const keys = Object.keys(row).filter((k) => k.startsWith("$s"));
+      if (others.length) Object.defineProperty(out, THROUGH, { value: others.map(([, { to }], i) => [to, row[`$o${i}`]]), enumerable: false });
       if (keys.length) Object.defineProperty(out, "$sort", { value: keys.map((k) => row[k]!), enumerable: false });
       return out;
     });
@@ -750,6 +756,7 @@ export class Workspace {
           ? this.select(actor, field.to, (p) => ({ where: `r.id IN (SELECT value FROM ${p.each(ids)})`, ids })).map((r) => [r.id, r])
           : [],
       );
+      this.reads.handed(field.to, found.values());
       // What they cannot see is returned as if it were not there.
       for (const r of records) {
         if (!Object.hasOwn(r, name)) continue;
@@ -822,6 +829,7 @@ export class Workspace {
     const more = rows.length > limit;
     const records = rows.slice(0, limit);
     const cursor = more ? writeCursor(records.at(-1)!.$sort!, sealed === null ? null : { key: this.hookSecret, about: sealed }) : null;
+    this.reads.handed(collection, records);
     this.expand(actor, collection, records, expand);
     return { records: records as Record_[], next: cursor, ...(html ? this.showing(actor, collection, expand) : {}) };
   }
@@ -863,6 +871,7 @@ export class Workspace {
     if (field !== undefined || value !== undefined) return this.getBy(actor, input);
     const found = this.visible(actor, collection, id, { html: html === true, only: input.fields ? [...(input.fields as string[]), ...(expand ?? [])] : undefined });
     if (!found) return fail("not_found", `There is no "${id}" in ${collection}`);
+    this.reads.handed(collection, [found]);
     this.expand(actor, collection, [found], expand);
     return { record: found, ...(html ? this.showing(actor, collection, expand) : {}) };
   }
@@ -928,11 +937,11 @@ export class Workspace {
     const asked = [...groups, ...Object.values(measures).map((m) => MEASURE.exec(String(m))?.[2] ?? "")].map((source) => source.trim());
     // In a grouped question so is whatever a measure looks up. SQLite loses the record under a subquery inside max() and the like
     // when it sorts for the groups and reads the fields from an index: the answer is null, or an error.
-    const valueOf = (source: string, within = false, measured = false) => {
+    const valueOf = (source: string, within = false, measured = false, by: Scope = s) => {
       const again = asked.filter((other) => other === source).length > 1;
       const known = seen.get(source);
       if (known) return known;
-      const sql = compile(source, s, within && !again);
+      const sql = compile(source, by, within && !again);
       const apart = sql.includes("SELECT") ? again || measured : again && isLong(sql);
       const name = apart ? `"$m${shared.push(sql) - 1}"` : sql;
       seen.set(source, name);
@@ -951,6 +960,15 @@ export class Workspace {
         return `${/sum|avg/.test(call[1]!) ? summed(inner, collection, this.blueprint, sql) : sql} AS m${i}`;
       }),
     ];
+    // A line that stands for one record says what is in it, so it counts as read. guard is about what they asked for, not about this.
+    const { guard: _, shows: __, weighs: ___, ...asker } = s;
+    const { policy: ____, ...formula } = asker;
+    const shown = this.reads.counts ? [...new Map(asked.filter(Boolean).flatMap((source) => [...shownBy(this.blueprint, collection, source)]))] : [];
+    for (const [i, [way, { inside }]] of shown.entries()) {
+      const id = valueOf(way || "id", false, true, { ...(inside ? formula : asker), state: { ...s.state } });
+      // Whether the record itself is the only one, counting tells, which is quicker than comparing the ids of all.
+      columns.push(...(way ? [`min(${id}) AS o${i}`, `max(${id}) AS p${i}`] : [`CASE count(*) WHEN 1 THEN ${id} END AS o${i}`, `CASE count(*) WHEN 1 THEN ${id} END AS p${i}`]));
+    }
     const policy = this.policy(actor, collection, "r", params, now, s.state, s.few, false, s.bounds);
     const filter = where ? ` AND (${condition(where, s)})` : "";
     const sort = String(input.sort ?? "");
@@ -966,7 +984,13 @@ export class Workspace {
         (names.length && (groups.length || sort) ? ` ORDER BY ${sort ? `${wanted + 1}${sort.startsWith("-") ? " DESC" : ""}` : "1"}` : "") +
         ` LIMIT 1000`;
     const rows = this.cold.over(collection, () => this.cold.settle(bounds, params), (from) => this.asked(actor, collection, sql(from), params), !values, (files) => this.fetching(actor, files));
-    return { rows: rows.map((row) => Object.fromEntries(Object.values(row).map((v, i) => [names[i]!, yesNo[i] && v !== null ? v === 1 : v]))) };
+    const extremes = Object.values(measures).flatMap((m, i) => (/^\s*(min|max)/.test(String(m)) ? [{ at: `m${i}`, of: shownBy(this.blueprint, collection, MEASURE.exec(String(m))![2]!) }] : []));
+    for (const row of shown.length ? rows : []) {
+      const single = shown.filter((_, i) => row[`o${i}`] !== null && row[`o${i}`] === row[`p${i}`]);
+      for (const one of single) this.reads.gave(one[1].to, [row[`o${shown.indexOf(one)}`]]);
+      for (const { at, of } of extremes) if ([...of.keys()].some((way) => !single.some((one) => one[0] === way))) this.reads.assertNoWords(row[at]);
+    }
+    return { rows: rows.map((row) => Object.fromEntries(Object.values(row).slice(0, names.length).map((v, i) => [names[i]!, yesNo[i] && v !== null ? v === 1 : v]))) };
   }
 
   // ---- Free times ----
@@ -1060,7 +1084,10 @@ export class Workspace {
       if (known) {
         if (known.hash !== hash)
           fail("conflict", "This requestId was already used with different content", "Use a new requestId for a new call.");
-        return JSON.parse(String(known.response)) as Data;
+        const again = JSON.parse(String(known.response)) as Data;
+        const from = input.collection ?? this.blueprint.actions?.[op.slice(4)]?.on;
+        if (again.record && from) this.reads.handed(String(from), [again.record as Data]);
+        return again;
       }
     }
     const remember = (response: Data) => {
@@ -1089,6 +1116,7 @@ export class Workspace {
       if (!(e instanceof Rollback)) throw e;
       const { tx } = e;
       const changes = this.previewOf(tx);
+      if (options.preview && this.runsWorkspace(actor)) this.reads.showed(changes);
       if (options.preview)
         return {
           preview: true,
@@ -1196,6 +1224,7 @@ export class Workspace {
   private moved(actor: Actor, { around }: Tx): Data {
     if (!around?.after.size) return {};
     const before = this.totalsOf(actor, around.places);
+    for (const [place, data] of before) if (Object.keys(data).length) this.reads.gave(place.split("/")[0]!, [place.split("/")[1]]);
     const computed = around.places.flatMap(({ collection, id }) => {
       const [old, now] = [before.get(`${collection}/${id}`), around.after.get(`${collection}/${id}`)];
       const names = Object.keys(now ?? {}).filter((n) => !alike(old?.[n], now![n]));
@@ -1290,7 +1319,7 @@ export class Workspace {
    * answer that tells of a change gets it here, so that none can show more than the reader may read. null stands for a change they do
    * not hear of. stored says that the changes have happened, rather than being planned.
    */
-  private glimpse(actor: Actor, changes: Data[], stored = false): (Glimpse | null)[] {
+  private glimpse(actor: Actor, changes: Data[], stored = false, counts?: (i: number) => boolean): (Glimpse | null)[] {
     const all = this.runsWorkspace(actor);
     const seen = all ? null : this.seenIn(actor, changes, stored);
     // A planned change holds only what changes, and the record is called by all of it.
@@ -1299,6 +1328,8 @@ export class Workspace {
     for (const collection of new Set(parts.map((c) => String(c.collection))))
       for (const { id, data } of this.rowsFor(null, collection, parts.filter((c) => c.collection === collection).map((c) => String(c.record)))) whole.set(id, data);
     const titles = this.titlesOf(actor, changes.map((c, i) => ({ collection: seen && !seen.has(i) ? "" : String(c.collection), may: seen?.get(i), data: { ...whole.get(String(c.record)), ...((c.after ?? c.before) as Data | null) } })));
+    const back = stored ? null : this.reads.back(changes);
+    const shows = counts ?? ((i: number) => stored || !!changes[i]!.before || back!.has(i));
     return changes.map((c, i) => {
       if (seen && !seen.has(i)) return null;
       const may = seen ? seen.get(i)! : null;
@@ -1308,6 +1339,7 @@ export class Workspace {
       // What was written about a change can tell what the hidden part of it was.
       const partly = !!may && differing(c.before as Data | null, c.after as Data | null).some((n) => !may.has(n));
       if (stored && partly && before && after && !changed.length) return null;
+      if (c.collection && shows(i) && Object.keys(before ?? after ?? {}).length) this.reads.gave(String(c.collection), [c.record]);
       return { before, after, changed, partly, title: titles[i]!, reason: partly ? null : ((c.reason as string | null | undefined) ?? null) };
     });
   }
@@ -1708,7 +1740,9 @@ export class Workspace {
 
   /** Returns the record as written. Someone who cannot read it, such as a public form, only gets the id. */
   private after(actor: Actor, collection: string, id: string): Record_ {
-    return this.visible(actor, collection, id) ?? { id };
+    const record = this.visible(actor, collection, id) ?? { id };
+    this.reads.handed(collection, [record]);
+    return record;
   }
 
   /** Ends a write, with all it set off. Only then is there an answer, so that it tells how things ended up. */
@@ -1743,7 +1777,8 @@ export class Workspace {
     return this.write(actor, "create", input, options, (tx) => {
       if (data) {
         const id = this.createOne(tx, collection, data);
-        return () => ({ record: this.after(actor, collection, id) });
+        // Whoever makes a record knows what is in it.
+        return () => ({ record: this.visible(actor, collection, id) ?? { id } });
       }
       const look = this.lookup(actor);
       const ids = this.each(records!, (r) => this.createOne(tx, collection, r, look));
@@ -2544,6 +2579,7 @@ export class Workspace {
     this.shelf.sweep(now);
     this.stacks.sweep(now);
     this.cold.sweep(now);
+    this.reads.sweep(now);
   }
 
   private tidied = 0;
@@ -2573,8 +2609,9 @@ export class Workspace {
     const names = exportColumns(this, actor, collection, columns);
     const query = { collection, columns: Object.fromEntries(names.map((c) => [c.heading, c.via ? `${c.name}.${c.via.name}` : c.name])), ...(where ? { where } : {}), ...(search ? { search } : {}), ...(sort ? { sort } : {}), ...(encoding ? { encoding } : {}) };
     // Mistakes in the conditions show now, to the AI, and not to the person who opens the link.
-    this.find(actor, query, 1);
+    this.reads.aside(() => this.find(actor, query, 1));
     const rows = search ? undefined : (this.summarize(actor, { collection, ...(where ? { where } : {}) }).rows[0]?.count as number);
+    if (rows !== undefined) this.reads.fits(actor, collection, rows);
     const minutes = 15;
     const { id, name, role, kind, app } = actor;
     const body = Buffer.from(JSON.stringify({ who: { id, name, role, kind, ...(app ? { app } : {}) }, query, ...(reason ? { reason } : {}), until: this.clock().getTime() + minutes * 60_000 })).toString("base64url");
@@ -2594,7 +2631,7 @@ export class Workspace {
   }
 
   exportPage(actor: Actor, query: Data) {
-    return this.find(actor, query, EXPORT_PAGE);
+    return this.reads.during(actor, false, () => this.find(actor, query, EXPORT_PAGE));
   }
 
   // ---- Moving ----
@@ -2617,7 +2654,8 @@ export class Workspace {
     if (offset < PAGE_MAX && String(input.table).startsWith("c_")) this.events.exporting(actor, { collection: String(input.table).slice(2) }, { how: "dump" });
     // The columns of fields are made from data, there as here.
     const columns = String(input.table).startsWith("c_") ? [...SYSTEM_COLUMNS, ...(closes(this.blueprint, String(input.table).slice(2)) ? ["kept"] : [])].join(", ") : "*";
-    const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}"${input.table === "changes" ? " WHERE kind != 'import'" : ""} ORDER BY rowid LIMIT ${PAGE_MAX} OFFSET ${offset}`);
+    const rows = this.db.all(`SELECT ${columns} FROM "${String(input.table)}"${input.table === "changes" ? " WHERE kind != 'import'" : ""} ORDER BY ${KEYED[String(input.table)] ?? "rowid"} LIMIT ${PAGE_MAX} OFFSET ${offset}`);
+    if (String(input.table).startsWith("c_")) this.reads.gave(String(input.table).slice(2), rows.map((r) => r.id));
     return { table: input.table, rows, next: rows.length === PAGE_MAX ? offset + PAGE_MAX : null };
   }
 

@@ -276,6 +276,7 @@ const en = {
   connectEnded: "This link was already used, or it has expired. Ask your AI for a new one.",
 
   // Problems a person can meet on these pages
+  error_readEnough: "This file holds more records than you may read in a day ({n}). Ask the owner, or choose fewer.",
   error_linkEnded: "This link no longer works. Ask for a new one.",
   error_previewEnded: "This preview has ended.",
   error_expired: "Too much time has passed. Please try again.",
@@ -627,6 +628,7 @@ const ja: Messages = {
   enterClosed: "あなたの役割では「{app}」を使えません。ワークスペースを管理している人に聞いてください。",
   connectEnded: "このリンクは、もう使われたか、期限が切れています。AI に新しいリンクを頼んでください。",
 
+  error_readEnough: "このファイルには、1日に読める件数（{n} 件）を超える記録が入ります。責任者に相談するか、件数を絞ってください。",
   error_linkEnded: "このリンクはもう使えません。新しいリンクを頼んでください。",
   error_previewEnded: "この確認用リンクは、もう使えません。",
   error_expired: "時間が経ったため、もう一度やり直してください。",

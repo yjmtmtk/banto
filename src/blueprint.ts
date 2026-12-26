@@ -13,7 +13,7 @@ import { eventOf, happenedVar, kindOfWhen, KINDS } from "./events.ts";
 import { checkLocks } from "./locks.ts";
 import { redirectable } from "./address.ts";
 import { alike } from "./json.ts";
-import { type Action, type App, type Blueprint, type Collection, type Data, type Field, type Grant, type Inbox, isComputed, isFound, isSystemField, type Job, type Role, type Signature, type Step, type Trigger, type When } from "./types.ts";
+import { type Action, type App, type Blueprint, type Collection, type Data, type Field, type Grant, type Inbox, isComputed, isFound, isSystemField, type Job, type ReadLimits, type Role, type Signature, type Step, type Trigger, type When } from "./types.ts";
 
 export const EMPTY: Blueprint = { name: "New workspace", collections: {} };
 
@@ -23,7 +23,7 @@ const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const RESERVED = new Set([
   "describe", "openapi", "check", "guide", "hook_secret", "find", "get", "summarize", "free_time", "create", "update", "delete", "run", "journal", "undo",
   // Those from before 0.21.0 stay taken: whoever still calls them hears what they are called now.
-  "changes", "import_status", "asks", "decide", "plan", "apply", "blueprint", "members", "save_member", "issue_key", "revoke_key",
+  "changes", "import_status", "asks", "decide", "plan", "apply", "blueprint", "members", "reads", "save_member", "issue_key", "revoke_key",
   "purge", "history", "restore", "prepare", "prepared", "preview", "preview_link", "release", "dump", "load", "files", "file_link", "upload", "upload_link", "uploads", "delete_file", "catch_up", "note", "messages", "retry", "help", "invite", "join", "ask", "open",
 ]);
 
@@ -185,13 +185,23 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
   for (const [name, value] of entries("collections", bp.collections, NAME)) {
     const at = `collections.${name}`;
     if (!shape(at, value, {
-      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", title: "string", index: "array", single: "boolean", lock: "object", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean",
+      label: "string", description: "string", fields: "object", rules: "array", unique: "array", noOverlap: "array", sort: "string", title: "string", index: "array", single: "boolean", lock: "object", ask: "object", approver: "string", faceId: "boolean", keepFiles: "string", search: "boolean", reads: "any",
     }, ["fields"])) continue;
     const c = value as unknown as Collection;
     if (c.ask && shape(`${at}.ask`, c.ask, { create: "any", update: "any", delete: "any" }))
       for (const [verb, ask] of Object.entries(c.ask)) if (ask !== true && typeof ask !== "string") bad(`${at}.ask.${verb}`, "must be true or an expression");
     approverShape(at, c.approver, !!c.ask || Object.values(bp.roles ?? {}).some((r) => Object.values((r?.can?.[name] ?? {}) as Data).some(asksIn)));
     fieldsShape(`${at}.fields`, c.fields, "collection");
+    if (c.reads !== undefined && (c.reads as unknown) !== true && shape(`${at}.reads`, c.reads, { limit: "any", tell: "number", keep: "string" })) {
+      const { limit, tell, keep } = c.reads as ReadLimits;
+      const count = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 1;
+      if (limit !== undefined && !count(limit)) {
+        if (!limit || typeof limit !== "object" || Array.isArray(limit) || !Object.values(limit).every(count)) bad(`${at}.reads.limit`, 'is how many different records a day, such as 300, or by role: { "*": 300, "banto": 2000 }');
+        else for (const role of Object.keys(limit)) if (role !== "*" && role !== "banto" && (role === "public" || !Object.hasOwn(bp.roles ?? {}, role))) bad(`${at}.reads.limit.${role}`, role === "owner" ? "the owner in person is never stopped. For their AI, use banto" : role === "public" ? "what visitors read is open to all, and is not counted" : "there is no such role");
+      }
+      if (tell !== undefined && !count(tell)) bad(`${at}.reads.tell`, "is a whole number, 1 or more");
+      if (keep !== undefined && !((duration(keep) ?? 0) >= DAY)) bad(`${at}.reads.keep`, "is written like 365d, at least 1d");
+    }
     checksShape(`${at}.rules`, c.rules);
     if (c.lock && shape(`${at}.lock`, c.lock, { when: "string", with: "array", except: "array", message: "string" }, ["when"])) {
       // What belongs to it may in turn have what belongs to that: the orders of a bill, and the lines of those orders.
@@ -411,6 +421,10 @@ export function validate(input: unknown, had?: Blueprint): Blueprint {
       if (!other || other.collection) places.push(collection!);
       if (verb === "delete" && !other && id === undefined && action?.on) bad(`${at}.id`, "is required: a record that was just deleted cannot be worked on");
       if (other && !other.record && id === undefined && action?.on) bad(`${at}.id`, `is required: ${event} is not about one record of ${action.on}`);
+      if (other?.kind === "reading") {
+        const reads = bp.collections[collection!]!.reads;
+        if (typeof reads !== "object" || (reads.limit === undefined && reads.tell === undefined)) bad(`${at}.on`, `never happens: collections.${collection} needs reads with tell or limit`);
+      }
       if (action?.ask && other?.kind === "out") bad(`${at}.run`, `asks a person, and nobody can wait for that while something is being ${verb === "open" ? "opened" : "exported"}. Refuse it with require, or run an action without ask`);
       if (action?.ask && other?.kind === "ask") bad(`${at}.run`, "asks a person itself, and that could go on without end. Run an action without ask");
     }

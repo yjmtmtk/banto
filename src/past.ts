@@ -1,3 +1,4 @@
+import type { Reads } from "./reads.ts";
 import { OUT } from "./events.ts";
 import type { Imports } from "./batches.ts";
 import { within } from "./actors.ts";
@@ -24,6 +25,7 @@ const SHOWN = 20;
 /** What this needs of the workspace. */
 export interface Archive {
   readonly db: Db;
+  readonly reads: Reads;
   readonly blueprint: Blueprint;
   /** The revision of the blueprint. */
   readonly rev: number;
@@ -56,7 +58,7 @@ export interface Archive {
   visible(actor: Actor, collection: string, id: string): Data | null;
   over(collection: string, now: Date, vars?: Record<string, Var>, alias?: string): (params: Params) => Scope;
   holds(condition: string, make: (params: Params) => Scope, record?: Subject): boolean;
-  glimpse(actor: Actor, changes: Data[], brief?: boolean): (Glimpse | null)[];
+  glimpse(actor: Actor, changes: Data[], stored?: boolean, counts?: (i: number) => boolean): (Glimpse | null)[];
   namesIn(changes: Data[], reader: Actor): Record<string, string>;
 
   // Writing.
@@ -107,7 +109,8 @@ export class Past {
   /** What they see of these rows of the journal. */
   private look(actor: Actor, rows: SqlRow[]): (Glimpse | null)[] {
     const reader = this.reader(actor);
-    const all = this.home.glimpse(actor, rows.map(change), true);
+    // Whoever made a record knows what they wrote.
+    const all = this.home.glimpse(actor, rows.map(change), true, (i) => !(this.home.reads.made(rows[i]!.actor) && !rows[i]!.before));
     if (reader === actor || !reader) return all;
     const theirs = this.home.glimpse(reader, rows.map(change), true);
     return rows.map((r, i) => (r.actor === actor.id ? all[i]! : theirs[i]!));
@@ -410,6 +413,7 @@ export class Past {
     const row = this.home.raw(collection, id);
     // Nobody sees more records or fields here than they may read now, whatever else their role allows.
     if (!row || (!all && !this.home.visible(actor, collection, id))) return fail("not_found", `There is no "${id}" in ${collection}`);
+    this.home.reads.gave(collection, [id]);
     const reader = all ? actor : within(actor, (one) => (!actor.roles || !!this.home.visible(one, collection, id)) && (!!this.home.roles(one)[0]?.journal || this.mayChange(one, collection, row)))
       ?? fail("forbidden", `You may read "${id}", but not its history`, "The history is for whoever may change the record, or read the journal.");
     const readable = all ? null : this.home.sees(reader, collection, id);

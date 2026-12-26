@@ -1,3 +1,4 @@
+import type { Reads } from "./reads.ts";
 import { leading, playing, rolesOf, SYSTEM_ACTOR } from "./actors.ts";
 import type { Imports } from "./batches.ts";
 import { ANY_ROLE, changesOf, distinct, type Entry, type Need, netOf, type Proof, reasons, type Tx } from "./change.ts";
@@ -27,6 +28,7 @@ const OWNER_ONLY = new Set(["apply", "save_member", "invite", "issue_key", "revo
 /** What this needs of the workspace. */
 export interface Counter {
   readonly db: Db;
+  readonly reads: Reads;
   readonly blueprint: Blueprint;
   readonly rev: number;
   readonly zone: string;
@@ -184,6 +186,7 @@ export class Requests {
     // The AI of whoever decides sees of it what they may read elsewhere. All of it is on the page, where they decide.
     if (!decides && !keeper && !own) return { askedBy: { id, name, kind }, records: this.home.previewFor(actor, c.shown), youCanDecide: false, ...this.handOver(c) };
     const [step] = c.steps;
+    this.home.reads.showed(c.shown);
     return {
       askedBy: by, ...(c.round > 1 ? { round: c.round } : {}), ...(c.reason ? { reason: c.reason } : {}), why: c.why, ...this.namedIn((c.named ?? []).flatMap((by) => (by === ANY_ROLE ? [] : [{ why: "", by }]))),
       // The changes say it already, in fewer words than a whole blueprint.

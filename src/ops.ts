@@ -55,7 +55,7 @@ const WRITE: Record<string, Schema> = {
   preview: flag("true returns what would change without changing it"),
 };
 /** What may also be asked with GET, because it changes nothing and shows no secret. */
-export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "changes", "blueprint", "members", "messages", "file_link", "files", "history"]);
+export const SAFE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "changes", "blueprint", "members", "messages", "file_link", "files", "history", "reads"]);
 /** What an app made elsewhere may use of these. Actions of the workspace come beside them. How the workspace works, its people and its keys are not for it, whoever signed in. */
 const OUTSIDE = new Set(["describe", "openapi", "find", "get", "summarize", "free_time", "create", "update", "delete", "history", "changes", "file_link", "files"]);
 const collection = text("Name of the collection");
@@ -238,6 +238,10 @@ export const STANDARD: Op[] = [
   op("history", "See the versions of a record", "Returns who changed one record, when and what, newest first. With version, returns the record as it was then. With version and compare, returns only what differs between the two.", "read", {
     collection, id: itsId, version: number("Return this version"), compare: number("Compare version with this one. 0 is the current one"), before: number("next from the last answer"), limit: number("How many. 20 unless set", 1),
   }, ["collection"], verb("update"), (workspace, actor, input) => workspace.past.versions(actor, input), { args: ["collection", "id"] }),
+
+  op("reads", "See who read what", "For collections with reads: who read how many different records on which day, newest first. With collection and id, who read that record. With collection and day, which records were read.", "read", {
+    collection, id, by: text("id of the member"), day: text("A date. Returns the records read on it"), from: text("From this date on. The last 30 days unless set"), limit: number("How many. 100 unless set, 500 at most", 1), cursor: text("With day: next from the last answer"),
+  }, [], (workspace, actor) => workspace.reads.mayLook(actor), (workspace, actor, input) => workspace.reads.list(actor, input), { args: ["collection", "id"] }),
 
   op("restore", "Go back to an earlier version", "Puts one record back to an earlier version, even when it changed several times since. It becomes a new version, so nothing is lost and undo works. States and other locked fields stay as they are now.", "write",
     { collection, id: itsId, version: number("The version to go back to, from history") }, ["collection", "version"], verb("update"), (workspace, actor, input, options) => workspace.past.restore(actor, input, options), { args: ["collection", "id", "version"] }),
@@ -520,21 +524,22 @@ function carryOut(workspace: Workspace, actor: Actor, name: string, sent: unknow
     const other = as === "public" ? PUBLIC : workspace.people.member(String(as)) ?? fail("not_found", `There is no member "${String(as)}"`, "members lists them; one that is disabled can see nothing. For visitors, use public.");
     if (!available(workspace, other).some((o) => o.name === name)) return fail("forbidden", `${as === "public" ? "Visitors" : String(as)} cannot use ${name}`, "What they may use is in describe with the same as.");
     const seenAs = { id: other.id, role: other.role, ...(other.roles ? { roles: other.roles } : {}) };
-    if (found.effect === "read") return { ...(call(workspace, other, name, own) as Data), seenAs };
-    return { ...(call(workspace, other, name, { ...own, preview: true }, viaMcp, actor) as Data), seenAs, message: "Only tried. Nothing was saved." };
+    // Whoever looks as somebody else is the one who reads.
+    if (found.effect === "read") return workspace.reads.during(actor, false, () => ({ ...(call(workspace, other, name, own) as Data), seenAs }));
+    return workspace.reads.during(actor, false, () => ({ ...(call(workspace, other, name, { ...own, preview: true }, viaMcp, actor) as Data), seenAs, message: "Only tried. Nothing was saved." }));
   }
   const { reason, requestId, preview, ...rest } = input as Data;
   if (found.effect === "read") {
     const late = FIGURES.has(name) && actor.kind !== "public" ? workspace.jobs.overdue() : [];
-    const result = found.run(workspace, actor, input as Data, {});
+    const result = workspace.reads.during(actor, false, () => found.run(workspace, actor, input as Data, {}));
     return late.length ? { ...(result as Data), overdue: `Scheduled work that was due has not run yet${keeper(workspace, actor) ? ` (${late.join(", ")})` : ""}, so this may still change. Ask again in a moment.` } : result;
   }
   if (typeof reason === "string" && reason.length > 500) return fail("invalid", "reason can have at most 500 characters");
   if (requestId !== undefined && !/^[\w.:-]{1,128}$/.test(requestId as string)) return fail("invalid", "requestId uses letters, digits and . _ : -, up to 128 characters");
-  return found.run(workspace, actor, rest, {
+  return workspace.reads.during(actor, !preview, () => found.run(workspace, actor, rest, {
     ...(reason ? { reason: (reason as string).replace(/\s+/g, " ").trim() } : {}),
     ...(requestId ? { requestId: requestId as string } : {}),
     ...(preview ? { preview: true } : {}),
     ...(triedBy ? { triedBy } : {}),
-  });
+  }));
 }

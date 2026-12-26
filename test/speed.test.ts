@@ -13,7 +13,7 @@ import { banto, owner, preset } from "./helpers.ts";
  * Timings differ between machines, so this looks at what the database is asked instead:
  * how many statements an operation needs, and whether any of them reads a whole table that grows with the workspace.
  */
-const GROWS = /\b(c_\w+|k:\w+|journal|files|links|file_uses|asks|requests|outbox|notes|notices|r)\b/;
+const GROWS = /\b(reads|read_days|c_\w+|k:\w+|journal|files|links|file_uses|asks|requests|outbox|notes|notices|r)\b/;
 /** Read whole on purpose. */
 const FINE = [
   /FROM \(SELECT NULL AS id/, // one row that is not stored yet
@@ -109,7 +109,7 @@ test("no everyday operation reads a whole table or asks once per row", async () 
     ["purge", 21, () => s.do(owner, "purge", { collection: "bookings", id })],
     ["telling a person", 14, () => s.do(ai, "ring", { id: sessions[2] })],
     ["messages", 9, () => s.do(ai, "messages")],
-    ["the regular round", 22, () => s.workspace.tick()],
+    ["the regular round", 23, () => s.workspace.tick()],
     ["the next wake", 8, () => s.workspace.nextWake()],
   ];
   // Once a minute, a read also looks whether a job is late.
@@ -392,4 +392,21 @@ test("taking down what goes out costs a few questions, and nothing where nobody 
   s.do(owner, "apply", { blueprint: blueprint({ out: { on: ["customers.open", "customers.export"], run: "take", input: { file: "=happened.file", by: "=actor.id", rows: "=happened.rows" } } }) });
   const [first, again, exported] = [await s.watch("opening a file", open), await s.watch("opening it again", open), await s.watch("an export", take)];
   assert.ok(first <= 25 && again <= 12 && exported <= 25, `${first}, ${again}, ${exported}`);
+});
+
+test("writing down who reads costs a few questions, none when it was read before, and nothing where nobody wants it", async () => {
+  const s = workspace();
+  const reads = (value: unknown) => s.do(owner, "apply", { patch: { collections: { customers: { reads: value } } } });
+  s.do(owner, "apply", { blueprint: { name: "Shop", collections: { customers: { sort: "name", fields: { name: { type: "text" }, n: { type: "number" } } } } } });
+  s.do(owner, "create", { collection: "customers", records: Array.from({ length: 500 }, (_, i) => ({ name: `c${i}`, n: i })) });
+  const find = (limit = 200) => () => s.do(banto, "find", { collection: "customers", limit });
+  const plain = await s.watch("find", find());
+  reads({ limit: 400, tell: 100 });
+  const [first, again, more, refused] = [await s.watch("find", find()), await s.watch("find again", find()), await s.watch("find more", find(300)), await s.watch("find too many", () => assert.throws(find(500)))];
+  assert.ok(plain <= 2 && first <= plain + 6 && again <= plain + 1 && more <= plain + 4 && refused <= plain + 5, `${plain}, ${first}, ${again}, ${more}, ${refused}`);
+  for (const input of [{}, { by: "banto" }, { collection: "customers", id: "x" }, { collection: "customers", day: "2026-12-23" }]) assert.ok(await s.watch("reads", () => s.do(owner, "reads", input)) <= 3);
+  s.workspace.reads.sweep(new Date("2030-01-01"));
+  assert.ok(await s.watch("letting go of what is old", () => s.workspace.reads.sweep(new Date("2030-01-01"))) <= 3);
+  reads(null);
+  assert.ok(await s.watch("find", find()) <= plain);
 });

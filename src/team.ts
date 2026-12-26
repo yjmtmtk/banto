@@ -1,3 +1,4 @@
+import type { Reads } from "./reads.ts";
 import { rolesOf, workOf } from "./actors.ts";
 import type { Importing } from "./batches.ts";
 import { change, type Glimpse, type Tx, type WriteOptions } from "./change.ts";
@@ -31,6 +32,7 @@ const HOLD_MAX_MS = 8 * HOUR;
 /** What this needs of the workspace. */
 export interface Room {
   readonly db: Db;
+  readonly reads: Reads;
   readonly blueprint: Blueprint;
   readonly past: Past;
   time(): Date;
@@ -79,10 +81,11 @@ export class Team {
     const keeper = this.home.runsWorkspace(actor);
     const lines = new Map<string, Data & { records?: Data[]; seen?: Map<unknown, Data> }>();
     let setup = false;
-    const told = this.home.glimpse(actor, rows.map(change), true);
+    // Names and fields only, never what is in them.
+    const told = this.home.reads.aside(() => this.home.glimpse(actor, rows.map(change), true));
     // The reason is for whoever reads the journal, of what the same role sees.
     const reader = this.home.past.reader(actor);
-    const said = reader === actor ? told : reader && this.home.glimpse(reader, rows.map(change), true);
+    const said = reader === actor ? told : reader && this.home.reads.aside(() => this.home.glimpse(reader, rows.map(change), true));
     // What came and went meanwhile is no news. The rows come newest first.
     const lives = new Map<unknown, { gone: boolean; born: boolean }>();
     for (const [i, r] of rows.entries()) {

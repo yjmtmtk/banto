@@ -2,6 +2,7 @@ import { keepMs, SESSION, SESSION_MAX } from "./blueprint.ts";
 import { alike, canonical } from "./json.ts";
 import { watchesOut } from "./events.ts";
 import { guarded, newlyReached, type Uses, usesOf } from "./reach.ts";
+import { watchesLess } from "./reads.ts";
 import { grantOf, looser, narrower, readable, runOf, tighter } from "./rights.ts";
 import { duration } from "./time.ts";
 import { type Action, type Blueprint, type Collection, type Data, type Field, isComputed, isFound, type Role, type Trigger, type When } from "./types.ts";
@@ -102,7 +103,7 @@ export function diff(before: Blueprint, after: Blueprint, held: ReadonlySet<stri
   const watched = new Set(Object.values(before.when ?? {}).filter(watchesOut).map((w) => w.run));
   const watching = new Set([...watched].flatMap((name) => before.actions?.[name]?.steps.flatMap((s) => s.create ?? []) ?? []));
   section("collections", before.collections, after.collections, (kind, name) => kind === "remove"
-    ? watching.has(name) || holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId
+    ? watching.has(name) || !!before.collections[name]!.reads || holds(name) || !!before.collections[name]!.ask || !!before.collections[name]!.faceId
     : !!after.collections[name]!.approver || Object.entries(after.collections[name]!.fields).some(([f, field]) => exposes(name, f, undefined, field)), (collection, path, a, b) => {
     section(`${path}.fields`, a.fields as Data, b.fields as Data, (kind, field, old, now) =>
       exposes(collection, field, old as Field | undefined, now as Field | undefined) ||
@@ -113,7 +114,7 @@ export function diff(before: Blueprint, after: Blueprint, held: ReadonlySet<stri
     const rest = ({ fields: _, ...c }: Data) => c;
     for (const key of new Set([...Object.keys(rest(a)), ...Object.keys(rest(b))]))
       if (!alike(a[key], b[key]))
-        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: reached.under(`${path}.${key}`) || key === "approver" || (key === "lock" && !!a.lock && watching.has(collection)) || (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
+        changes.push({ path: `${path}.${key}`, kind: a[key] === undefined ? "add" : b[key] === undefined ? "remove" : "change", careful: reached.under(`${path}.${key}`) || key === "approver" || (key === "reads" && watchesLess(before, after, collection)) || (key === "lock" && !!a.lock && watching.has(collection)) || (key === "faceId" && !!a.faceId) || (key === "keepFiles" && keepMs((b.keepFiles ?? after.keepFiles) as string) < keepMs((a.keepFiles ?? before.keepFiles) as string)) || key === "ask" && !(["create", "update", "delete"] as const).every((v) => tighter((a.ask as Collection["ask"])?.[v], (b.ask as Collection["ask"])?.[v])) });
   });
   // Adding a confirmation or making one stricter does not keep anyone waiting.
   const onlyTighter = (old: unknown, now: unknown) =>

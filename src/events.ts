@@ -33,6 +33,7 @@ export const KINDS = {
     events: ["ask.decline", "ask.wait"],
     fields: { change: text!, what: text!, reason: text!, by: text!, byName: text!, approver: text!, since: moment!, url: text!, decidedBy: text!, note: text! },
   },
+  reading: { events: ["read_much"], within: true, fields: { member: text!, name: text!, ai: yes!, app: text!, from: text!, records: number!, limit: number!, stopped: yes!, day: { type: "date" } } },
   work: { events: ["work.fail"], fields: { kind: text!, name: text!, error: text!, id: text! } },
   member: { events: ["member.join", "member.leave", "member.change"], fields: { member: text!, name: text!, kind: text!, role: text!, roles, before: roles, by: text! } },
 } satisfies Record<string, Kind>;
@@ -144,7 +145,7 @@ export class Events {
 
   /**
    * Records go out as a file. Columns read through a reference take from the collection it leads to as well. This is at the moment the content is sent, not
-   * when a link to it is made. Reading in a conversation or a program is not heard, because then every question would have to write.
+   * when a link to it is made. Reading in a conversation or a program is not an export: see reads.ts.
    */
   exporting(actor: Actor, query: Data, { how = "csv", link = false, reason = null }: { how?: "csv" | "dump"; link?: boolean; reason?: string | null } = {}) {
     const from = String(query.collection);

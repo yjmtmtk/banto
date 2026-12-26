@@ -413,12 +413,25 @@ function everything(workspace: Workspace, actor: Actor, fields: Collection["fiel
   return out;
 }
 
+/** Whether all that a file would hold may be read, before the first of it is sent. */
+export async function assertExport(workspace: Workspace, actor: Actor, query: Data) {
+  const expand = refsOf(exportColumns(workspace, actor, String(query.collection), query.columns));
+  await workspace.reads.before(actor, async function* (collect) {
+    for (let cursor: string | null | undefined; cursor !== null; ) {
+      cursor = (await workspace.stacks.reaching(() => collect(() => workspace.exportPage(actor, { ...query, ...(cursor ? { cursor } : {}), ...(expand.length ? { expand } : {}) })))).next;
+      yield;
+    }
+  });
+}
+/** The references whose records a file takes columns from. */
+const refsOf = (columns: ReturnType<typeof exportColumns>) => [...new Set(columns.filter((c) => c.via).map((c) => c.name))];
+
 /** A file made while it is sent, a page at a time, so its size does not matter. */
 export function csvStream(workspace: Workspace, actor: Actor, query: Data): ReadableStream<Uint8Array> {
   const columns = exportColumns(workspace, actor, String(query.collection), query.columns);
   const encoding = (query.encoding as Encoding | undefined) ?? "utf-8";
   const zone = workspace.blueprint.timezone ?? "UTC";
-  const refs = [...new Set(columns.filter((c) => c.via).map((c) => c.name))];
+  const refs = refsOf(columns);
   let cursor: string | null | undefined;
   return new ReadableStream({
     async pull(controller) {

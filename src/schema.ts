@@ -118,6 +118,15 @@ CREATE INDEX IF NOT EXISTS devices_member ON devices(member);
 CREATE TABLE IF NOT EXISTS offsets (zone TEXT NOT NULL, since TEXT NOT NULL, local TEXT NOT NULL, minutes INTEGER NOT NULL, PRIMARY KEY (zone, since)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS offsets_local ON offsets(zone, local, minutes);
 CREATE TABLE IF NOT EXISTS rates (key TEXT PRIMARY KEY, since INTEGER NOT NULL, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reads (
+  collection TEXT NOT NULL, record TEXT NOT NULL, member TEXT NOT NULL, day TEXT NOT NULL, at TEXT NOT NULL, agent INTEGER NOT NULL, via TEXT,
+  PRIMARY KEY (collection, record, member, day)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS reads_day ON reads(collection, day, member);
+CREATE TABLE IF NOT EXISTS read_days (
+  collection TEXT NOT NULL, day TEXT NOT NULL, member TEXT NOT NULL, agent INTEGER NOT NULL, records INTEGER NOT NULL DEFAULT 0, stopped INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (collection, day, member, agent)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sessions (connection TEXT PRIMARY KEY, member TEXT NOT NULL, proven_at TEXT NOT NULL, answered_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS notes (
   id TEXT PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, via TEXT, text TEXT,
@@ -135,12 +144,14 @@ export const COPIES = ["changes", "outbox", "journal", "former", "opened", "requ
 export const NO_COPIES: Record<string, string> = {
   stacks: "ids and times. The files it lists hold words, and are cleared together with former",
   cold: "ids, times and the smallest and largest values. A record that is erased was brought back before, and its file is written anew", carried: "ids and numbers",
-  marks: "places in the history that Cloudflare keeps", meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", proofs: "signatures and ids",
+  marks: "places in the history that Cloudflare keeps", meta: "settings", blueprints: "the blueprint", members: "people", keys: "keys", passkeys: "devices", devices: "phones", sessions: "times", oauth: "sign-ins", rates: "counts", reads: "ids and times. Who read a record that is gone stays known", read_days: "counts", proofs: "signatures and ids",
   uploads: "files on their way, before any record has them", upload_parts: "the same", links: "ids, removed with the record", file_uses: "ids, removed with the record", jobs: "times, and messages of rules", offsets: "clocks", seen: "how far someone read",
 };
 
 /** Until 0.35.0 there were also shortcuts and shortcut_versions. Where they are, they stay as they were, so that going back finds them. Nothing reads them now. */
-export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "stacks", "cold", "carried", "former", "opened", "changes", "files", "links", "file_uses", "notes", "notices"] as const;
+export const SYSTEM_TABLES = ["meta", "blueprints", "members", "keys", "passkeys", "journal", "stacks", "cold", "carried", "former", "opened", "changes", "files", "links", "file_uses", "notes", "notices", "reads", "read_days"] as const;
+/** Those of them that have no rowid, and the columns that put their rows in order. */
+export const KEYED: Record<string, string> = { reads: "collection, record, member, day", read_days: "collection, day, member, agent" };
 
 export function createSystem(db: Db) {
   db.tx(() => {
