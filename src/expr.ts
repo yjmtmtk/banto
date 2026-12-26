@@ -330,6 +330,8 @@ export interface Scope {
    * to begin with those than to go along the order of the list. Left out for a single record, and for one that is not stored yet.
    */
   few?: (collection: string, field: string, value: string | number) => boolean;
+  /** There is an index made for just this question, so it is the way however many records have the value. */
+  prepared?: boolean;
   /** How many references and sums the caller may ask for. Each is looked up again for every record. */
   lookups?: number;
   /** Hears of the work a caller has asked for so far. */
@@ -718,8 +720,8 @@ export function compile(given: string | Node, s: Scope, within = false, chooses 
    * Whether a field usually has this value in very many records: still empty, or in one of a few states. SQLite takes every index for as good as
    * the next and would go through all that is open anywhere, not through what one customer has. Alone, the condition still uses its index.
    */
-  const many = (field: Node, value: Node) =>
-    (value.t === "lit" && value.v === null) || (field.t === "path" && field.path.length === 1 && !!s.row && s.blueprint.collections[s.row.collection]?.fields[field.path[0]!]?.type === "select");
+  const many = (field: Node, value: Node) => !s.prepared &&
+    ((value.t === "lit" && value.v === null) || (field.t === "path" && field.path.length === 1 && !!s.row && s.blueprint.collections[s.row.collection]?.fields[field.path[0]!]?.type === "select"));
 
   /** Whether something is a day or a moment, as far as the blueprint tells before looking at any value. */
   const timed = (n: Node) => timeType(n, s.blueprint, s.row?.collection, s.vars);
@@ -1218,6 +1220,22 @@ export function namesNobody(source: string, bp: Blueprint, collection?: string, 
     return `${n.path.join(".")} is a ${field.type}${field.type === "ref" ? ` to ${field.to}` : ""}, not a member${own.length ? `. Use ${own.join(" or ")}` : ""}`;
   };
   return look(parse(source));
+}
+/** An expression that says who, with every name written out in it as one of its answers turned into what it stands for. What a field holds is always an id. */
+export function namesTurned(source: string, turn: (name: string) => string): Node {
+  const look = (n: Node): Node => {
+    if (n.t === "lit" && typeof n.v === "string" && n.v !== "") return { ...n, v: turn(n.v) };
+    if (n.t !== "call" || !CHOICES.has(n.name)) return n;
+    return { ...n, args: n.args.map((a, i) => (n.name === "if" && i === 0 ? a : look(a))) };
+  };
+  return look(parse(source));
+}
+/** The names written out in what says who, whether that is one or an expression. */
+export function namesSaid(who: string | undefined): string[] {
+  if (!who?.startsWith("=")) return who ? [who] : [];
+  const found: string[] = [];
+  namesTurned(who.slice(1), (name) => (found.push(name), name));
+  return [...new Set(found)];
 }
 const time = (kind: Kind): Timed | null => (kind === "boolean" ? null : kind);
 const timeType = (...of: Parameters<typeof kindOf>) => time(kindOf(...of));

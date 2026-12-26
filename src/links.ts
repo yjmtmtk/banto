@@ -102,7 +102,7 @@ function bestOf(bp: Blueprint, link: Link, params: Params, more: Partial<Scope> 
   return `(SELECT t0.id FROM ${table(link.def.to)} t0 WHERE ${fitsIn(bp, link, params, more)} ORDER BY ${order.join(", ")} LIMIT 1)`;
 }
 // It never looks at the clock.
-const inside = (blueprint: Blueprint, link: Link, params: Params, more: Partial<Scope>) => scope({ blueprint, params, now: new Date(0), ...linkScope(link), ...more });
+const inside = (blueprint: Blueprint, link: Link, params: Params, more: Partial<Scope>) => scope({ blueprint, params, now: new Date(0), prepared: true, ...linkScope(link), ...more });
 
 const known = new WeakMap<Blueprint, Link[]>();
 /** The links of a blueprint, those that others hang on first. */
@@ -267,17 +267,20 @@ export class Links {
   private look(tx: Tx, link: Link, written: Tx["loose"]) {
     const name = nameOf(link);
     const changed = new Map<string, { id: string; before: Data | null; after: Data | null }[]>();
+    const own = new Set<string>();
     const seen = new Set<string>();
     for (const { key, before, by } of written) {
       // What it made itself is linked already.
       if (seen.has(key) || by === name) continue;
       seen.add(key);
       const { collection, record, after } = tx.entries.get(key)!;
-      if (!link.reads.some((r) => r.collection === collection) || !isChange({ before, after })) continue;
+      if (!isChange({ before, after })) continue;
+      // A new record looks for its own, also where match reads nothing of it.
+      if (collection === link.collection && !before) own.add(record);
+      if (!link.reads.some((r) => r.collection === collection)) continue;
       changed.set(collection, [...(changed.get(collection) ?? []), { id: record, before, after }]);
     }
-    if (!changed.size) return;
-    const own = new Set<string>();
+    if (!changed.size && !own.size) return;
     const others = new Set<string>();
     for (const read of link.reads) {
       const some = (changed.get(read.collection) ?? []).filter(({ before, after }) => !before || !after || [...read.fields].some((f) => (isSystemField(f) ? !/^(id|created)/.test(f) : isChange({ before: { v: before[f] }, after: { v: after[f] } }))));

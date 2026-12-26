@@ -26,7 +26,7 @@ async function world({ journal, own, approve = false, several = false }: { journ
         fields: {
           title: { type: "text" }, secret: { type: "text" }, note: { type: "text" }, cost: { type: "number" }, code: { type: "text", unique: true }, mine: { type: "member" },
           lines: { type: "list", fields: { what: { type: "text" } } }, person: { type: "ref", to: "people" }, doc: { type: "file", label: "hushLabel" }, picture: { type: "file" },
-          both: { type: "formula", expr: "note & secret" }, last: { type: "rollup", from: "vault", via: "job", op: "max", field: "name" }, twin: { type: "ref", to: "twins", match: "word == this.secret", make: true },
+          both: { type: "formula", expr: "note & secret" }, agreed: { type: "date", locked: true }, told: { type: "formula", expr: "if(agreed != null, secret & person.name, null)" }, words: { type: "text", locked: true }, last: { type: "rollup", from: "vault", via: "job", op: "max", field: "name" }, twin: { type: "ref", to: "twins", match: "word == this.secret", make: true },
         },
         rules: [{ check: "note != 'bad'", message: "No" }],
         lock: { when: "code == 'shut'", with: ["vault.job"], except: ["cost"] },
@@ -43,22 +43,26 @@ async function world({ journal, own, approve = false, several = false }: { journ
       touch: { on: "jobs", input: { words: { type: "text" } }, steps: [{ set: { note: "=input.words", title: "=title & '!'" } }, { create: "vault", set: { name: "=target.secret", job: "=target.id" }, as: "kept" }] },
       ring: { on: "jobs", steps: [{ set: { note: "rung" } }, { tell: "owner", title: "=secret" }] },
       costly: { on: "jobs", ask: "cost > 0", steps: [{ set: { cost: "=cost + 1" } }] },
+      // What these three bring out is for a person to agree to first, so before that nothing may show it.
+      reveal: { on: "jobs", ask: true, approver: "judge", steps: [{ set: { agreed: "=today()" } }] },
+      copied: { on: "jobs", ask: true, approver: "judge", steps: [{ set: { words: "=secret" } }, { set: { note: "=words & '!'" } }, { create: "people", set: { state: "=target.title" } }] },
+      asked: { on: "jobs", ask: true, approver: "judge", steps: [{ set: { agreed: "=today()" } }], answer: { was: "=secret", now: "=told" } },
       filed: { input: { person: { type: "ref", to: "people" } }, steps: [{ create: "vault", set: { name: "=input.person.name" } }] },
     },
     when: { moved: { on: "people.update", run: "filed", input: { person: "=id" } } },
     roles: {
       staff: {
         can: {
-          jobs: { create: { fields: ["note", "secret", "code", "person", "mine", "picture"] }, read: { fields: ["note", "mine", "person", "code", "picture"], ...mine }, update: { fields: ["note", "secret", "title", "cost", "person", "mine"], ...mine }, delete: Object.keys(mine).length ? mine : true },
+          jobs: { create: { fields: ["note", "secret", "code", "person", "mine", "picture"] }, read: { fields: ["note", "mine", "person", "code", "picture", "agreed", "told", "words"], ...mine }, update: { fields: ["note", "secret", "title", "cost", "person", "mine"], ...mine }, delete: Object.keys(mine).length ? mine : true },
           people: { create: { fields: ["name", "state", "from", "to"] }, read: { fields: ["state"] }, update: { fields: ["state", "name", "from", "to"] }, free: true },
         },
-        run: { touch: true, ring: true, costly: true }, approve, journal, undo: true, upload: true,
+        run: { touch: true, ring: true, costly: true, reveal: true, copied: true, asked: true }, approve, journal, undo: true, upload: true,
       },
       // Somebody who also has this one sees more records, but no more of what is in them, and may read the journal of that only.
       desk: { can: { jobs: { read: { fields: ["person", "mine"] } }, people: { read: { fields: ["from"] } } }, journal: true, undo: true },
     },
   });
-  for (const id of ["me", "colleague", "boss"]) s.member(id, "staff");
+  for (const id of ["me", "colleague", "boss", "judge"]) s.member(id, "staff");
   if (several) s.do(owner, "save_member", { id: "me", name: "me", roles: me.roles });
   const kept = new Map<string, Uint8Array>();
   s.workspace.shelf.places = [{ name: "own", get: async (id: string) => kept.get(id) ?? null } as unknown as Blobs];
@@ -124,7 +128,7 @@ async function world({ journal, own, approve = false, several = false }: { journ
     records: [[{ note: "n" }, { note: "bad" }], [{ id: job, data: { note: "bad" } }], [{ id: theirs, data: { note: "n" } }]],
     state: [...STATES, "in"], note: ["n", ...s.db.all("SELECT id FROM notes").map((r) => String(r.id))], text: ["words"], take: ["1h"], done: [true], over: [true],
     approve: [true, false], action: ["touch"], words: ["w"], name: ["n"], from: ["2026-01-01"], day: ["2026-12-23"], to: ["2026-01-20"], length: ["2d"], amount: [1], hours: [{ open: "09:00", close: "10:00" }], rule: [1, 2], field: ["code", "secret", "note"], value: ["a1", "b", "shut", "hushSecret"],
-    steps: [[{ op: "update", collection: "jobs", id: job, data: { note: "x" } }], [{ op: "update", collection: "jobs", id: theirs, data: { secret: "x" } }], [{ op: "ring", id: job }], [{ op: "touch", id: shut, words: "x" }], [{ op: "delete", collection: "people", id: person }], [{ op: "update", collection: "people", id: person, data: { name: "x" } }]],
+    steps: [[{ op: "update", collection: "jobs", id: job, data: { note: "x" } }], [{ op: "update", collection: "jobs", id: theirs, data: { secret: "x" } }], [{ op: "ring", id: job }], [{ op: "touch", id: shut, words: "x" }], [{ op: "delete", collection: "people", id: person }], [{ op: "reveal", id: job }], [{ op: "copied", id: job }, { op: "asked", id: job }], [{ op: "update", collection: "people", id: person, data: { name: "x" } }]],
     drop: [[1]], at: ["2027-01-01T00:00"], round: [1], path: ["/", "roles"], days: [2], topic: ["start", "blueprint", "rest"], unused: [true], largest: [true],
     file: files, header: [1], delimiter: [","], encoding: ["utf-8"], columns: [{ code: "code", note: "note" }, { t: "title" }, { note: "note", who: "person.name" }], key: ["code"], skip: [true], create: [false], clear: [true], dates: ["ymd"], decimal: [","], hooks: [true],
     guide: [false], title: ["n"],

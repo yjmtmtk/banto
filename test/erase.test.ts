@@ -113,6 +113,14 @@ test("only some fields go, also out of what was before, and the rest of the reco
   assert.equal(s.do(owner, "get", { collection: "people", id }).record.phone, `${WORD}-3`);
   days(s, 2);
   assert.deepEqual(holding(s), []);
+  // Anything else that is written leaves it erased, and what came and went in between does not.
+  const waits = () => (days(s, 1), s.do(owner, "erasures").erasures[0].records.map((r: Data) => r.id));
+  s.do(owner, "update", { collection: "people", id, data: { rank: 6 } });
+  assert.deepEqual(waits(), []);
+  for (const phone of [`${WORD}-4`, null]) s.do(owner, "update", { collection: "people", id, data: { phone } });
+  assert.deepEqual(waits(), [id]);
+  days(s, 4);
+  assert.deepEqual([holding(s), waits()], [[], []]);
   // Deleted, it goes as a whole.
   s.do(owner, "delete", { collection: "bills", id: s.do(owner, "create", { collection: "bills", data: { no: 2 } }).record.id });
 });

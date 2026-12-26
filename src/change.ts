@@ -66,6 +66,8 @@ export interface Tx {
   stayed: Places;
   /** The change this takes back. */
   undoes?: string;
+  /** That one was an import. */
+  unloads?: boolean;
   /** What was sent, where sending it again would make a second record. */
   input?: Data;
   /** The change put aside earlier that this carries out, or goes on with. */
@@ -84,6 +86,8 @@ export interface Tx {
   similar?: Data;
   /** What it leaves broken as it was. */
   still: Map<string, { collection: string; id: string; message: string }>;
+  /** The change that this one only prepares, as it went in a try. */
+  readies?: Tx;
   /** What else a preview should say. */
   more?: Data;
   /** Whom it tells what, for a preview. */

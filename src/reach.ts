@@ -244,3 +244,55 @@ export function spelledOut(bp: Blueprint): { bp: Blueprint; notes: string[] } {
 export function restsOnHidden(uses: Uses, bp: Blueprint, roles: Role[], place: string): boolean {
   return uses.fields.some((u) => u.at === place && bp.collections[u.collection]?.fields[u.field] && !roles.some((role) => readable(role, u.collection, u.field)));
 }
+
+/**
+ * What somebody may be told of a change that still waits for a person: not what is worked out from fields they may not read, or a try would show what the
+ * confirmation is there for. Taken together over the actions that ran, because what one step writes the next one reads. Whether something is written at all is
+ * told, as a refusal would tell it.
+ */
+export function beforehand(bp: Blueprint, uses: Uses, roles: Role[], ran: ReadonlySet<string>) {
+  const at = Map.groupBy(uses.fields, (use) => use.at);
+  /** Stored fields and handed in values that hold something hidden, as "collection.field" and "input of action". */
+  const held = new Set<string>();
+  const hides = (place: string) => (at.get(place) ?? []).some(({ collection, field, how }) => {
+    if (held.has(`${collection}.${field}`)) return true;
+    const def = bp.collections[collection]?.fields[field];
+    // Of a computed one, what it is computed from was heard too. What only leads somewhere is no value.
+    if (!def || isComputed(def) || how === "used") return false;
+    const may = roles.map((role) => readable(role, collection, field));
+    return !may.includes("all") && (how === "other" || roles.length > 1 || !may.includes("some"));
+  });
+  const flows: { to: string; hidden: () => boolean; /** Only new records get it from there. */ fresh?: boolean }[] = [];
+  for (const [c, { fields }] of Object.entries(bp.collections))
+    for (const [f, def] of Object.entries(fields)) {
+      const place = `collections.${c}.fields.${f}`;
+      if (isFound(def)) flows.push({ to: `${c}.${f}`, hidden: () => hides(place) });
+      if (isExpression(def.default)) flows.push({ to: `${c}.${f}`, fresh: true, hidden: () => hides(`${place}.default`) });
+    }
+  const handed = (action: string) => `input of ${action}`;
+  for (const [w, when] of Object.entries(bp.when ?? {}))
+    for (const name of Object.keys(when.input ?? {})) flows.push({ to: handed(when.run), hidden: () => ran.has(when.run) && hides(`when.${w}.input.${name}`) });
+  for (const name of ran) {
+    const action = bp.actions?.[name];
+    if (!action) continue;
+    for (const f of Object.keys(action.input ?? {})) flows.push({ to: handed(name), hidden: () => hides(`actions.${name}.input.${f}.default`) });
+    action.steps.forEach((step, i) => {
+      const place = `actions.${name}.steps[${i}]`;
+      const lines = typeof step.each === "string";
+      for (const f of Object.keys(step.set ?? {}))
+        flows.push({ to: `${step.create ?? step.update ?? action.on}.${f}`, hidden: () => hides(`${place}.set.${f}`) || (lines && hides(`${place}.each`)) || (held.has(handed(name)) && (lines || uses.given.has(`${place}.set.${f}`))) });
+    });
+  }
+  for (let before = -1; before < held.size; ) {
+    before = held.size;
+    for (const { to, hidden } of flows) if (!held.has(to) && hidden()) held.add(to);
+  }
+  const later = new Set(flows.filter((f) => !f.fresh && f.hidden()).map((f) => f.to));
+  return {
+    field: (collection: string, field: string, fresh: boolean) => {
+      const def = bp.collections[collection]?.fields[field];
+      return !(def && isComputed(def) ? hides(`collections.${collection}.fields.${field}`) : (fresh ? held : later).has(`${collection}.${field}`));
+    },
+    answer: (action: string, key: string) => !hides(`actions.${action}.answer.${key}`) && !(held.has(handed(action)) && uses.given.has(`actions.${action}.answer.${key}`)),
+  };
+}

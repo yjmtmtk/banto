@@ -50,7 +50,7 @@ For the same reason a change is one per record: from what it was before all of i
 
 An operation that needs a person really runs inside a transaction. We record what changed, then roll it back. The person sees what happens, not a guess.
 
-On approval it runs again as the one who asked, and the outcome is compared with the record. If it differs, it does not happen. Only new ids and times based on now may differ. What the person approved is what they saw.
+On approval it runs again as the one who asked, and the outcome is compared with the record. If it differs, it does not happen. Only new ids and times based on now may differ. What the person approved is what they saw. Whoever asked sees less until then: not what is worked out from fields they may not read, since a try would otherwise show what the question is there to guard. Compiling says what an expression reads, so nobody has to mark such fields.
 
 A change is one thing from beginning to end. Prepared, waiting for a person, planned for a time, running for a while or done, it goes by the same id, `tx_…`, and that is its id in the journal. Requests, prepared changes and imports are not three mechanisms but states of one (src/changes.ts). So `changes` answers for all of them, and `withdraw` and `undo` work on any. A change that ends with its call is only written to the journal and leaves nothing else. A prepared one can be corrected after somebody was asked, and asked about again. Every answer says which of these questions it is for, so a page opened earlier cannot approve what nobody saw there.
 

@@ -248,8 +248,10 @@ test("an action cannot open, change and close in one go, and what one change mak
   const cash = go("find", { collection: "bills", where: "month == '2027-05'" }).records[0];
   assert.equal(cash.total, 30);
   refuses("refused", () => add("orders", { customer: ann, month: "2027-05", product: tea, qty: 1 }), /closed/);
-  // Taken back as it was made, though it was closed from its first moment on.
-  go("undo", { change: sold.change });
+  // Closed from its first moment on, it was never open, so taking back its making would delete what is closed.
+  refuses("conflict", () => go("undo", { change: sold.change }), /closed/);
+  go("update", { collection: "bills", id: cash.id, data: { sentOn: null } });
+  for (const [collection, id] of [["orders", go("find", { collection: "orders", where: "month == '2027-05'" }).records[0].id], ["bills", cash.id]]) go("delete", { collection, id });
   assert.equal(go("find", { collection: "bills", where: "month == '2027-05'" }).records.length, 0);
 });
 
@@ -295,6 +297,39 @@ test("undo and restore do not get into what is closed, but the closing itself ca
   go("undo", { change: go("changes", { state: "done" }).changes[0].change });
   go("undo", { change: grown.change });
   assert.equal(get("bills", bill).total, 80);
+});
+
+test("undo does not delete what was closed as it was made, nor what was made with it, but an import goes as a whole", () => {
+  const t = open({
+    name: "x",
+    collections: {
+      bills: { lock: { when: "on != null", with: ["lines.bill"], message: "Sent" }, fields: { n: { type: "number" }, on: { type: "date" } } },
+      lines: { fields: { bill: { type: "ref", to: "bills" }, what: { type: "text" } } },
+      calls: { fields: { bill: { type: "ref", to: "bills" }, done: { type: "boolean" } } },
+    },
+    actions: {
+      issue: { on: "calls", steps: [{ create: "bills", as: "bill", set: { n: 1, on: "=today()" } }, { create: "lines", set: { bill: "=bill.id", what: "call" } }, { set: { bill: "=bill.id", done: true } }] },
+      send: { on: "bills", steps: [{ create: "lines", set: { bill: "=target.id", what: "stamp" } }, { set: { on: "=today()" } }] },
+    },
+  });
+  const go = (op: string, input: Data) => t.do(owner, op, input);
+  const make = (collection: string, data: Data) => go("create", { collection, data });
+  const count = (collection: string) => go("find", { collection }).records.length;
+
+  const born = make("bills", { n: 5, on: "2026-12-01" });
+  for (const preview of [true, false]) refuses("conflict", () => go("undo", { change: born.change, preview }), /closed/);
+  const issued = go("issue", { id: make("calls", {}).record.id });
+  refuses("conflict", () => go("undo", { change: issued.change }), /2 of 3 records have changed since in what this wrote, or are closed/);
+  assert.deepEqual([count("bills"), count("lines")], [2, 1]);
+  assert.equal(go("undo", { change: issued.change, leaveChanged: true }).left, 2);
+
+  // Opened first, it goes. What was open before it was closed goes back to that, with what came in the same change.
+  go("update", { collection: "bills", id: born.record.id, data: { on: null } });
+  go("delete", { collection: "bills", id: born.record.id });
+  const draft = make("bills", { n: 7 }).record.id;
+  go("undo", { change: go("send", { id: draft }).change });
+  assert.equal(go("get", { collection: "bills", id: draft }).record.on, null);
+  assert.equal(count("lines"), 1);
 });
 
 test("an opening that is taken back shows again what was sent, and not what is corrected by now", () => {

@@ -166,6 +166,8 @@ test("export and import: however much there is, no line and no request holds it 
     writeFileSync(path, `${lines.slice(0, -4).join("\n")}\n`);
     const cut = open();
     await assert.rejects(importFrom(through(cut).request, path), /cut off/);
+    writeFileSync(path, lines.join("\n").slice(0, lines[0]!.length >> 1));
+    await assert.rejects(importFrom(through(cut).request, path), /cut off/);
     assert.equal(cut.workspace.rev, 0);
 
     // As it was written until 0.44.0.

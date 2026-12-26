@@ -191,8 +191,10 @@ export class Locks {
     // An import that goes on in batches is one change. And what is taken back goes back to before it was closed.
     const held = (key: string) => by.has(key) && by.get(key) !== tx.id && by.get(key) !== tx.undoes;
 
+    const born = this.bornClosed(tx, written, by, parents);
     for (const { collection, record, before, after } of written) {
       const key = `${collection}/${record}`;
+      if (born.has(key)) bars.set(key, born.get(key)!);
       if (tx.reclosed?.has(key)) continue;
       const [was, is] = [parents(collection, before), parents(collection, after)];
       const joins = is.find((p) => held(`${p.collection}/${p.id}`) && !was.some((w) => w.via === p.via && w.id === p.id));
@@ -210,6 +212,29 @@ export class Locks {
       for (const p of [{ collection, id: record }, ...was, ...is]) if (by.has(`${p.collection}/${p.id}`)) add(loose, p.collection, [p.id]);
     }
     return { by, bars, loose, turned };
+  }
+
+  /**
+   * What an undo would delete though it was closed as it was made, and what was made with it and belongs to it. It was never open, so there is nothing it
+   * could go back to, and it stays like all that is closed. What an import brought in goes as a whole.
+   */
+  private bornClosed(tx: Tx, written: Entry[], by: Map<string, string>, parents: (collection: string, data: Data | null) => { collection: string; id: string }[]) {
+    const born = new Map<string, { collection: string; id: string }>();
+    if (!tx.undoes || tx.unloads) return born;
+    const gone = written.filter((e) => e.before && !e.after && by.get(`${e.collection}/${e.record}`) === tx.undoes);
+    for (const [collection, those] of Map.groupBy(gone, (e) => e.collection)) {
+      const params = new Params();
+      const [own] = holds(this.home.blueprint, collection, "r", params);
+      if (own) for (const { id } of this.home.query(`SELECT r.id AS id FROM ${table(collection)} r WHERE ${own} AND r.id IN (SELECT value FROM ${params.each(those.map((e) => e.record))})`, params)) born.set(`${collection}/${String(id)}`, { collection, id: String(id) });
+    }
+    for (let before = -1; before < born.size; ) {
+      before = born.size;
+      for (const e of gone) {
+        const at = parents(e.collection, e.before).map((p) => born.get(`${p.collection}/${p.id}`)).find(Boolean);
+        if (at && !born.has(`${e.collection}/${e.record}`)) born.set(`${e.collection}/${e.record}`, at);
+      }
+    }
+    return born;
   }
 
   /** Before a change is judged that takes back an opening: what was opened is closed again and shows what it showed. */

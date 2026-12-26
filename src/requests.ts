@@ -64,7 +64,7 @@ export interface Counter {
   // Showing.
   raw(collection: string, id: unknown): Row | null;
   titlesOf(actor: Actor | null, list: { collection: string; data: Data }[]): string[];
-  previewFor(actor: Actor, preview: Data[]): Data[];
+  previewFor(actor: Actor, preview: Data[], ran?: Set<string>): Data[];
   namesIn(changes: Data[], reader?: Actor): Record<string, string>;
   wordsFor(changes: Data[]): Record<string, { label: string; fields: Record<string, { label: string; type: string; labels?: Record<string, string> }> }>;
   opName(op: string): string;
@@ -184,7 +184,7 @@ export class Requests {
     const { id, name, kind, app } = ask.actor;
     const by = { id, name, kind, ...(kind === "agent" && app ? { via: app } : {}) };
     // The AI of whoever decides sees of it what they may read elsewhere. All of it is on the page, where they decide.
-    if (!decides && !keeper && !own) return { askedBy: { id, name, kind }, records: this.home.previewFor(actor, c.shown), youCanDecide: false, ...this.handOver(c) };
+    if (!decides && !keeper && !own) return { askedBy: { id, name, kind }, records: this.home.previewFor(actor, c.shown, c.state === "done" ? undefined : new Set(c.subject)), youCanDecide: false, ...this.handOver(c) };
     const [step] = c.steps;
     this.home.reads.showed(c.shown);
     return {
@@ -232,7 +232,7 @@ export class Requests {
     const by = asker.kind === "public" ? asker : (this.home.people.member(asker.id, asker.kind) ?? asker);
     const preview = waiting ? c.shown.map((one) => (full ? this.withDue(this.withLost(one, full)) : this.withLost(one, full))) : c.shown;
     const reader = playing(by, rolesOf(asker));
-    const seen = full || this.home.runsWorkspace(reader) ? preview : this.home.previewFor(by, preview);
+    const seen = full || this.home.runsWorkspace(reader) ? preview : this.home.previewFor(by, preview, c.state === "done" ? undefined : new Set(c.subject));
     const bp = this.home.blueprint;
     const words = this.home.wordsFor(preview);
     const hidden = !full && (op === "purge" || !alike(seen, preview));

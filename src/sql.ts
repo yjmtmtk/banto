@@ -88,6 +88,8 @@ export function strip(data: Record<string, unknown>, fields: Record<string, unkn
 }
 /** Whether it has one of the fields that values names. */
 export const hasOne = (column: string, values: string) => `EXISTS (SELECT 1 FROM json_each(${values}) f WHERE json_type(${column}, '$.' || f.key) IS NOT NULL)`;
+/** Whether one of them holds something else than what values puts there. */
+export const hasOther = (column: string, values: string) => `EXISTS (SELECT 1 FROM json_each(${values}) f WHERE json_type(${column}, '$.' || f.key) IS NOT NULL AND json_extract(${column}, '$.' || f.key) IS NOT f.value)`;
 /**
  * What fields were called before they got the names they have now. renames has every change of a name since, the oldest first. One that did not exist then
  * is left out: it may have the name of another.

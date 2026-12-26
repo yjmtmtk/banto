@@ -58,7 +58,7 @@ export interface Stage {
   lastBy(collection: string, id: string): string;
   /** One change for each record, from what it was to what it becomes. */
   net(tx: Tx): Data[];
-  previewFor(actor: Actor, preview: Data[]): Data[];
+  previewFor(actor: Actor, preview: Data[], ran?: Set<string>): Data[];
   glimpse(actor: Actor, changes: Data[], brief?: boolean): (Glimpse | null)[];
   namesIn(changes: Data[], reader: Actor): Record<string, string>;
   wordsFor(changes: Data[]): Data;
@@ -288,7 +288,7 @@ export class Drafts {
     return this.home.write(actor, "prepare", input, options, (own) => {
       for (const { row, version, input: given } of read) this.home.since.write(own, String(given.collection), row, version, given.data as Data);
       const at = own.now.toISOString();
-      if (tx) own.shown.push(...this.home.net(tx));
+      if (tx) own.shown.push(...this.home.net(tx)), own.readies = tx;
       const key = known?.id ?? own.id;
       if (!known) this.home.changes.add({ id: key, kind: "set", state: "prepared", at, actor: actor.kind === "agent" && app ? { ...who, app } : who, name: name?.trim() ?? null, steps: list });
       else {
@@ -298,9 +298,7 @@ export class Drafts {
         else this.home.changes.move(known, "prepared", values);
       }
       this.holdFiles(key, list, at);
-      const entries = tx ? changesOf(tx) : [];
-      const seen = this.home.glimpse(actor, entries as unknown as Data[]);
-      const titles = new Map(entries.map((e, i) => [e.record, seen[i]?.title]));
+      const titles = new Map((tx ? this.home.previewFor(actor, this.home.net(tx), tx.asks.length ? tx.subjects : undefined) : []).map((c) => [c.record, c.title]));
       return {
         change: key, state: "prepared",
         steps: list.map((c, i) => {
@@ -470,7 +468,7 @@ export class Drafts {
     return this.home.peek(() => {
       const tx = this.home.begin(look.actor, "release", null, look.actor.id);
       this.carry(tx, p.steps, { authors: true, clashes: [] });
-      const changes = this.home.runsWorkspace(look.actor) ? this.home.net(tx) : this.home.previewFor(look.actor, this.home.net(tx));
+      const changes = this.home.runsWorkspace(look.actor) ? this.home.net(tx) : this.home.previewFor(look.actor, this.home.net(tx), tx.subjects);
       return { name: p.name, releaseAt: p.due, op: "release", why: [] as string[], now: tx.now.toISOString(), workspace: { name: this.home.blueprint.name, timezone: this.home.zone }, changes, names: this.home.namesIn(changes, look.actor), words: this.home.wordsFor(changes) };
     }, look.at);
   }

@@ -541,7 +541,7 @@ export class Imports {
     const ways: Later[] = [];
     let [changed, there] = [0, 0];
     for (let below = Number.MAX_SAFE_INTEGER, rows; (rows = this.home.changesIn(job.tx, below, BATCH, again)).length; below = Number(rows.at(-1)!.seq))
-      for (const { way, there: back } of this.home.weigh({ ...tx, undoes: job.tx }, rows)) {
+      for (const { way, there: back } of this.home.weigh({ ...tx, undoes: job.tx, unloads: true }, rows)) {
         if (back) there++;
         if (way && ++changed <= WAYS_TOLD) ways.push(way);
       }
@@ -571,7 +571,7 @@ export class Imports {
       while (tried < Math.min(total, TRY_BACK)) {
         const rows = this.home.changesIn(imported, below, BATCH);
         this.orSlowly((slow) => this.db.tx(() => {
-          const trial: Tx = { ...this.partOf(tx), asks: [], was: new Map(), id: newId("tx", tx.now.getTime()), undoes: imported };
+          const trial: Tx = { ...this.partOf(tx), asks: [], was: new Map(), id: newId("tx", tx.now.getTime()), undoes: imported, unloads: true };
           left.push(...this.takeBack(trial, rows, slow, false));
           asks.push(...trial.asks);
         }));
@@ -640,7 +640,7 @@ export class Imports {
     }
     const actor = this.actorOf(job);
     this.orSlowly((slow) => this.db.tx(() => {
-      const tx: Tx = { ...this.home.begin(actor, "undo", undo ? job.reason : "The import broke off", job.approver), id: as, undoes: from, ...(job.proof ? { proof: job.proof } : {}) };
+      const tx: Tx = { ...this.home.begin(actor, "undo", undo ? job.reason : "The import broke off", job.approver), id: as, undoes: from, unloads: true, ...(job.proof ? { proof: job.proof } : {}) };
       const left = this.takeBack(tx, rows, slow, undo && !job.approver);
       tx.silent = true;
       // What broke off was never whole. Nobody is asked whether it may go.

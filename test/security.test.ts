@@ -487,3 +487,60 @@ test("a question that would keep everyone waiting is turned away before it begin
   assert.equal(t.do(PUBLIC, "find", { collection: "posts", where: "contains(text, 'zzz') or page.id == 'x'" }).records.length, 0);
   assert.equal(t.do(PUBLIC, "find", { collection: "posts", where: `name in [${Array.from({ length: 200 }, (_, i) => `'${i}'`).join()}]` }).records.length, 0);
 });
+
+test("before a person agrees, whoever asks sees what comes of it only as far as they could work it out", async () => {
+  const t = open({
+    name: "x",
+    collections: {
+      clients: { fields: { name: { type: "text" }, income: { type: "number" } } },
+      intros: { fields: { client: { type: "ref", to: "clients" }, n: { type: "number" }, ok: { type: "date", locked: true }, note: { type: "text", locked: true }, more: { type: "text", locked: true }, twice: { type: "formula", expr: "if(ok != null, n * 2, n)" }, shown: { type: "formula", expr: "if(ok != null, client.income, null)" } } },
+      papers: { fields: { about: { type: "text" }, sum: { type: "number" } } },
+    },
+    actions: {
+      tell_income: { on: "intros", ask: true, steps: [{ set: { ok: "=today()", note: "='It is ' & client.income" } }, { set: { more: "=note & '!'" } }], answer: { income: "=client.income", twice: "=twice", thanks: "Noted" } },
+      write_down: { on: "intros", input: { words: { type: "text", default: "='' & target.client.income" } }, ask: true, steps: [{ create: "papers", set: { about: "=input.words", sum: "=target.n" } }] },
+      at_once: { on: "intros", steps: [{ set: { ok: "=today()" } }] },
+    },
+    roles: { adviser: { can: { clients: { read: { fields: ["name"] } }, intros: { read: true, update: { fields: ["n"] } }, papers: "read" }, run: { tell_income: true, write_down: true, at_once: true } } },
+  });
+  inUse(t.workspace);
+  const sano = t.member("sano", "adviser");
+  const client = t.do(owner, "create", { collection: "clients", data: { name: "Ann", income: 4321 } }).record.id;
+  const id = t.do(owner, "create", { collection: "intros", data: { client, n: 5 } }).record.id;
+  t.do(owner, "apply", { patch: { roles: { adviser: { can: { intros: { read: { fields: ["client", "n", "ok", "note", "more", "twice", "shown"] } } } } } } });
+  const quiet = (answer: unknown) => (assert.doesNotMatch(JSON.stringify(answer), /4321/), answer as any);
+
+  const tried = quiet(t.do(sano, "tell_income", { id, preview: true }));
+  assert.deepEqual(tried.changes[0].after, { ok: tried.changes[0].after.ok });
+  assert.deepEqual([tried.computed, tried.answer], [[{ collection: "intros", record: id, before: { twice: 5 }, after: { twice: 10 } }], { twice: 10, thanks: "Noted" }]);
+  assert.equal(quiet(t.do(sano, "write_down", { id, preview: true })).changes[0].after.sum, 5);
+  // Whoever would decide sees all of it, and so does whoever needs nobody.
+  assert.match(JSON.stringify(t.do(owner, "tell_income", { id, preview: true })), /4321/);
+  assert.equal(t.do(sano, "at_once", { id, preview: true }).computed[0].after.shown, 4321);
+
+  // The same however it is put together, and on the pages that need no sign-in.
+  const steps = [{ op: "tell_income", id }];
+  quiet(t.do(sano, "prepare", { steps, preview: true }));
+  const { change } = quiet(t.do(sano, "prepare", { name: "all", steps }));
+  quiet(t.do(sano, "changes", { change }));
+  quiet(t.do(sano, "release", { change, preview: true }));
+  quiet(t.do(sano, "release", { change, at: "2030-01-01T00:00", preview: true }));
+  const { path } = t.do(sano, "preview_link", { change });
+  quiet(t.workspace.drafts.comparison(t.workspace.drafts.look(String(path).split("/")[2]!)));
+  const asked = quiet(t.do(sano, "tell_income", { id }));
+  quiet(t.do(sano, "changes", { change: asked.change }));
+  assert.equal(quiet(t.workspace.requests.slip(asked.change, null)).hidden, true);
+  assert.match(JSON.stringify(t.workspace.requests.slip(asked.change, owner)), /4321/);
+  t.do(owner, "decide", { change: asked.change, approve: true });
+  assert.equal(t.do(sano, "get", { collection: "intros", id }).record.shown, 4321);
+});
+
+test("whoever may not read the journal finds what they did themselves, by collection and record too, and nothing of what they may not see", () => {
+  const t = open({ name: "x", collections: { a: { fields: { n: { type: "text" } } }, b: { fields: { n: { type: "text" } } } }, roles: { staff: { can: { a: { read: true, create: true }, b: { create: true } } } } });
+  const staff = t.member("mi", "staff");
+  const [mine, hidden] = ["a", "b"].map((collection) => t.do(staff, "create", { collection, data: { n: "x" } }));
+  const theirs = t.do(owner, "create", { collection: "a", data: { n: "y" } });
+  const found = (input: Data) => t.do(staff, "changes", input).changes.map((c: Data) => c.change);
+  assert.deepEqual([{}, { collection: "a" }, { collection: "a", id: mine!.record.id }, { collection: "a", id: theirs.record.id }, { collection: "b" }, { collection: "b", id: hidden!.record.id }].map(found),
+    [[mine!.change], [mine!.change], [mine!.change], [], [], []]);
+});

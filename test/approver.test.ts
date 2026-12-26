@@ -28,6 +28,22 @@ const company = () => {
   return t;
 };
 
+test("an expression can name roles and members, by what it is about", () => {
+  const { do: run, member } = company();
+  const [ann, sato] = [member("ann", "staff"), member("sato", "head")];
+  member("kei", "books");
+  const claim = (n: number) => run(owner, "file", { n }).made.it.id as string;
+  const set = (approver: string) => run(owner, "apply", { patch: { actions: { settle: { approver } } } });
+  set("=if(n > 100, 'head', coalesce(by.account, 'kei'))");
+  assert.equal(run(ann, "settle", { id: claim(5) }).approver, "kei");
+  const large = run(ann, "settle", { id: claim(500) });
+  assert.equal(large.approver, "head");
+  assert.equal(run(sato, "decide", { change: large.change, approve: true }).state, "done");
+  // A name that is nobody's is told at once, and leaves it to the owner.
+  assert.match((set("=if(n > 100, 'heads', by.account)").notes as string[]).join(), /The approver of settle is "heads", but no person has this id or role/);
+  assert.equal(run(ann, "settle", { id: claim(600) }).approver, "owner");
+});
+
 test("a request goes to the one person it names, and nobody else but the owner", () => {
   const { do: run, member } = company();
   const [ann, ben, sato, ito, kei] = [member("ann", "staff"), member("ben", "staff"), member("sato", "head"), member("ito", "head"), member("kei", "books")];

@@ -5,7 +5,7 @@ import { BATCH, type Eraser } from "./eraser.ts";
 import { ObantoError } from "./errors.ts";
 import { column, condition, scope, table, valuesOf } from "./expr.ts";
 import { alike } from "./json.ts";
-import { type Db, PAGE_MAX, Params, recall, remember, type SqlRow } from "./sql.ts";
+import { type Db, hasOther, PAGE_MAX, Params, recall, remember, type SqlRow } from "./sql.ts";
 import { DAY, duration, localTime } from "./time.ts";
 import type { Actor, Blueprint, Data, Erase } from "./types.ts";
 
@@ -242,8 +242,9 @@ export class Expiry {
         if (whole.length + some.length === BATCH) { last = f.place; break; }
       } else (f.due ? begin : end).push(f.id);
     }
+    const clean = this.stillClean(collection, rule, found.filter((f) => f.due && f.done !== null && !f.deleted).map((f) => f.id));
     if (last !== null && last === found.at(-1)!.place && found.length < PAGE) last = null;
-    if (begin.length) this.db.all("INSERT INTO erasures(collection, record, since) SELECT ?1, value, ?2 FROM json_each(?3) WHERE true ON CONFLICT DO UPDATE SET since = ?2, done = NULL", collection, now.toISOString(), JSON.stringify(begin));
+    if (begin.length) this.db.all("INSERT INTO erasures(collection, record, since) SELECT ?1, value, ?2 FROM json_each(?3) WHERE true ON CONFLICT DO UPDATE SET since = ?2, done = NULL", collection, now.toISOString(), JSON.stringify(begin.filter((id) => !clean.has(id))));
     if (end.length) this.db.all("DELETE FROM erasures WHERE collection = ? AND record IN (SELECT value FROM json_each(?))", collection, JSON.stringify(end));
     const used = this.usedBy(collection, whole.filter((f) => !f.deleted).map((f) => f.id));
     if (used.size) {
@@ -259,6 +260,18 @@ export class Expiry {
       state.failed[collection] = e.message;
     }
     return last;
+  }
+
+  /** Of records whose fields were erased and that were written again: those where nothing came into these fields since. For them it goes on being done. */
+  private stillClean(collection: string, rule: Erase, ids: string[]): Set<string> {
+    const lost = lossOf(rule);
+    if (!lost || !ids.length) return new Set();
+    // Versions that are not in the journal any more cannot be looked at here, so they count as written.
+    return new Set(this.db.all(
+      `UPDATE erasures SET done = r.version FROM ${table(collection)} r WHERE collection = ?1 AND record = r.id AND record IN (SELECT value FROM json_each(?2))
+        AND r.version - done = (SELECT count(DISTINCT j.version) FROM journal j WHERE j.collection = ?1 AND j.record = r.id AND j.version > done)
+        AND NOT EXISTS (SELECT 1 FROM journal j WHERE j.collection = ?1 AND j.record = r.id AND j.version > done AND (${hasOther("j.before", "?3")} OR ${hasOther("j.after", "?3")})) RETURNING record`,
+      collection, JSON.stringify(ids), JSON.stringify(lost)).map((r) => String(r.record)));
   }
 
   private erase(collection: string, found: Found[], fields: Data | undefined, rule: Erase) {

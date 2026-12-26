@@ -114,6 +114,16 @@ function loading(request: Request_) {
   };
 }
 
+const noExport = () => fail("invalid", "This is not an Obanto export, or it was cut off");
+/** One line of the file. The last one of a file that was cut off ends halfway. */
+function readLine(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return noExport();
+  }
+}
+
 /** With again, goes on after an import that broke off: what is there already is no mistake. */
 export async function importFrom(request: Request_, path: string, again = false): Promise<Data> {
   let loaded: Data | null = null;
@@ -126,12 +136,12 @@ export async function importFrom(request: Request_, path: string, again = false)
   for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
     if (!line.trim()) continue;
     // Until 0.44.0 the first line held all tables.
-    const part = JSON.parse(line) as { tables?: Rows; rows?: Rows; end?: boolean; file?: string; part?: number; base64?: string };
+    const part = readLine(line) as { tables?: Rows; rows?: Rows; end?: boolean; file?: string; part?: number; base64?: string };
     const tables = part.tables ?? part.rows;
     if (tables && !loaded) await load.add(tables).catch(there);
     if (tables || part.end) {
       if ((part.tables || part.end) && !loaded) await load.end().then((done) => { loaded = done; }, there);
-    } else if (!loaded) fail("invalid", "This is not an Obanto export, or it was cut off");
+    } else if (!loaded) noExport();
     else if (part.file && part.part) {
       const { upload, parts, have } = (await api(request, "uploads", { restore: part.file })) as { upload?: string; parts: number; have: number[] };
       if (!upload || have.includes(part.part)) continue;
@@ -149,5 +159,5 @@ export async function importFrom(request: Request_, path: string, again = false)
       files++;
     }
   }
-  return { ...((loaded as Data | null) ?? fail("invalid", "This is not an Obanto export, or it was cut off")), files };
+  return { ...((loaded as Data | null) ?? noExport()), files };
 }

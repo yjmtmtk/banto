@@ -120,10 +120,9 @@ export class Past {
   private open(actor: Actor, asked: { collection?: string | undefined; id?: string | undefined; by?: string | undefined }) {
     const where: string[] = [];
     const values: SqlValue[] = [];
-    const add = (sql: string, value: SqlValue | undefined) => {
-      if (value === undefined) return;
-      values.push(value);
-      where.push(sql.replace("?", `?${values.length}`));
+    const add = (sql: string, ...given: (SqlValue | undefined)[]) => {
+      if (given.includes(undefined)) return;
+      where.push(sql.replace(/\?/g, () => `?${values.push(given.shift() as SqlValue)}`));
     };
     // SQLite does not know how many rows each of these finds. A + keeps it from an index: one person's part is smaller than a collection, and that than what somebody did there.
     const reader = this.reader(actor);
@@ -132,11 +131,21 @@ export class Past {
     add(`${less}@.collection = ?`, asked.collection);
     add(`${less}@.record = ?`, asked.id);
     add(`${own || asked.collection !== undefined || asked.id !== undefined ? "+" : ""}@.actor = ?`, asked.by);
-    const seen = (who: Actor) => JSON.stringify(Object.keys(this.home.blueprint.collections).filter((c) => this.home.sight(who, c)));
+    const seen = (who: Actor) => Object.keys(this.home.blueprint.collections).filter((c) => this.home.sight(who, c));
+    // Of one collection it is known beforehand whether they see it.
+    const sees = (who: Actor): [sql: string, ...SqlValue[]] =>
+      asked.collection === undefined ? ["+@.collection IN (SELECT value FROM json_each(?))", JSON.stringify(seen(who))] : [seen(who).includes(asked.collection) ? "1" : "0"];
     if (!reader) add("@.actor = ?", actor.id);
     // Some of their roles read what others did, in what these see.
-    else if (own) add(`(+@.actor = '${actor.id.replace(/'/g, "''")}' OR +@.collection IN (SELECT value FROM json_each(?)))`, seen(reader));
-    if (!this.home.runsWorkspace(actor)) add("+@.collection IN (SELECT value FROM json_each(?))", seen(actor));
+    else if (own) {
+      const [sql, ...list] = sees(reader);
+      if (sql !== "1") add(`(+@.actor = ? OR ${sql})`, actor.id, ...list);
+    }
+    if (!this.home.runsWorkspace(actor)) {
+      const [sql, ...list] = sees(actor);
+      if (sql === "0") where.splice(0, where.length, sql);
+      else if (sql !== "1") add(sql, ...list);
+    }
     return {
       of: (alias: string) => where.map((w) => ` AND ${w.replaceAll("@", alias)}`).join(""),
       /** The same for the rows of one change, which are found by it alone. */
@@ -288,7 +297,7 @@ export class Past {
     const free = count.done;
     if (ways.length && (!leave || !free))
       return fail("conflict", `${ways.length} of ${backs.length} ${backs.length > 1 ? "records have" : "record has"} changed since in what this wrote, or ${ways.length > 1 ? "are" : "is"} closed`,
-        free ? `leaveChanged: true takes back the other ${free} and leaves these. Or undo the newer changes first.` : "Undo the newer changes first, or correct it with update.", { inTheWay: this.home.since.told(tx.actor, ways), records: ways.length, free });
+        free ? `leaveChanged: true takes back the other ${free} and leaves these. Or undo the newer changes first.` : ways.every((w) => w.closed) ? "What is closed stays. Open it first, in a change of its own, and then change or delete it." : "Undo the newer changes first, or correct it with update.", { inTheWay: this.home.since.told(tx.actor, ways), records: ways.length, free });
     if (!free && backs.every((b) => b.before && b.after && !b.wrote.length)) return fail("refused", "That change wrote nothing, so there is nothing to take back");
     if (backs.length && !free) return count.there ? fail("conflict", "It was undone already, or is as it was before") : fail("refused", "Other records use what this made, or would have it made again", "Change or delete those first.");
     return {

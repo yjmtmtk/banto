@@ -1,11 +1,11 @@
-import { validate, isExpression } from "./blueprint.ts";
+import { validate } from "./blueprint.ts";
 import type { Tx, WriteOptions } from "./change.ts";
 import type { Arrival } from "./arrival.ts";
 import type { Copy } from "./copy.ts";
 import type { Expiry } from "./expiry.ts";
 import { type Change, diff, loosensProof } from "./diff.ts";
 import { ObantoError, fail } from "./errors.ts";
-import { table } from "./expr.ts";
+import { namesSaid, table } from "./expr.ts";
 import { type Problem, record as checkRecord } from "./fields.ts";
 import type { Jobs } from "./jobs.ts";
 import { alike, mergePatch } from "./json.ts";
@@ -70,13 +70,13 @@ export class Design {
   private notesOn(bp: Blueprint) {
     const unset = Object.entries(bp.inbox ?? {}).filter(([, i]) => this.home.post.hasSecret?.(i.secret.slice(1)) === false)
       .map(([name, i]) => `The inbox ${name} refuses everything until the environment variable ${i.secret.slice(1)} is set on the server. The sender's address for it is ${this.home.base}/inbox/${name}`);
-    const told = [...new Set(Object.values(bp.actions ?? {}).flatMap((a) => a.steps.flatMap((s) => (s.tell && !isExpression(s.tell) ? [s.tell] : []))))];
+    const told = [...new Set(Object.values(bp.actions ?? {}).flatMap((a) => a.steps.flatMap((s) => namesSaid(s.tell))))];
     const silent = told.flatMap((to) => {
       const people = this.home.peopleNamed(bp, to);
       return !people.length ? [`tell names "${to}", but no person has this id or role`] : people.filter((p) => !p.phone).slice(0, 20).map((p) => this.home.phones.noPhone(p.id));
     });
     const lost = Object.entries({ ...bp.collections, ...bp.actions }).flatMap(([name, { approver }]) =>
-      approver && !isExpression(approver) && !this.home.peopleNamed(bp, approver).length ? [`The approver of ${name} is "${approver}", but no person has this id or role, so only the owner can approve`] : []);
+      namesSaid(approver).filter((who) => !this.home.peopleNamed(bp, who).length).map((who) => `The approver of ${name} is "${who}", but no person has this id or role, so only the owner can approve`));
     const idle = Object.keys(bp.plugins ?? {}).map((name) => `Obanto has no plugins any more, so plugins.${name} does nothing. Take it out: { "patch": { "plugins": { "${name}": null } } }`);
     idle.push(...Object.entries(bp.roles ?? {}).filter(([, role]) => role.shortcuts !== undefined).map(([name]) => `Obanto has no shortcuts any more, so roles.${name}.shortcuts does nothing. Take it out: { "patch": { "roles": { "${name}": { "shortcuts": null } } } }`));
     return [...askNotes(bp), ...idle, ...unset, ...lost, ...silentTells(bp), ...new Set(silent)];

@@ -29,6 +29,8 @@ const MATCHES: Match[] = [
   { match: "this.room == room and low <= this.total", sort: "-low", fits: (b, t, r) => same(r.room, t.room) && r.low != null && Number(r.low) <= total(b, t) },
   { match: "kind == 'x' and since <= this.day", sort: "-since", fits: (_, t, r) => r.kind === "x" && upTo(r.since, t.day) },
   { match: "room == this.room and (kind == 'x' or price > this.n)", fits: (_, t, r) => same(r.room, t.room) && (r.kind === "x" || (r.price != null && t.n != null && Number(r.price) > Number(t.n))) },
+  // Nothing of the trip decides here, so nothing but its coming says that it needs one.
+  { match: "kind == 'x'", sort: "-since", fits: (_, _t, r) => r.kind === "x" },
   { match: "since == date(this.at)", sort: "price,-low", fits: (_, t, r) => t.at != null && r.since === String(t.at).slice(0, 10) },
 ];
 

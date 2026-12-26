@@ -12,7 +12,7 @@ import { Drafts, type Stage } from "./drafts.ts";
 import { Eraser, type Ground } from "./eraser.ts";
 import { Expiry, type Ledger } from "./expiry.ts";
 import { ObantoError, fail, failTo, refuse } from "./errors.ts";
-import { actorVar, column, columnsOf, compile, condition, daysOf, isCondition, isLong, listed, namedField, needsOf, type Node, pathsOf, rowsIn, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
+import { actorVar, column, columnsOf, compile, condition, daysOf, isCondition, isLong, listed, namedField, namesTurned, needsOf, type Node, pathsOf, rowsIn, type Scope, scope, summed, SYSTEM_COLUMNS, table, computeAll, valuesOf, type Work, type Var } from "./expr.ts";
 import { fieldValue, fromSql, type Lookup, type Problem, record as checkRecord } from "./fields.ts";
 import { newId, newSecret, same, sha256, signed } from "./ids.ts";
 import { assertShape, EXPORT_PAGE, exportColumns } from "./imports.ts";
@@ -29,7 +29,7 @@ import { type Archive, Past } from "./past.ts";
 import { type House, People } from "./people.ts";
 import { type Home, LINES_MAX, NOTICE_MAX, Phones } from "./phones.ts";
 import { Post, type Sender } from "./post.ts";
-import { restsOnHidden, usesOf } from "./reach.ts";
+import { beforehand, restsOnHidden, usesOf } from "./reach.ts";
 import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf, type Sight, showsWhen, sightOf, tightest, writtenOut } from "./rights.ts";
 import { createCollections, createSystem, formerly, namesOf, KEYED, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Counter, Requests, ROLE } from "./requests.ts";
@@ -84,7 +84,7 @@ const TITLE_STEPS = 3;
 
 const PAGE = 50;
 
-/** What a name in the blueprint stands for: a role where there is one of this name, else the id of a member. An expression gives an id. */
+/** What a name in the blueprint stands for: a role where there is one of this name, else the id of a member. In an expression that holds for a name written there. */
 const roleOrMember = (bp: Blueprint, name: string) => (Object.hasOwn(bp.roles ?? {}, name) || BUILTIN_ROLES.includes(name) ? `${ROLE}${name}` : name);
 
 /** The members an expression gives: one, or all of a field that holds several. Text that only looks like a list is nobody's id. */
@@ -93,6 +93,9 @@ function idsIn(value: SqlValue | string[] | undefined): string[] {
   const found = String(value).startsWith("[") ? listIn(String(value)) : value;
   return (Array.isArray(found) ? found : [found]).filter((id) => id != null).map(String);
 }
+
+/** The actions that ran in a change that waits for a person, or in the one it makes ready. */
+const waitsIn = ({ readies, ...tx }: Tx) => [readies, tx].find((one) => one?.asks.length)?.subjects;
 
 /** From this many records on that have the value looked for, a page is found sooner along the order of the list. */
 const FEW = 5000;
@@ -499,11 +502,19 @@ export class Workspace {
    */
   quotes(actor: Actor, place: string, about?: string): boolean {
     if (this.runsWorkspace(actor)) return true;
-    const bp = this.blueprint;
-    if (this.uses?.of !== bp) this.uses = { of: bp, uses: usesOf(bp) };
-    return (!about || !!this.sight(actor, about)) && !restsOnHidden(this.uses.uses, bp, this.roles(actor), place);
+    return (!about || !!this.sight(actor, about)) && !restsOnHidden(this.usesNow(), this.blueprint, this.roles(actor), place);
   }
   private uses: { of: Blueprint; uses: ReturnType<typeof usesOf> } | null = null;
+  private usesNow() {
+    const bp = this.blueprint;
+    if (this.uses?.of !== bp) this.uses = { of: bp, uses: usesOf(bp) };
+    return this.uses.uses;
+  }
+
+  /** What somebody hears of a change that a person has yet to approve, by the actions that ran in it. null when they may see all of it. */
+  private ahead(actor: Actor, ran: Set<string> | undefined) {
+    return !ran || this.runsWorkspace(actor) ? null : beforehand(this.blueprint, this.usesNow(), this.roles(actor), ran);
+  }
 
   /** The scope for expressions a caller wrote. Fields they cannot read do not work, and permissions apply to references too. */
   private userScope(actor: Actor, collection: string, alias: string, params: Params, now: Date): Scope {
@@ -1135,18 +1146,20 @@ export class Workspace {
       const { tx } = e;
       const changes = this.previewOf(tx);
       if (options.preview && this.runsWorkspace(actor)) this.reads.showed(changes);
+      const waits = waitsIn(tx);
+      const similar = this.similarFor(tx, waits);
       if (options.preview)
         return {
           preview: true,
           ...(tx.asks.length ? { needsApproval: reasons(tx.asks), ...this.requests.namedIn(tx.asks) } : {}),
-          changes: this.runsWorkspace(actor) ? changes : this.previewFor(actor, changes),
-          ...this.moved(actor, tx),
-          ...(tx.answer ? { answer: tx.answer } : {}),
+          changes: this.runsWorkspace(actor) ? changes : this.previewFor(actor, changes, waits),
+          ...this.moved(actor, tx, waits),
+          ...this.answerFor(tx, waits),
           ...tx.more,
           ...this.stayedFor(tx),
           ...this.since.beside(tx),
           ...this.stillFor(tx),
-          ...tx.similar,
+          ...similar,
           ...(tx.told.length && this.runsWorkspace(actor) ? { notices: tx.told.map(({ sent: _, ...n }) => n) } : {}),
         };
       return this.db.tx(() => {
@@ -1154,7 +1167,7 @@ export class Workspace {
           ...this.requests.wait(tx, op, input, changes),
           ...this.since.beside(tx),
           ...this.stillFor(tx),
-          ...tx.similar,
+          ...similar,
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
         };
         remember(response);
@@ -1241,13 +1254,21 @@ export class Workspace {
   }
 
   /** What a tried change does to computed fields: totals, seats left, balances. */
-  private moved(actor: Actor, { around }: Tx): Data {
+  private moved(actor: Actor, { around, entries }: Tx, waits?: Set<string>): Data {
     if (!around?.after.size) return {};
+    const may = this.ahead(actor, waits);
+    /** What they come to see only by this change is not theirs before a person agrees. */
+    const told = (place: string, collection: string, name: string, old: Data | undefined) => {
+      if (!may) return true;
+      const entry = entries.get(place);
+      const fresh = !!entry && !entry.before;
+      return (fresh || !!old && Object.hasOwn(old, name)) && may.field(collection, name, fresh);
+    };
     const before = this.totalsOf(actor, around.places);
     for (const [place, data] of before) if (Object.keys(data).length) this.reads.gave(place.split("/")[0]!, [place.split("/")[1]]);
     const computed = around.places.flatMap(({ collection, id }) => {
       const [old, now] = [before.get(`${collection}/${id}`), around.after.get(`${collection}/${id}`)];
-      const names = Object.keys(now ?? {}).filter((n) => !alike(old?.[n], now![n]));
+      const names = Object.keys(now ?? {}).filter((n) => !alike(old?.[n], now![n]) && told(`${collection}/${id}`, collection, n, old));
       const pick = (d: Data) => Object.fromEntries(names.map((n) => [n, d[n] ?? null]));
       return names.length ? [{ collection, record: id, before: old ? pick(old) : null, after: pick(now!) }] : [];
     });
@@ -1318,7 +1339,33 @@ export class Workspace {
     return list.map((one) => ({ ...one, title: titles.get(`${one.collection}/${one.id}`) }));
   }
 
-  private previewFor(actor: Actor, changes: Data[]): Data[] {
+  /** The answer an action would give. */
+  private answerFor({ actor, op, answer }: Tx, waits?: Set<string>): Data {
+    const may = this.ahead(actor, waits);
+    const told = answer && (may ? Object.fromEntries(Object.entries(answer).filter(([key]) => may.answer(op.slice(4), key))) : answer);
+    return told && (Object.keys(told).length || !may) ? { answer: told } : {};
+  }
+
+  /** What it wrote that looks like something else. While it waits, only what they saw before, and by nothing they may not know yet. */
+  private similarFor({ actor, similar, entries }: Tx, waits?: Set<string>): Data {
+    const may = this.ahead(actor, waits);
+    if (!may || !similar?.similar) return similar ?? {};
+    const known = (similar.similar as { collection: string; record: string; like: string; same: string[] }[]).flatMap((one) => {
+      const same = one.same.filter((f) => may.field(one.collection, f, !entries.get(`${one.collection}/${one.record}`)?.before));
+      return same.length ? [{ ...one, same, id: one.like }] : [];
+    });
+    const list = this.stillSeen(actor, known).map(({ id: _, ...one }) => one);
+    return list.length ? { ...similar, similar: list } : {};
+  }
+
+  /** ran is given for what still waits for a person: the actions that ran in it. */
+  private previewFor(actor: Actor, all: Data[], ran?: Set<string>): Data[] {
+    const may = this.ahead(actor, ran);
+    const changes = !may ? all : all.map((change) => {
+      if (!change.collection) return change;
+      const told = (data: unknown) => data && Object.fromEntries(Object.entries(data).filter(([name]) => may.field(String(change.collection), name, !change.before)));
+      return { ...change, before: told(change.before), after: told(change.after) };
+    });
     const seen = this.glimpse(actor, changes);
     return changes.flatMap((change, i): Data[] => {
       if (change.stillBroken) {
@@ -1735,13 +1782,16 @@ export class Workspace {
    * when nobody is there, or only the one who asks: nobody approves their own.
    */
   private approverOf(approver: string, asker: Actor, make: (p: Params) => Scope, record?: Subject): Need["by"] {
-    return this.unless(asker, isExpression(approver) ? this.evaluate([approver.slice(1)], make, record)[0] : roleOrMember(this.blueprint, approver));
+    return this.unless(asker, isExpression(approver) ? this.evaluate([this.whom(approver)], make, record)[0] : this.nameOf(approver));
   }
 
   private unless = (asker: Actor, by: SqlValue | string[] | undefined): NonNullable<Need["by"]> | null => {
     const them = idsIn(by).filter((who) => this.peopleOf([who]).some((p) => p.id !== asker.id));
     return them.length > 1 ? them : (them[0] ?? null);
   };
+
+  private nameOf = (name: string) => roleOrMember(this.blueprint, name);
+  private whom = (expression: string) => namesTurned(expression.slice(1), this.nameOf);
 
   /** The people that ids of members, or what roleOrMember() gives, stand for, each once. */
   private peopleOf(who: string[]): { id: string; phone: boolean }[] {
@@ -2087,7 +2137,7 @@ export class Workspace {
   /** Leaves a notice for people's phones, in the same transaction as the change. Without the change there is no notice. */
   private notify(tx: Tx, action: string, step: Step, make: (extra: Record<string, Var>, row?: string) => (params: Params) => Scope, extra: Record<string, Var>, record?: { collection: string; id: string }): void {
     const parts = [step.tell, step.title, step.text, step.once];
-    const formulas = parts.map((p) => (isExpression(p) ? p.slice(1) : null));
+    const formulas = parts.map((p, i) => (!isExpression(p) ? null : i ? p.slice(1) : this.whom(p)));
     const values = this.evaluate(formulas.map((f) => f ?? "null"), make(extra), record);
     const [to, title, text, once] = parts.map((p, i) => (formulas[i] === null ? (p ?? null) : values[i] === null ? null : String(values[i])));
     const lines: string[] = [];
@@ -2102,7 +2152,7 @@ export class Workspace {
       records.push(...rows.map((r) => String(r.id)));
     }
     if (to === null) return;
-    const people = this.peopleOf(isExpression(step.tell) ? idsIn(to) : [roleOrMember(this.blueprint, String(to))]);
+    const people = this.peopleOf(isExpression(step.tell) ? idsIn(to) : [this.nameOf(String(to))]);
     const body = [text, lines.join("\n")].filter(Boolean).join("\n").slice(0, NOTICE_MAX);
     for (const { id } of people) {
       const state = this.phones.leave({ member: id, title: String(title ?? "").slice(0, 200), text: body, hidden: step.hidden === true, once: once ? `${action}:${once}` : null, records, tx: tx.id });
