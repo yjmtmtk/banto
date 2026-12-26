@@ -49,6 +49,8 @@ export interface Check {
 export interface Collection {
   /** true keeps an index for search. Collections with a markdown field have one anyway. */
   search?: boolean;
+  /** Texts by which a new record may be one that exists already, such as ["name", "phone"]. Whoever writes one that looks the same hears of it. */
+  similar?: string[];
   /** Overrides keepFiles of the workspace for files used here. */
   keepFiles?: string;
   label?: string;

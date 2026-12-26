@@ -33,7 +33,8 @@ import { restsOnHidden, usesOf } from "./reach.ts";
 import { AGENT_LIMIT, asksFree, BUILTIN_ROLES, grantOf, parseLimit, runOf, type Sight, showsWhen, sightOf, tightest, writtenOut } from "./rights.ts";
 import { createCollections, createSystem, formerly, namesOf, KEYED, rowOf, stagesOf, SYSTEM_TABLES } from "./schema.ts";
 import { type Counter, Requests, ROLE } from "./requests.ts";
-import { buildSearch, candidates, indexRecord, rereadSearch, searchWaits } from "./search.ts";
+import { type Lookout, Similar } from "./similar.ts";
+import { buildSearch, indexRecord, rereadSearch, searching, searchWaits, spell, spelled } from "./search.ts";
 import { type Keeper, Shelf } from "./shelf.ts";
 import { type Cellar, Stacks } from "./stacks.ts";
 import { type Bound, Cold, type Page, type Store } from "./cold.ts";
@@ -223,6 +224,7 @@ export class Workspace {
     get changes() { return on.changes; },
     get requests() { return on.requests; },
     get past() { return on.past; },
+    similarTo: (tx) => on.similar.pairs(tx),
     get stacks() { return on.stacks; },
     get cold() { return on.cold; },
     get archived() { return on.archived; },
@@ -334,10 +336,11 @@ export class Workspace {
     retryJob: (name, job) => on.jobs.retry(name, job) && (on.wake?.(), true),
     get copy() { return on.copy; },
     get trial() { return on.trial; },
-  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene & Desk & Ledger & Hull & Stead)(this);
+  }) satisfies Reader & Witness & Home & House & Keeper & Sender & Works & Books & Room & Stage & Ground & Archive & Basis & Ties & Vault & Counter & Window & Cellar & Store & Scene & Desk & Ledger & Lookout & Hull & Stead)(this);
 
   readonly changes = new Changes(this.own);
   readonly requests = new Requests(this.own);
+  readonly similar = new Similar(this.own);
   readonly listing = new Listing(this.own);
   readonly links = new Links(this.own);
   readonly locks = new Locks(this.own);
@@ -808,18 +811,14 @@ export class Workspace {
         const conditions = ["1"];
         if (where) conditions.push(`(${condition(where, s)})`);
         if (search) {
-          const texts = Object.entries(def.fields).filter(
-            ([name, f]) => readable.has(name) && ["text", "markdown", "select"].includes(f.type),
-          );
-          const near = candidates(this.db, def, collection, search);
+          const { near, fields, says } = searching(this.db, this.blueprint, collection, search, (value) => p.add(value));
           if (near) conditions.push(`r.id IN (SELECT value FROM json_each(${p.add(JSON.stringify(near))}))`);
           else {
             // Common words are found soon. Now and then all records are gone through.
             s.state.walks++;
             s.weighs?.(s.state);
           }
-          const needle = `lower(${p.add(search)})`;
-          conditions.push(`(${texts.map(([name]) => { const when = s.shows?.(collection, "r", name); return `${when ? `(${when}) AND ` : ""}instr(lower(${column(this.blueprint, collection, "r", name)}),${needle}) > 0`; }).join(" OR ") || "0"})`);
+          conditions.push(`(${fields.filter((name) => readable.has(name)).map((name) => { const when = s.shows?.(collection, "r", name); return when ? `(${when}) AND (${says(name)})` : `(${says(name)})`; }).join(" OR ") || "0"})`);
         }
         if (after) {
           const clauses = keys.map((key, i) => {
@@ -1144,6 +1143,7 @@ export class Workspace {
           ...this.stayedFor(tx),
           ...this.since.beside(tx),
           ...this.stillFor(tx),
+          ...tx.similar,
           ...(tx.told.length && this.runsWorkspace(actor) ? { notices: tx.told.map(({ sent: _, ...n }) => n) } : {}),
         };
       return this.db.tx(() => {
@@ -1151,6 +1151,7 @@ export class Workspace {
           ...this.requests.wait(tx, op, input, changes),
           ...this.since.beside(tx),
           ...this.stillFor(tx),
+          ...tx.similar,
           message: "Nothing has changed yet. This waits for a person to approve it, and then runs exactly as shown.",
         };
         remember(response);
@@ -1506,13 +1507,16 @@ export class Workspace {
     if (before) this.cold.back(collection, [id]);
     const version = known?.version ?? (before?.version ?? 0) + 1;
     if (before && !tx.was.has(key)) tx.was.set(key, before);
+    const def = this.blueprint.collections[collection];
+    const speaks = spelled(def);
+    const said = speaks && after ? spell(def, after) : null;
     this.db.all(
-      `INSERT INTO ${table(collection)}(id,version,created_at,created_by,updated_at,updated_by,deleted_at,data) VALUES(?,?,?,?,?,?,?,?)
+      `INSERT INTO ${table(collection)}(id,version,created_at,created_by,updated_at,updated_by,deleted_at,data${speaks ? ",plain" : ""}) VALUES(?,?,?,?,?,?,?,?${speaks ? ",?" : ""})
        ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at,
-         updated_by=excluded.updated_by, deleted_at=excluded.deleted_at, data=excluded.data`,
-      id, version, at, tx.actor.id, at, tx.actor.id, after ? null : at, JSON.stringify(after ?? before?.data ?? {}),
+         updated_by=excluded.updated_by, deleted_at=excluded.deleted_at, data=excluded.data${speaks ? ", plain=excluded.plain" : ""}`,
+      id, version, at, tx.actor.id, at, tx.actor.id, after ? null : at, JSON.stringify(after ?? before?.data ?? {}), ...(speaks ? [said?.plain ?? null] : []),
     );
-    indexRecord(this.db, this.blueprint.collections[collection], collection, id, live, after);
+    indexRecord(this.db, def, collection, id, live, after, said?.text ?? null);
     tx.entries.set(key, { collection, record: id, version, before: known ? known.before : live, after });
     tx.fresh.add(key);
     tx.unjudged.add(key);
@@ -1762,8 +1766,9 @@ export class Workspace {
   private concluded(tx: Tx, reply: Reply) {
     const around = this.settle(tx);
     if (tx.basis) this.requests.assertSame(tx.basis, tx);
+    tx.similar = this.similar.told(tx);
     const sent = tx.told.filter((n) => n.sent).map(({ member, state }) => ({ member, state }));
-    return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}), ...this.stayedFor(tx), ...this.since.beside(tx), ...this.stillFor(tx) } as Data, around };
+    return { result: { ...(typeof reply === "function" ? reply() : reply), ...(sent.length && this.runsWorkspace(tx.actor) ? { told: sent } : {}), ...this.stayedFor(tx), ...this.since.beside(tx), ...this.stillFor(tx), ...tx.similar } as Data, around };
   }
 
   /** Closed records that show something this changed, for those who may read them. They stay as they were, and whoever corrects a price may not expect it. */
@@ -2569,7 +2574,7 @@ export class Workspace {
       if (done >= JOB_BATCH) { this.busy = true; break; }
       done += next();
     }
-    this.busy = buildSearch(this.db, 200) || this.busy;
+    this.busy = buildSearch(this.db, this.blueprint, 200) || this.busy;
     this.busy = this.expiry.round() || this.busy;
     // Nothing here is urgent, so it does not run every few seconds.
     if (now.getTime() < this.tidied + TIDY_MS && now.getTime() >= this.tidied) return;
@@ -2697,7 +2702,7 @@ export class Workspace {
       for (const name of SYSTEM_TABLES) insert(name, tables[name] ?? []);
       takeOver(this.db, { asks: tables.asks ?? [], prepared: tables.prepared ?? [], imports: [] });
       this.db.all("UPDATE files SET store = ''");
-      this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store', 'trial', 'trials_over') OR key LIKE 'search:%'");
+      this.db.all("DELETE FROM meta WHERE key IN ('files_rest', 'files_store', 'trial', 'trials_over') OR key LIKE 'search:%' OR key LIKE 'words:%'");
       this.forget();
       if (!(tables.meta ?? []).some((r) => r.key === "format")) this.db.all("DELETE FROM meta WHERE key = 'format'");
       createCollections(this.db, this.blueprint);

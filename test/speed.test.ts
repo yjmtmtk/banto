@@ -164,6 +164,27 @@ test("no everyday operation reads a whole table or asks once per row", async () 
   assert.ok(many <= 3 * 100 + 20, `creating 100 records took ${many} statements`);
 });
 
+test("a record that looks like others is found by an index, for a hundred new ones as for one, and their words are read at the record", async () => {
+  const s = workspace();
+  s.do(owner, "apply", { blueprint: { name: "x", collections: { people: { similar: ["name", "phone"], fields: { name: { type: "text" }, phone: { type: "text" } } } }, roles: { staff: { can: { people: { create: true, read: { where: "phone != 'x'" } } } } } } });
+  const of = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ name: `ヤマダ${i + from}`, phone: `03-${1000 + i + from}-5678` }));
+  s.do(owner, "create", { collection: "people", records: of(300) });
+  const ai = { ...banto, connection: "k", work: "k" };
+  const clerk: Actor = { id: "clerk", name: "", role: "staff", kind: "person" };
+  for (const [i, who] of [ai, clerk].entries()) {
+    s.do(who, "create", { collection: "people", data: { name: "x" } });
+    const one = await s.watch("creating one", () => assert.equal(s.do(who, "create", { collection: "people", data: { name: `ﾔﾏﾀﾞ${i + 7}`, phone: `03100${i + 7}5678` } }).similar.length, 1));
+    const none = await s.watch("creating one like no other", () => assert.equal(s.do(who, "create", { collection: "people", data: { name: `new ${who.id}` } }).similar, undefined));
+    assert.ok(none <= 11 && one <= none + 3, `${none} ${one}`);
+  }
+  // 50 of them have a twin, the others have none.
+  const many = (from: number) => s.watch("creating many", () => assert.ok(s.do(ai, "create", { collection: "people", records: of(100, from) }).similar));
+  const few = await s.watch("creating a few", () => s.do(ai, "create", { collection: "people", records: of(2, 40) }));
+  const hundred = await many(250);
+  assert.ok(hundred <= few + 98, `${few} ${hundred}`);
+  assert.ok(await s.watch("find in kana", () => assert.equal(s.do(ai, "find", { collection: "people", search: "やまだ7", limit: 5 }).records.length, 5)) <= 3);
+});
+
 test("search: an index narrows down, and the outcome is the same as without it", async () => {
   const s = workspace();
   const text = { fields: { title: { type: "text" }, body: { type: "markdown" }, secret: { type: "text" } } };

@@ -9,7 +9,7 @@ import { closes } from "./locks.ts";
 import type { Reads } from "./reads.ts";
 import { renamesSince } from "./rewind.ts";
 import { createCollections } from "./schema.ts";
-import { buildSearch, indexAgain, rereadSearch } from "./search.ts";
+import { buildSearch, rereadSearch, spellAgain } from "./search.ts";
 import { type Db, packed, recall, remember, type SqlRow } from "./sql.ts";
 import { DAY } from "./time.ts";
 import type { Actor, Blueprint, Data } from "./types.ts";
@@ -126,13 +126,13 @@ export class Copy {
         if (gone.length) this.db.all(`DELETE FROM "${table}" WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(gone));
         if (!late || !ids.length) continue;
         for (const name of ["links", "file_uses"]) this.db.all(`DELETE FROM ${name} WHERE collection = ? AND record IN (SELECT value FROM json_each(?))`, collection, JSON.stringify(ids));
-        indexAgain(this.db, this.home.blueprint.collections[collection], collection, ids, new Map(rows.filter((r) => r.deleted_at === null).map((r) => [String(r.id), JSON.parse(String(r.data)) as Data])));
+        spellAgain(this.db, this.home.blueprint.collections[collection], collection, ids, new Map(rows.filter((r) => r.deleted_at === null).map((r) => [String(r.id), JSON.parse(String(r.data)) as Data])));
       }
     });
   }
 
   /** Reads the records into the index for search. false once that is done. */
-  build = () => buildSearch(this.db, 5000);
+  build = () => buildSearch(this.db, this.home.blueprint, 5000);
 
   ready = () => this.home.jobs.plan(this.home.blueprint, this.home.time());
 

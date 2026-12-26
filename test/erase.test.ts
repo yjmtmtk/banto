@@ -45,7 +45,7 @@ function days(s: Shop, n: number) {
 const person = (s: Shop, data: Data = {}): string => s.do(owner, "create", { collection: "people", data: { name: `${WORD} One`, phone: `${WORD}-1`, memo: `about ${WORD}`, leftOn: "2020-01-01", rank: 3, ...data } }).record.id;
 const there = (s: Shop, collection: string, id: string) => s.db.all(`SELECT data FROM c_${collection} WHERE id = ?`, id)[0];
 /** Every table that has the word somewhere, whatever it is for. */
-const holding = (s: Shop, word = WORD) => s.db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 's:%' AND name NOT IN ('blueprints')")
+const holding = (s: Shop, word = WORD) => s.db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'p:%' AND name NOT IN ('blueprints')")
   .flatMap(({ name }) => s.db.all(`SELECT * FROM "${String(name)}"`).filter((r) => JSON.stringify(r).includes(word)).map((r) => `${String(name)}: ${JSON.stringify(r)}`));
 
 test("a record goes for good once its condition has held for a while, and not a word of it stays", () => {
@@ -72,7 +72,7 @@ test("a record goes for good once its condition has held for a while, and not a 
   days(s, 2);
   assert.equal(there(s, "people", corrected), undefined);
   assert.equal(s.do(owner, "find", { collection: "people", search: "Cleo" }).records.length, 0);
-  assert.equal(s.db.all('SELECT count(*) n FROM "w:people:"')[0]!.n, 1, "the index for search forgets too");
+  assert.equal(s.db.all('SELECT count(*) n FROM "n:people:"')[0]!.n, 1, "the index for search forgets too");
   // What is left says that it happened, and by which rule.
   const said = s.db.all("SELECT actor, reason, after FROM journal WHERE op = 'erase'");
   assert.deepEqual(said.map((r) => JSON.parse(String(r.after)).purged), [`people/${gone}`, `people/${corrected}`]);
@@ -357,7 +357,7 @@ test(`whatever happened before, what is due leaves no word and the rest is untou
     for (const id of due) s.do(owner, "update", { collection: "people", id, data: { leftOn: "2020-01-01" } });
     days(s, 8);
     const used = new Set(s.db.all("SELECT data FROM c_bills WHERE deleted_at IS NULL UNION ALL SELECT data FROM c_lines WHERE deleted_at IS NULL").flatMap((r) => { const d = JSON.parse(String(r.data)) as Data; return [d.who, d.about]; }));
-    const all = s.db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 's:%'").map(({ name }) => `${String(name)}: ${JSON.stringify(s.db.all(`SELECT * FROM "${String(name)}"`))}`);
+    const all = s.db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'p:%'").map(({ name }) => `${String(name)}: ${JSON.stringify(s.db.all(`SELECT * FROM "${String(name)}"`))}`);
     const after = alive();
     for (const id of due) {
       const gone = fields || !used.has(id);

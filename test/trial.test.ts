@@ -168,7 +168,7 @@ test("others go on writing while the copy is made", async () => {
     if (n++ < 12) {
       const id = customer(s, { name: `late ${n}`, tel: "x" });
       s.do(owner, "create", { collection: "quotes", data: { customer: id, total: n } });
-      const [first, second] = s.db.all("SELECT id FROM c_customers WHERE deleted_at IS NULL ORDER BY id LIMIT 2");
+      const [first, second] = s.db.all("SELECT id FROM c_customers WHERE deleted_at IS NULL AND data->>'name' GLOB 'c*' ORDER BY id LIMIT 2");
       s.do(owner, "delete", { collection: "customers", id: first!.id });
       s.do(owner, "update", { collection: "customers", id: second!.id, data: { name: `other ${n}` } });
     }
@@ -214,7 +214,7 @@ test("what is erased goes from the copy too, before anybody reads there again", 
   s.do(owner, "purge", { collection: "customers", id: one });
   await no("not_found", () => s.inside(owner, "get", { collection: "customers", id: one }));
   const { db } = s.copy();
-  const left = db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 's:%'").flatMap(({ name }) => db.all(`SELECT * FROM "${String(name)}"`).filter((r) => JSON.stringify(r).includes("Zorro")).map(() => name));
+  const left = db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'p:%'").flatMap(({ name }) => db.all(`SELECT * FROM "${String(name)}"`).filter((r) => JSON.stringify(r).includes("Zorro")).map(() => name));
   assert.deepEqual(left, []);
 });
 

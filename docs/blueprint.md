@@ -73,6 +73,7 @@ A confirmation names a record by its first `text` field that has a value, so put
 - `sort` is the usual order of a list, and gets an index. Write `-startsAt` for newest first. Lists by a reference, a member or a `select` in this order are fast by themselves. For another field, or another order, that a page or a program asks for again and again in a collection of thousands, say so: `"index": [["group", "code"], ["category", "-publishedAt"]]`, first the fields compared with `==`, then the order. At most 8, since each makes every change a little slower.
 - `"single": true` is for what there is one of, such as opening hours, the texts of a landing page or the settings of a shop. Make the record with `create`. A second one is refused, and `get`, `update`, `history` and actions on it need no `id`.
 - `search` in `find` looks for a piece of text in every text field the reader may see. Collections with a `markdown` field have an index for it, which works for short Japanese words too. `"search": true` adds it to a collection with very many short records, and `false` leaves it out.
+  - It finds a word however it is written: `ﾔﾏﾀﾞ` finds `ヤマダ` and `やまだ`, `山田商店` finds `山田 商店`, `渡辺` finds `渡邊`, `cafe` finds `Café`. A number of 7 digits or more is found with and without what stands between them: `0312345678` finds `03-1234-5678`. What it does not even out: slips of the pen, a long vowel left out (`サーバ` and `サーバー`), the reading of a name in kanji, and `+81` for `0`. Search for a shorter piece then. `where` and `unique` compare exactly.
 - **Markdown** is stored as written and comes out as HTML when reading with `html: true`. It follows CommonMark, with tables (`:--`, `:-:`, `--:` align a column), `~~strikethrough~~` and check lists (`- [ ]` and `- [x]`, which only show). A line break stays a line break. Bold works next to Japanese brackets, as in `**「A」**です`. A bare URL becomes a link that ends before Japanese text; for a URL with Japanese in it, write `<https://…>` or `[label](https://…)`. Raw HTML comes out as text, and only links to http, https, mailto, tel or a place on the same site work, so text from a public form is safe to show. There are no footnotes and no embedded videos: put a link.
 - Every record has `id` `version` `createdAt` `createdBy` `updatedAt` `updatedBy`.
 
@@ -92,6 +93,21 @@ Give a `ref` a `match` when what it points to follows from the other fields, suc
 - Without a match the field is empty, and an empty part fits nothing. Add a rule if that should be refused: `"check": "rate != null"`.
 - Links are found after each step of an action, and with `each` when all of its rounds are done, so the next step, `rules` and `when` see them. A link that moves shows in the preview and the journal. It asks nobody, since it only follows. To be asked, put `ask` on what it follows from.
 - For something a person may choose otherwise, such as the usual teacher of a course, use a `default` (`"=course.teacher"`), not `match`. For a price that must stay as it was, whatever is entered later, use a `default` with `locked`.
+
+### What looks like something that is there: similar
+
+The same customer comes in twice, once as `㈱ヤマダ` and once as `ヤマダ`, and from then on half of the orders hang on each. `unique` cannot help where two may really have the same name. Name the fields by which one would notice, at most 5 `text` fields:
+
+```json
+"customers": { "similar": ["name", "phone", "email"], "fields": { "name": { "type": "text" }, "phone": { "type": "text" }, "email": { "type": "text" } } }
+```
+
+- Whoever writes a record that has the same in one of them hears of it with the answer: `"similar": [{ "collection": "customers", "record": "cust_…", "like": "cust_…", "title": "株式会社ヤマダ", "same": ["name", "phone"] }]`. `record` is the one written, `like` the one that was there.
+- **It holds nothing up and asks nobody.** The record is saved. Look at both and judge: another person of the same name needs no word. When they are or may be one, say so. To keep one, move over what is missing, let what refers to the other refer to it, and delete the other.
+- The same is what a search takes for the same, and besides that without punctuation, the kind of a company (`株式会社`, `(株)`, `Co., Ltd.`), `様` and `御中`, and the order of a name in Latin letters: `Smith, John` is `John Smith`. The whole value counts, not a part of it.
+- It comes with `create`, `update`, actions, `preview`, `prepare` and requests, for fields that were just written. `import_csv` says in how many rows and names the first 20, with their `line`. An answer names 20 at most, those with the most fields first.
+- Only records and fields the writer may read are named. Visitors hear nothing.
+- For what may exist only once, use `unique`. A collection with `similar` cannot move to the archive.
 
 ### Closing what is settled: lock
 
@@ -444,7 +460,7 @@ The other service sends to `https://<workspace>/inbox/<name>`. Only what it sign
 
 - Totals, stock and rules stay exactly as they were. `find`, `get`, `summarize`, actions, jobs, imports and exports find the records as before, only slower: a file has to be fetched. Lists sorted by a date, and conditions on a date or a reference of the record itself (`day >= '2026-04-01'`, `order == '…'`), need few files. A question that needs more than 80 files is refused with the advice to ask for a shorter time.
 - Whoever changes such a record has it back in the database, and it moves again later. Taking a collection out of `records` brings all of its records back, little by little.
-- Only a collection that nothing refers to can move, so the lines but not the orders. It also cannot have `unique`, `noOverlap`, `single`, `search`, a markdown field, a reference with `match` or `lock`, and no `min` or `max` total may look at it. `apply` says what stands in the way, and later refuses a change to the blueprint that would.
+- Only a collection that nothing refers to can move, so the lines but not the orders. It also cannot have `unique`, `noOverlap`, `single`, `search`, `similar`, a markdown field, a reference with `match` or `lock`, and no `min` or `max` total may look at it. `apply` says what stands in the way, and later refuses a change to the blueprint that would.
 - Set it for the few collections with the most records. For small ones it gains nothing.
 
 Both move in small batches in the background, and each file is read back and compared before anything is deleted here. `purge` erases from the archive too, and `obanto rewind` works as before. Once something has moved, the workspace cannot go back to a version of Obanto that does not know the archive: 0.24.0 for old changes, 0.25.0 for records.

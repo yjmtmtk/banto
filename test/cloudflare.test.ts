@@ -82,6 +82,11 @@ test("the same workspace runs on workerd, the Cloudflare runtime", async () => {
     // The index for search is made of the SQLite that comes with workerd.
     await post("apply", { patch: { collections: { articles: { fields: { title: { type: "text" }, body: { type: "markdown" } } } } } }, keys.owner);
     await post("create", { collection: "articles", records: [{ title: "a", body: "冬の温泉まつり" }, { title: "b", body: "花火" }] }, keys.banto);
+    // However it is written. The same number is found with and without what stands between its digits.
+    await post("apply", { patch: { collections: { guests: { similar: ["name", "phone"], fields: { name: { type: "text" }, phone: { type: "text" } } } } } }, keys.owner);
+    await post("create", { collection: "guests", data: { name: "㈱ヤマダ 商店", phone: "03-1234-5678" } }, keys.banto);
+    for (const search of ["ﾔﾏﾀﾞ商店", "やまだ", "0312345678"]) assert.equal((await post("find", { collection: "guests", search }, keys.banto)).body.records.length, 1, search);
+    assert.deepEqual((await post("create", { collection: "guests", data: { name: "ﾔﾏﾀﾞ商店", phone: "0312345678" } }, keys.banto)).body.similar.map((s: any) => [s.title, s.same]), [["㈱ヤマダ 商店", ["name", "phone"]]]);
     const hit = (await post("find", { collection: "articles", search: "温泉" }, keys.banto)).body;
     assert.deepEqual(hit.records?.map((r: any) => r.title), ["a"], JSON.stringify(hit));
     // Trying prepared changes nests one transaction in another, which workerd must take back alone.
@@ -427,6 +432,38 @@ test("records move to R2 on workerd, and are counted, found and changed as befor
     assert.equal((await post("get", { collection: "orders", id: orders[0] })).record.sum, Math.round((sums[0].sum + 110) * 10) / 10);
     await post("undo", { change });
     assert.deepEqual((await post("find", { collection: "orders", sort: "n" })).records, sums);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("a trial has an object of its own on workerd, and goes with it", async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    ...(await bundled(fileURLToPath(new URL("../src/cloudflare.ts", import.meta.url)))), compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { WORKSPACE: { className: "ObantoWorkspace", useSQLite: true } }, r2Buckets: ["FILES"], bindings: { OBANTO_SETUP: "0123456789abcdef-setup" },
+  }));
+  try {
+    let key = "0123456789abcdef-setup";
+    const post = async (op: string, body: unknown, trial = "") => (await (await mf.dispatchFetch(`http://workspace.example${trial}/api/${op}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body) })).json()) as any;
+    key = (await post("open", {})).banto;
+    await post("apply", { blueprint: { name: "x", collections: { orders: { fields: { n: { type: "number" }, sum: { type: "rollup", from: "lines", via: "order", op: "sum", field: "qty" } } }, lines: { search: true, fields: { order: { type: "ref", to: "orders" }, qty: { type: "number" }, what: { type: "text" } } } } } });
+    const orders = (await post("create", { collection: "orders", records: Array.from({ length: 20 }, (_, n) => ({ n })) })).ids as string[];
+    for (let i = 0; i < 6; i++) await post("create", { collection: "lines", records: Array.from({ length: 500 }, (_, n) => ({ order: orders[n % 20], qty: 1 + (n % 7), what: `陶芸 ${i}-${n}` })) });
+    const started = await post("start_trial", { days: 3 });
+    assert.equal(started.trial?.state, "ready", JSON.stringify(started));
+    assert.deepEqual((await post("find", { collection: "orders", sort: "n" }, "/trial")).records, (await post("find", { collection: "orders", sort: "n" })).records);
+    assert.equal((await post("find", { collection: "lines", search: "陶芸 3-77" }, "/trial")).records.length, 1);
+    await post("apply", { patch: { collections: { orders: { fields: { note: { type: "text" } } } } } }, "/trial");
+    await post("update", { collection: "orders", id: orders[0], data: { note: "tried" } }, "/trial");
+    const outcomes = await Promise.all(Array.from({ length: 8 }, (_, n) => post("create", { collection: "orders", data: { n: 100 + n } }, n % 2 ? "/trial" : "")));
+    assert.ok(outcomes.every((o) => o.record), JSON.stringify(outcomes));
+    assert.equal((await post("find", { collection: "orders", where: "n >= 100" })).records.length, 4);
+    assert.ok((await post("apply", { fromTrial: true })).revision, "the rules come over");
+    assert.equal((await post("get", { collection: "orders", id: orders[0] })).record.note, null);
+    assert.equal((await post("end_trial", {})).ended, true);
+    assert.equal((await post("find", { collection: "orders" }, "/trial")).error.code, "not_found");
+    assert.equal((await post("start_trial", {})).trial.state, "ready");
+    assert.equal((await post("get", { collection: "orders", id: orders[0] }, "/trial")).record.note, null);
   } finally {
     await mf.dispose();
   }

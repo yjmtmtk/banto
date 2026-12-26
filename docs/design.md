@@ -137,6 +137,16 @@ Everything here is made to keep: the journal, undo, versions, the archive. Perso
 - **Going back does not bring it back.** `obanto rewind` returns to a copy in which the records still are, so the journal keeps which ones went, and they are erased once more before anyone can read them.
 - **It costs next to nothing.** Of 100,000 records, looking at all of them takes 0.06 seconds a day, in steps of 6 ms. Erasing 5,000 with their search index takes 0.6 seconds, in steps of 200 records and 25 ms. Without `erase` nothing is looked at.
 
+### The same thing, written another way
+
+Half-width kana, a space in a name, an old form of a kanji: these are not questions of meaning, and no AI should have to try six spellings. So what can be evened out by a table is, once, when a record is written (`fold()` in src/fold.ts). Whether two records are one customer is a question of meaning. No table answers it, and an AI does better every year. So Obanto only finds the ones to look at (`similar`, src/similar.ts) and hands them to whoever wrote.
+
+- **It says so and stops nothing.** A question before each second Tanaka would be answered with yes without reading, and a program has nobody to ask. The record can be undone, so it is saved, and the answer has what is needed to judge.
+- **It names nothing one may not read.** "There is already somebody with this number" is itself a piece of information about a customer. So the ones it names go through the same reading as everything else, by a field that shows there. A visitor is told nothing at all.
+- **What is evened out loses nothing.** Any piece of a text is still a piece of what becomes of it, so whatever was found letter by letter is found still. A random test holds it to that. What would find too much is left alone, such as a long vowel left out or a slip of the pen.
+- **It costs little.** SQLite cannot do this itself, so the outcome lies beside the record, in the column `plain`, only where it differs from the text. Of 100,000 customers a search that finds nothing takes 0.17 seconds instead of 0.10, a new record 0.43 milliseconds instead of 0.36, and 0.6 with three fields in `similar`. An index finds the ones that look the same, however many there are.
+- **An older version may come in between.** It writes records without `plain`. But whichever version opens a workspace takes away indexes it does not know, so a missing one says that an older version was here, and everything is read in again.
+
 ### Apps are made elsewhere, and only sign in here
 
 Obanto does not host applications. A company builds its own dashboard with whatever it likes, and the workspace answers two questions for it: who is this, and what may they do here. The entrance is OpenID Connect, because every language has a library for it. Which apps there are stands in the blueprint, so one place says who gets in and one line shuts it.
@@ -228,7 +238,7 @@ A field with several values, such as the tags of an article, cannot have an inde
 
 Everyday operations ask the database a fixed number of times, however many records there are. A test counts the statements and fails when one of them would read a growing table from end to end.
 
-Searching for words uses an index of character pairs, because Japanese has no spaces and many of its words have two characters. The index only narrows down the candidates. The query itself still checks the words in the fields the reader may see, so an index that is behind can never show what it should not. When one is added to a workspace with many records, it is filled in small batches in the background, and search works without it until then.
+Searching for words uses an index of character pairs, because Japanese has no spaces and many of its words have two characters. The index only narrows down the candidates. It holds the words as they are evened out (see [The same thing, written another way](#the-same-thing-written-another-way)). The query itself still checks the words in the fields the reader may see, so an index that is behind can never show what it should not. When one is added to a workspace with many records, it is filled in small batches in the background, and search works without it until then.
 
 ### References that find their record
 
@@ -286,9 +296,11 @@ HTTP    MCP    CLI
           │     requests.ts who decides, and what they see   listing.ts   the list of all changes
           │     reads.ts    who read what, and how much is enough
           │     expiry.ts   what is erased by itself, and when
+          │     similar.ts  what looks like something that is there
           │     stacks.ts   old journal entries in files
           │     cold.ts     records that are done with in files
    blueprint.ts → what may be written · rights.ts → who may · reach.ts → what comes out to whom
+   fold.ts, search.ts → words, however they are written
    expr.ts → SQL      expressions · schema.ts, tables.ts, totals.ts → tables, indexes and the totals kept beside them
           │
    SQLite (node:sqlite, or a Durable Object on Cloudflare)

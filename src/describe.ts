@@ -28,6 +28,7 @@ export function describe(workspace: Workspace, actor: Actor, only?: string) {
       ...(c.label ? { label: c.label } : {}),
       ...(c.description ? { description: c.description } : {}),
       ...(c.single ? { single: true } : {}),
+      ...(writes && c.similar?.some((f) => readable.has(f)) ? { similar: c.similar.filter((f) => readable.has(f)) } : {}),
       ...(writes && c.lock ? { lock: workspace.quotes(actor, `collections.${name}.lock.when`) ? c.lock : { ...c.lock, when: undefined } } : {}),
       ...(writes && c.erase ? { erase: workspace.quotes(actor, `collections.${name}.erase.when`) ? c.erase : { ...c.erase, when: undefined } } : {}),
       ...(workspace.reads.about(actor, name) ? { reads: workspace.reads.about(actor, name) } : {}),

@@ -4,6 +4,15 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.43.0
+
+2026-12-26
+
+- Search finds a word however it is written: `ﾔﾏﾀﾞ` finds `ヤマダ`, `山田商店` finds `山田 商店`, `渡辺` finds `渡邊`, `cafe` finds `Café`, and `0312345678` finds `03-1234-5678`. Whatever was found before is found still.
+- A collection can say when a new record looks like one that is there: `"similar": ["name", "phone"]`. The answer names the record it looks like and the fields. Nothing is held up and nobody is asked, and only what the writer may read is named. `import_csv` says it for the rows of a file. See [What looks like something that is there](docs/blueprint.md#what-looks-like-something-that-is-there-similar).
+- After the upgrade, records that are there are read in once, in small steps in the background: about 3 seconds for 100,000. Until then they are found as they are written.
+- **Before you go back to 0.42.0:** take `similar` out of the blueprint. With it the earlier version still reads and writes records, but refuses changes to the blueprint. Search needs nothing.
+
 ## 0.42.0
 
 2026-12-26

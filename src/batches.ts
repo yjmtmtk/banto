@@ -1,3 +1,4 @@
+import { joined, noTwins, type Pair, toldTwins, type Twins, twinsOf } from "./similar.ts";
 import type { Cold } from "./cold.ts";
 import { workOf } from "./actors.ts";
 import { add, changesOf, distinct, type Entry, LAST_IN_TX, type Need, type Proof, reasons, type Tx, Undone, type WriteOptions } from "./change.ts";
@@ -110,6 +111,8 @@ export interface Books {
   putBack(tx: Tx, back: Back, lost: Data[]): "done" | "way" | "stays" | "there";
   readonly since: Since;
   settle(tx: Tx): unknown;
+  /** What a change wrote that looks like something that was there. */
+  similarTo(tx: Tx): Pair[];
   commit(tx: Tx): void;
   previewOf(tx: Tx): Data[];
   /** Runs fn and takes everything back. */
@@ -292,7 +295,7 @@ export class Imports {
    * Tries or writes one batch. done is null for a trial, which is always taken back.
    * A batch goes in as one. Only when something in it is refused, it goes row by row to find out which.
    */
-  rows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: Need[]; shown: Data[]; go: boolean; content: string; unsure: Misfit[] } {
+  rows(job: Importing, actor: Actor, targets: Target[], rows: ImportRow[], memory: Memory, done: number | null): { counts: Counts; problems: Misfit[]; asks: Need[]; shown: Data[]; go: boolean; content: string; unsure: Misfit[]; twins: Twins } {
     const { collection, input } = job;
     const def = this.home.collection(collection);
     const { key, create = true, clear = false } = input as { key?: string; create?: boolean; clear?: boolean };
@@ -346,6 +349,7 @@ export class Imports {
       const misfits: Misfit[] = [];
       const met: [string, number][] = [];
       const unsure: Misfit[] = [];
+      const lines = new Map<string, number>();
       const fresh = (part: Tx, line: number) => {
         for (const { collection: at, after } of part.entries.values())
           for (const names of after && at === collection ? uniques : []) {
@@ -371,6 +375,7 @@ export class Imports {
             : one(part, row, look);
           if (!careful) fresh(part, row.line);
           counts[kind]++;
+          for (const e of part.entries.values()) if (e.collection === collection) lines.set(e.record, row.line);
           this.join(tx, part);
         } catch (e) {
           if (!careful || !(e instanceof ObantoError)) throw e;
@@ -386,7 +391,8 @@ export class Imports {
         }
       }
       if (!careful) this.home.settle(tx);
-      return { tx, counts, misfits, met, unsure, content: trial ? this.contentOf(changesOf(tx)) : "" };
+      const twins = trial && !input.preview ? noTwins() : twinsOf(this.home.similarTo(tx), lines, trial);
+      return { tx, counts, misfits, met, unsure, twins, content: trial ? this.contentOf(changesOf(tx)) : "" };
     };
     const run = (slow: boolean): ReturnType<typeof attempt> => {
       let out!: ReturnType<typeof attempt>;
@@ -395,13 +401,13 @@ export class Imports {
           out = attempt(slow);
           if (trial) throw new Undone();
           if (job.approver && input.design !== this.home.rev) fail("conflict", "The blueprint changed while this ran, so the result would differ from what was approved");
-          const { tx, counts } = out;
+          const { tx, counts, twins } = out;
           if (tx.asks.length) fail("conflict", "The data changed after the trial, and now a person has to approve this");
           counts.misfits += rows.length - good.length;
           if (counts.misfits && !input.skip) throw new Undone();
           this.home.commit(tx);
-          const before = this.one(job.id).counts;
-          this.set(job.id, { done, tries: 0, counts: Object.fromEntries(Object.entries(before).map(([n, v]) => [n, v + counts[n as keyof Counts]])) as unknown as Counts });
+          const { counts: before, input: known } = this.one(job.id);
+          this.set(job.id, { done, ...(twins.rows ? { input: { ...known, similar: joined((known.similar as Twins | undefined) ?? noTwins(), twins) } } : {}), tries: 0, counts: Object.fromEntries(Object.entries(before).map(([n, v]) => [n, v + counts[n as keyof Counts]])) as unknown as Counts });
         });
       } catch (e) {
         this.home.forget();
@@ -417,7 +423,7 @@ export class Imports {
     const go = trial || !counts.misfits || !!input.skip;
     const { content } = out;
     if (!go) this.breakOff(job.id, `Line ${all[0]!.line} does not fit: ${all[0]!.problem}`);
-    return { counts, problems: all, asks: tx.asks, shown: trial ? this.home.previewOf({ ...tx, entries: new Map([...tx.entries].slice(0, 5)) }) : [], go, content, unsure: out.unsure };
+    return { counts, problems: all, asks: tx.asks, shown: trial ? this.home.previewOf({ ...tx, entries: new Map([...tx.entries].slice(0, 5)) }) : [], go, content, unsure: out.unsure, twins: out.twins };
   }
 
   /** What a batch would write, in short, to compare it with what a person approved. Only the ids of new records differ each time. */
@@ -467,12 +473,12 @@ export class Imports {
   }
 
   /** The trial is over. Decides whether anything is written, and whether a person has to say yes first. */
-  tried(id: string, { counts, problems, unsure, asks, shown, content }: { counts: Counts; problems: Misfit[]; unsure: Misfit[]; asks: Need[]; shown: Data[]; content: string }, stopped: boolean) {
+  tried(id: string, { counts, problems, unsure, asks, shown, content, twins }: { counts: Counts; problems: Misfit[]; unsure: Misfit[]; twins: Twins; asks: Need[]; shown: Data[]; content: string }, stopped: boolean) {
     const job = this.one(id);
     const { input } = job;
     const actor = this.actorOf(job);
     if (counts.misfits && !input.skip) return this.close(id, "failed", "misfits", { counts, problems, ...(stopped ? { error: `Stopped looking after ${counts.misfits} rows that do not fit` } : {}) });
-    if (input.preview) return this.close(id, "done", "checked", { counts, problems, input: { ...input, ...(unsure.length ? { unsure } : {}), ...(asks.length ? { asks: reasons(asks) } : {}) } });
+    if (input.preview) return this.close(id, "done", "checked", { counts, problems, input: { ...input, ...(unsure.length ? { unsure } : {}), ...(twins.rows ? { similar: twins } : {}), ...(asks.length ? { asks: reasons(asks) } : {}) } });
     if (job.approver && (!alike(input.tried, counts) || input.content !== content || input.design !== this.home.rev)) return this.close(id, "failed", "failed", { error: "The data changed after this was asked, so the result would differ from what was approved" });
     if (!counts.created && !counts.updated) return this.close(id, "done", "done", { counts, problems });
     this.db.tx(() => {
@@ -671,6 +677,7 @@ export class Imports {
       ...((input.ignored as string[] | undefined)?.length ? { ignoredColumns: input.ignored } : {}),
       ...(Object.keys((input.locked as Data | undefined) ?? {}).length ? { lockedColumns: input.locked, about: "Usually only actions write the fields in lockedColumns, so those columns were left out. To bring them into new records, name every column in columns. A person then approves it once." } : {}),
       ...(phase === "checked" && input.unsure ? { unsure: input.unsure, aboutUnsure: "These rows break a rule only without the rows far above them, which a trial does not keep. The import itself checks them in order, and takes everything back if one does not fit." } : {}),
+      ...(input.similar ? toldTwins(input.similar as Twins) : {}),
       ...(input.used ? { columns: input.used } : {}),
     };
     if (state === "waiting") return { ...base, ...seen, message: "Every row was tried and nothing has changed yet. This waits for a person to approve it, and then runs." };

@@ -234,7 +234,7 @@ test("whatever shows what is in a record has it written down", () => {
   const s = open({
     name: "x", collections: {
       people: { reads: true, search: true, title: "name", fields: { name: { type: "text" }, tel: { type: "text", unique: true }, n: { type: "number" }, from: { type: "date" }, to: { type: "date" } }, noOverlap: [{ by: ["n"], from: "from", to: "to", message: "Taken" }] },
-      visits: { reads: true, fields: { person: { type: "ref", to: "people" }, what: { type: "text" }, tel: { type: "formula", expr: "person.tel" }, twice: { type: "formula", expr: "tel & tel" } } },
+      visits: { reads: true, similar: ["what"], fields: { person: { type: "ref", to: "people" }, what: { type: "text" }, tel: { type: "formula", expr: "person.tel" }, twice: { type: "formula", expr: "tel & tel" } } },
       bills: { fields: { visit: { type: "ref", to: "visits" }, tel: { type: "formula", expr: "visit.twice" }, no: { type: "number" } } },
     },
     actions: { touch: { on: "people", steps: [{ set: { n: 5 } }] }, asked: { on: "people", ask: true, steps: [{ set: { tel: "=tel & 'x'" } }] } },

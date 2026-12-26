@@ -1,6 +1,7 @@
 import { fail } from "./errors.ts";
 import { columnsOf, condition, keptOf, scope, staysOf, SYSTEM_COLUMNS, table } from "./expr.ts";
 import { newId, sha256 } from "./ids.ts";
+import { spell, spelled } from "./search.ts";
 import type { Shelf } from "./shelf.ts";
 import { type Db, namedBefore, packed, Params, recall, remember, strip, type SqlRow, type SqlValue } from "./sql.ts";
 import { filter, mark, mayHold, type Stacks, unpack } from "./stacks.ts";
@@ -82,6 +83,7 @@ export function staysHere(bp: Blueprint, collection: string): string | null {
   }
   if (staysOf(bp).has(collection)) return "its records are closed by lock";
   if (def.single) return "it has only one record";
+  if (def.similar?.length) return "similar has to see all of its records";
   if (def.noOverlap?.length) return "noOverlap has to see all of its records";
   if (def.unique?.length || Object.values(def.fields).some((f) => f.unique)) return "unique has to see all of its records";
   if (def.search || Object.values(def.fields).some((f) => f.type === "markdown")) return "it has an index for search";
@@ -308,7 +310,7 @@ export class Cold {
     return this.passing(() => {
       const sql = String(this.db.all("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", from.slice(1, -1))[0]!.sql);
       this.db.all(sql.replace(/^CREATE TABLE \S+ \(id TEXT PRIMARY KEY/, `CREATE TABLE ${BESIDE} (id TEXT`));
-      this.insert(BESIDE, lines);
+      this.insert(BESIDE, collection, lines);
       return run(`(SELECT * FROM ${from} UNION ALL SELECT * FROM ${BESIDE})`);
     });
   }
@@ -318,10 +320,15 @@ export class Cold {
     run();
     this.db.all("DELETE FROM meta WHERE key = 'laid'");
   }
-  private put = (collection: string, lines: Line[]) => this.quietly(() => this.insert(table(collection), lines));
-  private insert(into: string, lines: Line[]) {
-    for (const part of packed(lines, (l) => String(l.data).length + 300))
-      this.db.all(`INSERT OR IGNORE INTO ${into}(${COLUMNS.join()}) SELECT ${COLUMNS.map((_, i) => `value->>${i}`).join()} FROM json_each(?) ORDER BY key`, JSON.stringify(part.map((l) => COLUMNS.map((c) => l[c] ?? null))));
+  private put = (collection: string, lines: Line[]) => this.quietly(() => this.insert(table(collection), collection, lines));
+  private insert(into: string, collection: string, lines: Line[]) {
+    const c = this.home.blueprint.collections[collection];
+    const speaks = spelled(c);
+    const columns = [...COLUMNS, ...(speaks ? ["plain"] : [])];
+    // What is kept of its texts for searching takes about as much room again.
+    for (const part of packed(lines, (l) => String(l.data).length * (speaks ? 2 : 1) + 300))
+      this.db.all(`INSERT OR IGNORE INTO ${into}(${columns.join()}) SELECT ${columns.map((_, i) => `value->>${i}`).join()} FROM json_each(?) ORDER BY key`,
+        JSON.stringify(part.map((l) => [...COLUMNS.map((name) => l[name] ?? null), ...(speaks ? [spell(c, JSON.parse(String(l.data)) as Data).plain] : [])])));
   }
 
   /** The next file after this one that can have a record all these let through, and what run finds while its records are in the table. before says after which file it stands. */

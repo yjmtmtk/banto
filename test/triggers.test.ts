@@ -338,7 +338,7 @@ test("inbox: only what is genuine comes in, once, and what cannot be dealt with 
   // The notice overtakes the booking.
   assert.deepEqual((await stripe(event("e2", "book_later"))).body, { received: 1, waiting: 1 });
   assert.match(t.do(banto, "messages").received[0].error, /book_later/);
-  t.db.all("INSERT INTO c_bookings SELECT 'book_later', 1, created_at, created_by, updated_at, updated_by, NULL, '{\"times\":0}' FROM c_bookings LIMIT 1");
+  t.db.all("INSERT INTO c_bookings(id,version,created_at,created_by,updated_at,updated_by,deleted_at,data) SELECT 'book_later', 1, created_at, created_by, updated_at, updated_by, NULL, '{\"times\":0}' FROM c_bookings LIMIT 1");
   t.advance(61_000);
   round(t);
   assert.equal(booking("book_later").times, 1);

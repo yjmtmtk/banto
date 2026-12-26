@@ -15,6 +15,7 @@ import type { Post } from "./post.ts";
 import { askNotes, holdsBack, silentTells, spelledOut } from "./reach.ts";
 import { blindTo, cannotCreate, grantOf, readable, showTo, writtenOut } from "./rights.ts";
 import { createCollections } from "./schema.ts";
+import { renameSearch } from "./search.ts";
 import type { Shelf } from "./shelf.ts";
 import type { Db } from "./sql.ts";
 import type { Cold } from "./cold.ts";
@@ -279,6 +280,7 @@ export class Design {
       const has = (col: string) => `json_type(${col},'$.${field}') IS NOT NULL`;
       this.home.locks.rename(collection, field, to);
       this.home.db.all(`UPDATE ${table(collection)} SET data = ${move("data")} WHERE ${has("data")}`);
+      renameSearch(this.home.db, this.home.blueprint.collections[collection], collection);
       for (const col of ["before", "after"])
         this.home.db.all(`UPDATE journal SET ${col} = ${move(col)} WHERE collection = ? AND ${has(col)}`, collection);
       this.home.stacks.rename(collection, field, to);
@@ -361,6 +363,7 @@ function plainIn(bp: Blueprint, name: (collection: string, field: string) => str
     ...sorted(c, some(c, def, ["title"])),
     fields: Object.fromEntries(Object.entries(def.fields).map(([f, field]) => [f, field.type === "rollup" ? some(field.from, field, ["via", "field"]) : field.type === "ref" ? sorted(field.to, field) : field])),
     ...(def.erase?.fields ? { erase: { ...def.erase, fields: all(c, def.erase.fields), ...(def.erase.instead ? { instead: Object.fromEntries(Object.entries(def.erase.instead).map(([f, v]) => [name(c, f), v])) } : {}) } } : {}),
+    ...(def.similar ? { similar: all(c, def.similar) } : {}),
     ...(def.index ? { index: def.index.map((one) => all(c, one)) } : {}),
     ...(def.unique ? { unique: def.unique.map((u) => (Array.isArray(u) ? all(c, u) : { ...u, fields: all(c, u.fields) })) } : {}),
     ...(def.noOverlap ? { noOverlap: def.noOverlap.map((o) => ({ ...some(c, o, ["from", "to", "amount"]), ...(o.by ? { by: all(c, o.by) } : {}), ...(o.closed ? { closed: some(o.closed.in, o.closed, ["from", "to"]) } : {}) })) } : {}),

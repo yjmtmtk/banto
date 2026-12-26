@@ -3,6 +3,7 @@ import { distinct, type Need } from "./change.ts";
 import { cellText, cellValue, csvLine, type CsvRow, delimiterOf, DELIMITERS, encode, type Encoding, encodingOf, headingsOf, pieces, plain, type Reading, rowsOf, Unread } from "./csv.ts";
 import { ObantoError, fail } from "./errors.ts";
 import { sha256 } from "./ids.ts";
+import { joined, noTwins, type Twins } from "./similar.ts";
 import { type Actor, type Collection, type Data, type Field, isComputed, isFound } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -73,12 +74,14 @@ interface Runner {
   problems: Problem[];
   /** Refused in the trial, where a batch does not see the rows of the ones before it. Only the import itself can tell. */
   unsure: Problem[];
+  /** Rows that look like a record that was there. */
+  twins: Twins;
   asks: Need[];
   shown: Data[];
   /** What the rows would write, in short. A person approves exactly that. */
   content: string;
 }
-const fresh = (state: string): Runner => ({ state, position: 0, keys: new Map(), seen: new Map(), refs: new Map(), counts: { created: 0, updated: 0, same: 0, misfits: 0 }, problems: [], unsure: [], asks: [], shown: [], content: "" });
+const fresh = (state: string): Runner => ({ state, position: 0, keys: new Map(), seen: new Map(), refs: new Map(), counts: { created: 0, updated: 0, same: 0, misfits: 0 }, problems: [], unsure: [], twins: noTwins(), asks: [], shown: [], content: "" });
 export type Memory = Pick<Runner, "seen" | "refs" | "position">;
 
 // ---- Reading a file ----
@@ -345,6 +348,7 @@ async function step(workspace: Workspace, job: Importing, until: number) {
     for (const name of ["created", "updated", "same", "misfits"] as const) runner.counts[name] += result.counts[name];
     result.problems.forEach((p) => gather(runner.problems, p));
     result.unsure.forEach((p) => gather(runner.unsure, p));
+    runner.twins = joined(runner.twins, result.twins);
     runner.asks = distinct([...runner.asks, ...result.asks]);
     if (runner.shown.length < SAMPLE) runner.shown.push(...result.shown.slice(0, SAMPLE - runner.shown.length));
     runner.content = sha256(runner.content + result.content);
