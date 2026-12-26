@@ -1,6 +1,6 @@
 {
   "name": "obanto",
-  "version": "0.44.5",
+  "version": "0.45.0",
   "private": true,
   "license": "MIT",
   "description": "AI runs it, people decide: a small business backend that works from a single blueprint",

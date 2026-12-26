@@ -4,6 +4,15 @@
 
 `obanto upgrade` shows what is new here and brings Obanto up to date.
 
+## 0.45.0
+
+2026-12-26
+
+- **A role can hold with a gap, for somebody who is away and comes back**: `"terms": { "support": [{ "until": "2027-05-31" }, { "from": "2027-09-01" }] }`. Nobody has to remember to take it away or to give it back.
+- When `apply` waits for a person, the answer has the same `notes` as `plan`, such as that an `approver` does not exist.
+- The owner and banto see in `notices` who would be told when they try something with `as`.
+- The guide says that an action does what its steps say, whatever `can` of the role says, and how to limit it. Worth a look if an action takes something as `input` that decides whose record it writes, such as a shop. It also shows how two people approve in turn.
+
 ## 0.44.5
 
 2026-12-26
