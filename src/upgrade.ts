@@ -132,10 +132,10 @@ export async function follow(theirs: string | null, self: string) {
 
 export async function upgrade(folder: string, options: { self: string; look: boolean; to?: string; yes: boolean; ja: boolean }): Promise<string> {
   const { self, look } = options;
-  if (!(await fromGit())) fail("invalid", `${ROOT} is not a copy made with git, so it cannot be brought up to date by itself`, "Get it again: git clone https://github.com/yjmtmtk/banto");
+  if (!(await fromGit())) fail("invalid", `${ROOT} is not a copy made with git, so it cannot be brought up to date by itself`, "Get it again: git clone https://github.com/yjmtmtk/obanto");
   await news();
   const versions = await released();
-  const wanted: string = options.to?.replace(/^v/, "") ?? newest(versions) ?? fail("not_found", "No version was found where this copy came from", "In a copy of your own, bring the versions over first: git pull https://github.com/yjmtmtk/banto main");
+  const wanted: string = options.to?.replace(/^v/, "") ?? newest(versions) ?? fail("not_found", "No version was found where this copy came from", "In a copy of your own, bring the versions over first: git pull https://github.com/yjmtmtk/obanto main");
   const target = versions.get(wanted);
   if (!target) return fail("not_found", `There is no version ${wanted}`, `There are: ${[...versions.keys()].join(", ")}`);
 
@@ -178,7 +178,7 @@ Nothing has changed. To upgrade: ${self} upgrade${place || local ? ` --dir ${fol
     say(`Trying ${wanted} on a copy of the workspace`);
     const keep = oneWay ? join(folder, `.obanto/before-${wanted}`) : null;
     const wrong = await withEngine(target, (cli) => tryLocal(cli, folder, keep));
-    if (wrong) fail("internal", `Version ${wanted} does not work with this workspace, so nothing has changed. It goes on with ${VERSION}`, "Tell the makers of Obanto: https://github.com/yjmtmtk/banto/issues", wrong);
+    if (wrong) fail("internal", `Version ${wanted} does not work with this workspace, so nothing has changed. It goes on with ${VERSION}`, "Tell the makers of Obanto: https://github.com/yjmtmtk/obanto/issues", wrong);
     if (keep) kept = `\nThe data as it was before is in ${keep}.`;
   }
   if (move) {
@@ -194,7 +194,7 @@ Nothing has changed. To upgrade: ${self} upgrade${place || local ? ` --dir ${fol
     if (oneWay || !before) return fail("internal", `Version ${next} does not work at ${place!.url}, and it could not go back by itself`, "What went wrong is above. In the Cloudflare dashboard, the Worker has its earlier versions under Deployments.");
     say("It does not work, so going back to the version before");
     if (!(await withEngine(before, (cli) => deployWith(cli, folder, true)))) fail("internal", `Version ${next} does not work at ${place!.url}, and going back did not work either`, "What went wrong is above. In the Cloudflare dashboard, the Worker has its earlier versions under Deployments.");
-    fail("internal", `Version ${next} did not work at ${place!.url}, so it runs the version before again. No data was lost`, "Tell the makers of Obanto: https://github.com/yjmtmtk/banto/issues");
+    fail("internal", `Version ${next} did not work at ${place!.url}, so it runs the version before again. No data was lost`, "Tell the makers of Obanto: https://github.com/yjmtmtk/obanto/issues");
   }
 
   if (!move && !outdated) return `Obanto ${VERSION} is the newest${place ? `, and ${place.url} runs it` : ""}. Nothing to do.${await others(self, VERSION)}`;

@@ -35,7 +35,7 @@ You answer in the conversation. Once at the start you show it is you, the way yo
 
 Ask your AI, one that can run commands on your computer, such as Claude Code or Codex:
 
-> Use https://github.com/yjmtmtk/banto to set up bookings for my pottery classes. Follow "For the AI" in its README.
+> Use https://github.com/yjmtmtk/obanto to set up bookings for my pottery classes. Follow "For the AI" in its README.
 
 Say what you want to keep track of in your own words. You type no commands and copy no keys.
 
@@ -45,7 +45,7 @@ You need git and Node.js 22.18 or later. There is nothing to install.
 
 1. **Get the engine**, in a place that stays: the workspace runs from it. Skip this if it is there already.
    ```sh
-   git clone https://github.com/yjmtmtk/banto ~/obanto
+   git clone https://github.com/yjmtmtk/obanto ~/obanto
    ```
    Below, `obanto` means `node ~/obanto/src/cli.ts`.
 2. **Open a workspace.** If the person already has one online, use [login](#from-the-command-line) instead. Otherwise make a folder for it, outside the engine:

@@ -35,7 +35,7 @@
 
 Claude Code や Codex のように、パソコンで命令を動かせる AI に、こう頼みます。
 
-> https://github.com/yjmtmtk/banto を使って、陶芸教室の予約を受け付ける仕組みを作って。README の「AI へ」のとおりに進めて。
+> https://github.com/yjmtmtk/obanto を使って、陶芸教室の予約を受け付ける仕組みを作って。README の「AI へ」のとおりに進めて。
 
 何を管理したいかを、自分の言葉で言うだけです。命令を打つことも、鍵を写すこともありません。
 
@@ -45,7 +45,7 @@ Claude Code や Codex のように、パソコンで命令を動かせる AI に
 
 1. **本体を手に入れます。** ワークスペースはここから動くので、消えない場所に置きます。もうあれば、飛ばします。
    ```sh
-   git clone https://github.com/yjmtmtk/banto ~/obanto
+   git clone https://github.com/yjmtmtk/obanto ~/obanto
    ```
    以下の `obanto` は、`node ~/obanto/src/cli.ts` のことです。
 2. **ワークスペースを開きます。** すでにインターネットにワークスペースがあるなら、代わりに [login](#命令で使う) を使います。なければ、本体の外にフォルダを作ります。

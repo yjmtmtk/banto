@@ -76,7 +76,7 @@ async function authorization(workspace: Workspace, endpoint: string) {
   if (last && last.until > Date.now() && last.header.endsWith(publicKey)) return last.header;
   const key = await crypto.subtle.importKey("jwk", jwk, SIGN, false, ["sign"]);
   // Apple takes only an https: or mailto: address of the sender.
-  const sub = workspace.base.startsWith("https://") ? workspace.base : "https://github.com/yjmtmtk/banto";
+  const sub = workspace.base.startsWith("https://") ? workspace.base : "https://github.com/yjmtmtk/obanto";
   const part = (value: object) => text(utf8.encode(JSON.stringify(value)));
   const claim = `${part({ typ: "JWT", alg: "ES256" })}.${part({ aud: origin, exp: Math.floor((Date.now() + 12 * HOUR) / 1000), sub })}`;
   const header = `vapid t=${claim}.${text(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(claim)))}, k=${publicKey}`;
